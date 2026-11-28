@@ -955,7 +955,12 @@ namespace yr {
                 bool depthBiasClamp = false;        // 깊이 바이어스 clamp(없으면 clamp 를 무시)
                 bool sampleRateShading = false;     // 표본 단위 셰이딩(사슬 MSAA 의 표본마다 도는 입력 셰이더 — spec-04q G9c)
                 bool compute = false;               // 그래픽스 큐 계열이 컴퓨트도 함(COMPUTE·STORAGE_BUFFER·STORAGE_TEXTURE)
+                bool multiDrawIndirect = false;     // 간접 그리기 여럿을 명령 하나로(spec-34 IBb, YR_INDIRECT_FALLBACK=1 이면 끔)
+                bool drawIndirectCount = false;     // 1.2 drawIndirectCount(개수 버퍼, YR_INDIRECT_FALLBACK=1 이면 끔)
+                bool drawIndirectFirstInstance = false;   // 간접 인자의 firstInstance ≠ 0
             } features;
+            PFN_vkCmdDrawIndirectCount cmdDrawIndirectCount = nullptr;            // features.drawIndirectCount 일 때(1.2 코어)
+            PFN_vkCmdDrawIndexedIndirectCount cmdDrawIndexedIndirectCount = nullptr;
             uint32_t instanceApi = VK_API_VERSION_1_0;   // 인스턴스를 만든 판(로더 판과 VULKAN_API_CAP 중 작은 쪽)
             uint32_t deviceApi = VK_API_VERSION_1_0;     // 장치를 쓰는 판(장치 판·instanceApi 중 작은 쪽)
             /// ray query(spec-09a RT2). 켜졌으면 확장·기능을 켠 장치이고 아래 함수가 있습니다. 꺼졌으면 reason 이 원인(GfxReason).
@@ -1419,6 +1424,7 @@ namespace yr {
                 g.maxAnisotropy = ctx->features.anisotropy ? yr::max(1u, static_cast<uint32_t>(l.maxSamplerAnisotropy)) : 1u;
                 g.maxVertexAttributes = l.maxVertexInputAttributes;
                 g.maxVertexStride = l.maxVertexInputBindingStride;
+                g.maxDrawIndirectCount = ctx->features.multiDrawIndirect ? l.maxDrawIndirectCount : UINT32_MAX;   // 하나씩이면 상한 없음
                 if(ctx->rq.enabled) {
                     g.maxAccelInstances = static_cast<uint32_t>(yr::min<uint64_t>(ctx->rq.maxInstances, UINT32_MAX));
                     g.maxAccelPrimitives = ctx->rq.maxPrimitives;
@@ -1542,6 +1548,8 @@ namespace yr {
                 wanted.depthBiasClamp = available.depthBiasClamp;
                 wanted.sampleRateShading = available.sampleRateShading;
                 wanted.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;   // r8·rg8·rg32ui 저장 이미지(spec-04r G10c)
+                wanted.multiDrawIndirect = available.multiDrawIndirect;                 // 간접 그리기(spec-34 IBb)
+                wanted.drawIndirectFirstInstance = available.drawIndirectFirstInstance;
 #if YR_GPU_PROFILE
                 {   // GPU 측정 모듈이 원하는 기능(그래픽스 초기화 전에 올라 있음 — spec-29 GT): 장치가 되는 것만 켬
                     const GpuProfileVulkanWants& want = ctx->profileWants;   // 인스턴스를 만들 때 물은 것
@@ -1573,6 +1581,15 @@ namespace yr {
                 auto getFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(vkGetInstanceProcAddr(ctx->instance, "vkGetPhysicalDeviceFeatures2"));
                 auto getProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(ctx->instance, "vkGetPhysicalDeviceProperties2"));
                 if(rqReason == GfxReason::NONE && (!getFeatures2 || !getProperties2)) rqReason = GfxReason::API_VERSION;
+                // 개수 버퍼 간접 그리기(spec-34 IBb): 1.2 기능 비트 drawIndirectCount
+                bool countAvailable = false;
+                if(deviceApi >= VK_API_VERSION_1_2 && getFeatures2) {
+                    VkPhysicalDeviceVulkan12Features q12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+                    VkPhysicalDeviceFeatures2 qf{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+                    qf.pNext = &q12;
+                    getFeatures2(gpu, &qf);
+                    countAvailable = q12.drawIndirectCount == VK_TRUE;
+                }
                 if(rqReason == GfxReason::NONE) {
                     features2.pNext = &vk12;
                     vk12.pNext = &asFeatures;
@@ -1593,6 +1610,7 @@ namespace yr {
                     // 켤 것만 남깁니다(물은 값에는 쓰지 않는 기능도 켜져 있음). 나머지 기능은 Features2 의 features 로.
                     VkPhysicalDeviceVulkan12Features want12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
                     want12.bufferDeviceAddress = VK_TRUE;
+                    want12.drawIndirectCount = countAvailable ? VK_TRUE : VK_FALSE;
                     vk12 = want12;
                     VkPhysicalDeviceAccelerationStructureFeaturesKHR wantAs{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
                     wantAs.accelerationStructure = VK_TRUE;
@@ -1607,12 +1625,21 @@ namespace yr {
                     for(const char* e : RAY_QUERY_EXTENSIONS) extensions.pushBack(e);
                 }
 
+                if(rqReason != GfxReason::NONE && countAvailable) {   // ray query 없이 1.2 기능 하나만: 사슬은 drawIndirectCount 만
+                    VkPhysicalDeviceVulkan12Features want12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+                    want12.drawIndirectCount = VK_TRUE;
+                    vk12 = want12;
+                    features2.pNext = &vk12;
+                    features2.features = wanted;
+                }
+                const bool chained = rqReason == GfxReason::NONE || countAvailable;
+
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
                 info.queueCreateInfoCount = hasTransfer ? 2 : 1;
                 info.pQueueCreateInfos = q;
-                info.pEnabledFeatures = rqReason == GfxReason::NONE ? nullptr : &wanted;   // 사슬이면 features2.features 로
-                info.pNext = rqReason == GfxReason::NONE ? &features2 : nullptr;
+                info.pEnabledFeatures = chained ? nullptr : &wanted;   // 사슬이면 features2.features 로
+                info.pNext = chained ? &features2 : nullptr;
                 info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
                 info.ppEnabledExtensionNames = extensions.data();
 
@@ -1685,6 +1712,27 @@ namespace yr {
                 // 컴퓨트 노드도 그래픽스 큐에 냅니다(비동기 컴퓨트 큐는 범위 밖). 그 계열이 컴퓨트를 못 하면 컴퓨트 없음.
                 // 사양은 그래픽스 계열이 있으면 그래픽스 + 컴퓨트 계열이 하나는 있다고만 하므로 고른 계열을 직접 봅니다.
                 ctx->features.compute = computeFamily;
+                {   // 간접 그리기(spec-34 IBb). 시험용 YR_INDIRECT_FALLBACK=1 이면 다중·개수를 끄고 하나씩·최대 수 폴백으로
+#if defined(_MSC_VER)
+                    char* e = nullptr;
+                    size_t len = 0;
+                    const bool fallback = _dupenv_s(&e, &len, "YR_INDIRECT_FALLBACK") == 0 && e && e[0] == '1';
+                    std::free(e);
+#else
+                    const char* e = std::getenv("YR_INDIRECT_FALLBACK");
+                    const bool fallback = e && e[0] == '1';
+#endif
+                    if(fallback) LOGWITH("YR_INDIRECT_FALLBACK: multi-draw and count-buffer indirect draws use the fallback");
+                    ctx->features.multiDrawIndirect = available.multiDrawIndirect == VK_TRUE && !fallback;
+                    ctx->features.drawIndirectFirstInstance = available.drawIndirectFirstInstance == VK_TRUE;
+                    ctx->cmdDrawIndirectCount = nullptr;
+                    ctx->cmdDrawIndexedIndirectCount = nullptr;
+                    if(countAvailable && !fallback) {
+                        ctx->cmdDrawIndirectCount = reinterpret_cast<PFN_vkCmdDrawIndirectCount>(vkGetDeviceProcAddr(ctx->device, "vkCmdDrawIndirectCount"));
+                        ctx->cmdDrawIndexedIndirectCount = reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCount>(vkGetDeviceProcAddr(ctx->device, "vkCmdDrawIndexedIndirectCount"));
+                    }
+                    ctx->features.drawIndirectCount = ctx->cmdDrawIndirectCount && ctx->cmdDrawIndexedIndirectCount;
+                }
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -4998,6 +5046,9 @@ namespace yr {
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return ctx->features.compute;
             case GfxFeature::CHAIN_MULTISAMPLE: return ctx->features.sampleRateShading;
+            case GfxFeature::MULTI_DRAW_INDIRECT: return ctx->features.multiDrawIndirect;
+            case GfxFeature::DRAW_INDIRECT_COUNT: return ctx->features.drawIndirectCount;
+            case GfxFeature::INDIRECT_FIRST_INSTANCE: return ctx->features.drawIndirectFirstInstance;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -6007,7 +6058,11 @@ namespace yr {
         const bool indexed = m && m->indexSize;
         const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
         if(stride == 0) stride = argSize;
-        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        if(drawCount == 0) return;
+        if(drawCount > ctx->gfxLimits.maxDrawIndirectCount) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "exceeds the device limit", ctx->gfxLimits.maxDrawIndirectCount);
+            return;
+        }
         if(offset % 4 || stride % 4 || stride < argSize || offset > a->size || a->size - offset < VkDeviceSize(stride) * (drawCount - 1) + argSize) {
             YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", uint64_t(a->size),
                 "bytes (or not 4-byte aligned)");
@@ -6080,8 +6135,157 @@ namespace yr {
         BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
         p->markUsed(a->graphicsUse);
         p->markUsed(ac.graphicsUse);
-        if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
-        else vkCmdDrawIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+        // 다중이 없으면 하나씩(결과 같음)
+        if(ctx->features.multiDrawIndirect) {
+            if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+            else vkCmdDrawIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+        }
+        else {
+            for(uint32_t i = 0; i < drawCount; ++i) {
+                const VkDeviceSize at = offset + VkDeviceSize(stride) * i;
+                if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, at, 1, stride);
+                else vkCmdDrawIndirect(p->cmd, ac.buffer, at, 1, stride);
+            }
+        }
+    }
+
+    // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + vkCmdDraw(Indexed)IndirectCount. 1.2 drawIndirectCount 가 없으면
+    // count 를 보지 않고 maxDrawCount 개(다중 또는 하나씩) — 안 쓴 칸 0 은 쓰는 쪽 규약.
+    void RenderPass::drawIndirectCount(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, const StorageBuffer& count, uint32_t countOffset,
+                                       uint32_t maxDrawCount, uint32_t stride, const Mesh* instances) {
+        const uint32_t drawCount = maxDrawCount;
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount without a (matching) pipeline — is this a mistake?"); return; }
+        const PipelineObject* po = p->pipeline;
+
+        // ---- 메시: draw 와 같은 대조 ----
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount == 0) return;
+        if(drawCount > ctx->gfxLimits.maxDrawIndirectCount) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: drawCount", drawCount, "exceeds the device limit", ctx->gfxLimits.maxDrawIndirectCount);
+            return;
+        }
+        if(offset % 4 || stride % 4 || stride < argSize || offset > a->size || a->size - offset < VkDeviceSize(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", uint64_t(a->size),
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+        BufferObject* cb = liveBuffer(count.get());
+        if(!cb) return;
+        if(!cb->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count is not an indirect storage buffer"); return; }
+        if(countOffset % 4 || countOffset > cb->size || cb->size - countOffset < 4) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count offset", countOffset, "does not fit the buffer of", uint64_t(cb->size), "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: draw 와 같음 ----
+        const LayoutCache::PipelineLayoutEntry* l = po->layout;
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->sets[s]->bindingCount == 0) continue;
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout"); return; }
+            VkDescriptorSet vs{};
+            const VkResult r = w.set->current(&vs);
+            if(r != VK_SUCCESS) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<int>(r));
+                return;
+            }
+            RenderPassObject::BoundSet& b = p->bound[s];
+            bool compatible = b.layout == l;
+            if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
+                compatible = yr::equal(l->sets, l->sets + s + 1, b.layout->sets);
+            }
+            if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
+                || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
+                for(const Texture& t : w.set->textures) {
+                    bool own = p->depth && t.get() == p->depth.get();
+                    for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = t.get() == p->colors[i].get();
+                    if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                }
+                vkCmdBindDescriptorSets(p->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, l->layout, s, 1, &vs, w.offsetCount, w.offsets);
+                b.set = vs;
+                b.layout = l;
+                b.offsetCount = w.offsetCount;
+                std::memcpy(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount);
+                for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
+                    if(p->bound[k].layout != l) p->bound[k].layout = nullptr;
+                }
+            }
+            p->markUsed(w.set->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* ao : w.set->accelObjects) p->markUsed(ao->graphicsUse);
+        }
+
+        // ---- 버퍼: draw 와 같음 + 인자 버퍼(갱신 가능이면 지금 사본) ----
+        const VkDeviceSize zero = 0;
+        if(m) {
+            BufferCopy* mc = &m->copies[m->fixed ? 0 : m->current];
+            if(mc->buffer != p->boundVertex) {
+                vkCmdBindVertexBuffers(p->cmd, 0, 1, &mc->buffer, &zero);
+                p->boundVertex = mc->buffer;
+            }
+            if(indexed && mc->buffer != p->boundIndex) {
+                vkCmdBindIndexBuffer(p->cmd, mc->buffer, m->indexOffset, m->indexSize == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+                p->boundIndex = mc->buffer;
+            }
+            p->markUsed(m->graphicsUse);
+            p->markUsed(mc->graphicsUse);
+        }
+        if(inst) {
+            BufferCopy* ic = &inst->copies[inst->fixed ? 0 : inst->current];
+            if(ic->buffer != p->boundInstance) {
+                vkCmdBindVertexBuffers(p->cmd, 1, 1, &ic->buffer, &zero);
+                p->boundInstance = ic->buffer;
+            }
+            p->markUsed(inst->graphicsUse);
+            p->markUsed(ic->graphicsUse);
+        }
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        p->markUsed(a->graphicsUse);
+        p->markUsed(ac.graphicsUse);
+        BufferCopy& cc = cb->copies[cb->fixed ? 0 : cb->current];
+        p->markUsed(cb->graphicsUse);
+        p->markUsed(cc.graphicsUse);
+        if(ctx->features.drawIndirectCount) {
+            if(indexed) ctx->cmdDrawIndexedIndirectCount(p->cmd, ac.buffer, offset, cc.buffer, countOffset, maxDrawCount, stride);
+            else ctx->cmdDrawIndirectCount(p->cmd, ac.buffer, offset, cc.buffer, countOffset, maxDrawCount, stride);
+        }
+        else if(ctx->features.multiDrawIndirect) {   // 개수가 없으면 늘 최대 수
+            if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+            else vkCmdDrawIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+        }
+        else {
+            for(uint32_t i = 0; i < drawCount; ++i) {
+                const VkDeviceSize at = offset + VkDeviceSize(stride) * i;
+                if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, at, 1, stride);
+                else vkCmdDrawIndirect(p->cmd, ac.buffer, at, 1, stride);
+            }
+        }
     }
 
 #if YR_GPU_PROFILE

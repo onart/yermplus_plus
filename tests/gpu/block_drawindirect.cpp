@@ -6,7 +6,8 @@
 //         DrawIndexedIndirectArgs{6, 1, 6, 4, 0}(인덱스 6~11 은 A 꼴이고 vertexOffset 4 로 B) — firstIndex·vertexOffset 이 0 이 아님(GL 배치 확인)
 //   띠 2  메시 + 인스턴스 메시(인스턴스 4 중 앞 3): draw(mesh, 0, 0, inst, 0, 3) / DrawIndirectArgs{6, 3, 0, 0}(고정 인자 버퍼, offset 16)
 //   띠 3  동적·갱신 가능 인자 버퍼(칸 3, 매 프레임 칸 2 만 {6, 1, 0, 0} 으로 update): 직접은 draw(nullptr, 0, 6) / 간접은 offset = 칸 간격 × 2
-//   띠 4  거절: 간접 용도가 아닌 저장 버퍼로 drawIndirect, drawCount 2 — 둘 다 알리고 건너뛰어야 하므로 띠 전체가 검정(직접 쪽도 그리지 않음)
+//   띠 4  거절: 간접 용도가 아닌 저장 버퍼로 drawIndirect, 간격이 구조체보다 작음(drawCount 2·stride 8) — 둘 다 알리고 건너뛰어야 하므로
+//         띠 전체가 검정(직접 쪽도 그리지 않음). IBa 에서는 drawCount 2 자체가 거절이었으나 IBb 가 다중을 열어 간격 거절로 바꿈
 //   검사: 왼쪽 픽셀 (x, y)와 오른쪽 (x + 320, y)가 바이트로 같음, 띠 0~3 은 왼쪽에 그린 픽셀이 있음, 띠 4 는 양쪽 모두 검정.
 // 저장 버퍼가 없는 백엔드(GLES 3.0·WebGL2)는 간접 용도 저장 버퍼 만들기가 UNSUPPORTED 인지 적고 그리지 않은 채 통과합니다(축 4).
 #include "yr_gputest.h"
@@ -166,7 +167,7 @@ namespace yr {
                     if (indirect) {
                         pushBand(pass, white, 4, side);
                         pass.drawIndirect(nullptr, plain, 0);
-                        pass.drawIndirect(nullptr, args, 0, 2);
+                        pass.drawIndirect(nullptr, args, 0, 2, 8);
                     }
                     // 띠 1: 인덱스 메시
                     pass.bindPipeline(meshPipe);

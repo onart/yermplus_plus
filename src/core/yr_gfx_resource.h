@@ -271,6 +271,8 @@ namespace yr {
         /// TLAS 인스턴스 수(createTlas capacity)와 BLAS 하나의 삼각형 수(GfxFeature::RAY_QUERY).
         uint32_t maxAccelInstances = 0;
         uint64_t maxAccelPrimitives = 0;
+        /// RenderPass::drawIndirect 의 drawCount·drawIndirectCount 의 maxDrawCount 상한(spec-34 IBb). 하나씩 부르는 백엔드는 UINT32_MAX.
+        uint32_t maxDrawIndirectCount = 0;
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -313,6 +315,16 @@ namespace yr {
         /// 표본마다 읽음)·사슬 끝 resolve. 표본 단위 셰이딩이 있어야 합니다. 거짓이면 sampleCount > 1 사슬이 UNSUPPORTED·CHAIN_MULTISAMPLE.
         /// G9c-a 에서는 Vulkan 만 참이 될 수 있습니다(나누는 백엔드는 G9c-b, GLES fetch 길은 G9c-c, WebGL2 는 늘 거짓).
         CHAIN_MULTISAMPLE,
+        /// 다중 간접 그리기(spec-34 IBb): RenderPass::drawIndirect·drawIndirectCount 의 여러 그리기가 명령 하나로 나감. 거짓이어도 백엔드가 하나씩
+        /// 불러 결과는 같습니다(D3D11·대개 WebGPU·Vulkan multiDrawIndirect 없음). 환경 YR_INDIRECT_FALLBACK=1 이면 장치를 만들 때 끔(시험).
+        MULTI_DRAW_INDIRECT,
+        /// 개수 버퍼(spec-34 IBb): drawIndirectCount 가 GPU 가 정한 수만 그림. 거짓이면 늘 maxDrawCount 개를 부릅니다(안 쓴 칸 0 은 쓰는 쪽).
+        /// Vulkan(1.2 drawIndirectCount)·D3D12·GL 4.6·WebGPU(multi-draw-indirect 기능이 있을 때 — 간격이 인자 구조체 크기일 때만, 다르면 최대 수
+        /// 폴백). YR_INDIRECT_FALLBACK=1 이면 끔.
+        DRAW_INDIRECT_COUNT,
+        /// 간접 인자의 firstInstance ≠ 0(spec-34 IBb, 인스턴스 속성으로 읽는 기록 번호 길). 거짓이면 0 이 아닌 값의 결과가 정해지지 않습니다.
+        /// Vulkan drawIndirectFirstInstance·WebGPU indirect-first-instance 가 장치 기능이고, D3D11·D3D12·GL 4.6 은 늘 참입니다.
+        INDIRECT_FIRST_INSTANCE,
     };
 
     // =====================================================================

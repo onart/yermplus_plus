@@ -155,6 +155,10 @@ namespace yr {
             GLint uboAlignment = 256, maxUboSize = 0, maxUboBindings = 0, maxUnits = 0;
             GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
             GLint maxVertexAttribs = 0, maxAttribStride = 0, maxAttribOffset = 0;
+            bool indirectFallback = false;   // YR_INDIRECT_FALLBACK=1(시험, spec-34 IBb): 다중·개수를 끄고 하나씩·최대 수로
+            /// 개수 버퍼 간접 그리기(spec-34 IBb). 코어 4.6 이지만 우리 glad(gl 4.0 + 확장)는 ARB_indirect_parameters 이름만 싣습니다 —
+            /// 드라이버가 그 확장을 알리지 않으면 거짓(최대 수 폴백). YR_INDIRECT_FALLBACK=1 이면 거짓.
+            bool indirectCount = false;
             GLint maxDualSource = 0;
             float maxAnisotropy = 1.0f;
             // 컴퓨트·저장 리소스(G5e). 단계 칸은 0 정점, 1 조각, 2 컴퓨트
@@ -311,6 +315,8 @@ namespace yr {
             { reinterpret_cast<const void*>(glad_glDispatchCompute), "glDispatchCompute" },
             { reinterpret_cast<const void*>(glad_glDrawArraysIndirect), "glDrawArraysIndirect" },
             { reinterpret_cast<const void*>(glad_glDrawElementsIndirect), "glDrawElementsIndirect" },
+            { reinterpret_cast<const void*>(glad_glMultiDrawArraysIndirect), "glMultiDrawArraysIndirect" },
+            { reinterpret_cast<const void*>(glad_glMultiDrawElementsIndirect), "glMultiDrawElementsIndirect" },
             { reinterpret_cast<const void*>(glad_glDispatchComputeIndirect), "glDispatchComputeIndirect" },
             { reinterpret_cast<const void*>(glad_glMemoryBarrier), "glMemoryBarrier" },
             { reinterpret_cast<const void*>(glad_glBindImageTexture), "glBindImageTexture" },
@@ -411,6 +417,21 @@ namespace yr {
             g.maxAnisotropy = yr::max(1u, uint32_t(ctx->maxAnisotropy));
             g.maxVertexAttributes = uint32_t(yr::max(ctx->maxVertexAttribs, 0));
             g.maxVertexStride = uint32_t(yr::max(ctx->maxAttribStride, 0));
+            g.maxDrawIndirectCount = uint32_t(INT32_MAX);   // drawcount 는 GLsizei(spec-34 IBb)
+            {   // 시험용 YR_INDIRECT_FALLBACK=1: 다중·개수를 끔
+#if defined(_MSC_VER)
+                char* e = nullptr;
+                size_t len = 0;
+                ctx->indirectFallback = _dupenv_s(&e, &len, "YR_INDIRECT_FALLBACK") == 0 && e && e[0] == '1';
+                std::free(e);
+#else
+                const char* e = std::getenv("YR_INDIRECT_FALLBACK");
+                ctx->indirectFallback = e && e[0] == '1';
+#endif
+                if(ctx->indirectFallback) LOGWITH("YR_INDIRECT_FALLBACK: multi-draw and count-buffer indirect draws use the fallback");
+                ctx->indirectCount = !ctx->indirectFallback && GLAD_GL_ARB_indirect_parameters && glad_glMultiDrawArraysIndirectCountARB
+                    && glad_glMultiDrawElementsIndirectCountARB;
+            }
         }
         // 구운 규칙의 지점·유닛이 들어가는가(4.6 최소 보장 84·80 이면 늘 들어감)
         if(ctx->maxUboBindings < GLint(BindCache::UBO_POINTS) || ctx->maxUnits < GLint(BindCache::UNITS)) {
@@ -2261,6 +2282,9 @@ namespace yr {
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
             case GfxFeature::CHAIN_MULTISAMPLE: return true;   // spec-04q G9c-b: sampler2DMS 를 표본마다(gl_SampleID) 읽는 셰이더 + blit resolve
+            case GfxFeature::MULTI_DRAW_INDIRECT: return !ctx->indirectFallback;   // glMultiDraw*Indirect(4.3 코어)
+            case GfxFeature::DRAW_INDIRECT_COUNT: return ctx->indirectCount;   // glMultiDraw*IndirectCountARB(ARB_indirect_parameters, 4.6 코어)
+            case GfxFeature::INDIRECT_FIRST_INSTANCE: return true;                  // baseInstance(4.2 코어)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -2976,7 +3000,7 @@ namespace yr {
         const bool indexed = m && m->indexSize;
         const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
         if(stride == 0) stride = argSize;
-        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        if(drawCount == 0) return;
         const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
         if(offset % 4 || stride % 4 || stride < argSize || offset > argBytes || argBytes - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
             YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", argBytes,
@@ -3083,12 +3107,187 @@ namespace yr {
             po->boundInstance = inst->serial;
         }
         glBindBuffer(GL_DRAW_INDIRECT_BUFFER, a->buffer);
-        if(indexed) {
-            const GLenum type = m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
-            glDrawElementsIndirect(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)));
+        const GLenum type = indexed && m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+        if(!ctx->indirectFallback) {
+            if(indexed) glMultiDrawElementsIndirect(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)), GLsizei(drawCount), GLsizei(stride));
+            else glMultiDrawArraysIndirect(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)), GLsizei(drawCount), GLsizei(stride));
         }
-        else {
-            glDrawArraysIndirect(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)));
+        else {   // 하나씩(시험 폴백)
+            for(uint32_t i = 0; i < drawCount; ++i) {
+                const void* at = reinterpret_cast<const void*>(uintptr_t(offset) + uintptr_t(stride) * i);
+                if(indexed) glDrawElementsIndirect(po->topology, type, at);
+                else glDrawArraysIndirect(po->topology, at);
+            }
+        }
+    }
+
+    // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + glMultiDraw*IndirectCountARB(개수는 GL_PARAMETER_BUFFER).
+    void RenderPass::drawIndirectCount(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, const StorageBuffer& count, uint32_t countOffset,
+                                       uint32_t maxDrawCount, uint32_t stride, const Mesh* instances) {
+        const uint32_t drawCount = maxDrawCount;
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount without a (matching) pipeline — is this a mistake?"); return; }
+        PipelineObject* po = p->pipeline;
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
+        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
+        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return;
+        }
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        auto a = static_cast<BufferObject*>(args.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount == 0) return;
+        const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
+        if(offset % 4 || stride % 4 || stride < argSize || offset > argBytes || argBytes - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", argBytes,
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+        auto cb = static_cast<BufferObject*>(count.get());
+        if(!cb || !cb->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!cb->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count is not an indirect storage buffer"); return; }
+        const uint64_t countBytes = uint64_t(cb->elementStride) * cb->elementCount;
+        if(countOffset % 4 || countOffset > countBytes || countBytes - countOffset < 4) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count offset", countOffset, "does not fit the buffer of", countBytes, "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: 파이프라인이 선언한 자리마다 정해 둔 세트를 먼저 모두 검사한 뒤 묶음(검사에서 빠지면 아무것도 바꾸지 않음) ----
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray || so.layout.sampleType != po->sets[s].sampleType) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            // 이 패스의 타깃을 읽는 세트(피드백 루프 — GL 에서 정의되지 않은 동작)는 알리고 건너뜀(세트가 바뀔 때만 봄)
+            if(p->checked[s] != w.set) {
+                // 사슬 서브패스의 패스는 모든 첨부를 들지만 FBO 에 붙은 것은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
+                for(const Array<Texture>* list : { &so.textures, &so.inputAttachments }) {
+                    for(const Texture& t : *list) {
+                        bool own = p->depth && (!p->chain || p->chainDepth) && t.get() == p->depth.get();
+                        for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = (!p->chain || ((p->chainWrites >> i) & 1u)) && t.get() == p->colors[i].get();
+                        if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                    }
+                }
+                p->checked[s] = w.set;
+            }
+        }
+        BindCache& bc = ctx->bound;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            const SetObject& so = *w.set;
+            // UBO: 지점 1 + s × 16 부터 정적, 이어서 동적(고른 칸을 glBindBufferRange 로)
+            uint32_t point = 1 + s * SHADER_GL_UBO_SET_STRIDE;
+            for(const UniformBuffer& u : so.uniformBuffers) {
+                auto b = static_cast<const BufferObject*>(u.get());
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != UINT32_MAX) {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, point, b->buffer);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = UINT32_MAX;
+                }
+                ++point;
+            }
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t offset = b->elementStride * w.indices[i];
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != offset) {
+                    glBindBufferRange(GL_UNIFORM_BUFFER, point, b->buffer, offset, b->bindSize);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = offset;
+                }
+                ++point;
+            }
+        }
+        // 텍스처 유닛: 파이프라인이 합친 결합 쌍마다 그 세트의 텍스처와 짝 샘플러(없으면 텍스처의 기본 샘플러)
+        for(const UnitBinding& u : po->units) {
+            const SetObject& ts = *p->wanted[u.textureSet].set;
+            auto t = static_cast<const TextureObject*>((u.input ? ts.inputAttachments : ts.textures)[u.textureIndex].get());
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : p->wanted[u.samplerSet].set->samplers[u.samplerIndex];
+            auto sm = static_cast<const SamplerObject*>(sampler.get());
+            if(bc.textures[u.unit] != t->serial) {
+                glBindTextureUnit(u.unit, t->texture);
+                bc.textures[u.unit] = t->serial;
+            }
+            if(bc.samplers[u.unit] != sm->serial) {
+                glBindSampler(u.unit, sm->sampler);
+                bc.samplers[u.unit] = sm->serial;
+            }
+        }
+        // 저장 리소스(읽기만): 파이프라인이 매긴 지점·유닛으로
+        {
+            const SetObject* sets[SHADER_SET_COUNT]{};
+            const uint32_t* indices[SHADER_SET_COUNT]{};
+            for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                sets[s] = p->wanted[s].set;
+                indices[s] = p->wanted[s].indices;
+            }
+            po->storage.bind(po->declared, sets, indices);
+        }
+
+        // ---- push: 바뀌었으면 그림자를 통째로 올림(지점은 디바이스를 만들 때 묶음) ----
+        if(po->pushSize && ctx->pushDirty) {
+            glNamedBufferSubData(ctx->pushBuffer, 0, SHADER_PUSH_CONSTANT_MAX, ctx->pushShadow);
+            ctx->pushDirty = false;
+        }
+
+        // ---- 버퍼: 이 파이프라인의 VAO 에 같은 버퍼가 묶여 있으면 생략. 정점·인덱스는 같은 버퍼 ----
+        if(m) {
+            if(m->serial != po->boundVertex) {
+                glVertexArrayVertexBuffer(po->vao, 0, m->buffer, GLintptr(m->vertexOffset), GLsizei(m->vertexStride));
+                po->boundVertex = m->serial;
+            }
+            if(indexed && m->serial != po->boundIndex) {
+                glVertexArrayElementBuffer(po->vao, m->buffer);
+                po->boundIndex = m->serial;
+            }
+        }
+        if(inst && inst->serial != po->boundInstance) {
+            glVertexArrayVertexBuffer(po->vao, 1, inst->buffer, 0, GLsizei(inst->vertexStride));
+            po->boundInstance = inst->serial;
+        }
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, a->buffer);
+        const GLenum type = indexed && m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+        if(ctx->indirectCount) {   // 개수는 PARAMETER_BUFFER 의 countOffset
+            glBindBuffer(GL_PARAMETER_BUFFER_ARB, cb->buffer);
+            if(indexed) glMultiDrawElementsIndirectCountARB(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)), GLintptr(countOffset), GLsizei(maxDrawCount), GLsizei(stride));
+            else glMultiDrawArraysIndirectCountARB(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)), GLintptr(countOffset), GLsizei(maxDrawCount), GLsizei(stride));
+        }
+        else if(!ctx->indirectFallback) {   // 개수 없음: count 를 보지 않고 늘 maxDrawCount 개(다중)
+            if(indexed) glMultiDrawElementsIndirect(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)), GLsizei(maxDrawCount), GLsizei(stride));
+            else glMultiDrawArraysIndirect(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)), GLsizei(maxDrawCount), GLsizei(stride));
+        }
+        else {   // 시험 폴백: count 를 보지 않고 maxDrawCount 개를 하나씩
+            for(uint32_t i = 0; i < drawCount; ++i) {
+                const void* at = reinterpret_cast<const void*>(uintptr_t(offset) + uintptr_t(stride) * i);
+                if(indexed) glDrawElementsIndirect(po->topology, type, at);
+                else glDrawArraysIndirect(po->topology, at);
+            }
         }
     }
 

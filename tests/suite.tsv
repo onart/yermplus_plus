@@ -63,6 +63,8 @@ gpu	storagecopy	-	3	0	0	0	-	-	-	-
 gpu	setdisturb	-	-	0	0	0	-	-	-	-
 gpu	drawindirect	-	-	0	0	0	-	-	-	-
 gpu	dispatchindirect	-	-	0	0	0	-	-	-	-
+gpu	indirectcull	-	-	0	0	0	-	-	-	-
+gpu	indirectcull_fallback	-	-	0	0	0	=indirectcull	-	block=indirectcull,env=YR_INDIRECT_FALLBACK=1	다중·개수 폴백 판(YR_INDIRECT_FALLBACK=1 — 하나씩·최대 수), 그림이 indirectcull 과 같아야 함
 gpu	intformat	-	3	0	0	0	-	-	-	-
 gpu	limits	-	-	0	0	0	-	-	-	-
 gpu	temporal	256x144	9	0	0	0	-	-	-	-

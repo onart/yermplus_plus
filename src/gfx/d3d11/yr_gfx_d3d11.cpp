@@ -425,6 +425,7 @@ namespace yr {
                     g.maxAnisotropy = D3D11_REQ_MAXANISOTROPY;
                     g.maxVertexAttributes = D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT;
                     g.maxVertexStride = D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES;
+                    g.maxDrawIndirectCount = UINT32_MAX;   // 다중이 없어 하나씩(상한 없음, spec-34 IBb)
                 }
                 LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
                     "feature level", ctx->device->GetFeatureLevel() == D3D_FEATURE_LEVEL_11_1 ? "11_1" : "11_0",
@@ -2405,6 +2406,9 @@ namespace yr {
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
             case GfxFeature::CHAIN_MULTISAMPLE: return true;   // spec-04q G9c-b: 다중 표본 텍스처를 표본마다 읽는 셰이더(SV_SampleIndex, 10.1 이상)
+            case GfxFeature::MULTI_DRAW_INDIRECT: return false;     // 간접 그리기는 한 번에 하나(백엔드가 하나씩 부름)
+            case GfxFeature::DRAW_INDIRECT_COUNT: return false;     // 개수 버퍼 없음(늘 최대 수)
+            case GfxFeature::INDIRECT_FIRST_INSTANCE: return true;  // StartInstanceLocation
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -3223,7 +3227,7 @@ namespace yr {
         const bool indexed = m && m->indexSize;
         const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
         if(stride == 0) stride = argSize;
-        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        if(drawCount == 0) return;
         const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
         if(offset % 4 || stride % 4 || stride < argSize || offset > argBytes || argBytes - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
             YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", argBytes,
@@ -3463,8 +3467,305 @@ namespace yr {
             c->IASetVertexBuffers(1, 1, &inst->buffer, &stride, &offset);
             p->boundInstance = inst->buffer;
         }
-        if(indexed) c->DrawIndexedInstancedIndirect(a->buffer, offset);
-        else c->DrawInstancedIndirect(a->buffer, offset);
+        // 다중이 없어 하나씩(결과 같음)
+        for(uint32_t i = 0; i < drawCount; ++i) {
+            const UINT at = UINT(offset + uint64_t(stride) * i);
+            if(indexed) c->DrawIndexedInstancedIndirect(a->buffer, at);
+            else c->DrawInstancedIndirect(a->buffer, at);
+        }
+    }
+
+    // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록. D3D11 은 개수 버퍼가 없어 maxDrawCount 개를 하나씩 부릅니다.
+    void RenderPass::drawIndirectCount(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, const StorageBuffer& count, uint32_t countOffset,
+                                       uint32_t maxDrawCount, uint32_t stride, const Mesh* instances) {
+        const uint32_t drawCount = maxDrawCount;
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount without a (matching) pipeline — is this a mistake?"); return; }
+        const PipelineObject* po = p->pipeline;
+        if(po->cullAll) return;   // Culling::ALL: D3D 에 없는 상태라 그리기를 건너뜀(yr_gfx_resource.h)
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
+        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
+        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return;
+        }
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        auto a = static_cast<BufferObject*>(args.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount == 0) return;
+        const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
+        if(offset % 4 || stride % 4 || stride < argSize || offset > argBytes || argBytes - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", argBytes,
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+        auto cb = static_cast<BufferObject*>(count.get());
+        if(!cb || !cb->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!cb->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count is not an indirect storage buffer"); return; }
+        const uint64_t countBytes = uint64_t(cb->elementStride) * cb->elementCount;
+        if(countOffset % 4 || countOffset > countBytes || countBytes - countOffset < 4) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count offset", countOffset, "does not fit the buffer of", countBytes, "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: 파이프라인이 선언한 자리마다 정해 둔 세트를, 단계마다 그 단계 셰이더의 레지스터로 ----
+        // 먼저 모든 세트를 검사하고 동적 UBO 를 올린 뒤에 묶습니다. 11.1 링이 꽉 차 DISCARD 하면 같은 버퍼의 칸 자리가 모두 바뀌므로,
+        // 앞 세트에서 같은 버퍼의 다른 칸 오프셋을 미리 정해 묶으면 낡은 자리를 가리키게 되기 때문입니다.
+        ID3D11DeviceContext* c = ctx->context;
+        BindCache& bc = ctx->bound;
+        const uint64_t drawSerial = ++ctx->drawSerial;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray || so.layout.sampleType != po->sets[s].sampleType) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            // 이 패스의 타깃을 읽는 세트(피드백 루프)는 알리고 건너뜀. 런타임이 조용히 SRV 를 null 로 바꾸기 전에 봅니다(세트가 바뀔 때만)
+            if(p->checked[s] != w.set) {
+                // 사슬 서브패스의 패스는 모든 첨부를 들지만 묶는 것(RTV·DSV)은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
+                for(const Array<Texture>* list : { &so.textures, &so.inputAttachments }) {
+                    for(const Texture& t : *list) {
+                        bool own = p->dsv && t.get() == p->depth.get();
+                        for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = p->rtvs[i] && t.get() == p->colors[i].get();
+                        if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                    }
+                }
+                p->checked[s] = w.set;
+            }
+            // 동적 UBO(11.1): 고른 칸이 링에 없으면(update 뒤·첫 DISCARD 전) 끝에 NO_OVERWRITE 로 이어 씀.
+            // 꽉 차면 DISCARD 로 새 메모리에 그림자 전체를 앞쪽에 두고 처음부터(GPU 가 읽는 옛 메모리는 드라이버가 남김)
+            if(ctx->cbOffsetting) {
+                for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                    auto b = static_cast<BufferObject*>(so.dynamicUniformBuffers[i].get());
+                    const uint32_t index = w.indices[i];
+                    if(b->ringOffsets[index] != UINT32_MAX) continue;
+                    const bool full = b->ringTail + b->elementStride > b->ringSize;
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    const HRESULT hr = c->Map(b->buffer, 0, full ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+                    if(FAILED(hr)) {
+                        LOGWITH("Failed to map a dynamic uniform buffer:", static_cast<long>(hr));
+                        return;
+                    }
+                    if(full) {
+                        const uint32_t base = b->elementStride * b->elementCount;
+                        std::memcpy(mapped.pData, b->shadow.data(), base);
+                        for(uint32_t k = 0; k < b->elementCount; ++k) b->ringOffsets[k] = b->elementStride * k;
+                        b->ringTail = base;
+                    }
+                    else {
+                        std::memcpy(static_cast<uint8_t*>(mapped.pData) + b->ringTail, b->shadow.data() + size_t(b->elementStride) * index, b->elementSize);
+                        b->ringOffsets[index] = b->ringTail;
+                        b->ringTail += b->elementStride;
+                    }
+                    c->Unmap(b->buffer, 0);
+                }
+                continue;
+            }
+            // 동적 UBO(11.0): 단일 CB 에 고른 칸을 옮김(이미 그 칸이 들어 있으면 생략). 한 그리기에서 같은 버퍼에 다른 칸은 불가
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t index = w.indices[i];
+                if(b->drawSerial == drawSerial && b->drawIndex != index) {
+                    YR_DEBUG_ALERT("one draw binds the same dynamic UBO with two indices (", b->drawIndex, "and", index, "); D3D11 11.0 holds one");
+                    return;
+                }
+                b->drawSerial = drawSerial;
+                b->drawIndex = index;
+                if(b->loadedIndex == index) continue;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map a dynamic uniform buffer:", static_cast<long>(hr));
+                    return;
+                }
+                std::memcpy(mapped.pData, b->shadow.data() + size_t(b->elementStride) * index, b->elementSize);
+                c->Unmap(b->buffer, 0);
+                b->loadedIndex = index;
+            }
+        }
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            const SetObject& so = *w.set;
+            // 11.1: 동적 UBO 마다 고른 칸의 링 자리(시작 상수)와 칸 크기(상수 수, 칸 정렬 256 이라 16 의 배수)
+            UINT dynFirst[RenderPassObject::MAX_DYNAMIC_INDICES]{}, dynNum[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+            if(ctx->cbOffsetting) {
+                for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                    auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                    dynFirst[i] = b->ringOffsets[w.indices[i]] / 16;
+                    dynNum[i] = b->elementStride / 16;
+                }
+            }
+            // 단계마다 레지스터 범위로(같은 것이 이미 묶여 있으면 생략)
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                const uint8_t* reg = po->registers[st][s];
+                const uint8_t ubo = reg[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)];
+                if(ubo != SHADER_NO_REGISTER && !so.cbs.empty()) {
+                    const UINT n = static_cast<UINT>(so.cbs.size());
+                    if(std::memcmp(bc.cbs[st] + ubo, so.cbs.data(), n * sizeof(ID3D11Buffer*)) != 0) {
+                        if(st == 0) c->VSSetConstantBuffers(ubo, n, so.cbs.data());
+                        else c->PSSetConstantBuffers(ubo, n, so.cbs.data());
+                        std::memcpy(bc.cbs[st] + ubo, so.cbs.data(), n * sizeof(ID3D11Buffer*));
+                    }
+                }
+                const uint8_t dyn = reg[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
+                if(dyn != SHADER_NO_REGISTER && !so.dynamicCbs.empty() && ctx->cbOffsetting) {
+                    const UINT n = static_cast<UINT>(so.dynamicCbs.size());
+                    if(std::memcmp(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*)) != 0
+                        || std::memcmp(bc.cbFirst[st] + dyn, dynFirst, n * sizeof(UINT)) != 0) {
+                        if(st == 0) ctx->context1->VSSetConstantBuffers1(dyn, n, so.dynamicCbs.data(), dynFirst, dynNum);
+                        else ctx->context1->PSSetConstantBuffers1(dyn, n, so.dynamicCbs.data(), dynFirst, dynNum);
+                        std::memcpy(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*));
+                        std::memcpy(bc.cbFirst[st] + dyn, dynFirst, n * sizeof(UINT));
+                    }
+                }
+                else if(dyn != SHADER_NO_REGISTER && !so.dynamicCbs.empty()) {
+                    const UINT n = static_cast<UINT>(so.dynamicCbs.size());
+                    if(std::memcmp(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*)) != 0) {
+                        if(st == 0) c->VSSetConstantBuffers(dyn, n, so.dynamicCbs.data());
+                        else c->PSSetConstantBuffers(dyn, n, so.dynamicCbs.data());
+                        std::memcpy(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*));
+                    }
+                }
+                const uint8_t tex = reg[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)];
+                if(tex != SHADER_NO_REGISTER && !so.srvs.empty()) {
+                    const UINT n = static_cast<UINT>(so.srvs.size());
+                    if(std::memcmp(bc.srvs[st] + tex, so.srvs.data(), n * sizeof(ID3D11ShaderResourceView*)) != 0) {
+                        if(st == 0) c->VSSetShaderResources(tex, n, so.srvs.data());
+                        else c->PSSetShaderResources(tex, n, so.srvs.data());
+                        std::memcpy(bc.srvs[st] + tex, so.srvs.data(), n * sizeof(ID3D11ShaderResourceView*));
+                        bc.srvEnd[st] = yr::max(bc.srvEnd[st], uint32_t(tex) + n);
+                    }
+                }
+                const uint8_t smp = reg[static_cast<uint32_t>(ShaderResourceType::SAMPLER)];
+                if(smp != SHADER_NO_REGISTER && !so.samplerStates.empty()) {
+                    const UINT n = static_cast<UINT>(so.samplerStates.size());
+                    if(std::memcmp(bc.samplers[st] + smp, so.samplerStates.data(), n * sizeof(ID3D11SamplerState*)) != 0) {
+                        if(st == 0) c->VSSetSamplers(smp, n, so.samplerStates.data());
+                        else c->PSSetSamplers(smp, n, so.samplerStates.data());
+                        std::memcpy(bc.samplers[st] + smp, so.samplerStates.data(), n * sizeof(ID3D11SamplerState*));
+                    }
+                }
+                // 저장 리소스(그래픽스 단계는 읽기만 — 파이프라인이 거름): 텍스처와 같은 SRV 칸(t). 동적 저장 버퍼는 고른 칸의 뷰
+                ID3D11ShaderResourceView* dynSrvs[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+                const size_t nu = so.dynamicUniformBuffers.size();
+                for(size_t i = 0; i < so.dynamicStorageBuffers.size(); ++i) {
+                    auto b = static_cast<BufferObject*>(so.dynamicStorageBuffers[i].get());
+                    if(!b->elementView(w.indices[nu + i], false, &dynSrvs[i], nullptr)) return;
+                }
+                const struct { uint8_t reg; UINT n; ID3D11ShaderResourceView* const* views; } storageSrvs[] = {
+                    { reg[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)], UINT(so.storageSrvs.size()), so.storageSrvs.data() },
+                    { reg[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)], UINT(so.dynamicStorageBuffers.size()), dynSrvs },
+                    { reg[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)], UINT(so.storageTextureSrvs.size()), so.storageTextureSrvs.data() },
+                    { reg[static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT)], UINT(so.inputSrvs.size()), so.inputSrvs.data() },
+                };
+                for(const auto& v : storageSrvs) {
+                    if(v.reg == SHADER_NO_REGISTER || v.n == 0) continue;
+                    if(std::memcmp(bc.srvs[st] + v.reg, v.views, v.n * sizeof(ID3D11ShaderResourceView*)) != 0) {
+                        if(st == 0) c->VSSetShaderResources(v.reg, v.n, v.views);
+                        else c->PSSetShaderResources(v.reg, v.n, v.views);
+                        std::memcpy(bc.srvs[st] + v.reg, v.views, v.n * sizeof(ID3D11ShaderResourceView*));
+                        bc.srvEnd[st] = yr::max(bc.srvEnd[st], uint32_t(v.reg) + v.n);
+                    }
+                }
+            }
+        }
+
+        // ---- push: b0. 바뀌었으면 그림자를 통째로 올리고, 두 단계에 묶음 ----
+        if(po->pushSize && ctx->cbOffsetting) {   // 11.1: 링 끝에 256 바이트 칸으로 이어 쓰고 그 오프셋으로. 꽉 차면 DISCARD 로 처음부터
+            if(!ctx->pushBuffer) { YR_DEBUG_ALERT("no push constant buffer (creation failed)"); return; }
+            if(ctx->pushDirty) {
+                const bool full = ctx->pushTail + 256 > PUSH_RING_SIZE;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(ctx->pushBuffer, 0, full ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map the push constant buffer:", static_cast<long>(hr));
+                    return;
+                }
+                if(full) ctx->pushTail = 0;
+                std::memcpy(static_cast<uint8_t*>(mapped.pData) + ctx->pushTail, ctx->pushShadow, sizeof(ctx->pushShadow));
+                c->Unmap(ctx->pushBuffer, 0);
+                ctx->pushOffset = ctx->pushTail;
+                ctx->pushTail += 256;
+                ctx->pushDirty = false;
+            }
+            const UINT first = ctx->pushOffset / 16, num = 16;   // 상수 수는 16 의 배수여야 함(128 바이트 = 8 개라 16 으로)
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                if(bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] == ctx->pushBuffer && bc.cbFirst[st][SHADER_D3D11_PUSH_REGISTER] == first) continue;
+                if(st == 0) ctx->context1->VSSetConstantBuffers1(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer, &first, &num);
+                else ctx->context1->PSSetConstantBuffers1(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer, &first, &num);
+                bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] = ctx->pushBuffer;
+                bc.cbFirst[st][SHADER_D3D11_PUSH_REGISTER] = first;
+            }
+        }
+        else if(po->pushSize) {   // 11.0: 128 바이트 CB 를 Map(WRITE_DISCARD)
+            if(!ctx->pushBuffer) { YR_DEBUG_ALERT("no push constant buffer (creation failed)"); return; }
+            if(ctx->pushDirty) {
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(ctx->pushBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map the push constant buffer:", static_cast<long>(hr));
+                    return;
+                }
+                std::memcpy(mapped.pData, ctx->pushShadow, sizeof(ctx->pushShadow));
+                c->Unmap(ctx->pushBuffer, 0);
+                ctx->pushDirty = false;
+            }
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                if(bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] == ctx->pushBuffer) continue;
+                if(st == 0) c->VSSetConstantBuffers(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer);
+                else c->PSSetConstantBuffers(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer);
+                bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] = ctx->pushBuffer;
+            }
+        }
+
+        // ---- 버퍼: 같은 버퍼면 생략(갱신 가능 메시도 WRITE_DISCARD 라 객체는 그대로) ----
+        if(m) {
+            const UINT stride = m->vertexStride, offset = 0;
+            if(m->buffer != p->boundVertex) {
+                c->IASetVertexBuffers(0, 1, &m->buffer, &stride, &offset);
+                p->boundVertex = m->buffer;
+            }
+            if(indexed && m->buffer != p->boundIndex) {
+                c->IASetIndexBuffer(m->buffer, m->indexSize == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, m->indexOffset);
+                p->boundIndex = m->buffer;
+            }
+        }
+        if(inst && inst->buffer != p->boundInstance) {
+            const UINT stride = inst->vertexStride, offset = 0;
+            c->IASetVertexBuffers(1, 1, &inst->buffer, &stride, &offset);
+            p->boundInstance = inst->buffer;
+        }
+        // 개수 버퍼가 없어 count 를 보지 않고 늘 maxDrawCount 개를 하나씩(안 쓴 칸 0 은 쓰는 쪽 규약, spec-34 축 3)
+        for(uint32_t i = 0; i < drawCount; ++i) {
+            const UINT at = UINT(offset + uint64_t(stride) * i);
+            if(indexed) c->DrawIndexedInstancedIndirect(a->buffer, at);
+            else c->DrawInstancedIndirect(a->buffer, at);
+        }
     }
 
 #if YR_GPU_PROFILE

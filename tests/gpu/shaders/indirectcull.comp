@@ -1,0 +1,36 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// indirectcull 블록(spec-34 IBb)의 컴퓨트 컬링: 물체 64 개 중 보이는 것((i × 7) mod 5 ≠ 0)만 간접 인자 칸에 모읍니다(순서는 atomicAdd 차례).
+//   mode 0  지우기: 두 인자 배열을 모두 0(안 쓴 칸 instanceCount 0 — spec-34 축 3 의 쓰는 쪽 규약), 개수 0
+//   mode 1  컬링: 보이는 물체 i 마다 k = atomicAdd(개수, 1) 칸에 DrawIndirectArgs{6, 1, 0, firstInstance = i}
+//           배열 A 는 간격 16 B(uint 4), 배열 B 는 간격 32 B(uint 8, 뒤 넷은 0xDEADBEEF 채움)
+// 세트마다 저장 버퍼 하나(세트 0 A, 1 B, 2 개수). 두 모드 사이는 콜백이 memoryBarrier 로 넘깁니다.
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer ArgsA { uint v[]; } argsA;
+layout(set = 1, binding = 0, std430) buffer ArgsB { uint v[]; } argsB;
+layout(set = 2, binding = 0, std430) buffer Count { uint v[]; } count;
+
+layout(push_constant) uniform Push { uvec4 mode; } pc;   // x 모드, y 물체 수
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.mode.y) { return; }
+    if (pc.mode.x == 0u) {
+        for (uint c = 0u; c < 4u; ++c) { argsA.v[i * 4u + c] = 0u; }
+        for (uint c = 0u; c < 8u; ++c) { argsB.v[i * 8u + c] = 0u; }
+        if (i == 0u) { count.v[0] = 0u; }
+        return;
+    }
+    if ((i * 7u) % 5u == 0u) { return; }
+    uint k = atomicAdd(count.v[0], 1u);
+    argsA.v[k * 4u + 0u] = 6u;
+    argsA.v[k * 4u + 1u] = 1u;
+    argsA.v[k * 4u + 2u] = 0u;
+    argsA.v[k * 4u + 3u] = i;
+    argsB.v[k * 8u + 0u] = 6u;
+    argsB.v[k * 8u + 1u] = 1u;
+    argsB.v[k * 8u + 2u] = 0u;
+    argsB.v[k * 8u + 3u] = i;
+    for (uint c = 4u; c < 8u; ++c) { argsB.v[k * 8u + c] = 0xDEADBEEFu; }
+}

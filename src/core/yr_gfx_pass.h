@@ -152,16 +152,24 @@ namespace yr {
         /// 파이프라인이 쓰는 세트 자리에 정한 세트가 없거나 레이아웃이 다르면 알리고 건너뜁니다.
         void draw(const Mesh* mesh, uint32_t first = 0, uint32_t count = 0,
                   const Mesh* instances = nullptr, uint32_t firstInstance = 0, uint32_t instanceCount = 1);
-        /// 간접 그리기(spec-34 IBa): 범위·인스턴스 수를 저장 버퍼 args(StorageBufferCreationOptions::indirect)의 바이트 offset 에서 읽습니다.
+        /// 간접 그리기(spec-34 IBa·IBb): 범위·인스턴스 수를 저장 버퍼 args(StorageBufferCreationOptions::indirect)의 바이트 offset 에서 읽습니다.
         /// mesh 에 인덱스가 있으면 DrawIndexedIndirectArgs, 없거나 널 메시면 DrawIndirectArgs 입니다. 메시·세트·파이프라인 검사는 draw 와 같고,
-        /// 인자 값(범위)은 엔진이 보지 않습니다(GPU 가 쓴 값이라) — 메시를 넘는 범위는 백엔드마다 결과가 다릅니다. drawCount 개를 stride 바이트
-        /// 간격으로 읽고(0 은 구조체 크기), 지금은 drawCount 1 만 됩니다(넘으면 알리고 건너뜀, IBb 가 넓힘). 인자의 firstInstance 는 0 이어야
-        /// 합니다(IBb 의 기능 질의 전까지). offset 은 4 의 배수이고, 동적 버퍼는 칸 간격(GfxLimits::minStorageBufferOffsetAlignment 로 올린 칸
-        /// 크기) × 칸 번호를 더해 칸을 고릅니다. args 가 간접 용도가 아니거나 범위를 넘으면 알리고 건너뜁니다. 간접이 없는 백엔드(GLES 3.0·WebGL2
-        /// — 저장 버퍼가 없음)는 알리고 건너뜁니다. 같은 패스 노드에서 args 를 세트(셰이더 읽기)로도 읽지 않습니다(D3D12 는 노드 안에서 버퍼
-        /// 상태를 따라가지 않고 첫 접근의 암묵 승격에 맡겨, 셰이더 읽기로 먼저 승격되면 간접 읽기 상태가 맞지 않음).
+        /// 인자 값(범위)은 엔진이 보지 않습니다(GPU 가 쓴 값이라) — 메시를 넘는 범위는 백엔드마다 결과가 다릅니다. drawCount 개(1 ~
+        /// GfxLimits::maxDrawIndirectCount, 0 은 아무것도 안 함)를 stride 바이트 간격(0 은 구조체 크기, 4 의 배수이고 구조체 크기 이상)으로 읽습니다.
+        /// GfxFeature::MULTI_DRAW_INDIRECT 가 거짓이면 백엔드가 하나씩 부릅니다(결과 같음, CPU 비용만). 인자의 firstInstance 가 0 이 아니면
+        /// GfxFeature::INDIRECT_FIRST_INSTANCE 가 있어야 합니다 — 없으면 결과가 정해지지 않습니다(엔진은 GPU 가 쓴 값을 보지 못함, 고르는 것은
+        /// 쓰는 쪽). offset 은 4 의 배수이고, 동적 버퍼는 칸 간격(GfxLimits::minStorageBufferOffsetAlignment 로 올린 칸 크기) × 칸 번호를 더해
+        /// 칸을 고릅니다. args 가 간접 용도가 아니거나 범위를 넘으면 알리고 건너뜁니다. 간접이 없는 백엔드(GLES 3.0·WebGL2 — 저장 버퍼가 없음)는
+        /// 알리고 건너뜁니다. 같은 패스 노드에서 args 를 세트(셰이더 읽기)로도 읽지 않습니다(D3D12 는 노드 안에서 버퍼 상태를 따라가지 않고 첫
+        /// 접근의 암묵 승격에 맡겨, 셰이더 읽기로 먼저 승격되면 간접 읽기 상태가 맞지 않음).
         void drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset = 0, uint32_t drawCount = 1, uint32_t stride = 0,
                           const Mesh* instances = nullptr);
+        /// 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같고, 그릴 수를 저장 버퍼 count(간접 용도)의 바이트 countOffset 에 있는 uint 하나에서
+        /// 읽어 min(그 값, maxDrawCount) 개를 그립니다. GfxFeature::DRAW_INDIRECT_COUNT 가 거짓이면 count 를 보지 않고 늘 maxDrawCount 개를
+        /// 부르므로, 쓰는 쪽이 안 쓰는 칸의 instanceCount 를 0 으로 채웁니다(엔진은 짐작해 지우지 않음, spec-34 축 3). countOffset 은 4 의 배수.
+        /// count 도 args 와 같이 같은 패스 노드에서 세트로 읽지 않습니다.
+        void drawIndirectCount(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, const StorageBuffer& count, uint32_t countOffset,
+                               uint32_t maxDrawCount, uint32_t stride = 0, const Mesh* instances = nullptr);
         /// 요소 하나를 위 원시 함수들로 풀어 기록합니다(DrawItem 주석의 규칙).
         void record(const DrawItem& item);
         /// GPU 측정 구간(spec-29 GT, 기록 중에만). 같은 패스 안에서 begin·end 짝으로, 겹쳐 열 수 있습니다(안쪽부터 닫음). 이름은 측정 줄에

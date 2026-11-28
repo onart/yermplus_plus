@@ -34,6 +34,10 @@ namespace yr {
         YR_DEBUG_ALERT("RenderPass::drawIndirect: this backend has no indirect draws (no storage buffers, GLES 3.0 / WebGL 2)");
     }
 
+    void RenderPass::drawIndirectCount(const Mesh*, const StorageBuffer&, uint32_t, const StorageBuffer&, uint32_t, uint32_t, uint32_t, const Mesh*) {
+        YR_DEBUG_ALERT("RenderPass::drawIndirectCount: this backend has no indirect draws (no storage buffers, GLES 3.0 / WebGL 2)");
+    }
+
     void ComputeGraph::execute() {}
     void ComputePass::bindPipeline(const ComputePipeline&) { YR_DEBUG_ALERT("unreachable"); }
     void ComputePass::bindSet(uint32_t, const ShaderResourceSet&, const uint32_t*, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
