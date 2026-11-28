@@ -507,6 +507,9 @@ namespace yr {
         RenderItem2D<>* layerItems(uint32_t layer) noexcept;
         /// 층 layer 의 머티리얼(텍스처·색은 여기에). 범위 밖은 nullptr.
         TileMaterial* material(uint32_t layer) noexcept;
+        /// 모든 청크 항목의 가위 사각(RenderItem2DBase::setScissorRect, spec-31 OS3b). build 가 새로 만든 항목에도 이어 줍니다.
+        void setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept;
+        void clearScissorRect() noexcept;
         /// 청크 묶음(시험·도구용). 범위 밖은 nullptr.
         const TileChunkBatch* batch(uint32_t item) const noexcept;
 
@@ -519,6 +522,8 @@ namespace yr {
         };
         AssetRef<TileMap> asset;
         Sampler sampler;
+        ScissorRect2D scissor;
+        bool scissorOn = false;
         UniquePtr<RenderItem2D<>[]> itemArray;
         UniquePtr<TileChunkBatch[]> batches;
         UniquePtr<TileMaterial[]> materials;

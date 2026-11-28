@@ -3758,6 +3758,12 @@ namespace yr {
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
         using Entry = detail::ViewSortCache::Entry;
         static thread_local Array<Entry> gatheredHere;
+        // 가위 사각(spec-31 OS3b): 패스의 가위는 처음에 전체라고 보고, 항목의 사각이 지금 것과 다를 때만 바꾸며 끝에 전체로 돌립니다.
+        // 월드 경계 → 카메라 공간(논리 픽셀) 사상은 이 패스 조합의 view 행렬.
+        const cmat3& toCam = slots[viewIndex].view;
+        bool scissorFull = true;
+        ScissorRect2D scissorNow;
+        uint32_t culled = 0;
         for (const Link& l : links) {
             const Scene2DBase& sc = *l.scene;
             bool gatheredScene = false;
@@ -3790,6 +3796,30 @@ namespace yr {
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
                     if (d.kind == SceneGeometryKind::NONE) { continue; }
+                    if (item.hasScissorRect()) {
+                        const ScissorRect2D r = item.getScissorRect();
+                        // 월드 경계(AABB: 가운데·반 크기 / 원: 가운데·반지름)를 카메라 공간 축 정렬 상자로 감쌈.
+                        const Scene2DBase::BoundsView bv = sc.bounds(static_cast<SceneMotion>(e.motion));
+                        const float cx = bv.cx[e.index], cy = bv.cy[e.index];
+                        const float ex = bv.ex ? bv.ex[e.index] : bv.r[e.index], ey = bv.ey ? bv.ey[e.index] : bv.r[e.index];
+                        const float* m = toCam.entry;
+                        const float px = m[0] * cx + m[4] * cy + m[8], py = m[1] * cx + m[5] * cy + m[9];
+                        const float hx = std::fabs(m[0]) * ex + std::fabs(m[4]) * ey, hy = std::fabs(m[1]) * ex + std::fabs(m[5]) * ey;
+                        if (r.width == 0 || r.height == 0 || px + hx <= float(r.x) || px - hx >= float(r.x) + float(r.width) ||
+                            py + hy <= float(r.y) || py - hy >= float(r.y) + float(r.height)) {
+                            ++culled;
+                            continue;
+                        }
+                        if (scissorFull || r.x != scissorNow.x || r.y != scissorNow.y || r.width != scissorNow.width || r.height != scissorNow.height) {
+                            pass.setScissor(r.x, r.y, r.width, r.height);
+                            scissorNow = r;
+                            scissorFull = false;
+                        }
+                    }
+                    else if (!scissorFull) {
+                        pass.setScissor(0, 0, pass.width(), pass.height());
+                        scissorFull = true;
+                    }
                     const uint32_t dynamicIndices[2] = { viewIndex, e.index };
                     DrawItem di;
                     di.pipeline = pipeline;
@@ -3809,9 +3839,12 @@ namespace yr {
                 }
             }
         }
+        if (!scissorFull) { pass.setScissor(0, 0, pass.width(), pass.height()); }
+        if (culled) { scissorCulled.fetch_add(culled, std::memory_order_relaxed); }
     }
 
     void View2D::execute() {
+        scissorCulled.store(0, std::memory_order_relaxed);
         // 먼저 소멸한 노드(또는 윗단이 키를 덮어써 이 보기를 당기지 않는 노드)는 목록에서 뺍니다.
         targets.erase(yr::removeIf(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
         for (Link& l : links) {

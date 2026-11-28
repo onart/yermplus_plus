@@ -259,6 +259,7 @@ namespace yr {
                 b.apply(&it);
                 it.setMaterial(&mat);
                 it.setSortPriority(layer.getSortPriority());
+                if (scissorOn) { it.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height); }
             }
             first += layer.chunkCount();
         }
@@ -346,6 +347,17 @@ namespace yr {
     bool TileMapRenderer::tick(uint64_t dtNs) {
         map.advance(dtNs);
         return refresh();
+    }
+
+    void TileMapRenderer::setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept {
+        scissor = ScissorRect2D{ x, y, width, height };
+        scissorOn = true;
+        for (uint32_t i = 0; i < totalItems; ++i) { itemArray[i].setScissorRect(x, y, width, height); }
+    }
+
+    void TileMapRenderer::clearScissorRect() noexcept {
+        scissorOn = false;
+        for (uint32_t i = 0; i < totalItems; ++i) { itemArray[i].clearScissorRect(); }
     }
 
     RenderItem2D<>* TileMapRenderer::layerItems(uint32_t layer) noexcept {

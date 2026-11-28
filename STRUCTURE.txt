@@ -432,6 +432,7 @@ node SCENE_2D
   sym   src/scene/yr_scene.h Scene2DBase View2D RenderItem2DBase Scene2D
   sym   src/scene/yr_scene.cpp Scene2DBase::* View2D::* RenderItem2DBase::* Scene2D<*>::*
   file  src/shaders/sprite/view2d_layout.glsl
+  test  gpu/scissor2d
 
 node SPRITE
   what  2D 스프라이트 파이프라인(장부 H5)

@@ -186,6 +186,7 @@
 #include "../math/yr_volume.h"
 #include "yr_occlusion.h"
 
+#include <atomic>
 #include <cstdint>
 #include "../core/yr_unique_ptr.h"
 #include <type_traits>
@@ -1580,6 +1581,14 @@ namespace yr {
         AXIS,
     };
 
+    /// 2D 항목의 가위 사각(패스의 논리 — 회전 전 — 픽셀). 카메라와 무관하게 화면에 붙습니다(spec-31 OS3b).
+    struct ScissorRect2D {
+        int32_t x = 0;
+        int32_t y = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+
     /// 2D 렌더 항목의 출처와 무관한 부분. RenderItem3DBase 와 같고 경계만 2D 입니다. 직접 만들지 않고 RenderItem2D<Source> 로 만듭니다.
     class RenderItem2DBase {
         friend class Scene2DBase;
@@ -1631,6 +1640,14 @@ namespace yr {
         /// 정렬 기준값에 더하는 보정. 기본 0.
         void setSortBias(float b) noexcept { sortBias = b; }
         float getSortBias() const noexcept { return sortBias; }
+        /// 가위 사각(spec-31 OS3b): 이 항목은 사각 안만 그립니다. 패스의 논리 픽셀이고 화면 밖 부분은 잘립니다(화면 회전은 패스가 돌림).
+        /// View2D::record 가 사각이 바뀔 때만 패스의 가위를 바꾸고, 월드 경계를 카메라 공간으로 감싼 사각이 이 사각과 겹치지 않으면
+        /// 그리지 않습니다(넓이 0 이면 늘 그리지 않음). 기본은 없음(패스 전체). 언제든 바꿔도 되고 다음 기록부터 반영됩니다.
+        void setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept { scissor = ScissorRect2D{ x, y, width, height }; scissorOn = true; }
+        void clearScissorRect() noexcept { scissorOn = false; }
+        bool hasScissorRect() const noexcept { return scissorOn; }
+        /// 가위 사각(없으면 넓이 0 인 기본값).
+        ScissorRect2D getScissorRect() const noexcept { return scissorOn ? scissor : ScissorRect2D(); }
 
     protected:
         /// 지역 경계는 빈 AABB, 구분은 DYNAMIC.
@@ -1664,6 +1681,8 @@ namespace yr {
         Registration* registrations = inlineRegistrations;
         uint16_t registrationCount = 0;
         uint16_t registrationCapacity = INLINE_REGISTRATIONS;
+        ScissorRect2D scissor;
+        bool scissorOn = false;
         SceneBounds2D boundsKind = SceneBounds2D::AABB;
         SceneMotion motion = SceneMotion::DYNAMIC;
     };
@@ -1863,6 +1882,8 @@ namespace yr {
         VisibleList visible(uint32_t sceneIndex, SceneMotion motion) const;
         /// 마지막 보기 갱신 때의 컬링 사각형(월드). 공급할 패스가 없었으면 의미 없음.
         const Rect& cullingRect() const noexcept { return rect; }
+        /// 마지막 보기 갱신 뒤의 기록(패스마다 더함)에서 가위 사각과 겹치지 않아 건너뛴 항목 수(spec-31 OS3b).
+        uint32_t scissorCulledCount() const noexcept { return scissorCulled.load(std::memory_order_relaxed); }
 
         /// View3D::setFrameSet 과 같습니다.
         void setFrameSet(const ShaderResourceSet* s) noexcept { frameSet = s; }
@@ -1915,6 +1936,7 @@ namespace yr {
         Rect rect;
         vec2 sortAxis{ 0, -1 };
         uint32_t capacity = 0;
+        std::atomic<uint32_t> scissorCulled{ 0 };   // record 는 여러 스레드에서 불릴 수 있음
         bool enabled = true;
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode2D sortMode = ViewSortMode2D::AXIS;
