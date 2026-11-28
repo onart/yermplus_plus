@@ -1,9 +1,9 @@
-# testrec_cov=1	test=gpu/spriteanim	backend=vulkan	tree=a32686322f6af0af9ff73ead33ae5dfbdf6f130c
-# commit=e8a3073ebc0e6254df923563e7cdfdca508ce92d	functions=3959/27996	exit=0
+# testrec_cov=1	test=gpu/spriteanim	backend=vulkan	tree=d31b94f0013d54fdf06a7a1d7813b59a9522bc58
+# commit=834f6fc6034d804d6e81d1a41470ff547ddf019c	functions=3959/28198	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	79588f83c487616e4e9e037c87ad4d2e871d6152	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-
-src/CMakeLists.txt	whole	629680e88914d1682cdc8b932081de3a3c791f36	-	-
+src/CMakeLists.txt	whole	042f3e917cf1ce405912c5bc85a6a52a269e9098	-	-
 src/audio/sources.cmake	whole	87b205015afa97c78b0327b0726ec4d296d5e6ac	-	-
 src/audio/yr_adpcm.h	whole	0cc4a541632bd2624ca177108403c1bbc33a9881	-	-
 src/audio/yr_audio.cpp	code	5ef49776ce4b5baed022704bd003fb425126ebfa	429-435,440-450,687-734,736-751,753-756	44-44,72-76,79-92,94-118,167-170,173-185,189-198,201-218,222-259,263-287,290-297,300-304,308-312,316-327,334-346,349-389,391-412,429-435,440-450,452-470,473-478,480-487,491-496,498-517,519-540,542-596,598-600,606-608,611-621,623-629,631-634,636-638,640-642,644-647,649-651,653-656,658-664,666-679,681-684,687-734,736-751,753-756,758-809,811-813,815-818,820-823,825-827,829-833,835-837
@@ -58,7 +58,7 @@ src/core/yr_map.h	code	096e6fea84c53fb070e6a01dfc13e741b0c352de	83-83,100-110,11
 src/core/yr_mesh_format.h	whole	0b2f4797c8c96eb37896bfcb2400427a4e633d43	-	-
 src/core/yr_mutex.cpp	code	55ac2ba0379474a00d4b48f2cb70d9e3120a2a03	8-12,14-14,16-17	8-12,14-14,16-18
 src/core/yr_mutex.h	code	57b0470d2c7559b4e4d438f72ed5ea03a92f707b	34-35	34-35
-src/core/yr_pack_format.h	whole	1ac6a2860f355fce40fd026e93afd8cfa30dfde3	-	-
+src/core/yr_pack_format.h	whole	6cb2bf5d0250b72b6897553112ea964f45a3947c	-	-
 src/core/yr_pair.h	code	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	27-27	23-23,27-27
 src/core/yr_path.h	whole	9ff11235b0caa7186c7d64c739f3eeb691c15054	-	-
 src/core/yr_piecewise.h	code	de8f66adefd78f78b0cef9d9f667712bdae61b6a	144-144,149-160,162-163,165-165,167-167,171-175,177-180,182-184,189-201,213-213,216-221,225-230,233-243,246-246,249-253,256-264,269-285	46-56,144-144,149-160,162-163,165-167,171-175,177-180,182-184,189-201,213-213,216-221,225-230,233-243,246-246,249-253,256-264,269-285
@@ -175,12 +175,12 @@ src/shaders/yr_shader_blob.h	whole	75bc0696bb11c96b6577e5dacb8643d282fd3ee0	-	-
 src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-
 src/ui/sources.cmake	whole	35b283bb24ccdbc87b91d22fc0213b43ececf124	-	-
 tests/gpu/block_spriteanim.cpp	code	c268cbc3de45585080f88afe1ba59c7edca10e5b	38-43,45-48,50-133,135-141,143-143,145-197,222-227,230-261,265-265	38-43,45-48,50-133,135-141,143-143,145-197,222-227,230-261,265-265
-tests/gpu/sources.cmake	whole	23f61513eb173976d8342615727f630c4358d9b1	-	-
+tests/gpu/sources.cmake	whole	44ad575b5a1d8058c14b35c85fb5292812a0d8ee	-	-
 tests/gpu/sprites/a.sheet.json	whole	6c27cb3b020eff9645a9887c16241ee5b059c743	-	-
 tests/gpu/sprites/b.sheet.json	whole	10ff586386845ce103d69b1c9923df10ce0fce98	-	-
 tests/gpu/sprites/hero.anim.json	whole	bba19d198f74de02d6438f5d4d2c5b95f0052ec0	-	-
 tests/gpu/sprites/walk.anim.json	whole	74072483183eadc81d1ae0664c696aedac54284f	-	-
-tests/gpu/textures/make_textures.py	whole	433f95dcbb5068f5a89dd85506b01e641250d9a9	-	-
+tests/gpu/textures/make_textures.py	whole	dd984de5ef6ec34f7ec6605dfe62ccc9820841c8	-	-
 tests/gpu/textures/spriteanim_a.png	whole	04ac579414d82d1c392fdb12e481e83db2b805f8	-	-
 tests/gpu/textures/spriteanim_a.texbake	whole	b009fe858b1751b0c7ce3ca1d26fd4b4a8d509bd	-	-
 tests/gpu/textures/spriteanim_b.png	whole	87178c62236f7e2e9625401551576899245e1dd5	-	-
@@ -192,4 +192,4 @@ tests/gpu/yr_gputest_lock.cpp	code	e496b1c9023275f95603d32345eaf7d7b428a2b8	36-4
 tests/gpu/yr_gputest_lock.h	code	ca5659528d4979817a226e0490a4bf8bc98b9d34	53-53,66-66,70-70	53-53,66-66,68-68,70-70
 cmake/	dir	598a1ccca34d633236783418093e2bc0741b2a3d	-	-
 externals/	dir	1af5b27b3757dc2251e333eba37b53c2765b6e8a	-	-
-tools/	dir	adc040dfb45d8c6b9fcd3a389a2de7a2f29f0e1a	-	-
+tools/	dir	3b4dba76322cf22801b0ccef27f43784d12c6f83	-	-
