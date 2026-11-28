@@ -1,0 +1,12 @@
+# testrec_cov=1	test=unit/gradient2d	tree=1a7ae53f13f2d0201cc1fb71c63e46d3bfab3660	commit=88146beeff2ba95cf5f305df247e2303abe79f51
+# files=9
+path	kind	blob	hit	funcs
+src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
+src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
+src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
+src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
+src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
+src/scene/yr_gradient2d.cpp	whole	f0e848324a3872d4e78db8c86fbe99241835e202	-	-
+src/scene/yr_gradient2d.h	whole	1dcaaa17bf8646e327c6b6da47035a16bc20c74a	-	-
+tests/unit/gradient2d/build.bat	whole	ba097d4f0c86f5b9debf6ee4e591e80035339418	-	-
+tests/unit/gradient2d/test_gradient2d.cpp	whole	ab465ed08428c789a56dac1cca170686c5b7b0dc	-	-

@@ -1,20 +1,21 @@
-# testrec_trust=1	platform=win	tree=09d65da60844bde0d86b32814622f677a25e4cab	commit=67943d791525b3050f91e69d8d61e7aa3d05cd89
-# dirty=1	date=2026-11-28T14:14:50
+# testrec_trust=1	platform=win	tree=1a7ae53f13f2d0201cc1fb71c63e46d3bfab3660	commit=88146beeff2ba95cf5f305df247e2303abe79f51
+# dirty=1	date=2026-11-28T14:52:10
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
 gpu/shadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
-gpu/sprite	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/shape2d	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/polyline2d	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	감사: 구조는 믿음, 커버리지는 닿음 — tests/gpu/textures/tilemap_atlas.png 모르는 자료
-gpu/nineslice	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/os2dperf	ran	09d65da60844	67943d791525+	2026-11-28	-	이 트리에서 돎
+gpu/sprite	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/shape2d	ran	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	이 트리에서 돎
+gpu/polyline2d	ran	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	이 트리에서 돎
+gpu/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/nineslice	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/os2dperf	ran	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	이 트리에서 돎
 gpu/camera2d	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/tilemap	ran	09d65da60844	67943d791525+	2026-11-28	-	이 트리에서 돎
-gpu/tileasset	ran	09d65da60844	67943d791525+	2026-11-28	-	이 트리에서 돎
-gpu/glyph	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/tilemap	stale	09d65da60844	67943d791525+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/tileasset	stale	09d65da60844	67943d791525+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/gradient2d	ran	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	이 트리에서 돎
+gpu/glyph	stale	a32686322f6a	e8a3073ebc0e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	감사: 구조는 믿음, 커버리지는 닿음 — tests/gpu/textures/make_textures.py 모르는 자료
+gpu/ktx2	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/subpass	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
 gpu/gbuffer	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
@@ -70,10 +71,10 @@ gpu/reproject	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 
 gpu/screenmsaa	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	감사: 구조는 믿음, 커버리지는 닿음 — tests/gpu/textures/make_textures.py 모르는 자료
+gpu/mesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/mesh_flat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
 gpu/mesh_expand	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
-gpu/datamesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	감사: 구조는 믿음, 커버리지는 닿음 — tests/gpu/textures/make_textures.py 모르는 자료
+gpu/datamesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/msaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
 gpu/msaaresolve	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
 gpu/chainmsaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	구조에 안 붙은 시험
@@ -85,11 +86,12 @@ gpu/probegi	stale	9bc4eb3c913d	75b996e8875b	2026-11-20	-	노드 AMBIENT_OCCLUSIO
 gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/bigint	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/spriteanim	trusted	d31b94f0013d	834f6fc6034d+	2026-11-28	-	닿는 노드 안 바뀜
+unit/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SPRITE ← src/scene/yr_sprite.cpp 외 1
 unit/camera2d	deferred	f5dc7fccded0	c4ca71330246+	2026-11-28	194418c84650+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 194418c84650+)
 unit/nineslice	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 2
-unit/tilemap	trusted	d31b94f0013d	834f6fc6034d+	2026-11-28	-	닿는 노드 안 바뀜
-unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 16
+unit/gradient2d	ran	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	이 트리에서 돎
+unit/tilemap	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SPRITE ← src/scene/yr_sprite.cpp 외 1
+unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 17
 unit/bitflags	deferred	a072c10e68b1	427f03c210c7	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
 unit/const_divisor	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
 unit/debugalert	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1

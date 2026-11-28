@@ -1,0 +1,5 @@
+# testrec=1	test=unit/gradient2d	platform=win	suite=c24b69147cb0
+# own=03f11381da1c	tree=1a7ae53f13f2d0201cc1fb71c63e46d3bfab3660	commit=88146beeff2ba95cf5f305df247e2303abe79f51	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T14:51:13	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	964	1a7ae53f13f2	88146beeff2b+	2026-11-28
