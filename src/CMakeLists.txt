@@ -168,6 +168,8 @@ yr_add_shaders(yr_sprite_shaders
             sprite/glyph.vert sprite/glyph_snap.vert sprite/glyph_bitmap.frag sprite/glyph_sdf.frag
             sprite/sdf_shape.vert sprite/sdf_shape.frag sprite/polyline.vert sprite/polyline.frag sprite/polygon.vert sprite/polygon.frag
             sprite/nine_slice.vert sprite/tile.vert sprite/tile.frag
+            sprite/sdf_shape_gradient.vert sprite/sdf_shape_gradient.frag sprite/polyline_gradient.vert sprite/polyline_gradient.frag
+            sprite/polygon_gradient.vert sprite/polygon_gradient.frag
 )
 # UI 빌트인 셰이더(ui/yr_ui_renderer.cpp 가 임베드 헤더를 넣음, spec-08a P3).
 yr_add_shaders(yr_ui_shaders

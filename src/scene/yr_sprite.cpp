@@ -17,6 +17,12 @@
 #include "sprite/nine_slice_vert_yrsh.h"
 #include "sprite/tile_vert_yrsh.h"
 #include "sprite/tile_frag_yrsh.h"
+#include "sprite/sdf_shape_gradient_vert_yrsh.h"
+#include "sprite/sdf_shape_gradient_frag_yrsh.h"
+#include "sprite/polyline_gradient_vert_yrsh.h"
+#include "sprite/polyline_gradient_frag_yrsh.h"
+#include "sprite/polygon_gradient_vert_yrsh.h"
+#include "sprite/polygon_gradient_frag_yrsh.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -30,7 +36,7 @@ namespace yr {
             if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
             kind = k;
         }
-        const struct { const uint8_t* data; size_t size; } sources[15] = {
+        const struct { const uint8_t* data; size_t size; } sources[21] = {
             { sprite_vert_yrsh, sprite_vert_yrsh_size },
             { sprite_frag_yrsh, sprite_frag_yrsh_size },
             { glyph_vert_yrsh, glyph_vert_yrsh_size },
@@ -46,10 +52,16 @@ namespace yr {
             { nine_slice_vert_yrsh, nine_slice_vert_yrsh_size },
             { tile_vert_yrsh, tile_vert_yrsh_size },
             { tile_frag_yrsh, tile_frag_yrsh_size },
+            { sdf_shape_gradient_vert_yrsh, sdf_shape_gradient_vert_yrsh_size },
+            { sdf_shape_gradient_frag_yrsh, sdf_shape_gradient_frag_yrsh_size },
+            { polyline_gradient_vert_yrsh, polyline_gradient_vert_yrsh_size },
+            { polyline_gradient_frag_yrsh, polyline_gradient_frag_yrsh_size },
+            { polygon_gradient_vert_yrsh, polygon_gradient_vert_yrsh_size },
+            { polygon_gradient_frag_yrsh, polygon_gradient_frag_yrsh_size },
         };
-        ShaderModule modules[15];
+        ShaderModule modules[21];
         bool ok = true;
-        for (uint32_t i = 0; i < 15 && ok; ++i) {
+        for (uint32_t i = 0; i < 21 && ok; ++i) {
             ShaderModuleCreationOptions so;
             so.data = sources[i].data;
             so.size = sources[i].size;
@@ -84,6 +96,12 @@ namespace yr {
         nineSliceVertex = modules[12];
         tileVertex = modules[13];
         tileFragment = modules[14];
+        sdfShapeGradientVertex = modules[15];
+        sdfShapeGradientFragment = modules[16];
+        polylineGradientVertex = modules[17];
+        polylineGradientFragment = modules[18];
+        polygonGradientVertex = modules[19];
+        polygonGradientFragment = modules[20];
         white = w;
         return true;
     }

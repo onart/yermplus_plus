@@ -44,6 +44,7 @@
 //   view.addTarget(&node, 0, &pipe.pass(), 1);
 
 #include "yr_sprite.h"
+#include "yr_gradient2d.h"
 
 #include <cstdint>
 
@@ -100,11 +101,25 @@ namespace yr {
 
         /// 색(도형 색에 곱함, 곱하지 않은 알파). 기본 (1, 1, 1, 1). 만들기 전이면 기억했다가 create 때 올립니다. 올리기 실패면 false(값은 바뀜).
         bool setColor(const vec4& c);
-        const vec4& getColor() const noexcept { return color; }
+        const vec4& getColor() const noexcept { return block.color; }
+        /// 그라디언트 띠(yr_gradient2d.h)를 켜거나(g, 복사) 끕니다(nullptr). 켜고 끌 때 파이프라인 변형(*_gradient 셰이더)을 바꾸고, 띠만
+        /// 바뀌면 블록만 올립니다. 맞지 않는 g 는 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setGradient(const Gradient2D* g);
+        const Gradient2D* getGradient() const noexcept { return gradientOn ? &gradient : nullptr; }
 
     private:
+        /// 지금 변형(gradientOn)의 세트 2·조리법을 줍니다.
+        bool usePipeline();
+        struct alignas(16) Block {
+            vec4 color{ 1, 1, 1, 1 };
+            vec4 grad[detail::GRADIENT_VECTORS] = {};
+        };
         UniformBuffer colorBuffer;
-        vec4 color{ 1, 1, 1, 1 };
+        Block block;
+        Gradient2D gradient;
+        bool gradientOn = false;
+        ScenePass kind;
+        ShaderModule vertex, fragment, gradientVertex, gradientFragment;
     };
 
     /// 도형 묶음: 도형 여럿을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨). tick 스레드 전용.
@@ -211,11 +226,25 @@ namespace yr {
         bool isCreated() const noexcept { return static_cast<bool>(colorBuffer); }
         /// ShapeMaterial::setColor 와 같습니다.
         bool setColor(const vec4& c);
-        const vec4& getColor() const noexcept { return color; }
+        const vec4& getColor() const noexcept { return block.color; }
+        /// 그라디언트 띠(yr_gradient2d.h)를 켜거나(g, 복사) 끕니다(nullptr). 켜고 끌 때 파이프라인 변형(*_gradient 셰이더)을 바꾸고, 띠만
+        /// 바뀌면 블록만 올립니다. 맞지 않는 g 는 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setGradient(const Gradient2D* g);
+        const Gradient2D* getGradient() const noexcept { return gradientOn ? &gradient : nullptr; }
 
     private:
+        /// 지금 변형(gradientOn)의 세트 2·조리법을 줍니다.
+        bool usePipeline();
+        struct alignas(16) Block {
+            vec4 color{ 1, 1, 1, 1 };
+            vec4 grad[detail::GRADIENT_VECTORS] = {};
+        };
         UniformBuffer colorBuffer;
-        vec4 color{ 1, 1, 1, 1 };
+        Block block;
+        Gradient2D gradient;
+        bool gradientOn = false;
+        ScenePass kind;
+        ShaderModule vertex, fragment, gradientVertex, gradientFragment;
     };
 
     /// 폴리라인 묶음: 폴리라인 여럿의 구간을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다(구간 순서 = 넣은 순서).
@@ -293,11 +322,25 @@ namespace yr {
         bool isCreated() const noexcept { return static_cast<bool>(colorBuffer); }
         /// ShapeMaterial::setColor 와 같습니다.
         bool setColor(const vec4& c);
-        const vec4& getColor() const noexcept { return color; }
+        const vec4& getColor() const noexcept { return block.color; }
+        /// 그라디언트 띠(yr_gradient2d.h)를 켜거나(g, 복사) 끕니다(nullptr). 켜고 끌 때 파이프라인 변형(*_gradient 셰이더)을 바꾸고, 띠만
+        /// 바뀌면 블록만 올립니다. 맞지 않는 g 는 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setGradient(const Gradient2D* g);
+        const Gradient2D* getGradient() const noexcept { return gradientOn ? &gradient : nullptr; }
 
     private:
+        /// 지금 변형(gradientOn)의 세트 2·조리법을 줍니다.
+        bool usePipeline();
+        struct alignas(16) Block {
+            vec4 color{ 1, 1, 1, 1 };
+            vec4 grad[detail::GRADIENT_VECTORS] = {};
+        };
         UniformBuffer colorBuffer;
-        vec4 color{ 1, 1, 1, 1 };
+        Block block;
+        Gradient2D gradient;
+        bool gradientOn = false;
+        ScenePass kind;
+        ShaderModule vertex, fragment, gradientVertex, gradientFragment;
     };
 
     /// 다각형 묶음: 다각형 여럿을 삼각화해 정점·인덱스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨).

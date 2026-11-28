@@ -81,6 +81,12 @@ namespace yr {
         ShaderModule nineSliceVertex;
         ShaderModule tileVertex;
         ShaderModule tileFragment;
+        ShaderModule sdfShapeGradientVertex;
+        ShaderModule sdfShapeGradientFragment;
+        ShaderModule polylineGradientVertex;
+        ShaderModule polylineGradientFragment;
+        ShaderModule polygonGradientVertex;
+        ShaderModule polygonGradientFragment;
         Texture white;
     };
 

@@ -58,26 +58,40 @@ namespace yr {
         if (isCreated()) { return true; }
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("ShapeMaterial::create: 만들지 않은 SpritePipeline"); return false; }
         UniformBufferCreationOptions uo;
-        uo.size = sizeof(vec4);
-        uo.initialData = &color;
+        uo.size = sizeof(Block);   // 그라디언트 칸까지(보통 변형은 앞 color 만 읽음)
+        uo.initialData = &block;
         const UniformBuffer ub = Graphics::createUniformBuffer(uo);
-        ShaderResourceSet s;
-        if (ub) {
-            const UniformBuffer* ubs[1] = { &ub };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.sdfShapeFragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            s = Graphics::createShaderResourceSet(o);
-        }
-        if (!s) {
+        if (!ub) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("ShapeMaterial::create: 색 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("ShapeMaterial::create: 색 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
+        colorBuffer = ub;
+        kind = pipeline.pass();
+        vertex = pipeline.sdfShapeVertex;
+        fragment = pipeline.sdfShapeFragment;
+        gradientVertex = pipeline.sdfShapeGradientVertex;
+        gradientFragment = pipeline.sdfShapeGradientFragment;
+        if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
+        return true;
+    }
 
+    bool ShapeMaterial::usePipeline() {
+        const ShaderModule& frag = gradientOn ? gradientFragment : fragment;
+        const UniformBuffer* ubs[1] = { &colorBuffer };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &frag;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
+        if (!s) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("ShapeMaterial: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
         // 인스턴스 꼴(ShapeBatch::update 가 쓰는 것): 가운데·반 크기·(cos, sin)·(모서리, 테두리, 종류)·채움 색·테두리 색.
         const VertexAttribute attributes[6] = {
             { 0, 0, 2, VertexType::F32, false },
@@ -91,23 +105,36 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 6;
         po.instanceStride = ShapeBatch::INSTANCE_STRIDE;
-        po.vertexShader = &pipeline.sdfShapeVertex;
-        po.fragmentShader = &pipeline.sdfShapeFragment;
         po.topology = Topology::TRIANGLE_STRIP;
+        po.vertexShader = gradientOn ? &gradientVertex : &vertex;
+        po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
         po.alphaBlend[0] = AlphaBlend::pma();
-        if (!setPass(pipeline.pass(), po)) { return false; }
-        colorBuffer = ub;
+        if (!setPass(kind, po)) { return false; }
         setSet(s);
         return true;
     }
 
     bool ShapeMaterial::setColor(const vec4& c) {
-        color = c;
+        block.color = c;
         if (!colorBuffer) { return true; }
-        return colorBuffer.update(&color);
+        return colorBuffer.update(&block);
+    }
+
+    bool ShapeMaterial::setGradient(const Gradient2D* g) {
+        vec4 packed[detail::GRADIENT_VECTORS];
+        if (g && !detail::packGradient(*g, packed)) { YR_DEBUG_ALERT("ShapeMaterial::setGradient: 맞지 않는 그라디언트"); return false; }
+        const bool was = gradientOn;
+        if (g) {
+            gradient = *g;
+            for (uint32_t i = 0; i < detail::GRADIENT_VECTORS; ++i) { block.grad[i] = packed[i]; }
+        }
+        gradientOn = g != nullptr;
+        if (!colorBuffer) { return true; }
+        if (g && !colorBuffer.update(&block)) { return false; }
+        return was == gradientOn ? true : usePipeline();
     }
 
     bool ShapeBatch::reserve(uint32_t count) {
@@ -221,22 +248,37 @@ namespace yr {
         if (isCreated()) { return true; }
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("PolylineMaterial::create: 만들지 않은 SpritePipeline"); return false; }
         UniformBufferCreationOptions uo;
-        uo.size = sizeof(vec4);
-        uo.initialData = &color;
+        uo.size = sizeof(Block);   // 그라디언트 칸까지(보통 변형은 앞 color 만 읽음)
+        uo.initialData = &block;
         const UniformBuffer ub = Graphics::createUniformBuffer(uo);
-        ShaderResourceSet s;
-        if (ub) {
-            const UniformBuffer* ubs[1] = { &ub };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.polylineFragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            s = Graphics::createShaderResourceSet(o);
+        if (!ub) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("PolylineMaterial::create: 색 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
         }
+        colorBuffer = ub;
+        kind = pipeline.pass();
+        vertex = pipeline.polylineVertex;
+        fragment = pipeline.polylineFragment;
+        gradientVertex = pipeline.polylineGradientVertex;
+        gradientFragment = pipeline.polylineGradientFragment;
+        if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
+        return true;
+    }
+
+    bool PolylineMaterial::usePipeline() {
+        const ShaderModule& frag = gradientOn ? gradientFragment : fragment;
+        const UniformBuffer* ubs[1] = { &colorBuffer };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &frag;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("PolylineMaterial::create: 색 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("PolylineMaterial: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
@@ -251,23 +293,36 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 4;
         po.instanceStride = PolylineBatch::INSTANCE_STRIDE;
-        po.vertexShader = &pipeline.polylineVertex;
-        po.fragmentShader = &pipeline.polylineFragment;
         po.topology = Topology::TRIANGLE_STRIP;
+        po.vertexShader = gradientOn ? &gradientVertex : &vertex;
+        po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
         po.alphaBlend[0] = AlphaBlend::pma();
-        if (!setPass(pipeline.pass(), po)) { return false; }
-        colorBuffer = ub;
+        if (!setPass(kind, po)) { return false; }
         setSet(s);
         return true;
     }
 
     bool PolylineMaterial::setColor(const vec4& c) {
-        color = c;
+        block.color = c;
         if (!colorBuffer) { return true; }
-        return colorBuffer.update(&color);
+        return colorBuffer.update(&block);
+    }
+
+    bool PolylineMaterial::setGradient(const Gradient2D* g) {
+        vec4 packed[detail::GRADIENT_VECTORS];
+        if (g && !detail::packGradient(*g, packed)) { YR_DEBUG_ALERT("PolylineMaterial::setGradient: 맞지 않는 그라디언트"); return false; }
+        const bool was = gradientOn;
+        if (g) {
+            gradient = *g;
+            for (uint32_t i = 0; i < detail::GRADIENT_VECTORS; ++i) { block.grad[i] = packed[i]; }
+        }
+        gradientOn = g != nullptr;
+        if (!colorBuffer) { return true; }
+        if (g && !colorBuffer.update(&block)) { return false; }
+        return was == gradientOn ? true : usePipeline();
     }
 
     bool PolylineBatch::reserve(uint32_t segments) {
@@ -405,22 +460,37 @@ namespace yr {
         if (isCreated()) { return true; }
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("PolygonMaterial::create: 만들지 않은 SpritePipeline"); return false; }
         UniformBufferCreationOptions uo;
-        uo.size = sizeof(vec4);
-        uo.initialData = &color;
+        uo.size = sizeof(Block);   // 그라디언트 칸까지(보통 변형은 앞 color 만 읽음)
+        uo.initialData = &block;
         const UniformBuffer ub = Graphics::createUniformBuffer(uo);
-        ShaderResourceSet s;
-        if (ub) {
-            const UniformBuffer* ubs[1] = { &ub };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.polygonFragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            s = Graphics::createShaderResourceSet(o);
+        if (!ub) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("PolygonMaterial::create: 색 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
         }
+        colorBuffer = ub;
+        kind = pipeline.pass();
+        vertex = pipeline.polygonVertex;
+        fragment = pipeline.polygonFragment;
+        gradientVertex = pipeline.polygonGradientVertex;
+        gradientFragment = pipeline.polygonGradientFragment;
+        if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
+        return true;
+    }
+
+    bool PolygonMaterial::usePipeline() {
+        const ShaderModule& frag = gradientOn ? gradientFragment : fragment;
+        const UniformBuffer* ubs[1] = { &colorBuffer };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &frag;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("PolygonMaterial::create: 색 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("PolygonMaterial: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
@@ -435,23 +505,36 @@ namespace yr {
         po.vertexAttributes = attributes;
         po.vertexAttributeCount = 4;
         po.vertexStride = PolygonBatch::VERTEX_STRIDE;
-        po.vertexShader = &pipeline.polygonVertex;
-        po.fragmentShader = &pipeline.polygonFragment;
         po.topology = Topology::TRIANGLE_LIST;
+        po.vertexShader = gradientOn ? &gradientVertex : &vertex;
+        po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
         po.alphaBlend[0] = AlphaBlend::pma();
-        if (!setPass(pipeline.pass(), po)) { return false; }
-        colorBuffer = ub;
+        if (!setPass(kind, po)) { return false; }
         setSet(s);
         return true;
     }
 
     bool PolygonMaterial::setColor(const vec4& c) {
-        color = c;
+        block.color = c;
         if (!colorBuffer) { return true; }
-        return colorBuffer.update(&color);
+        return colorBuffer.update(&block);
+    }
+
+    bool PolygonMaterial::setGradient(const Gradient2D* g) {
+        vec4 packed[detail::GRADIENT_VECTORS];
+        if (g && !detail::packGradient(*g, packed)) { YR_DEBUG_ALERT("PolygonMaterial::setGradient: 맞지 않는 그라디언트"); return false; }
+        const bool was = gradientOn;
+        if (g) {
+            gradient = *g;
+            for (uint32_t i = 0; i < detail::GRADIENT_VECTORS; ++i) { block.grad[i] = packed[i]; }
+        }
+        gradientOn = g != nullptr;
+        if (!colorBuffer) { return true; }
+        if (g && !colorBuffer.update(&block)) { return false; }
+        return was == gradientOn ? true : usePipeline();
     }
 
     bool PolygonBatch::update(const Polygon* polygons, uint32_t count) {
