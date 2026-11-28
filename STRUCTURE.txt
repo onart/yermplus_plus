@@ -445,6 +445,12 @@ node SPRITE_ANIM
   file  src/scene/yr_sprite_sheet.h src/scene/yr_sprite_sheet.cpp src/scene/yr_sprite_anim.h src/scene/yr_sprite_anim.cpp src/scene/yr_sprite_anim_renderer.cpp
   test  gpu/spriteanim unit/spriteanim unit/nineslice
 
+node CAMERA_RIG2D
+  what  2D 카메라 보조 CameraRig2D(따라가기·데드존·부드럽게·확대·경계 제한·흔들기·픽셀 맞춤, View2D::camera 가 붙는 Transform 을 씀, spec-31 OS1e)
+  needs TRANSFORM
+  file  src/scene/yr_camera_rig2d.h src/scene/yr_camera_rig2d.cpp
+  test  gpu/camera2d unit/camera2d
+
 node NINE_SLICE
   what  2D 9-slice(NineSlice·NineSliceBatch·NineSliceMaterial, 윗단 컴포넌트 NineSliceRenderer, spec-31 OS1d) — 정점 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것, 여백은 시트 "slice" 칸(SPRITE_ANIM)
   needs SPRITE ALGORITHM
