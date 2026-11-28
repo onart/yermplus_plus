@@ -5,8 +5,8 @@
 //   center rect (2, 2)–(22, 22), slice 3 3 3 3, 원점 (10, 10)(pivot 0.5)
 // 장면(카메라 (0, 0), 지움 (32, 64, 96, 255)/255, SOLID·NEAREST, 항목마다 Transform):
 //   N1 panel 1:1(24×24) × 2 배          N2 panel 200×30(가로로 늘림)        N3 panel 60×40, 회전 0.4, 크기 (2, 1.5)
-//   N4 panel 8×6(여백 합보다 작음 — 줄임) × 4 배                            N5 flip 100×50 × 1.5 배
-//   B  묶음 하나에 둘(center 80×60·borderScale 2·각 0.2, panel 70×36) — 항목 하나·인스턴스 둘
+//   N4 panel 8×6(여백 합보다 작음 — 줄임) × 4 배                            N5 flip 100×50 × 1.55 배
+//   B  묶음 하나에 둘(center 80×60·borderScale 2·각 0.2, panel 72.3×37.7 — 정수 크기면 가운데 조각 한가운데가 픽셀 중심에 걸림) — 항목 하나·인스턴스 둘
 //   C  Manager<NineSliceRenderer, NEVER, 0, Reap::MarkOnly> 컴포넌트 panel 120×40
 // 검사: 모든 픽셀(격자 사상 → 텍셀 식 × NEAREST, 조각·사각형·텍셀 경계 0.02 안은 뺌, 성분 차 0).
 #include "yr_gputest.h"
@@ -96,7 +96,7 @@ namespace yr {
                     { vec2(100, 20), 0.0f, vec2(1, 1) },
                     { vec2(430, 30), 0.4f, vec2(2, 1.5f) },
                     { vec2(30, 150), 0.0f, vec2(4, 4) },
-                    { vec2(100, 150), 0.0f, vec2(1.5f, 1.5f) },
+                    { vec2(100, 150), 0.0f, vec2(1.55f, 1.55f) },
                     { vec2(0, 0), 0.0f, vec2(1, 1) },
                     { vec2(0, 0), 0.0f, vec2(1, 1) },
                     { vec2(450, 280), 0.0f, vec2(1, 1) },
@@ -109,7 +109,7 @@ namespace yr {
                 slices[5] = sheet.nineSlice(center, vec2(80, 60), 2.0f);
                 slices[5].position = vec2(330, 230);
                 slices[5].angle = 0.2f;
-                slices[6] = sheet.nineSlice(panel, vec2(70, 36));
+                slices[6] = sheet.nineSlice(panel, vec2(72.3f, 37.7f));
                 slices[6].position = vec2(220, 260);
                 slices[7] = sheet.nineSlice(panel, vec2(120, 40));
                 for (uint32_t i = 0; i < ALL; ++i) {
@@ -148,7 +148,7 @@ namespace yr {
                 if (img.format != TextureFormat::RGBA8_UNORM) { std::printf("[nineslice] unexpected format %u\n", unsigned(img.format)); return false; }
                 const uint32_t W = img.width, H = img.height;
                 const uint8_t* pix = static_cast<const uint8_t*>(img.data);
-                int checked = 0, skipped = 0, over = 0, maxDiff = 0, wx = -1, wy = -1, covered = 0;
+                int checked = 0, skipped = 0, over = 0, maxDiff = 0, wx = -1, wy = -1, covered = 0, ties = 0;
                 for (uint32_t py = 0; py < H; ++py) {
                     for (uint32_t px = 0; px < W; ++px) {
                         float c[4] = { 32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f };
@@ -188,6 +188,10 @@ namespace yr {
                             const float u = t[0] * float(TEX), v = t[1] * float(TEX);
                             const float fu = u - std::floor(u), fv = v - std::floor(v);
                             if (yr::min(fu, 1 - fu) < 0.02f || yr::min(fv, 1 - fv) < 0.02f) { skip = true; }
+                            if (pl.angle == 0.0f && s.angle == 0.0f && (yr::min(fu, 1 - fu) < 1e-5f || yr::min(fv, 1 - fv) < 1e-5f)) {   // 축에 맞춘 것만(유리수 비율로 정확히 걸림 — 회전은 우연한 근처뿐)
+                                if (ties < 4) { std::printf("[nineslice] texel tie: instance %u pixel (%u,%u) texel (%.4f, %.4f)\n", i, px, py, u, v); }
+                                ++ties;
+                            }   // NEAREST 가 어느 텍셀을 고를지 GPU 마다 갈리는 자리
                             const uint32_t tx = uint32_t(yr::clamp(std::floor(u), 0.0f, float(TEX - 1)));
                             const uint32_t ty = uint32_t(yr::clamp(std::floor(v), 0.0f, float(TEX - 1)));
                             uint32_t rgb[3];
@@ -210,8 +214,8 @@ namespace yr {
                         if (diff > maxDiff) { maxDiff = diff; wx = int(px); wy = int(py); }
                     }
                 }
-                std::printf("[nineslice] %ux%u: checked %d (covered %d), skipped %d, over: %d, max %d at (%d,%d)\n", W, H, checked, covered, skipped, over, maxDiff, wx, wy);
-                return covered > 0 && over == 0;
+                std::printf("[nineslice] %ux%u: checked %d (covered %d), skipped %d (texel ties %d), over: %d, max %d at (%d,%d)\n", W, H, checked, covered, skipped, ties, over, maxDiff, wx, wy);
+                return covered > 0 && over == 0 && ties == 0;   // 텍셀 경계에 걸린 픽셀이 있으면 장면을 고칠 것(android 가 win 과 갈림, 2026-11-28)
             }
 
         private:

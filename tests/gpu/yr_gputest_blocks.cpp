@@ -10,6 +10,7 @@ namespace yr {
     GpuTestBlock* createSpriteAnimBlock();
     GpuTestBlock* createNineSliceBlock();
     GpuTestBlock* createCamera2DBlock();
+    GpuTestBlock* createOs2dPerfBlock();
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
     GpuTestBlock* createStageBlock();
@@ -76,6 +77,7 @@ namespace yr {
         { "spriteanim", "OS1c sprite sheet + cut animation assets from a pack (SPRITE_SHEET/SPRITE_ANIM JSON), SpriteAnimRenderer: cut origin, flip by rect, cut advance with folded loops, tags, pingpong sheet switch, once, component; checks query state and every pixel", createSpriteAnimBlock },
         { "nineslice", "OS1d 9-slice from sheet sprite slice margins (NineSlice/NineSliceBatch/NineSliceRenderer): 1:1, stretch, rotate + non-uniform scale, shrink below margins, flip mirrors margins, two in one batch, component; checks every pixel", createNineSliceBlock },
         { "camera2d", "OS1e 2D camera rig (CameraRig2D) drives View2D: follow with dead zone, half-life smoothing, zoom to 2, world bounds clamp, seeded trauma shake with rotation, pixel snap, Manager component; checks every pixel per frame against the rig state", createCamera2DBlock },
+        { "os2dperf", "OS1f 2D builtin measurement (no pass criterion): SDF mixed/sorted/split, polylines mixed joins vs miter, polygons, sprites, sprite anim group, nine-slice; phases over time with GPU scopes per phase, CPU upload/record times (YR_OS2DPERF_SCALE)", createOs2dPerfBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },
         { "ktx2",    "K5 KTX2 textures (UASTC, ETC1S, raw, sRGB, 2D array, cube; mips) loaded by the asset manager, checks against the CPU transcode", createKtx2Block },

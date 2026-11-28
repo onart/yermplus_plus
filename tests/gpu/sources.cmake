@@ -56,6 +56,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_spriteanim.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_nineslice.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_camera2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_os2dperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_stage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_subpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp
