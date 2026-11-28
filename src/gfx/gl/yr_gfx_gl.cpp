@@ -156,9 +156,6 @@ namespace yr {
             GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
             GLint maxVertexAttribs = 0, maxAttribStride = 0, maxAttribOffset = 0;
             bool indirectFallback = false;   // YR_INDIRECT_FALLBACK=1(시험, spec-34 IBb): 다중·개수를 끄고 하나씩·최대 수로
-            /// 개수 버퍼 간접 그리기(spec-34 IBb). 코어 4.6 이지만 우리 glad(gl 4.0 + 확장)는 ARB_indirect_parameters 이름만 싣습니다 —
-            /// 드라이버가 그 확장을 알리지 않으면 거짓(최대 수 폴백). YR_INDIRECT_FALLBACK=1 이면 거짓.
-            bool indirectCount = false;
             GLint maxDualSource = 0;
             float maxAnisotropy = 1.0f;
             // 컴퓨트·저장 리소스(G5e). 단계 칸은 0 정점, 1 조각, 2 컴퓨트
@@ -317,6 +314,8 @@ namespace yr {
             { reinterpret_cast<const void*>(glad_glDrawElementsIndirect), "glDrawElementsIndirect" },
             { reinterpret_cast<const void*>(glad_glMultiDrawArraysIndirect), "glMultiDrawArraysIndirect" },
             { reinterpret_cast<const void*>(glad_glMultiDrawElementsIndirect), "glMultiDrawElementsIndirect" },
+            { reinterpret_cast<const void*>(glad_glMultiDrawArraysIndirectCount), "glMultiDrawArraysIndirectCount" },
+            { reinterpret_cast<const void*>(glad_glMultiDrawElementsIndirectCount), "glMultiDrawElementsIndirectCount" },
             { reinterpret_cast<const void*>(glad_glDispatchComputeIndirect), "glDispatchComputeIndirect" },
             { reinterpret_cast<const void*>(glad_glMemoryBarrier), "glMemoryBarrier" },
             { reinterpret_cast<const void*>(glad_glBindImageTexture), "glBindImageTexture" },
@@ -429,8 +428,6 @@ namespace yr {
                 ctx->indirectFallback = e && e[0] == '1';
 #endif
                 if(ctx->indirectFallback) LOGWITH("YR_INDIRECT_FALLBACK: multi-draw and count-buffer indirect draws use the fallback");
-                ctx->indirectCount = !ctx->indirectFallback && GLAD_GL_ARB_indirect_parameters && glad_glMultiDrawArraysIndirectCountARB
-                    && glad_glMultiDrawElementsIndirectCountARB;
             }
         }
         // 구운 규칙의 지점·유닛이 들어가는가(4.6 최소 보장 84·80 이면 늘 들어감)
@@ -2283,7 +2280,7 @@ namespace yr {
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
             case GfxFeature::CHAIN_MULTISAMPLE: return true;   // spec-04q G9c-b: sampler2DMS 를 표본마다(gl_SampleID) 읽는 셰이더 + blit resolve
             case GfxFeature::MULTI_DRAW_INDIRECT: return !ctx->indirectFallback;   // glMultiDraw*Indirect(4.3 코어)
-            case GfxFeature::DRAW_INDIRECT_COUNT: return ctx->indirectCount;   // glMultiDraw*IndirectCountARB(ARB_indirect_parameters, 4.6 코어)
+            case GfxFeature::DRAW_INDIRECT_COUNT: return !ctx->indirectFallback;   // glMultiDraw*IndirectCount(4.6 코어)
             case GfxFeature::INDIRECT_FIRST_INSTANCE: return true;                  // baseInstance(4.2 코어)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
@@ -3121,7 +3118,7 @@ namespace yr {
         }
     }
 
-    // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + glMultiDraw*IndirectCountARB(개수는 GL_PARAMETER_BUFFER).
+    // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + glMultiDraw*IndirectCount(4.6 코어, 개수는 GL_PARAMETER_BUFFER).
     void RenderPass::drawIndirectCount(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, const StorageBuffer& count, uint32_t countOffset,
                                        uint32_t maxDrawCount, uint32_t stride, const Mesh* instances) {
         const uint32_t drawCount = maxDrawCount;
@@ -3273,14 +3270,10 @@ namespace yr {
         }
         glBindBuffer(GL_DRAW_INDIRECT_BUFFER, a->buffer);
         const GLenum type = indexed && m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
-        if(ctx->indirectCount) {   // 개수는 PARAMETER_BUFFER 의 countOffset
-            glBindBuffer(GL_PARAMETER_BUFFER_ARB, cb->buffer);
-            if(indexed) glMultiDrawElementsIndirectCountARB(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)), GLintptr(countOffset), GLsizei(maxDrawCount), GLsizei(stride));
-            else glMultiDrawArraysIndirectCountARB(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)), GLintptr(countOffset), GLsizei(maxDrawCount), GLsizei(stride));
-        }
-        else if(!ctx->indirectFallback) {   // 개수 없음: count 를 보지 않고 늘 maxDrawCount 개(다중)
-            if(indexed) glMultiDrawElementsIndirect(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)), GLsizei(maxDrawCount), GLsizei(stride));
-            else glMultiDrawArraysIndirect(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)), GLsizei(maxDrawCount), GLsizei(stride));
+        if(!ctx->indirectFallback) {   // 개수는 PARAMETER_BUFFER 의 countOffset
+            glBindBuffer(GL_PARAMETER_BUFFER, cb->buffer);
+            if(indexed) glMultiDrawElementsIndirectCount(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)), GLintptr(countOffset), GLsizei(maxDrawCount), GLsizei(stride));
+            else glMultiDrawArraysIndirectCount(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)), GLintptr(countOffset), GLsizei(maxDrawCount), GLsizei(stride));
         }
         else {   // 시험 폴백: count 를 보지 않고 maxDrawCount 개를 하나씩
             for(uint32_t i = 0; i < drawCount; ++i) {
