@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/spriteanim	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=3a51c8b48f5e	own=df3537a15272	tree=e8bafa4404db1bd69b277dc0bd05bdad2e55d1ea
-# commit=c15453751d387e361be64ca8aa556d1da4608cce	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-28T10:48:05	build_s=msvc_vulkan:0,msvc_d3d11:2,msvc_d3d12:2,msvc_gl3:2,cov_vulkan:5,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+# allow=0	suite=3a51c8b48f5e	own=df3537a15272	tree=b0ea10cf206621574e603a416fcd5b4c6f15e408
+# commit=1d1a15f51b5ecfbd4dc9d9ee72dc439569f8346d	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T11:37:54	build_s=msvc_vulkan:23,msvc_d3d11:13,msvc_d3d12:13,msvc_gl3:13,cov_vulkan:36,cov_d3d11:18,cov_d3d12:18,cov_gl3:18	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	spriteanim_vulkan_f10	pass	0,0	457,345	0	same	8404c5a9f68cf60d	ref	-	-	changed	e8bafa4404db	c15453751d38+	2026-11-28
-d3d11	spriteanim_d3d11_f10	pass	0,0	349,316	0	same	8404c5a9f68cf60d	same	0	0	changed	e8bafa4404db	c15453751d38+	2026-11-28
-d3d12	spriteanim_d3d12_f10	pass	0,0	336,324	0	same	8404c5a9f68cf60d	same	0	0	changed	e8bafa4404db	c15453751d38+	2026-11-28
-gl3	spriteanim_opengl3_f10	pass	0,0	315,298	0	same	8404c5a9f68cf60d	same	0	0	changed	e8bafa4404db	c15453751d38+	2026-11-28
+vulkan	spriteanim_vulkan_f10	pass	0,0	327,321	0	same	8404c5a9f68cf60d	ref	-	-	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
+d3d11	spriteanim_d3d11_f10	pass	0,0	302,297	0	same	8404c5a9f68cf60d	same	0	0	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
+d3d12	spriteanim_d3d12_f10	pass	0,0	315,315	0	same	8404c5a9f68cf60d	same	0	0	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
+gl3	spriteanim_opengl3_f10	pass	0,0	312,314	0	same	8404c5a9f68cf60d	same	0	0	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
