@@ -1,0 +1,5 @@
+# testrec=1	test=unit/spriteanim	platform=win	suite=1fa803938c63
+# own=63593f87774a	tree=e8bafa4404db1bd69b277dc0bd05bdad2e55d1ea	commit=c15453751d387e361be64ca8aa556d1da4608cce	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T10:49:23	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	6399	e8bafa4404db	c15453751d38+	2026-11-28
