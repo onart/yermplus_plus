@@ -1,22 +1,22 @@
 # testrec=1	test=gpu/rtmaskpath	platform=win	config=Debug
 # size=960x360	frames=6,7,8,9	tol=0.001	depth_tol=0
-# allow=0	suite=bcc8f4a1a4b5	own=5a74f4a78eae	tree=39260e6a541e8512439861c5a879e5522053fe16
-# commit=93338fcf7fc9b65148fc0c38058638f254e4ff89	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186
-# date=2026-11-20T20:53:51	build_s=msvc_vulkan:9,msvc_d3d11:15,msvc_d3d12:14,msvc_gl3:14,cov_vulkan:22,cov_d3d11:11,cov_d3d12:12,cov_gl3:11	mut=-
+# allow=0	suite=88a90444aec0	own=5a74f4a78eae	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0
+# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T20:17:31	build_s=msvc_vulkan:0,msvc_d3d11:16,msvc_d3d12:16,msvc_gl3:17,cov_vulkan:40,cov_d3d11:22,cov_d3d12:23,cov_gl3:23	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rtmaskpath_vulkan_f6	pass	0,0	1151,1105	0	same	531a41c285d278ae	ref	-	-	same	39260e6a541e	93338fcf7fc9	2026-11-20
-vulkan	rtmaskpath_vulkan_f7	pass	0,0	1151,1105	0	same	6df4ac02b5567455	ref	-	-	same	39260e6a541e	93338fcf7fc9	2026-11-20
-vulkan	rtmaskpath_vulkan_f8	pass	0,0	1151,1105	0	same	398ea16d7048ff45	ref	-	-	same	39260e6a541e	93338fcf7fc9	2026-11-20
-vulkan	rtmaskpath_vulkan_f9	pass	0,0	1151,1105	0	same	4a44d5b48e2f38c0	ref	-	-	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d11	rtmaskpath_d3d11_f6	pass	0,0	756,741	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d11	rtmaskpath_d3d11_f7	pass	0,0	756,741	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d11	rtmaskpath_d3d11_f8	pass	0,0	756,741	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d11	rtmaskpath_d3d11_f9	pass	0,0	756,741	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d12	rtmaskpath_d3d12_f6	pass	0,0	1400,1368	0	same	c3b3640af2a34777	within	0.000244140625	0	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d12	rtmaskpath_d3d12_f7	pass	0,0	1400,1368	0	same	e13b7e2e16cb76d2	within	0.0009765625	0	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d12	rtmaskpath_d3d12_f8	pass	0,0	1400,1368	0	same	750d0084b6d6a8c2	within	0.0009765625	0	same	39260e6a541e	93338fcf7fc9	2026-11-20
-d3d12	rtmaskpath_d3d12_f9	pass	0,0	1400,1368	0	same	f870f15fc301d271	within	0.0009765625	0	same	39260e6a541e	93338fcf7fc9	2026-11-20
-gl3	rtmaskpath_opengl3_f6	pass	0,0	766,764	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-gl3	rtmaskpath_opengl3_f7	pass	0,0	766,764	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-gl3	rtmaskpath_opengl3_f8	pass	0,0	766,764	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
-gl3	rtmaskpath_opengl3_f9	pass	0,0	766,764	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	39260e6a541e	93338fcf7fc9	2026-11-20
+vulkan	rtmaskpath_vulkan_f6	pass	0,0	1201,1135	0	same	7f81105265a64c05	ref	-	-	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskpath_vulkan_f7	pass	0,0	1201,1135	0	same	336fdd2d35340ef1	ref	-	-	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskpath_vulkan_f8	pass	0,0	1201,1135	0	same	cc818c0729ead315	ref	-	-	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskpath_vulkan_f9	pass	0,0	1201,1135	0	same	817bed6d88a50cdd	ref	-	-	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskpath_d3d11_f6	pass	0,0	772,769	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskpath_d3d11_f7	pass	0,0	772,769	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskpath_d3d11_f8	pass	0,0	772,769	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskpath_d3d11_f9	pass	0,0	772,769	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskpath_d3d12_f6	pass	0,0	1346,1277	0	same	795fc7eac0546448	within	0.000244140625	0	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskpath_d3d12_f7	pass	0,0	1346,1277	0	same	3982a9fcb7de5636	within	0.0009765625	0	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskpath_d3d12_f8	pass	0,0	1346,1277	0	same	d9fb53de5b0852d1	within	0.0009765625	0	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskpath_d3d12_f9	pass	0,0	1346,1277	0	same	39f87675b035a611	within	0.0009765625	0	changed	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskpath_opengl3_f6	pass	0,0	792,771	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskpath_opengl3_f7	pass	0,0	792,771	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskpath_opengl3_f8	pass	0,0	792,771	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskpath_opengl3_f9	pass	0,0	792,771	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	490ec467fa70	d9be0aca796b+	2026-11-28

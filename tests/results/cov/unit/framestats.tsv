@@ -1,9 +1,10 @@
-# testrec_cov=1	test=unit/framestats	tree=a072c10e68b1e329cabbb623ac0d4120039a44c8	commit=427f03c210c71a60c012ee3a9202fa0b0a11d100
-# files=6
+# testrec_cov=1	test=unit/framestats	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0	commit=d9be0aca796bbfdd7613377478cc3423c73f2b84
+# files=7
 path	kind	blob	hit	funcs
-src/core/yr_frame_stats.cpp	whole	ded9740a7694a69b397c408c01ab96dedcc6a887	-	-
-src/core/yr_frame_stats.h	whole	19269bcf01c0ebb0f72b2d692d3000eaf30ded9c	-	-
+src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
+src/core/yr_frame_stats.cpp	whole	fbc7800c1038bd396baa06145fed0f40d44037f1	-	-
+src/core/yr_frame_stats.h	whole	44d66bed4f7fc8c7b41b291e3c4e7683418864dc	-	-
 src/core/yr_time.cpp	whole	eebddf74275e79063ca09f6b0fb5b6936c748966	-	-
 src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
 tests/unit/framestats/build.bat	whole	c6e8de4ca3c38dba686780ec6907de5f3dc91003	-	-
-tests/unit/framestats/test_framestats.cpp	whole	7ccf23de912f1ad5395f8f54f84734b9ecaca951	-	-
+tests/unit/framestats/test_framestats.cpp	whole	4a837658746570aee7f668a39345df1c16819ab3	-	-

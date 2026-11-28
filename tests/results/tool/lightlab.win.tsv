@@ -1,5 +1,5 @@
 # testrec=1	test=tool/lightlab	platform=win	suite=3bc27ee976e2
-# own=21bd70febf98	tree=f17df56ac0cbb0b1a036364cc93cb225923b0a54	commit=416fdd52094a427c3af6dbb7f57677ed160516f6	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-11-22T16:32:22	mut=-
+# own=21bd70febf98	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0	commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-11-28T20:38:14	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	80333	f17df56ac0cb	416fdd52094a+	2026-11-22
+pass	0	88783	490ec467fa70	d9be0aca796b+	2026-11-28

@@ -1,5 +1,5 @@
 # testrec=1	test=unit/raymask	platform=win	suite=1b3556a1aa4b
-# own=2e9f786a1f5e	tree=47c0e7b621a08d68f5f5a285ba81cd5c9ea83843	commit=1eade24106fb4dde952a66b964ea6aac846686b6	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-21T10:32:47	mut=-
+# own=2e9f786a1f5e	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0	commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T20:31:20	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	1703	47c0e7b621a0	1eade24106fb+	2026-11-21
+pass	0	1626	490ec467fa70	d9be0aca796b+	2026-11-28

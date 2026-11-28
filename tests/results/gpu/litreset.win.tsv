@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/litreset	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=3b2488fd4438	own=95cdf10e42f8	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0
+# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T20:15:13	build_s=msvc_vulkan:0,msvc_d3d11:16,msvc_d3d12:16,msvc_gl3:17,cov_vulkan:40,cov_d3d11:22,cov_d3d12:23,cov_gl3:23	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	litreset_vulkan_f10	pass	0,0	250,146	0	same	8d5e289a45f4069b	ref	-	-	new	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	litreset_d3d11_f10	pass	0,0	121,90	0	same	8d5e289a45f4069b	noref:same	0	0	new	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	litreset_d3d12_f10	pass	0,0	150,171	0	same	8d5e289a45f4069b	noref:same	0	0	new	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	litreset_opengl3_f10	pass	0,0	166,100	0	same	8d5e289a45f4069b	noref:same	0	0	new	490ec467fa70	d9be0aca796b+	2026-11-28

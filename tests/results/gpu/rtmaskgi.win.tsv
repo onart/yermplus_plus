@@ -1,26 +1,26 @@
 # testrec=1	test=gpu/rtmaskgi	platform=win	config=Debug
 # size=640x360	frames=10,20,30,40,50	tol=0.001	depth_tol=0
-# allow=0	suite=4519f1a82dc1	tree=1da6079f1298b0684cdfe69be00e0c94bef49ecb	commit=ef686aedf5369fb7f30307e66c9c7bb6f5dc77a2
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-18T18:16:01
-# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:2,msvc_gl3:2,cov_vulkan:10,cov_d3d11:8,cov_d3d12:8,cov_gl3:7	mut=-
+# allow=0	suite=4519f1a82dc1	own=03cb32dac69f	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0
+# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T20:17:54	build_s=msvc_vulkan:0,msvc_d3d11:16,msvc_d3d12:16,msvc_gl3:17,cov_vulkan:40,cov_d3d11:22,cov_d3d12:23,cov_gl3:23	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rtmaskgi_vulkan_f10	pass	0,0	862,866	0	same	e405ef918af9c75d	ref	-	-	same	1da6079f1298	ef686aedf536+	2026-11-18
-vulkan	rtmaskgi_vulkan_f20	pass	0,0	862,866	0	same	8adb534fa23e59c5	ref	-	-	same	1da6079f1298	ef686aedf536+	2026-11-18
-vulkan	rtmaskgi_vulkan_f30	pass	0,0	862,866	0	same	d205be0e08edc5c8	ref	-	-	same	1da6079f1298	ef686aedf536+	2026-11-18
-vulkan	rtmaskgi_vulkan_f40	pass	0,0	862,866	0	same	7d2c08573048d2a0	ref	-	-	same	1da6079f1298	ef686aedf536+	2026-11-18
-vulkan	rtmaskgi_vulkan_f50	pass	0,0	862,866	0	same	30da886d10fe8451	ref	-	-	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d11	rtmaskgi_d3d11_f10	pass	0,0	624,623	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d11	rtmaskgi_d3d11_f20	pass	0,0	624,623	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d11	rtmaskgi_d3d11_f30	pass	0,0	624,623	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d11	rtmaskgi_d3d11_f40	pass	0,0	624,623	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d11	rtmaskgi_d3d11_f50	pass	0,0	624,623	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d12	rtmaskgi_d3d12_f10	pass	0,0	1130,1107	0	same	e405ef918af9c75d	same	0	0	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d12	rtmaskgi_d3d12_f20	pass	0,0	1130,1107	0	same	e02c054d41e39843	within	1.52587891e-05	0	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d12	rtmaskgi_d3d12_f30	pass	0,0	1130,1107	0	same	eb93ec9a8294c24b	within	6.10351562e-05	0	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d12	rtmaskgi_d3d12_f40	pass	0,0	1130,1107	0	same	28bdf0d47e655093	within	6.10351562e-05	0	same	1da6079f1298	ef686aedf536+	2026-11-18
-d3d12	rtmaskgi_d3d12_f50	pass	0,0	1130,1107	0	same	509fe1b2967f8cdb	within	0.000244140625	0	same	1da6079f1298	ef686aedf536+	2026-11-18
-gl3	rtmaskgi_opengl3_f10	pass	0,0	625,617	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-gl3	rtmaskgi_opengl3_f20	pass	0,0	625,617	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-gl3	rtmaskgi_opengl3_f30	pass	0,0	625,617	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-gl3	rtmaskgi_opengl3_f40	pass	0,0	625,617	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
-gl3	rtmaskgi_opengl3_f50	pass	0,0	625,617	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	1da6079f1298	ef686aedf536+	2026-11-18
+vulkan	rtmaskgi_vulkan_f10	pass	0,0	863,852	0	same	e405ef918af9c75d	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskgi_vulkan_f20	pass	0,0	863,852	0	same	8adb534fa23e59c5	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskgi_vulkan_f30	pass	0,0	863,852	0	same	d205be0e08edc5c8	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskgi_vulkan_f40	pass	0,0	863,852	0	same	7d2c08573048d2a0	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	rtmaskgi_vulkan_f50	pass	0,0	863,852	0	same	30da886d10fe8451	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskgi_d3d11_f10	pass	0,0	622,619	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskgi_d3d11_f20	pass	0,0	622,619	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskgi_d3d11_f30	pass	0,0	622,619	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskgi_d3d11_f40	pass	0,0	622,619	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	rtmaskgi_d3d11_f50	pass	0,0	622,619	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskgi_d3d12_f10	pass	0,0	1034,1021	0	same	e405ef918af9c75d	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskgi_d3d12_f20	pass	0,0	1034,1021	0	same	e02c054d41e39843	within	1.52587891e-05	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskgi_d3d12_f30	pass	0,0	1034,1021	0	same	eb93ec9a8294c24b	within	6.10351562e-05	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskgi_d3d12_f40	pass	0,0	1034,1021	0	same	28bdf0d47e655093	within	6.10351562e-05	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	rtmaskgi_d3d12_f50	pass	0,0	1034,1021	0	same	509fe1b2967f8cdb	within	0.000244140625	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskgi_opengl3_f10	pass	0,0	632,626	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskgi_opengl3_f20	pass	0,0	632,626	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskgi_opengl3_f30	pass	0,0	632,626	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskgi_opengl3_f40	pass	0,0	632,626	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	rtmaskgi_opengl3_f50	pass	0,0	632,626	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	490ec467fa70	d9be0aca796b+	2026-11-28

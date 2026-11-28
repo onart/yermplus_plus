@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/scissor2d	platform=win	config=Debug
 # size=640x360	frames=1,3	tol=0	depth_tol=0
-# allow=0	suite=0db05b783eb2	own=98555e84cfd8	tree=9b320b1a4abf2a9a04c6fd1ff2ebe3b6ceb5313b
-# commit=00f77e2f428cba31250e49d5d8e31ba67158102c	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-28T16:07:22	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3,cov_vulkan:6,cov_d3d11:5,cov_d3d12:5,cov_gl3:5	mut=-
+# allow=0	suite=0db05b783eb2	own=98555e84cfd8	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0
+# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T20:11:59	build_s=msvc_vulkan:0,msvc_d3d11:16,msvc_d3d12:16,msvc_gl3:17,cov_vulkan:40,cov_d3d11:22,cov_d3d12:23,cov_gl3:23	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	scissor2d_vulkan_f1	pass	0,0	174,180	0	same	96984be7ea95779a	ref	-	-	same	9b320b1a4abf	00f77e2f428c+	2026-11-28
-vulkan	scissor2d_vulkan_f3	pass	0,0	174,180	0	same	71d620aaea73825b	ref	-	-	same	9b320b1a4abf	00f77e2f428c+	2026-11-28
-d3d11	scissor2d_d3d11_f1	pass	0,0	165,165	0	same	96984be7ea95779a	same	0	0	same	9b320b1a4abf	00f77e2f428c+	2026-11-28
-d3d11	scissor2d_d3d11_f3	pass	0,0	165,165	0	same	71d620aaea73825b	same	0	0	same	9b320b1a4abf	00f77e2f428c+	2026-11-28
-d3d12	scissor2d_d3d12_f1	pass	0,0	173,172	0	same	96984be7ea95779a	same	0	0	same	9b320b1a4abf	00f77e2f428c+	2026-11-28
-d3d12	scissor2d_d3d12_f3	pass	0,0	173,172	0	same	71d620aaea73825b	same	0	0	same	9b320b1a4abf	00f77e2f428c+	2026-11-28
-gl3	scissor2d_opengl3_f1	pass	0,0	162,160	0	same	96984be7ea95779a	same	0	0	new	9b320b1a4abf	00f77e2f428c+	2026-11-28
-gl3	scissor2d_opengl3_f3	pass	0,0	162,160	0	same	71d620aaea73825b	same	0	0	new	9b320b1a4abf	00f77e2f428c+	2026-11-28
+vulkan	scissor2d_vulkan_f1	pass	0,0	191,172	0	same	96984be7ea95779a	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	scissor2d_vulkan_f3	pass	0,0	191,172	0	same	71d620aaea73825b	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	scissor2d_d3d11_f1	pass	0,0	156,156	0	same	96984be7ea95779a	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d11	scissor2d_d3d11_f3	pass	0,0	156,156	0	same	71d620aaea73825b	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	scissor2d_d3d12_f1	pass	0,0	163,166	0	same	96984be7ea95779a	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+d3d12	scissor2d_d3d12_f3	pass	0,0	163,166	0	same	71d620aaea73825b	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	scissor2d_opengl3_f1	pass	0,0	154,153	0	same	96984be7ea95779a	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+gl3	scissor2d_opengl3_f3	pass	0,0	154,153	0	same	71d620aaea73825b	same	0	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
