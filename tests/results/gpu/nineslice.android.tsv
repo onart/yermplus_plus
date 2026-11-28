@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/nineslice	platform=android	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=7d844dc3e6ef	own=3cca178b9cfa	tree=062a17960425842e1f188259a7cba9f49566a3a9
-# commit=194418c84650b6903019a0212f0006afb51fee28	dirty=1	device=SM_S918N	driver=adreno
-# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T12:40:51	build_s=msvc_vulkan:0,apk:19	mut=-
+# allow=0	suite=7d844dc3e6ef	own=3cca178b9cfa	tree=09d65da60844bde0d86b32814622f677a25e4cab
+# commit=67943d791525b3050f91e69d8d61e7aa3d05cd89	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T14:25:40	build_s=msvc_vulkan:0,apk:114	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	nineslice_vulkan_f10	pass	0,0	1669,1555	0	same	b410505874d82e1a	vulkan:same	0	0	changed	062a17960425	194418c84650+	2026-11-28
-gles3	nineslice_opengles3_f10	pass	0,0	1512,1391	0	same	b410505874d82e1a	vulkan:same	0	0	changed	062a17960425	194418c84650+	2026-11-28
+vulkan	nineslice_vulkan_f10	pass	0,0	1350,1341	0	same	b410505874d82e1a	vulkan:same	0	0	same	09d65da60844	67943d791525+	2026-11-28
+gles3	nineslice_opengles3_f10	pass	0,0	262,261	0	same	b410505874d82e1a	vulkan:same	0	0	same	09d65da60844	67943d791525+	2026-11-28

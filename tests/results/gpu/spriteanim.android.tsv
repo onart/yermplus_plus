@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/spriteanim	platform=android	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=3a51c8b48f5e	own=df3537a15272	tree=b7f8d7f39b83e3903d3e8d425d827ed4a092ed4b
-# commit=194418c84650b6903019a0212f0006afb51fee28	dirty=1	device=SM_S918N	driver=adreno
-# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T12:32:50	build_s=msvc_vulkan:0,apk:189	mut=-
+# allow=0	suite=3a51c8b48f5e	own=28f26bea7905	tree=09d65da60844bde0d86b32814622f677a25e4cab
+# commit=67943d791525b3050f91e69d8d61e7aa3d05cd89	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T14:25:40	build_s=msvc_vulkan:0,apk:114	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	spriteanim_vulkan_f10	pass	0,0	710,644	0	same	8404c5a9f68cf60d	vulkan:same	0	0	new	b7f8d7f39b83	194418c84650+	2026-11-28
-gles3	spriteanim_opengles3_f10	pass	0,0	569,574	0	same	8404c5a9f68cf60d	vulkan:same	0	0	new	b7f8d7f39b83	194418c84650+	2026-11-28
+vulkan	spriteanim_vulkan_f10	pass	0,0	1781,1704	0	same	8404c5a9f68cf60d	vulkan:same	0	0	same	09d65da60844	67943d791525+	2026-11-28
+gles3	spriteanim_opengles3_f10	pass	0,0	555,556	0	same	8404c5a9f68cf60d	vulkan:same	0	0	same	09d65da60844	67943d791525+	2026-11-28
