@@ -160,13 +160,13 @@ yr_add_shaders(yr_scene_shaders
             scene/lit_probe_screen_contact.vert scene/lit_probe_screen_contact.frag scene/lit_probe_screen_ao_contact.vert scene/lit_probe_screen_ao_contact.frag
             scene/lit_probe_screen_ssr_contact.vert scene/lit_probe_screen_ssr_contact.frag scene/lit_probe_screen_ao_ssr_contact.vert scene/lit_probe_screen_ao_ssr_contact.frag
 )
-# 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼·scene/yr_shape2d.cpp 의 도형 머티리얼도 이것을 씀).
+# 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼·scene/yr_shape2d.cpp 의 도형·폴리라인·다각형 머티리얼도 이것을 씀).
 yr_add_shaders(yr_sprite_shaders
     ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
     SOURCES sprite/sprite.vert sprite/sprite.frag
             sprite/glyph.vert sprite/glyph_snap.vert sprite/glyph_bitmap.frag sprite/glyph_sdf.frag
-            sprite/sdf_shape.vert sprite/sdf_shape.frag
+            sprite/sdf_shape.vert sprite/sdf_shape.frag sprite/polyline.vert sprite/polyline.frag sprite/polygon.vert sprite/polygon.frag
 )
 # UI 빌트인 셰이더(ui/yr_ui_renderer.cpp 가 임베드 헤더를 넣음, spec-08a P3).
 yr_add_shaders(yr_ui_shaders

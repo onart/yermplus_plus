@@ -52,6 +52,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_shadow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_sprite.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_shape2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_polyline2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_stage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_subpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp

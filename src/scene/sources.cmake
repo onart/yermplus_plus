@@ -11,6 +11,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_shape2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_triangulate.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_temporal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_depth_pyramid.cpp

@@ -2,7 +2,7 @@
 #define YR_SPRITE_H_
 
 // 2D 빌트인: 스프라이트(텍스처 × 색)와 글자(font/yr_glyph_run.h 의 GlyphMaterial·GlyphRun)를 그리는 2D 패스 구성입니다(spec-10 H5).
-// SDF 도형(scene/yr_shape2d.h, spec-31 OS1a)도 같은 종류·같은 SpritePipeline 을 씁니다.
+// SDF 도형·폴리라인·다각형(scene/yr_shape2d.h, spec-31 OS1a·OS1b)도 같은 종류·같은 SpritePipeline 을 씁니다.
 // Scene2D·View2D 의 공개 API 위에 있고, 사용자 정의 패스와 같은 길(ScenePass·Material·RenderItem2D)을 탑니다.
 // 세트 규약은 2D 씬과 같고(1 보기 SceneViewData2D / 2 머티리얼 / 3 물체 SceneInstanceData2D) 세트 0 은 쓰지 않습니다.
 //
@@ -34,8 +34,10 @@ namespace yr {
     class SpriteMaterial;
     class GlyphMaterial;
     class ShapeMaterial;
+    class PolylineMaterial;
+    class PolygonMaterial;
 
-    /// 2D 빌트인의 종류 하나와 셰이더 모듈(스프라이트·글자·SDF 도형 — scene/yr_shape2d.h), 텍스처 없는 스프라이트가 쓰는 흰 1×1 텍스처.
+    /// 2D 빌트인의 종류 하나와 셰이더 모듈(스프라이트·글자·SDF 도형·폴리라인·다각형 — scene/yr_shape2d.h), 텍스처 없는 스프라이트가 쓰는 흰 1×1 텍스처.
     class SpritePipeline {
     public:
         SpritePipeline() = default;
@@ -56,6 +58,8 @@ namespace yr {
         friend class SpriteMaterial;
         friend class GlyphMaterial;
         friend class ShapeMaterial;
+        friend class PolylineMaterial;
+        friend class PolygonMaterial;
 
         ScenePass kind;
         ShaderModule spriteVertex;
@@ -66,6 +70,10 @@ namespace yr {
         ShaderModule glyphSdfFragment;
         ShaderModule sdfShapeVertex;
         ShaderModule sdfShapeFragment;
+        ShaderModule polylineVertex;
+        ShaderModule polylineFragment;
+        ShaderModule polygonVertex;
+        ShaderModule polygonFragment;
         Texture white;
     };
 
