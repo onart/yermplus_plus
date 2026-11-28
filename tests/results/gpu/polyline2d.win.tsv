@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/polyline2d	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=e66d446d041c	own=91800470bad5	tree=b0ea10cf206621574e603a416fcd5b4c6f15e408
-# commit=1d1a15f51b5ecfbd4dc9d9ee72dc439569f8346d	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-28T11:37:37	build_s=msvc_vulkan:23,msvc_d3d11:13,msvc_d3d12:13,msvc_gl3:13,cov_vulkan:36,cov_d3d11:18,cov_d3d12:18,cov_gl3:18	mut=-
+# allow=0	suite=e66d446d041c	own=91800470bad5	tree=a32686322f6af0af9ff73ead33ae5dfbdf6f130c
+# commit=e8a3073ebc0e6254df923563e7cdfdca508ce92d	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T13:38:45	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	polyline2d_vulkan_f10	pass	0,0	398,391	0	same	c390555b208571b9	ref	-	-	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
-d3d11	polyline2d_d3d11_f10	pass	0,0	369,376	0	same	c390555b208571b9	same	0	0	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
-d3d12	polyline2d_d3d12_f10	pass	0,0	391,394	0	same	742d857947b9c33e	within	1	0	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
-gl3	polyline2d_opengl3_f10	pass	0,0	373,369	0	same	c390555b208571b9	same	0	0	same	b0ea10cf2066	1d1a15f51b5e+	2026-11-28
+vulkan	polyline2d_vulkan_f10	pass	0,0	374,375	0	same	c390555b208571b9	ref	-	-	same	a32686322f6a	e8a3073ebc0e+	2026-11-28
+d3d11	polyline2d_d3d11_f10	pass	0,0	371,394	0	same	c390555b208571b9	same	0	0	same	a32686322f6a	e8a3073ebc0e+	2026-11-28
+d3d12	polyline2d_d3d12_f10	pass	0,0	392,386	0	same	742d857947b9c33e	within	1	0	same	a32686322f6a	e8a3073ebc0e+	2026-11-28
+gl3	polyline2d_opengl3_f10	pass	0,0	368,364	0	same	c390555b208571b9	same	0	0	same	a32686322f6a	e8a3073ebc0e+	2026-11-28
