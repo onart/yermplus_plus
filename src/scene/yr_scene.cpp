@@ -3399,6 +3399,15 @@ namespace yr {
         return true;
     }
 
+    bool SceneLight2DBase::setSourceRadius(float r) {
+        if (!(r >= 0.0f) || !std::isfinite(r) || (type == LightType::DIRECTIONAL && !(r < 0.785398163f))) {
+            YR_DEBUG_ALERT("SceneLight2D::setSourceRadius: 음수·유한하지 않음·방향광 π/4 이상");
+            return false;
+        }
+        sourceRadius = r;
+        return true;
+    }
+
     bool SceneLight2DBase::setElevation(float e) {
         if (!(e > 0.0f && e <= 1.57079633f)) { YR_DEBUG_ALERT("SceneLight2D::setElevation: 0 < e ≤ π/2 가 아님"); return false; }
         elevation = e;
@@ -3470,7 +3479,7 @@ namespace yr {
             }
             else { d.directionType = vec4(dx, dy, 0.0f, float(static_cast<uint32_t>(l.type))); }
             d.colorIntensity = vec4(l.color.x, l.color.y, l.color.z, l.intensity);
-            d.spot = vec4(std::cos(l.inner), std::cos(l.outer), l.castShadow ? 1.0f : 0.0f, 0.0f);
+            d.spot = vec4(std::cos(l.inner), std::cos(l.outer), l.castShadow ? 1.0f : 0.0f, l.sourceRadius);
         }
     }
 

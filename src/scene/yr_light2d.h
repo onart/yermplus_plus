@@ -24,6 +24,9 @@
 //           빛 목록: 저장 버퍼가 있는 백엔드(vulkan·d3d12·d3d11·gl·webgpu)는 화면 16×16 타일마다 닿는 점·스폿 번호 목록(CPU 가 만듦,
 //           detail::LightTiles2D)을 돕니다. GLES3·WebGL2 는 목록 없이 보이는 빛 LIGHT2D_UNIFORM_MAX 개까지를(넘치면 중요도
 //           세기 × 색 최댓값 × 범위² 순으로 자름, 방향광 먼저) 픽셀마다 모두 돌며 원 밖은 건너뜁니다(spec-32 HLa 갈래 5).
+//   그림자  setShadowMode(Shadow2DMode::REFERENCE)(HLb): 그림자를 드리우는 빛(setCastShadow)마다 광원 원판(setSourceRadius — 점·스폿 반지름,
+//           방향광 각반지름)의 Vogel 표본 N 개로 픽셀에서 표본점까지 높이장을 걸음 s 텍셀로 더듬어 가리지 않은 비율을 그 빛의 확산·정반사에
+//           곱합니다(셰이더 shadow2d_reference.glsl, 같은 식의 CPU 판 tests/gpu/hl_shadow_cpu.h). G 버퍼 띠 밖은 안 가림으로 봅니다.
 //   잇기    pipe.create();                                  // SpritePipeline
 //           view.addTarget(&gbufferNode, 0, &pipe.gbuffer(), 1);       // 화면 + 띠 크기, 첨부 셋
 //           lighting.create();  lighting.setView(&view);
@@ -38,6 +41,14 @@
 #include <cstdint>
 
 namespace yr {
+    /// Lighting2D 의 그림자(spec-32 HLb~, 머리말 "그림자").
+    enum class Shadow2DMode : uint8_t {
+        /// 그림자 없음(빛은 가리지 않음).
+        NONE,
+        /// 기준 판: 픽셀마다 광원 원판 표본까지 높이장을 촘촘히 더듬음(시험·디버그 전용 — 느림, setReferenceQuality).
+        REFERENCE,
+    };
+
     /// GLES3·WebGL2 판에서 빛 UBO 에 담는 빛 수의 상한(64B × 256 = 16 KB, 보장 최소 크기). 머리말 "조명".
     constexpr uint32_t LIGHT2D_UNIFORM_MAX = 256;
 
@@ -86,6 +97,14 @@ namespace yr {
         bool setAmbient(const vec3& c);
         const vec3& getAmbient() const noexcept { return ambient; }
 
+        /// 그림자 모드(머리말 "그림자"). 열거형 밖은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다. 기본 NONE.
+        bool setShadowMode(Shadow2DMode mode);
+        Shadow2DMode getShadowMode() const noexcept { return shadowMode; }
+        /// 기준 판 품질: 원판 표본 수(1~256)와 걸음(G 버퍼 텍셀, 0.25~8). 범위 밖은 알린 뒤 false. 기본 32·1.
+        bool setReferenceQuality(uint32_t samples = 32, float stepTexels = 1.0f);
+        uint32_t getReferenceSamples() const noexcept { return referenceSamples; }
+        float getReferenceStep() const noexcept { return referenceStep; }
+
         /// 마지막 갱신에서 빛 목록에 넣은 빛 수와, GLES 판 상한으로 잘라 버린 빛 수(디버그 통계).
         uint32_t lightCount() const noexcept { return listed; }
         uint32_t droppedLightCount() const noexcept { return dropped; }
@@ -100,6 +119,8 @@ namespace yr {
         };
         /// 보기 갱신 뒤: 빛을 모아 버퍼에 올리고 타깃 배치의 파이프라인을 준비합니다.
         void execute() override;
+        /// 지금 모드의 조각 셰이더로 세트·파이프라인을 다시 잡습니다(모드를 바꿀 때).
+        bool useShader();
 
         Array<Cached> cache;
         Array<SceneLightData2D> gathered;   // 이번 빛(방향광 먼저)
@@ -109,7 +130,8 @@ namespace yr {
         Array<uint32_t> words;              // 타일 판 저장 버퍼 내용
         detail::LightTiles2D tiles;
         ShaderModule vertexShader;
-        ShaderModule fragmentShader;
+        ShaderModule fragmentShader;        // 지금 모드의 것
+        ShaderModule fragmentShaders[2];    // NONE, REFERENCE
         UniformBuffer params;
         UniformBuffer lightBuffer;          // GLES 판
         StorageBuffer storage;              // 타일 판
@@ -122,6 +144,9 @@ namespace yr {
         PassGraph* node = nullptr;
         int key = 0;
         vec3 ambient{ 0.0f, 0.0f, 0.0f };
+        float referenceStep = 1.0f;
+        uint32_t referenceSamples = 32;
+        Shadow2DMode shadowMode = Shadow2DMode::NONE;
         uint32_t listed = 0;
         uint32_t dropped = 0;
         bool tiled = false;

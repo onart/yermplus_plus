@@ -16,6 +16,7 @@ namespace yr {
     GpuTestBlock* createScissor2DBlock();
     GpuTestBlock* createMask2DBlock();
     GpuTestBlock* createHlLitBlock();
+    GpuTestBlock* createHlShadowBlock();
     GpuTestBlock* createOs2dPerfBlock();
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
@@ -97,6 +98,7 @@ namespace yr {
         { "scissor2d", "OS3b per-item scissor rectangles (RenderItem2DBase::setScissorRect, TileMapRenderer::setScissorRect): screen-fixed rectangles under a moving camera, off-screen clipping, zero-area and non-overlapping items skipped (View2D::scissorCulledCount); checks every pixel", createScissor2DBlock },
         { "mask2d", "OS3c alpha mask variants of all 2D built-in materials (setMask on sprite, 9-slice, tile map, SDF shape, SDF shape with gradient, polygon, polyline, glyph): red/alpha channel, invert, mask set before create then cleared, outside the mask rectangle; checks every pixel", createMask2DBlock },
         { "hl_lit", "HLa 2D height lighting without shadows: LIT variants of sprite (tilted normal map plain/rotated/flipped, height map with derived normals), 9-slice, tile map (flips rotate the normal atlas), SDF shape, polygon, polyline write a G-buffer with a 12.5% height margin; Lighting2D shades directional, point and spot lights with Lambert, GGX and ambient; checks every pixel against a CPU reference with the same quantization", createHlLitBlock },
+        { "hl_shadow", "HLb height-field shadow reference (Lighting2D Shadow2DMode::REFERENCE: Vogel disk samples marched through the G-buffer heights): pillars, wall, slope and an off-screen pillar in the margin under point, spot and directional lights with source sizes; checks every 4th pixel against the same CPU reference and logs the R16F simulation of the main path (polar cumulative minimum, rotated sweep) in fp32 and fp16", createHlShadowBlock },
         { "os2dperf", "OS1f 2D builtin measurement (no pass criterion): SDF mixed/sorted/split, polylines mixed joins vs miter, polygons, sprites, sprite anim group, nine-slice; phases over time with GPU scopes per phase, CPU upload/record times (YR_OS2DPERF_SCALE)", createOs2dPerfBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },

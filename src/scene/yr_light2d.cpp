@@ -7,6 +7,8 @@
 #include "scene/deferred_lighting_vert_yrsh.h"
 #include "sprite/lighting2d_frag_yrsh.h"
 #include "sprite/lighting2d_tiles_frag_yrsh.h"
+#include "sprite/lighting2d_reference_frag_yrsh.h"
+#include "sprite/lighting2d_tiles_reference_frag_yrsh.h"
 
 #include <cmath>
 #include <cstring>
@@ -26,6 +28,8 @@ namespace yr {
             vec4 ambient;
             uvec4 counts;       // 빛 수, 방향광 수, 타일 열 수, 타일 행 수
             uvec4 offsets;      // 타일 표 시작 단어, 목록 시작 단어, 타일 한 변, 0
+            vec4 worldToCam;    // 월드 → 카메라 이동 xy
+            vec4 shadow;        // 기준 판 표본 수, 걸음(텍셀)
         };
         constexpr uint32_t TILE = 16;
         constexpr uint32_t LIGHT_WORDS = sizeof(SceneLightData2D) / 4;
@@ -44,10 +48,14 @@ namespace yr {
         ShaderModule vs = Graphics::createShaderModule(so);
         if (storageOk) { so.data = lighting2d_tiles_frag_yrsh; so.size = lighting2d_tiles_frag_yrsh_size; }
         else { so.data = lighting2d_frag_yrsh; so.size = lighting2d_frag_yrsh_size; }
-        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        ShaderModule fsNone = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        if (storageOk) { so.data = lighting2d_tiles_reference_frag_yrsh; so.size = lighting2d_tiles_reference_frag_yrsh_size; }
+        else { so.data = lighting2d_reference_frag_yrsh; so.size = lighting2d_reference_frag_yrsh_size; }
+        ShaderModule fsRef = fsNone ? Graphics::createShaderModule(so) : ShaderModule();
+        const ShaderModule fs = shadowMode == Shadow2DMode::REFERENCE ? fsRef : fsNone;
         SamplerCreationOptions sa;
         sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
-        Sampler smp = fs ? Graphics::createSampler(sa) : Sampler();
+        Sampler smp = fsRef ? Graphics::createSampler(sa) : Sampler();
         UniformBufferCreationOptions uo;
         uo.size = sizeof(Lighting2DParams);
         UniformBuffer pb = smp ? Graphics::createUniformBuffer(uo) : UniformBuffer();
@@ -74,6 +82,8 @@ namespace yr {
         }
         vertexShader = vs;
         fragmentShader = fs;
+        fragmentShaders[0] = fsNone;
+        fragmentShaders[1] = fsRef;
         nearest = smp;
         params = pb;
         lightBuffer = lb;
@@ -137,6 +147,49 @@ namespace yr {
             if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
         }
         node = nullptr;
+    }
+
+    bool Lighting2D::setShadowMode(Shadow2DMode mode) {
+        if (mode != Shadow2DMode::NONE && mode != Shadow2DMode::REFERENCE) { YR_DEBUG_ALERT("Lighting2D::setShadowMode: 열거형 밖", uint32_t(mode)); return false; }
+        if (mode == shadowMode) { return true; }
+        shadowMode = mode;
+        if (!isCreated()) { return true; }
+        return useShader();
+    }
+
+    bool Lighting2D::useShader() {
+        fragmentShader = fragmentShaders[shadowMode == Shadow2DMode::REFERENCE ? 1 : 0];
+        cache.clear();
+        // 세트는 셰이더로 만들므로 다시: 세트 0(있으면), 세트 1(GLES 판은 바로, 타일 판은 다음 갱신에 버퍼째).
+        bool ok = true;
+        if (sources[0]) { ok = setSources(sources[0], sources[1], sources[2]); }
+        if (tiled) {
+            storage = StorageBuffer();
+            storageCapacity = 0;
+            lightSet = ShaderResourceSet();
+        }
+        else {
+            const UniformBuffer* ubs[1] = { &lightBuffer };
+            ShaderResourceSetCreationOptions o;
+            o.shader = &fragmentShader;
+            o.set = 1;
+            o.uniformBuffers = ubs;
+            o.uniformBufferCount = 1;
+            const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
+            if (s) { lightSet = s; }
+            else { ok = false; }
+        }
+        return ok;
+    }
+
+    bool Lighting2D::setReferenceQuality(uint32_t samples, float stepTexels) {
+        if (samples < 1 || samples > 256 || !(stepTexels >= 0.25f && stepTexels <= 8.0f)) {
+            YR_DEBUG_ALERT("Lighting2D::setReferenceQuality: 표본 1~256·걸음 0.25~8 밖", samples);
+            return false;
+        }
+        referenceSamples = samples;
+        referenceStep = stepTexels;
+        return true;
     }
 
     bool Lighting2D::setAmbient(const vec3& c) {
@@ -287,6 +340,8 @@ namespace yr {
         pr.gbuffer = vec4(float(detail::heightMarginOffset(gw, view->heightMargin)), float(detail::heightMarginOffset(gh, view->heightMargin)), float(gw), float(gh));
         pr.ambient = vec4(ambient.x, ambient.y, ambient.z, 0.0f);
         pr.counts = uvec4(n, directional, columns, rows);
+        pr.worldToCam = vec4(worldToCam.entry[8], worldToCam.entry[9], 0.0f, 0.0f);
+        pr.shadow = vec4(float(referenceSamples), referenceStep, 0.0f, 0.0f);
         if (!params.update(&pr)) { return; }
 
         // 5. 파이프라인(배치마다 한 번).

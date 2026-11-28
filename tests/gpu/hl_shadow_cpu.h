@@ -1,0 +1,241 @@
+#ifndef YR_HL_SHADOW_CPU_H_
+#define YR_HL_SHADOW_CPU_H_
+
+// 2D 높이 라이팅(spec-32)의 CPU 판 — 시험 전용. gpu/hl_shadow 가 씁니다(HLc 의 주 경로 CPU 기준으로도 다시 씀).
+//   조명      lighting2d_main.glsl 의 yrShade2D 와 같은 식(shade).
+//   기준 판   shadow2d_reference.glsl 와 같은 식·같은 차례(referenceVisibility). G 버퍼 픽셀 = 월드 + 오프셋(카메라 항등만).
+//   주 경로   R16F 판단용 모의(spec-32 축 4·7, HLb 갈래 4): 점·스폿은 광원 중심 극좌표(줄 = 각도, 칸 = 거리 1 텍셀)에서 줄마다 기울기
+//             (h_L − H(r)) / r 의 누적 최솟값, 방향광은 빛 방향으로 돌린 격자에서 (H + t·k) 의 누적 최댓값. 누적값을 fp16 으로 저장하는 판과
+//             fp32 판을 같이 냄(polarVisibility·sweepVisibility). 반그림자 없이(가림 0·1).
+#include "../../src/math/yr_math.h"
+#include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
+
+#include <cmath>
+#include <cstdint>
+
+namespace yr {
+    namespace hlshadow {
+        constexpr float PI = 3.14159265f;
+        constexpr float BIAS = 0.01f;
+        constexpr int MAX_STEPS = 4096;
+
+        /// float → 반정밀도 → float(가장 가까운 짝수로).
+        inline float toHalf(float f) {
+            if (f == 0.0f || !std::isfinite(f)) { return f; }
+            int e;
+            std::frexp(std::fabs(f), &e);
+            const float step = std::ldexp(1.0f, yr::max(e, -13) - 11);
+            return std::copysign(std::nearbyint(std::fabs(f) / step) * step, f);
+        }
+
+        /// G 버퍼 높이 칸(픽셀 x 오른쪽, y 아래). 밖은 읽지 않음(부르는 쪽이 거름).
+        struct HeightField {
+            Array<float> h;
+            int w = 0, ht = 0;
+            vec2 offset{ 0, 0 };   // 월드 → G 버퍼 픽셀
+            void reset(int width, int height, vec2 off) { w = width; ht = height; offset = off; h.resize(size_t(width) * size_t(height)); yr::fill(h.begin(), h.end(), 0.0f); }
+            float at(int x, int y) const { return h[size_t(y) * size_t(w) + size_t(x)]; }
+            float& at(int x, int y) { return h[size_t(y) * size_t(w) + size_t(x)]; }
+            bool inside(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < ht; }
+            /// 월드 점의 칸 높이(밖이면 0).
+            float atWorld(float wx, float wy) const {
+                const int x = int(std::floor(wx + offset.x)), y = int(std::floor(wy + offset.y));
+                return inside(x, y) ? at(x, y) : 0.0f;
+            }
+        };
+
+        struct Light {
+            int type;          // 0 방향, 1 점, 2 스폿
+            vec3 pos;          // 자리 xy, 높이
+            float range;
+            vec3 dir;          // 나아가는 방향(방향광 3D, 스폿 xy)
+            vec3 color;        // 색 × 세기
+            float cosIn, cosOut;
+            float radius;      // 광원 크기
+        };
+
+        inline vec3 add(const vec3& a, const vec3& b) { return vec3(a.x + b.x, a.y + b.y, a.z + b.z); }
+        inline vec3 sub(const vec3& a, const vec3& b) { return vec3(a.x - b.x, a.y - b.y, a.z - b.z); }
+        inline vec3 mul(const vec3& a, float s) { return vec3(a.x * s, a.y * s, a.z * s); }
+        inline float dot3(const vec3& a, const vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+        inline vec3 norm(const vec3& a) { const float l = std::sqrt(dot3(a, a)); return mul(a, 1.0f / l); }
+        inline vec3 cross3(const vec3& a, const vec3& b) { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+
+        /// lighting2d_main.glsl 의 yrShade2D.
+        inline vec3 shade(const Light& L, const vec3& p, const vec3& n, const vec3& albedo, float roughness, float f0) {
+            vec3 radiance = L.color;
+            vec3 l;
+            if (L.type == 0) { l = mul(L.dir, -1.0f); }
+            else {
+                const vec3 t = sub(L.pos, p);
+                const float dxy = std::sqrt(t.x * t.x + t.y * t.y);
+                if (dxy >= L.range) { return vec3(0, 0, 0); }
+                const float q = dxy / L.range, q2 = q * q;
+                const float w = yr::clamp(1.0f - q2 * q2, 0.0f, 1.0f);
+                radiance = mul(radiance, w * w);
+                if (L.type == 2) {
+                    const float cd = dxy > 1e-4f ? (-t.x / dxy) * L.dir.x + (-t.y / dxy) * L.dir.y : 1.0f;
+                    const float s = yr::clamp((cd - L.cosOut) / yr::max(L.cosIn - L.cosOut, 1e-4f), 0.0f, 1.0f);
+                    radiance = mul(radiance, s * s);
+                }
+                l = mul(t, 1.0f / yr::max(std::sqrt(dot3(t, t)), 1e-6f));
+            }
+            const float nl = dot3(n, l);
+            if (nl <= 0.0f) { return vec3(0, 0, 0); }
+            const float nv = yr::max(n.z, 1e-4f);
+            const float r = yr::max(roughness, 0.04f), a = r * r, a2 = a * a, k = (r + 1) * (r + 1) / 8;
+            const vec3 h = norm(vec3(l.x, l.y, l.z + 1.0f));
+            const float nh = yr::max(dot3(n, h), 0.0f), vh = yr::max(h.z, 0.0f);
+            const float dd = nh * nh * (a2 - 1) + 1;
+            const float D = a2 / (PI * dd * dd);
+            const float G = (nv / (nv * (1 - k) + k)) * (nl / (nl * (1 - k) + k));
+            const float F = f0 + (1 - f0) * std::pow(1 - vh, 5.0f);
+            const float spec = D * G * F / (4 * nv * nl);
+            return vec3(((1 - F) * albedo.x + PI * spec) * radiance.x * nl, ((1 - F) * albedo.y + PI * spec) * radiance.y * nl,
+                        ((1 - F) * albedo.z + PI * spec) * radiance.z * nl);
+        }
+
+        // ---------------------------------------------------------------- 기준 판(shadow2d_reference.glsl)
+
+        inline bool rayBlocked(const HeightField& hf, const vec3& a, const vec3& b, float step) {
+            const vec2 ga(a.x + hf.offset.x, a.y + hf.offset.y), gb(b.x + hf.offset.x, b.y + hf.offset.y);
+            const float len = std::sqrt((gb.x - ga.x) * (gb.x - ga.x) + (gb.y - ga.y) * (gb.y - ga.y));
+            const int n = yr::min(int(std::ceil(len / yr::max(step, 1e-3f))), MAX_STEPS);
+            for (int i = 1; i < n; ++i) {
+                const float f = float(i) / float(n);
+                const float gx = ga.x * (1 - f) + gb.x * f, gy = ga.y * (1 - f) + gb.y * f;
+                const int tx = int(std::floor(gx)), ty = int(std::floor(gy));
+                if (!hf.inside(tx, ty)) { return false; }
+                const float z = a.z * (1 - f) + b.z * f;
+                if (hf.at(tx, ty) > z + BIAS) { return true; }
+            }
+            return false;
+        }
+
+        inline vec3 farPoint(const HeightField& hf, const vec3& a, const vec3& l) {
+            const float lxy = std::sqrt(l.x * l.x + l.y * l.y);
+            if (lxy < 1e-5f) { return a; }
+            const float gax = a.x + hf.offset.x, gay = a.y + hf.offset.y;
+            const float gdx = l.x / lxy, gdy = l.y / lxy;
+            const float tx = gdx > 1e-6f ? (float(hf.w) - gax) / gdx : gdx < -1e-6f ? -gax / gdx : 1e9f;
+            const float ty = gdy > 1e-6f ? (float(hf.ht) - gay) / gdy : gdy < -1e-6f ? -gay / gdy : 1e9f;
+            const float t = yr::max(yr::min(tx, ty), 0.0f) + 1.0f;
+            return add(a, mul(vec3(l.x / lxy, l.y / lxy, l.z / lxy), t));
+        }
+
+        inline float referenceVisibility(const HeightField& hf, const Light& L, const vec3& p, int samples, float step) {
+            int count = L.radius > 0.0f ? samples : 1;
+            const vec3 dirC = L.type == 0 ? mul(L.dir, -1.0f) : norm(sub(L.pos, p));
+            const vec3 up = std::fabs(dirC.z) < 0.999f ? vec3(0, 0, 1) : vec3(1, 0, 0);
+            const vec3 u = norm(cross3(dirC, up));
+            const vec3 v = cross3(dirC, u);
+            int lit = 0;
+            for (int i = 0; i < count; ++i) {
+                const float r = count == 1 ? 0.0f : std::sqrt((float(i) + 0.5f) / float(count));
+                const float th = float(i) * 2.39996323f;
+                const float ox = r * std::cos(th), oy = r * std::sin(th);
+                const vec3 disk = add(mul(u, ox), mul(v, oy));
+                vec3 b;
+                if (L.type == 0) { b = farPoint(hf, p, norm(add(dirC, mul(disk, std::tan(L.radius))))); }
+                else { b = add(L.pos, mul(disk, L.radius)); }
+                if (!rayBlocked(hf, p, b, step)) { ++lit; }
+            }
+            return float(lit) / float(count);
+        }
+
+        // ---------------------------------------------------------------- 주 경로 모의(R16F 판단)
+
+        /// 점·스폿: 광원 중심 극좌표 아틀라스(줄 = 각도 2π·범위 개, 칸 = 거리 1 텍셀). m[a][j] = min_{1 ≤ j' ≤ j} (h_L − H(j')) / j'.
+        struct Polar {
+            Array<float> m;
+            int angles = 0, dists = 0;
+            vec3 light{ 0, 0, 0 };
+            void build(const HeightField& hf, const vec3& L, float range, bool half) {
+                light = L;
+                dists = int(std::ceil(range));
+                angles = int(std::ceil(2.0f * PI * range));
+                m.resize(size_t(angles) * size_t(dists + 1));
+                for (int a = 0; a < angles; ++a) {
+                    const float th = (float(a) + 0.5f) * 2.0f * PI / float(angles);
+                    const float cx = std::cos(th), sy = std::sin(th);
+                    float best = INFINITY;
+                    m[size_t(a) * size_t(dists + 1)] = best;
+                    for (int j = 1; j <= dists; ++j) {
+                        const float wx = L.x + cx * float(j), wy = L.y + sy * float(j);
+                        const int gx = int(std::floor(wx + hf.offset.x)), gy = int(std::floor(wy + hf.offset.y));
+                        if (hf.inside(gx, gy)) {
+                            float s = (L.z - hf.at(gx, gy)) / float(j);
+                            if (half) { s = toHalf(s); }
+                            best = yr::min(best, s);
+                        }
+                        m[size_t(a) * size_t(dists + 1) + size_t(j)] = half ? toHalf(best) : best;
+                    }
+                }
+            }
+            /// 픽셀 p(높이 포함)의 가림 0·1. 자기 칸과 바로 앞 칸은 빼고(floor(r) − 1 까지) 비교.
+            float visibility(const vec3& p) const {
+                const float dx = p.x - light.x, dy = p.y - light.y;
+                const float r = std::sqrt(dx * dx + dy * dy);
+                if (r < 2.0f) { return 1.0f; }
+                float th = std::atan2(dy, dx);
+                if (th < 0) { th += 2.0f * PI; }
+                const int a = yr::min(int(th / (2.0f * PI) * float(angles)), angles - 1);
+                const int j = yr::min(int(std::floor(r)) - 1, dists);
+                const float sp = (light.z - p.z) / r;
+                return m[size_t(a) * size_t(dists + 1) + size_t(j)] < sp - BIAS / r ? 0.0f : 1.0f;
+            }
+        };
+
+        /// 방향광: 나아가는 xy 방향 d·오르는 기울기 k(빛 쪽으로 xy 1 당 높이). 줄 = d 에 수직 1 텍셀 간격, 칸 = d 를 따라 1 텍셀.
+        /// M[u][j] = max_{j' ≤ j} (H + t·k), t 는 d 를 따른 거리(빛이 오는 쪽이 작음).
+        struct Sweep {
+            Array<float> m;
+            int lines = 0, steps = 0;
+            vec2 d{ 1, 0 }, e{ 0, 1 }, origin{ 0, 0 };
+            float k = 1.0f;
+            void build(const HeightField& hf, const vec3& travel, bool half) {
+                const float lxy = std::sqrt(travel.x * travel.x + travel.y * travel.y);
+                d = vec2(travel.x / lxy, travel.y / lxy);
+                e = vec2(-d.y, d.x);
+                k = -travel.z / lxy;
+                // G 버퍼 사각(월드)을 d·e 축으로 감쌈.
+                const float x0 = -hf.offset.x, y0 = -hf.offset.y, x1 = x0 + float(hf.w), y1 = y0 + float(hf.ht);
+                float tMin = INFINITY, tMax = -INFINITY, uMin = INFINITY, uMax = -INFINITY;
+                const vec2 cs[4] = { vec2(x0, y0), vec2(x1, y0), vec2(x0, y1), vec2(x1, y1) };
+                for (const vec2& c : cs) {
+                    const float t = c.x * d.x + c.y * d.y, u = c.x * e.x + c.y * e.y;
+                    tMin = yr::min(tMin, t); tMax = yr::max(tMax, t); uMin = yr::min(uMin, u); uMax = yr::max(uMax, u);
+                }
+                origin = vec2(tMin, uMin);
+                steps = int(std::ceil(tMax - tMin)) + 1;
+                lines = int(std::ceil(uMax - uMin)) + 1;
+                m.resize(size_t(lines) * size_t(steps));
+                for (int li = 0; li < lines; ++li) {
+                    float best = -INFINITY;
+                    const float u = uMin + float(li) + 0.5f;
+                    for (int j = 0; j < steps; ++j) {
+                        const float t = tMin + float(j) + 0.5f;
+                        const float wx = d.x * t + e.x * u, wy = d.y * t + e.y * u;
+                        const int gx = int(std::floor(wx + hf.offset.x)), gy = int(std::floor(wy + hf.offset.y));
+                        if (hf.inside(gx, gy)) {
+                            float w = hf.at(gx, gy) + t * k;
+                            if (half) { w = toHalf(w); }
+                            best = yr::max(best, w);
+                        }
+                        m[size_t(li) * size_t(steps) + size_t(j)] = half ? toHalf(best) : best;
+                    }
+                }
+            }
+            float visibility(const vec3& p) const {
+                const float t = p.x * d.x + p.y * d.y, u = p.x * e.x + p.y * e.y;
+                const int li = yr::clamp(int(std::floor(u - origin.y)), 0, lines - 1);
+                const int j = int(std::floor(t - origin.x)) - 2;   // 자기 칸·바로 앞 칸 뺌
+                if (j < 0) { return 1.0f; }
+                return m[size_t(li) * size_t(steps) + size_t(yr::min(j, steps - 1))] > p.z + t * k + BIAS ? 0.0f : 1.0f;
+            }
+        };
+    }
+}
+
+#endif // YR_HL_SHADOW_CPU_H_

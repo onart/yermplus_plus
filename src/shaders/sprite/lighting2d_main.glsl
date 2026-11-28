@@ -17,6 +17,8 @@ layout(set = 0, binding = 0, std140) uniform Params {
     vec4 ambient;
     uvec4 counts;     // 빛 수, 방향광 수, 타일 열 수, 타일 행 수
     uvec4 offsets;    // 타일 표 시작 단어, 목록 시작 단어, 타일 한 변, 0
+    vec4 worldToCam;  // 월드 → 카메라의 이동 xy, 0, 0
+    vec4 shadow;      // 기준 판 표본 수, 걸음(텍셀), 0, 0 (HLb)
 } params;
 layout(set = 0, binding = 1) uniform texture2D gbufferTextures[3];
 layout(set = 0, binding = 2) uniform sampler gbufferSampler;
@@ -50,6 +52,10 @@ layout(set = 1, binding = 0, std140) uniform Lights2D {
 YrLight2D yrLight2D(uint i) {
     return lights2d.lights[i];
 }
+#endif
+
+#ifdef YR_SHADOW_REFERENCE
+#include "shadow2d_reference.glsl"
 #endif
 
 layout(location = 0) in vec2 inClip;
@@ -102,6 +108,15 @@ vec3 yrShade2D(YrLight2D light, vec3 world, vec3 n, vec3 albedo, float roughness
     return ((1.0 - F) * albedo + vec3(YR_PI * specular)) * radiance * nl;
 }
 
+// 빛 하나 + 그림자(그 빛이 무엇이라도 주고 그림자를 드리울 때만 셈).
+vec3 yrLightContribution2D(YrLight2D light, vec3 p, vec3 n, vec3 albedo, float roughness, float f0, ivec2 size) {
+    vec3 c = yrShade2D(light, p, n, albedo, roughness, f0);
+#ifdef YR_SHADOW_REFERENCE
+    if (light.spot.z > 0.5 && (c.r > 0.0 || c.g > 0.0 || c.b > 0.0)) { c *= yrShadowReference(light, p, size); }
+#endif
+    return c;
+}
+
 void main() {
     vec3 clip = vec3(inClip, 1.0);
     vec2 cam = vec2(dot(params.clipToCamX.xyz, clip), dot(params.clipToCamY.xyz, clip));
@@ -133,7 +148,7 @@ void main() {
     vec3 color = albedo.rgb * params.ambient.rgb;
     uint directional = params.counts.y;
     for (uint i = 0u; i < directional; ++i) {
-        color += yrShade2D(yrLight2D(i), p, n, albedo.rgb, spec.r, spec.g);
+        color += yrLightContribution2D(yrLight2D(i), p, n, albedo.rgb, spec.r, spec.g, size);
     }
 #ifdef YR_LIGHT2D_TILES
     uvec2 t = min(uvec2(max(cam, vec2(0.0))) / params.offsets.z, params.counts.zw - 1u);
@@ -142,11 +157,11 @@ void main() {
     uint count = lights2d.words[params.offsets.x + tile * 2u + 1u];
     for (uint j = 0u; j < count; ++j) {
         uint i = lights2d.words[params.offsets.y + start + j];
-        color += yrShade2D(yrLight2D(i), p, n, albedo.rgb, spec.r, spec.g);
+        color += yrLightContribution2D(yrLight2D(i), p, n, albedo.rgb, spec.r, spec.g, size);
     }
 #else
     for (uint i = directional; i < params.counts.x; ++i) {
-        color += yrShade2D(yrLight2D(i), p, n, albedo.rgb, spec.r, spec.g);
+        color += yrLightContribution2D(yrLight2D(i), p, n, albedo.rgb, spec.r, spec.g, size);
     }
 #endif
     outColor = vec4(color, 1.0);

@@ -1594,7 +1594,7 @@ namespace yr {
         vec4 directionType;
         /// 선형 RGB 색과 세기.
         vec4 colorIntensity;
-        /// 스폿의 cos(안쪽 각)·cos(바깥 각), 그림자를 드리우는가(1·0), 0.
+        /// 스폿의 cos(안쪽 각)·cos(바깥 각), 그림자를 드리우는가(1·0), 광원 크기(점·스폿 반지름 / 방향광 각반지름, HLb).
         vec4 spot;
     };
     static_assert(sizeof(SceneLightData2D) == 64, "SceneLightData2D 는 64B");
@@ -1632,6 +1632,10 @@ namespace yr {
         float getElevation() const noexcept { return elevation; }
         /// 그림자를 드리우는가(spec-32 축 5, 그림자 단계 HLc~ 에서 읽음). 기본 켬.
         void setCastShadow(bool on) noexcept { castShadow = on; }
+        /// 광원 크기(반그림자, spec-32 HLb): 점광·스폿은 구의 반지름(월드 단위), 방향광은 각반지름(라디안). 0 이면 점(또렷한 그림자).
+        /// 음수이거나 유한하지 않으면 알린 뒤 false, 방향광 각반지름은 π/4 미만이어야 합니다(지금 종류로 봄). 기본 0.
+        bool setSourceRadius(float r);
+        float getSourceRadius() const noexcept { return sourceRadius; }
         bool getCastShadow() const noexcept { return castShadow; }
 
     protected:
@@ -1649,6 +1653,7 @@ namespace yr {
         float inner = 0.0f;
         float outer = 0.785398163f;
         float elevation = 0.785398163f;
+        float sourceRadius = 0.0f;
         LightType type = LightType::POINT;
         bool castShadow = true;
     };
