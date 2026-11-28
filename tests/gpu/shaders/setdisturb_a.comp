@@ -1,0 +1,11 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// setdisturb 블록(Vulkan 세트 흐트러짐)의 레이아웃 A 컴퓨트: 세트 0 의 저장 버퍼 칸 pc.info.x 에 pc.info.y 를 씁니다.
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Out { uint v[]; };
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    v[pc.info.x] = uint(pc.info.y);
+}

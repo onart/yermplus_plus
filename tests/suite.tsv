@@ -60,6 +60,7 @@ gpu	rtmaskgi	-	10,20,30,40,50	0.001	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUP
 gpu	rtmaskperf	1920x1080	1729	0	0	0	-	-	perf,noref	측정(Release) — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	storagearray	448x256	-	0	0	0	-	-	-	-
 gpu	storagecopy	-	3	0	0	0	-	-	-	-
+gpu	setdisturb	-	-	0	0	0	-	-	-	-
 gpu	intformat	-	3	0	0	0	-	-	-	-
 gpu	limits	-	-	0	0	0	-	-	-	-
 gpu	temporal	256x144	9	0	0	0	-	-	-	-

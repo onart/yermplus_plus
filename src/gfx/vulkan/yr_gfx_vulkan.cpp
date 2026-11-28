@@ -5931,6 +5931,14 @@ namespace yr {
                 for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
                     if(p->bound[k].layout != l) p->bound[k].layout = nullptr;
                 }
+                // 앞 자리(k < s)도: Vulkan 은 레이아웃 l 로 s 를 묶을 때 l 과 k 까지 호환이 아닌 레이아웃으로 묶였던 앞 자리를 흐트러뜨림(disturbed).
+                // 우리 기록만 남으면 다음에 같은 세트를 생략해 버리므로(세트 0 을 쓰는 그리기 → 세트 0 이 빈 그리기 → 다시 앞의 것) 지움.
+                for(uint32_t k = 0; k < s; ++k) {
+                    const LayoutCache::PipelineLayoutEntry* bl = p->bound[k].layout;
+                    if(!bl || bl == l) continue;
+                    const bool same = bl->pushSize == l->pushSize && bl->stages == l->stages && k < bl->setCount && yr::equal(l->sets, l->sets + k + 1, bl->sets);
+                    if(!same) p->bound[k].layout = nullptr;
+                }
             }
             p->markUsed(w.set->graphicsUse);
             for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
@@ -8247,6 +8255,13 @@ namespace yr {
                 std::memcpy(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount);
                 for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
                     if(d->bound[k].layout != l) d->bound[k].layout = nullptr;
+                }
+                // 앞 자리 흐트러짐: RenderPass::draw 와 같음
+                for(uint32_t k = 0; k < s; ++k) {
+                    const LayoutCache::PipelineLayoutEntry* bl = d->bound[k].layout;
+                    if(!bl || bl == l) continue;
+                    const bool same = bl->pushSize == l->pushSize && bl->stages == l->stages && k < bl->setCount && yr::equal(l->sets, l->sets + k + 1, bl->sets);
+                    if(!same) d->bound[k].layout = nullptr;
                 }
             }
             d->markUsed(w.set->graphicsUse);

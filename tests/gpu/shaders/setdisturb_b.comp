@@ -1,0 +1,12 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// setdisturb 블록의 레이아웃 B 컴퓨트: 세트 0 은 비워 두고(선언 없음) 세트 1 의 저장 버퍼 칸 pc.info.x 에 pc.info.y 를 씁니다.
+//   A 와 세트 0 이 호환이 아니므로 Vulkan 에서는 이것을 세트 1 에 묶을 때 A 가 묶어 둔 세트 0 이 흐트러집니다(disturbed).
+layout(local_size_x = 1) in;
+
+layout(set = 1, binding = 0, std430) writeonly buffer Out { uint w[]; };
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    w[pc.info.x] = uint(pc.info.y);
+}

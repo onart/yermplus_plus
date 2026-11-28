@@ -218,7 +218,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         SOURCES pattern.vert pattern.frag subpass_full.vert subpass_hdr.frag subpass_tone.frag subpass_tone_tex.frag subpass_blit.frag
                 ktx2.vert ktx2_2d.frag ktx2_array.frag ktx2_cube.frag
                 viewray_raster.vert viewray_raster.frag viewray_sweep.frag proxybox_color.frag proxybox_sphere.frag
-                rq_object.vert rq_object.frag msaa.vert msaa.frag probesynth_mixed.frag probesynth_fill.comp probesynth_probes.comp probesynth_blit.frag storagearray_fill.comp storagearray_seed.comp storagearray_reduce.comp storagearray_show.frag storagecopy_fill3d.comp intformat_write.frag intformat_fetch.frag intformat_float.frag intformat_store.comp intformat_rw.comp
+                rq_object.vert rq_object.frag msaa.vert msaa.frag probesynth_mixed.frag probesynth_fill.comp probesynth_probes.comp probesynth_blit.frag storagearray_fill.comp storagearray_seed.comp storagearray_reduce.comp storagearray_show.frag storagecopy_fill3d.comp setdisturb_a.comp setdisturb_b.comp setdisturb_a.frag setdisturb_b.frag intformat_write.frag intformat_fetch.frag intformat_float.frag intformat_store.comp intformat_rw.comp
                 probeconv_trace.comp probeconv_dump.comp probeconv_blit.frag rtmaskpath_blit.frag
                 depthpyramid_fill.frag depthpyramid_show.frag depthpyramid_show_atlas.frag
                 ssao_show.frag ssaolit_blit.frag ssr_fill.frag
