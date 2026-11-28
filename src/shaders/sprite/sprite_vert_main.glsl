@@ -14,6 +14,10 @@ layout(location = 1) out vec4 outColor;
 #ifdef YR_MASK
 layout(location = 2) out vec2 outWorld;   // 월드 점(마스크)
 #endif
+#ifdef YR_LIT
+#include "lit2d_vert.glsl"
+layout(location = 2) out vec4 outFrame;   // 법선 텍스처 → 월드(lit2d.glsl)
+#endif
 
 void main() {
     vec2 c = yrQuadCorner();
@@ -22,6 +26,12 @@ void main() {
     vec3 clip = view.viewProj * (instance.model * vec3(local, 1.0));
 #ifdef YR_MASK
     outWorld = (instance.model * vec3(local, 1.0)).xy;
+#endif
+#ifdef YR_LIT
+    // 지역(텍스처) → 월드: 항목 행렬 × 회전 × 크기 부호.
+    vec2 sg = vec2(inSize.x < 0.0 ? -1.0 : 1.0, inSize.y < 0.0 ? -1.0 : 1.0);
+    mat2 m2 = mat2(instance.model[0].xy, instance.model[1].xy) * mat2(inRotation.x, inRotation.y, -inRotation.y, inRotation.x) * mat2(sg.x, 0.0, 0.0, sg.y);
+    outFrame = yrLit2DFrame(vec4(m2[0], m2[1]));
 #endif
     outUV = mix(inUV.xy, inUV.zw, c);
     outColor = inColor;

@@ -9,6 +9,8 @@
 //   종류    SpritePipeline 이 BACK_TO_FRONT 종류 하나를 등록합니다. 2D 는 깊이 없이 그리는 순서가 겹침을 정하므로 불투명·블렌드가
 //           같은 종류에 그립니다(불투명은 블렌드만 끔). 층은 항목의 정렬 우선순위(setSortPriority, 작을수록 먼저 = 아래)로 나눕니다.
 //           노드에 addTarget(node, key, &pipeline.pass(), 1) 처럼 줍니다. 깊이 타깃은 쓰지 않습니다(있어도 시험·쓰기 없음).
+//           빛 받는 머티리얼(SpriteMode::LIT·도형 setLit, spec-32 HLa)은 pass() 대신 gbuffer() 종류(BACK_TO_FRONT, 여유 띠 종류)에 G 버퍼
+//           칸 셋을 씁니다 — 잇기·칸 꼴은 scene/yr_light2d.h. 마스크·그라디언트와는 함께 쓰지 않습니다(LIT 판 없음).
 //   흐름    정점 버퍼가 없습니다(널 메시, TRIANGLE_STRIP 정점 넷 — 셰이더가 gl_VertexIndex 로 귀퉁이를 만듦). 사각형 하나가 인스턴스
 //           하나이고, 묶음(SpriteBatch·GlyphRun)이 갱신 가능 인스턴스 메시를 들고 그리기 한 번에 그립니다. 묶음을 합치는 것은 윗단 몫입니다
 //           (엔진은 항목을 알아서 합치지 않음). 뒷면을 버리지 않습니다(뒤집은 크기·Transform 도 그림).
@@ -56,6 +58,8 @@ namespace yr {
 
         /// 2D 빌트인이 그리는 종류(BACK_TO_FRONT). addTarget 에 &pass(), 1 로.
         const ScenePass& pass() const noexcept { return kind; }
+        /// LIT 머티리얼이 G 버퍼를 쓰는 종류(BACK_TO_FRONT, 여유 띠 종류 — scene/yr_light2d.h 머리말 "잇기"). G 버퍼 노드에 &gbuffer(), 1 로.
+        const ScenePass& gbuffer() const noexcept { return gbufferKind; }
 
     private:
         friend class SpriteMaterial;
@@ -67,6 +71,7 @@ namespace yr {
         friend class TileMaterial;
 
         ScenePass kind;
+        ScenePass gbufferKind;
         ShaderModule spriteVertex;
         ShaderModule spriteFragment;
         ShaderModule glyphVertex;
@@ -109,6 +114,14 @@ namespace yr {
         ShaderModule glyphSnapMaskVertex;
         ShaderModule glyphBitmapMaskFragment;
         ShaderModule glyphSdfMaskFragment;
+        ShaderModule spriteLitVertex;      // LIT 판(spec-32 HLa)
+        ShaderModule spriteLitFragment;
+        ShaderModule nineSliceLitVertex;
+        ShaderModule tileLitVertex;
+        ShaderModule tileLitFragment;
+        ShaderModule sdfShapeLitFragment;
+        ShaderModule polylineLitFragment;
+        ShaderModule polygonLitFragment;
         Texture white;
         /// 마스크 판 세트에서 한쪽 샘플러만 줄 때 다른 쪽에 쓰는 것(SamplerCreationOptions{}, yr_mask2d.h 머리말 "샘플러").
         Sampler defaultSampler;
@@ -120,6 +133,9 @@ namespace yr {
         SOLID,
         /// 보통 알파 블렌드(AlphaBlend::normal, 곱하지 않은 알파).
         BLENDED,
+        /// 빛 받음(spec-32 HLa, scene/yr_light2d.h): pass() 대신 gbuffer() 종류에 G 버퍼 칸 셋을 씁니다(알파 0.5 미만은 버림, 블렌드 없음).
+        /// 마스크와 함께 쓰지 않습니다(setMask 가 거절).
+        LIT,
     };
 
     /// 스프라이트 머티리얼: 텍스처 × 색(세트 2 의 정적 UBO) × 스프라이트마다의 색. 항목에 Material 로 그대로 줍니다.
@@ -145,6 +161,14 @@ namespace yr {
         /// 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setMask(const Mask2D* m);
         const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
+        /// LIT 모드의 빛 입력 텍스처(spec-32 HLa, scene/yr_light2d.h 머리말 "G 버퍼"): 법선(OpenGL 꼴 RGB)·높이(R)·스페큘러(R 거칠기·
+        /// G 세기 배율). nullptr 이면 그 칸 없음(법선은 높이 기울기로 유도, 높이는 바닥만, 스페큘러는 setSpecular 값 그대로). 색 쪽 uv·
+        /// 샘플러를 같이 씁니다(핸들 복사). 세트를 새로 만들고, 만들기 전이면 기억만 합니다. 세트 실패면 false(기억은 바뀜).
+        bool setLightTextures(const Texture* normal, const Texture* height, const Texture* specular);
+        /// LIT 높이(월드 단위) = base + 높이 텍스처 R × scale. 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 0·1.
+        bool setHeight(float base, float scale = 1.0f);
+        /// LIT 스페큘러: 거칠기·세기(수직 반사율 F0, 둘 다 0~1 — 텍스처가 있으면 그 R·G 를 곱함). 범위 밖이면 알린 뒤 false. 기본 0.5·0.04.
+        bool setSpecular(float roughness, float intensity);
 
     private:
         bool makeSet(ShaderResourceSet* out) const;
@@ -152,11 +176,13 @@ namespace yr {
         struct alignas(16) Block {
             vec4 color{ 1, 1, 1, 1 };
             vec4 mask[detail::MASK_VECTORS] = {};
+            vec4 lit[2] = { { 0, 1, 0, 0 }, { 0.5f, 0.04f, 0, 0 } };   // LIT: (바닥, 배율, 높이 텍스처, 법선 텍스처), (거칠기, 세기, 0, 0)
         };
         Texture white;          // 텍스처가 없을 때 쓰는 것(pipeline 에서 받음)
         Sampler defaultSampler;
-        ShaderModule vertex, fragment, maskVertex, maskFragment;
+        ShaderModule vertex, fragment, maskVertex, maskFragment, litVertex, litFragment;
         ScenePass kind;
+        Texture litTextures[3];   // 법선·높이·스페큘러(LIT, 없으면 빈 핸들)
         Texture texture;
         Sampler sampler;
         Texture maskTexture;

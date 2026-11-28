@@ -2,6 +2,7 @@
 #include "yr_tile_map.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
+#include <cmath>
 
 #include "../core/yr_algorithm.h"
 #include <cstring>
@@ -13,10 +14,11 @@ namespace yr {
 
     bool TileMaterial::create(const SpritePipeline& pipeline, SpriteMode mode_) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("TileMaterial::create: 만들지 않은 SpritePipeline"); return false; }
-        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED) {
+        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED && mode_ != SpriteMode::LIT) {
             YR_DEBUG_ALERT("TileMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
+        if (mode_ == SpriteMode::LIT && maskOn) { YR_DEBUG_ALERT("TileMaterial::create: LIT 는 마스크와 함께 쓰지 않음(먼저 setMask(nullptr))"); return false; }
         UniformBuffer ub = block;
         if (!ub) {
             UniformBufferCreationOptions uo;
@@ -35,13 +37,15 @@ namespace yr {
         const ScenePass prevKind = kind;
         block = ub;
         mode = mode_;
-        kind = pipeline.pass();
+        kind = mode_ == SpriteMode::LIT ? pipeline.gbuffer() : pipeline.pass();
         white = pipeline.white;
         defaultSampler = pipeline.defaultSampler;
         vertex = pipeline.tileVertex;
         fragment = pipeline.tileFragment;
         maskVertex = pipeline.tileMaskVertex;
         maskFragment = pipeline.tileMaskFragment;
+        litVertex = pipeline.tileLitVertex;
+        litFragment = pipeline.tileLitFragment;
         ShaderResourceSet s;
         if (!makeSet(&s) || !applyPass()) {
             block = prevBlock;
@@ -49,6 +53,7 @@ namespace yr {
             kind = prevKind;
             return false;
         }
+        if (prevKind.isValid() && prevKind != kind) { clearPass(prevKind); }   // 모드가 종류를 바꿈(LIT ↔ 보통)
         setSet(s);
         return true;
     }
@@ -62,31 +67,38 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 1;
         po.instanceStride = TileChunkBatch::INSTANCE_STRIDE;
-        po.vertexShader = maskOn ? &maskVertex : &vertex;
-        po.fragmentShader = maskOn ? &maskFragment : &fragment;
+        const bool lit = mode == SpriteMode::LIT;
+        po.vertexShader = lit ? &litVertex : maskOn ? &maskVertex : &vertex;
+        po.fragmentShader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
         po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        po.alphaBlend[1] = AlphaBlend::overwrite();   // LIT 의 G 버퍼 칸 1·2
+        po.alphaBlend[2] = AlphaBlend::overwrite();
         return setPass(kind, po);
     }
 
     bool TileMaterial::makeSet(ShaderResourceSet* out) const {
         const UniformBuffer* ubs[1] = { &block };
         const Texture* base = texture ? &texture : &white;
-        const Texture* ts[2] = { base, &maskTexture };
+        const bool lit = mode == SpriteMode::LIT;
+        const Texture* ts[4] = { base, &maskTexture, &white, &white };
+        if (lit) {   // 색, 법선, 높이, 스페큘러(없는 칸은 흰 텍스처 — 블록의 있음 표시로 거름)
+            for (uint32_t i = 0; i < 3; ++i) { ts[1 + i] = litTextures[i] ? &litTextures[i] : &white; }
+        }
         // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
         const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
         ShaderResourceSetCreationOptions o;
-        o.shader = maskOn ? &maskFragment : &fragment;
+        o.shader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
         o.textures = ts;
-        o.textureCount = maskOn ? 2 : 1;
+        o.textureCount = lit ? 4 : maskOn ? 2 : 1;
         o.samplers = ss;
-        o.samplerCount = maskOn ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
+        o.samplerCount = (lit || maskOn) ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
         *out = Graphics::createShaderResourceSet(o);
         if (!*out) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
@@ -117,8 +129,43 @@ namespace yr {
         return true;
     }
 
+    bool TileMaterial::setLightTextures(const Texture* normal, const Texture* height, const Texture* specular) {
+        litTextures[0] = normal ? *normal : Texture();
+        litTextures[1] = height ? *height : Texture();
+        litTextures[2] = specular ? *specular : Texture();
+        data.lit[0].z = height ? 1.0f : 0.0f;
+        data.lit[0].w = normal ? 1.0f : 0.0f;
+        if (!block) { return true; }
+        if (!upload()) { return false; }
+        if (mode != SpriteMode::LIT) { return true; }
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        setSet(s);
+        return true;
+    }
+
+    bool TileMaterial::setHeight(float base, float scale) {
+        if (!std::isfinite(base) || !std::isfinite(scale)) { YR_DEBUG_ALERT("TileMaterial::setHeight: 유한하지 않음"); return false; }
+        data.lit[0].x = base;
+        data.lit[0].y = scale;
+        if (!block) { return true; }
+        return upload();
+    }
+
+    bool TileMaterial::setSpecular(float roughness, float intensity) {
+        if (!(roughness >= 0.0f && roughness <= 1.0f && intensity >= 0.0f && intensity <= 1.0f)) {
+            YR_DEBUG_ALERT("TileMaterial::setSpecular: 0~1 밖");
+            return false;
+        }
+        data.lit[1].x = roughness;
+        data.lit[1].y = intensity;
+        if (!block) { return true; }
+        return upload();
+    }
+
     bool TileMaterial::setMask(const Mask2D* m) {
         if (m && !m->isValid()) { YR_DEBUG_ALERT("TileMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m && mode == SpriteMode::LIT) { YR_DEBUG_ALERT("TileMaterial::setMask: LIT 는 마스크와 함께 쓰지 않음"); return false; }
         const bool was = maskOn;
         if (m) {
             maskTexture = *m->texture;

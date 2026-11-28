@@ -444,16 +444,16 @@ node SCENE
 node SCENE_2D
   what  2D 씬(Scene2D·View2D·RenderItem2D)
   needs SCENE
-  sym   src/scene/yr_scene.h Scene2DBase View2D RenderItem2DBase Scene2D
-  sym   src/scene/yr_scene.cpp Scene2DBase::* View2D::* RenderItem2DBase::* Scene2D<*>::*
+  sym   src/scene/yr_scene.h Scene2DBase View2D RenderItem2DBase Scene2D SceneLight2DBase SceneLight2D SceneLightData2D
+  sym   src/scene/yr_scene.cpp Scene2DBase::* View2D::* RenderItem2DBase::* Scene2D<*>::* SceneLight2DBase::*
   file  src/shaders/sprite/view2d_layout.glsl
   test  gpu/scissor2d gpu/os2dperf
 
 node SPRITE
   what  2D 스프라이트 파이프라인(장부 H5)
   needs SCENE_2D ALGORITHM
-  file  src/scene/yr_sprite.h src/scene/yr_sprite.cpp src/scene/yr_mask2d.h src/scene/yr_mask2d.cpp src/shaders/sprite/mask.glsl src/shaders/sprite/sprite.vert src/shaders/sprite/sprite.frag src/shaders/sprite/sprite_* src/shaders/sprite/glyph* src/shaders/sprite/sdf_shape* src/shaders/sprite/polyline* src/shaders/sprite/polygon* src/shaders/sprite/nine_slice* src/shaders/sprite/tile* src/shaders/sprite/gradient.glsl   # 글리프·도형·9-slice·타일맵 셰이더: SpritePipeline::create 가 같이 엮음(묶음 5 물음, spec-31 OS1a·OS1b·OS1d·OS2a)
-  test  gpu/sprite gpu/shape2d gpu/polyline2d gpu/nineslice gpu/tilemap gpu/gradient2d gpu/mask2d unit/mask2d
+  file  src/scene/yr_sprite.h src/scene/yr_sprite.cpp src/scene/yr_mask2d.h src/scene/yr_mask2d.cpp src/shaders/sprite/mask.glsl src/shaders/sprite/sprite.vert src/shaders/sprite/sprite.frag src/shaders/sprite/sprite_* src/shaders/sprite/glyph* src/shaders/sprite/sdf_shape* src/shaders/sprite/polyline* src/shaders/sprite/polygon* src/shaders/sprite/nine_slice* src/shaders/sprite/tile* src/shaders/sprite/gradient.glsl src/shaders/sprite/lit2d*   # LIT 판(spec-32 HLa)도 같이. 글리프·도형·9-slice·타일맵 셰이더: SpritePipeline::create 가 같이 엮음(묶음 5 물음, spec-31 OS1a·OS1b·OS1d·OS2a)
+  test  gpu/sprite gpu/shape2d gpu/polyline2d gpu/nineslice gpu/tilemap gpu/gradient2d gpu/mask2d unit/mask2d gpu/hl_lit
 
 node SPRITE_ANIM
   what  2D 스프라이트 시트(SPRITE_SHEET)·컷 애니메이션(SPRITE_ANIM) 애셋, 재생기 SpriteAnimator, 윗단 컴포넌트 SpriteAnimRenderer(spec-31 OS1c)
@@ -484,6 +484,12 @@ node SHAPE2D
   needs SPRITE ALGORITHM
   file  src/scene/yr_shape2d.h src/scene/yr_shape2d.cpp src/scene/yr_triangulate.cpp src/scene/yr_gradient2d.h src/scene/yr_gradient2d.cpp
   test  gpu/shape2d gpu/polyline2d unit/triangulate gpu/os2dperf gpu/gradient2d unit/gradient2d
+
+node LIGHT2D
+  what  2D 높이 라이팅(spec-32 HL): 타일 목록 LightTiles2D·조명 패스 Lighting2D — 광원 SceneLight2D·등록은 SCENE_2D, LIT 머티리얼 판은 SPRITE 것
+  needs SCENE_2D SPRITE SCENE ALGORITHM CONTAINERS   # SCENE: 조명 패스 정점 셰이더(deferred_lighting.vert)를 같이 씀
+  file  src/scene/yr_light2d.h src/scene/yr_light2d.cpp src/scene/yr_light2d_tiles.cpp src/shaders/sprite/lighting2d*
+  test  gpu/hl_lit unit/hl_tiles
 
 node UNLIT
   what  Unlit 파이프라인·머티리얼

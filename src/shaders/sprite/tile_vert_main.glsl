@@ -11,6 +11,10 @@ layout(location = 1) out vec4 outColor;
 #ifdef YR_MASK
 layout(location = 2) out vec2 outWorld;   // 월드 점(마스크)
 #endif
+#ifdef YR_LIT
+#include "lit2d_vert.glsl"
+layout(location = 2) out vec4 outFrame;   // 법선 텍스처 → 월드(lit2d.glsl)
+#endif
 
 void main() {
     vec2 c = yrQuadCorner();
@@ -35,6 +39,14 @@ void main() {
     vec3 clip = view.viewProj * (instance.model * vec3(local, 1.0));
 #ifdef YR_MASK
     outWorld = (instance.model * vec3(local, 1.0)).xy;
+#endif
+#ifdef YR_LIT
+    // 칸 안 텍스처 축 → 지역: 읽는 점 t = D·Y·X(c)(차례 X, Y, D) 라 텍스처 벡터의 지역 = X·Y·D(맞바꿈 먼저, 그다음 y·x 행 부호).
+    mat2 f = (flags & 4u) != 0u ? mat2(0.0, 1.0, 1.0, 0.0) : mat2(1.0);
+    if ((flags & 2u) != 0u) { f[0].y = -f[0].y; f[1].y = -f[1].y; }
+    if ((flags & 1u) != 0u) { f[0].x = -f[0].x; f[1].x = -f[1].x; }
+    mat2 m2 = mat2(instance.model[0].xy, instance.model[1].xy) * f;
+    outFrame = yrLit2DFrame(vec4(m2[0], m2[1]));
 #endif
     outUV = uv0 + t * material.atlas2.xy;
     outColor = vec4(1.0);

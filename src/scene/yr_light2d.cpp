@@ -1,0 +1,335 @@
+#include "yr_light2d.h"
+#include "../core/yr_gfx.h"
+#include "../core/yr_gfx_pass.h"
+#include "../core/yr_log.h"
+#include "../core/yr_algorithm.h"
+
+#include "scene/deferred_lighting_vert_yrsh.h"
+#include "sprite/lighting2d_frag_yrsh.h"
+#include "sprite/lighting2d_tiles_frag_yrsh.h"
+
+#include <cmath>
+#include <cstring>
+
+namespace yr {
+    // ================================================================ Lighting2D
+
+    namespace {
+        /// 세트 0 바인딩 0(std140). lighting2d_main.glsl 의 Params 와 같은 꼴.
+        struct alignas(16) Lighting2DParams {
+            vec4 clipToCamX;    // 회전한 클립 xy → 화면(카메라) 픽셀
+            vec4 clipToCamY;
+            vec4 camToWorldX;   // 카메라 픽셀 → 월드
+            vec4 camToWorldY;
+            vec4 view;          // 월드 → 카메라 2×2 (00, 01, 10, 11) — 높이 기울기를 월드로 돌림
+            vec4 gbuffer;       // 화면 원점 오프셋 x·y, G 버퍼 너비·높이
+            vec4 ambient;
+            uvec4 counts;       // 빛 수, 방향광 수, 타일 열 수, 타일 행 수
+            uvec4 offsets;      // 타일 표 시작 단어, 목록 시작 단어, 타일 한 변, 0
+        };
+        constexpr uint32_t TILE = 16;
+        constexpr uint32_t LIGHT_WORDS = sizeof(SceneLightData2D) / 4;
+    }
+
+    Lighting2D::~Lighting2D() {
+        if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+    }
+
+    bool Lighting2D::create() {
+        if (isCreated()) { return true; }
+        const bool storageOk = Graphics::supports(GfxFeature::STORAGE_BUFFER);
+        ShaderModuleCreationOptions so;
+        so.data = deferred_lighting_vert_yrsh;
+        so.size = deferred_lighting_vert_yrsh_size;
+        ShaderModule vs = Graphics::createShaderModule(so);
+        if (storageOk) { so.data = lighting2d_tiles_frag_yrsh; so.size = lighting2d_tiles_frag_yrsh_size; }
+        else { so.data = lighting2d_frag_yrsh; so.size = lighting2d_frag_yrsh_size; }
+        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        SamplerCreationOptions sa;
+        sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+        Sampler smp = fs ? Graphics::createSampler(sa) : Sampler();
+        UniformBufferCreationOptions uo;
+        uo.size = sizeof(Lighting2DParams);
+        UniformBuffer pb = smp ? Graphics::createUniformBuffer(uo) : UniformBuffer();
+        UniformBuffer lb;
+        ShaderResourceSet ls;
+        if (pb && !storageOk) {
+            uo.size = LIGHT2D_UNIFORM_MAX * sizeof(SceneLightData2D);
+            lb = Graphics::createUniformBuffer(uo);
+            if (lb) {
+                const UniformBuffer* ubs[1] = { &lb };
+                ShaderResourceSetCreationOptions o;
+                o.shader = &fs;
+                o.set = 1;
+                o.uniformBuffers = ubs;
+                o.uniformBufferCount = 1;
+                ls = Graphics::createShaderResourceSet(o);
+            }
+        }
+        if (!pb || (!storageOk && !ls)) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("Lighting2D::create: 셰이더·버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        vertexShader = vs;
+        fragmentShader = fs;
+        nearest = smp;
+        params = pb;
+        lightBuffer = lb;
+        lightSet = ls;
+        tiled = storageOk;
+        cache.clear();
+        if (sources[0]) { setSources(sources[0], sources[1], sources[2]); }
+        return true;
+    }
+
+    void Lighting2D::setView(View2D* view_) {
+        view = view_;
+        setPredecessor(0, view_ ? static_cast<ExecGraph*>(view_) : nullptr);
+    }
+
+    bool Lighting2D::setTarget(PassGraph* node_, int key_) {
+        if (!node_) { YR_DEBUG_ALERT("Lighting2D::setTarget: nullptr"); return false; }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("Lighting2D::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        node = node_;
+        key = key_;
+        return true;
+    }
+
+    bool Lighting2D::setSources(const Texture& albedo, const Texture& normalHeight, const Texture& specular) {
+        if (!isCreated() || !albedo || !normalHeight || !specular) { YR_DEBUG_ALERT("Lighting2D::setSources: 만들기 전이거나 빈 텍스처"); return false; }
+        if (normalHeight.width() != albedo.width() || normalHeight.height() != albedo.height() ||
+            specular.width() != albedo.width() || specular.height() != albedo.height()) {
+            YR_DEBUG_ALERT("Lighting2D::setSources: 텍스처 크기가 다름");
+            return false;
+        }
+        const UniformBuffer* ubs[1] = { &params };
+        const Texture* t[3] = { &albedo, &normalHeight, &specular };
+        const Sampler* s[1] = { &nearest };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &fragmentShader;
+        o.set = 0;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        o.textures = t;
+        o.textureCount = 3;
+        o.samplers = s;
+        o.samplerCount = 1;
+        ShaderResourceSet made = Graphics::createShaderResourceSet(o);
+        if (!made) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("Lighting2D::setSources: 세트", static_cast<uint32_t>(Graphics::lastResult())); }
+            return false;
+        }
+        sourceSet = made;
+        sources[0] = albedo;
+        sources[1] = normalHeight;
+        sources[2] = specular;
+        return true;
+    }
+
+    void Lighting2D::clearTarget() {
+        if (node && hasSuccessor(node)) {
+            if (node->getRecorder() == this) { node->setRecorder(nullptr); }
+            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+        }
+        node = nullptr;
+    }
+
+    bool Lighting2D::setAmbient(const vec3& c) {
+        if (!(c.x >= 0.0f && c.y >= 0.0f && c.z >= 0.0f && std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z))) {
+            YR_DEBUG_ALERT("Lighting2D::setAmbient: 음수이거나 유한하지 않은 성분");
+            return false;
+        }
+        ambient = c;
+        return true;
+    }
+
+    void Lighting2D::execute() {
+        ready = false;
+        if (!isCreated() || !node || !view || !sourceSet) { return; }
+        const RenderPass pass = node->getPass();
+        if (!pass) { return; }
+        const uint32_t w = pass.width(), h = pass.height();
+        if (w == 0 || h == 0) { return; }
+
+        // 1. 사상: 회전한 클립 → 화면 픽셀(View2D 의 조합과 같은 투영의 역), 카메라 픽셀 → 월드.
+        const cmat4 p4 = projectionPixels<cmat4>(float(w), float(h), pass.clipConvention());
+        cmat3 proj(p4._11, p4._12, p4._14,
+                   p4._21, p4._22, p4._24,
+                   0.0f, 0.0f, 1.0f);
+        const uint32_t rotation = pass.rotationQuarters();
+        if (rotation != 0) {
+            cmat3 r;
+            r.entry[0] = r.entry[5] = 0.0f;
+            if (rotation == 1) { r.entry[4] = -1.0f; r.entry[1] = 1.0f; }
+            else if (rotation == 2) { r.entry[0] = -1.0f; r.entry[5] = -1.0f; }
+            else { r.entry[4] = 1.0f; r.entry[1] = -1.0f; }
+            proj = r * proj;
+        }
+        cmat3 clipToCam, worldToCam;
+        const cmat3 g = view->camera.getGlobalTransform();
+        if (!proj.affineInverse2D(&clipToCam) || !g.affineInverse2D(&worldToCam)) { return; }
+
+        // 2. 빛 모으기: 보기가 컬링한 것, 방향광 먼저(씬 차례·씬 안 차례 그대로).
+        gathered.clear();
+        uint32_t directional = 0;
+        for (int pass2 = 0; pass2 < 2; ++pass2) {
+            for (const View2D::Link& l : view->links) {
+                const Scene2DBase& sc = *l.scene;
+                if (l.revision != sc.revision) { continue; }   // 보기 갱신 뒤 씬이 바뀜(다음 프레임에 맞춰짐)
+                for (uint32_t i : l.visibleLights) {
+                    if (i >= sc.lightData.size()) { continue; }
+                    const SceneLightData2D& d = sc.lightData[i];
+                    const bool dir = d.directionType.w < 0.5f;
+                    if (dir != (pass2 == 0)) { continue; }
+                    gathered.pushBack(d);
+                    if (dir) { ++directional; }
+                }
+            }
+        }
+        uint32_t n = uint32_t(gathered.size());
+        dropped = 0;
+        if (!tiled && n > LIGHT2D_UNIFORM_MAX) {
+            // 중요도(세기 × 색 최댓값 × 범위², 방향광은 무한) 내림차순으로 상한까지. 같은 값은 앞 것이 먼저(안정 정렬).
+            importance.resize(n);
+            order.resize(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                const SceneLightData2D& d = gathered[i];
+                const float c = yr::max(d.colorIntensity.x, yr::max(d.colorIntensity.y, d.colorIntensity.z)) * d.colorIntensity.w;
+                importance[i] = i < directional ? INFINITY : c * d.positionRange.w * d.positionRange.w;
+                order[i] = i;
+            }
+            for (uint32_t i = 1; i < n; ++i) {   // 삽입 정렬(넘칠 때만, 빛 수가 적음)
+                const uint32_t v = order[i];
+                uint32_t j = i;
+                while (j > 0 && importance[order[j - 1]] < importance[v]) { order[j] = order[j - 1]; --j; }
+                order[j] = v;
+            }
+            Array<SceneLightData2D> kept;
+            kept.resize(LIGHT2D_UNIFORM_MAX);
+            uint32_t keptDirectional = 0;
+            for (uint32_t i = 0; i < LIGHT2D_UNIFORM_MAX; ++i) {   // 방향광이 앞(중요도 무한)이라 차례가 유지됨
+                kept[i] = gathered[order[i]];
+                if (order[i] < directional) { ++keptDirectional; }
+            }
+            dropped = n - LIGHT2D_UNIFORM_MAX;
+            gathered = std::move(kept);
+            n = LIGHT2D_UNIFORM_MAX;
+            directional = keptDirectional;
+        }
+        listed = n;
+
+        // 3. 빛 버퍼: GLES 판은 UBO, 타일 판은 저장 버퍼(빛 + 타일 표 + 목록).
+        Lighting2DParams pr{};
+        const uint32_t columns = (w + TILE - 1) / TILE, rows = (h + TILE - 1) / TILE;
+        if (tiled) {
+            const float sx = std::sqrt(worldToCam.entry[0] * worldToCam.entry[0] + worldToCam.entry[1] * worldToCam.entry[1]);
+            const float sy = std::sqrt(worldToCam.entry[4] * worldToCam.entry[4] + worldToCam.entry[5] * worldToCam.entry[5]);
+            const float scale = yr::max(sx, sy);
+            circles.resize(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                const SceneLightData2D& d = gathered[i];
+                const float* m = worldToCam.entry;
+                const float x = d.positionRange.x, y = d.positionRange.y;
+                circles[i] = { m[0] * x + m[4] * y + m[8], m[1] * x + m[5] * y + m[9], i < directional ? -1.0f : d.positionRange.w * scale };
+            }
+            Array<uint32_t> table;
+            tiles.build(circles.data(), n, TILE, columns, rows, &table);
+            const uint32_t tableStart = n * LIGHT_WORDS;
+            words.resize(tableStart + uint32_t(table.size()));
+            if (n) { std::memcpy(words.data(), gathered.data(), size_t(n) * sizeof(SceneLightData2D)); }
+            if (!table.empty()) { std::memcpy(words.data() + tableStart, table.data(), table.size() * 4); }
+            if (words.empty()) { words.pushBack(0); }
+            pr.offsets = uvec4(tableStart, tableStart + columns * rows * 2, TILE, 0);
+            const uint32_t need = uint32_t(words.size());
+            if (need > storageCapacity || !storage) {
+                const uint32_t cap = yr::max(need, storageCapacity * 2);
+                StorageBufferCreationOptions o;
+                o.size = cap * 4;
+                o.fixed = false;
+                StorageBuffer sb = Graphics::createStorageBuffer(o);
+                ShaderResourceSet ns;
+                if (sb) {
+                    const StorageBuffer* sbs[1] = { &sb };
+                    ShaderResourceSetCreationOptions so;
+                    so.shader = &fragmentShader;
+                    so.set = 1;
+                    so.storageBuffers = sbs;
+                    so.storageBufferCount = 1;
+                    ns = Graphics::createShaderResourceSet(so);
+                }
+                if (!ns) {
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                        YR_DEBUG_ALERT("Lighting2D: 빛 저장 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    }
+                    return;
+                }
+                storage = sb;
+                lightSet = ns;
+                storageCapacity = cap;
+            }
+            if (!storage.update(words.data(), 0, 0, need * 4)) { return; }
+        }
+        else if (n && !lightBuffer.update(gathered.data(), 0, 0, n * uint32_t(sizeof(SceneLightData2D)))) { return; }
+
+        // 4. 칸.
+        const float* c = clipToCam.entry;
+        pr.clipToCamX = vec4(c[0], c[4], c[8], 0.0f);
+        pr.clipToCamY = vec4(c[1], c[5], c[9], 0.0f);
+        pr.camToWorldX = vec4(g.entry[0], g.entry[4], g.entry[8], 0.0f);
+        pr.camToWorldY = vec4(g.entry[1], g.entry[5], g.entry[9], 0.0f);
+        pr.view = vec4(worldToCam.entry[0], worldToCam.entry[4], worldToCam.entry[1], worldToCam.entry[5]);
+        const uint32_t gw = sources[0].width(), gh = sources[0].height();
+        pr.gbuffer = vec4(float(detail::heightMarginOffset(gw, view->heightMargin)), float(detail::heightMarginOffset(gh, view->heightMargin)), float(gw), float(gh));
+        pr.ambient = vec4(ambient.x, ambient.y, ambient.z, 0.0f);
+        pr.counts = uvec4(n, directional, columns, rows);
+        if (!params.update(&pr)) { return; }
+
+        // 5. 파이프라인(배치마다 한 번).
+        const TargetLayout layout = pass.targetLayout();
+        bool have = false;
+        for (const Cached& k : cache) {
+            if (k.layout == layout) { have = true; break; }
+        }
+        if (!have) {
+            PipelineCreationOptions po;
+            po.vertexShader = &vertexShader;
+            po.fragmentShader = &fragmentShader;
+            po.cullMode = Culling::NONE;
+            po.depthStencil.depthTest = false;
+            po.depthStencil.depthWrite = false;
+            po.alphaBlend[0] = AlphaBlend::overwrite();
+            po.targets = layout;
+            Cached k{ layout, Graphics::createPipeline(po) };
+            if (!k.pipeline) {
+                if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }
+                YR_DEBUG_ALERT("Lighting2D: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            cache.pushBack(std::move(k));
+        }
+        ready = true;
+    }
+
+    void Lighting2D::record(RenderPass& pass) {
+        if (!ready || !sourceSet || !lightSet) { return; }
+        const TargetLayout layout = pass.targetLayout();
+        const Cached* cached = nullptr;
+        for (const Cached& k : cache) {
+            if (k.layout == layout) { cached = &k; break; }
+        }
+        if (!cached || !cached->pipeline) { return; }
+        const float push[4] = { float(pass.rotationQuarters()), 0.0f, 0.0f, 0.0f };
+        DrawItem d;
+        d.pipeline = &cached->pipeline;
+        d.sets[0] = &sourceSet;
+        d.sets[1] = &lightSet;
+        d.push = push;
+        d.pushSize = sizeof(push);
+        d.count = 3;
+        pass.record(d);
+    }
+}

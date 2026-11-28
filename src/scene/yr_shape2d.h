@@ -110,6 +110,14 @@ namespace yr {
         /// 함께면 둘 다 켜진 변형(*_gradient_mask)입니다. 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setMask(const Mask2D* m);
         const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
+        /// 빛 받음(spec-32 HLa, scene/yr_light2d.h): 켜면 pass() 대신 SpritePipeline::gbuffer() 종류에 G 버퍼 칸 셋을 씁니다(덮임 0.5 미만은
+        /// 버림, 법선은 조명 패스가 높이 기울기로 유도). 그라디언트·마스크와 함께 쓰지 않습니다(켜져 있으면 알린 뒤 false). 기본 끔.
+        bool setLit(bool on);
+        bool isLit() const noexcept { return litOn; }
+        /// LIT 높이(바닥 높이, 월드 단위). 유한하지 않으면 알린 뒤 false. 기본 0.
+        bool setHeight(float base);
+        /// LIT 스페큘러: 거칠기·세기(수직 반사율 F0, 0~1). 범위 밖이면 알린 뒤 false. 기본 0.5·0.04.
+        bool setSpecular(float roughness, float intensity);
 
     private:
         /// 지금 변형(gradientOn·maskOn)의 세트 2·조리법을 줍니다.
@@ -118,6 +126,7 @@ namespace yr {
             vec4 color{ 1, 1, 1, 1 };
             vec4 grad[detail::GRADIENT_VECTORS] = {};
             vec4 mask[detail::MASK_VECTORS] = {};
+            vec4 lit[2] = { { 0, 1, 0, 0 }, { 0.5f, 0.04f, 0, 0 } };   // LIT: (바닥 높이, -, -, -), (거칠기, 세기, 0, 0)
         };
         UniformBuffer colorBuffer;
         Block block;
@@ -127,7 +136,10 @@ namespace yr {
         Mask2D mask;
         bool gradientOn = false;
         bool maskOn = false;
+        bool litOn = false;
         ScenePass kind;
+        ScenePass litKind;          // SpritePipeline::gbuffer
+        ShaderModule litFragment;
         /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
         ShaderModule vertices[4], fragments[4];
     };
@@ -245,6 +257,14 @@ namespace yr {
         /// 함께면 둘 다 켜진 변형(*_gradient_mask)입니다. 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setMask(const Mask2D* m);
         const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
+        /// 빛 받음(spec-32 HLa, scene/yr_light2d.h): 켜면 pass() 대신 SpritePipeline::gbuffer() 종류에 G 버퍼 칸 셋을 씁니다(덮임 0.5 미만은
+        /// 버림, 법선은 조명 패스가 높이 기울기로 유도). 그라디언트·마스크와 함께 쓰지 않습니다(켜져 있으면 알린 뒤 false). 기본 끔.
+        bool setLit(bool on);
+        bool isLit() const noexcept { return litOn; }
+        /// LIT 높이(바닥 높이, 월드 단위). 유한하지 않으면 알린 뒤 false. 기본 0.
+        bool setHeight(float base);
+        /// LIT 스페큘러: 거칠기·세기(수직 반사율 F0, 0~1). 범위 밖이면 알린 뒤 false. 기본 0.5·0.04.
+        bool setSpecular(float roughness, float intensity);
 
     private:
         /// 지금 변형(gradientOn·maskOn)의 세트 2·조리법을 줍니다.
@@ -253,6 +273,7 @@ namespace yr {
             vec4 color{ 1, 1, 1, 1 };
             vec4 grad[detail::GRADIENT_VECTORS] = {};
             vec4 mask[detail::MASK_VECTORS] = {};
+            vec4 lit[2] = { { 0, 1, 0, 0 }, { 0.5f, 0.04f, 0, 0 } };   // LIT: (바닥 높이, -, -, -), (거칠기, 세기, 0, 0)
         };
         UniformBuffer colorBuffer;
         Block block;
@@ -262,7 +283,10 @@ namespace yr {
         Mask2D mask;
         bool gradientOn = false;
         bool maskOn = false;
+        bool litOn = false;
         ScenePass kind;
+        ScenePass litKind;          // SpritePipeline::gbuffer
+        ShaderModule litFragment;
         /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
         ShaderModule vertices[4], fragments[4];
     };
@@ -351,6 +375,14 @@ namespace yr {
         /// 함께면 둘 다 켜진 변형(*_gradient_mask)입니다. 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setMask(const Mask2D* m);
         const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
+        /// 빛 받음(spec-32 HLa, scene/yr_light2d.h): 켜면 pass() 대신 SpritePipeline::gbuffer() 종류에 G 버퍼 칸 셋을 씁니다(덮임 0.5 미만은
+        /// 버림, 법선은 조명 패스가 높이 기울기로 유도). 그라디언트·마스크와 함께 쓰지 않습니다(켜져 있으면 알린 뒤 false). 기본 끔.
+        bool setLit(bool on);
+        bool isLit() const noexcept { return litOn; }
+        /// LIT 높이(바닥 높이, 월드 단위). 유한하지 않으면 알린 뒤 false. 기본 0.
+        bool setHeight(float base);
+        /// LIT 스페큘러: 거칠기·세기(수직 반사율 F0, 0~1). 범위 밖이면 알린 뒤 false. 기본 0.5·0.04.
+        bool setSpecular(float roughness, float intensity);
 
     private:
         /// 지금 변형(gradientOn·maskOn)의 세트 2·조리법을 줍니다.
@@ -359,6 +391,7 @@ namespace yr {
             vec4 color{ 1, 1, 1, 1 };
             vec4 grad[detail::GRADIENT_VECTORS] = {};
             vec4 mask[detail::MASK_VECTORS] = {};
+            vec4 lit[2] = { { 0, 1, 0, 0 }, { 0.5f, 0.04f, 0, 0 } };   // LIT: (바닥 높이, -, -, -), (거칠기, 세기, 0, 0)
         };
         UniformBuffer colorBuffer;
         Block block;
@@ -368,7 +401,10 @@ namespace yr {
         Mask2D mask;
         bool gradientOn = false;
         bool maskOn = false;
+        bool litOn = false;
         ScenePass kind;
+        ScenePass litKind;          // SpritePipeline::gbuffer
+        ShaderModule litFragment;
         /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
         ShaderModule vertices[4], fragments[4];
     };

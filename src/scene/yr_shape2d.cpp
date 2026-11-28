@@ -69,6 +69,8 @@ namespace yr {
         }
         colorBuffer = ub;
         kind = pipeline.pass();
+        litKind = pipeline.gbuffer();
+        litFragment = pipeline.sdfShapeLitFragment;
         vertices[0] = pipeline.sdfShapeVertex;
         fragments[0] = pipeline.sdfShapeFragment;
         vertices[1] = pipeline.sdfShapeGradientVertex;
@@ -83,7 +85,7 @@ namespace yr {
 
     bool ShapeMaterial::usePipeline() {
         const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
-        const ShaderModule& frag = fragments[variant];
+        const ShaderModule& frag = litOn ? litFragment : fragments[variant];
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* ts[1] = { &maskTexture };
         const Sampler* ss[1] = { &maskSampler };
@@ -124,8 +126,11 @@ namespace yr {
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = AlphaBlend::pma();
-        if (!setPass(kind, po)) { return false; }
+        po.alphaBlend[0] = litOn ? AlphaBlend::overwrite() : AlphaBlend::pma();
+        po.alphaBlend[1] = AlphaBlend::overwrite();   // LIT 의 G 버퍼 칸 1·2
+        po.alphaBlend[2] = AlphaBlend::overwrite();
+        if (!setPass(litOn ? litKind : kind, po)) { return false; }
+        clearPass(litOn ? kind : litKind);   // 다른 종류의 조리법은 뺌(LIT ↔ 보통)
         setSet(s);
         return true;
     }
@@ -139,6 +144,7 @@ namespace yr {
     bool ShapeMaterial::setGradient(const Gradient2D* g) {
         vec4 packed[detail::GRADIENT_VECTORS];
         if (g && !detail::packGradient(*g, packed)) { YR_DEBUG_ALERT("ShapeMaterial::setGradient: 맞지 않는 그라디언트"); return false; }
+        if (g && litOn) { YR_DEBUG_ALERT("ShapeMaterial::setGradient: LIT 와 함께 쓰지 않음"); return false; }
         const bool was = gradientOn;
         if (g) {
             gradient = *g;
@@ -150,8 +156,35 @@ namespace yr {
         return was == gradientOn ? true : usePipeline();
     }
 
+    bool ShapeMaterial::setLit(bool on) {
+        if (on && (gradientOn || maskOn)) { YR_DEBUG_ALERT("ShapeMaterial::setLit: 그라디언트·마스크와 함께 쓰지 않음"); return false; }
+        if (on == litOn) { return true; }
+        litOn = on;
+        if (!colorBuffer) { return true; }
+        return usePipeline();
+    }
+
+    bool ShapeMaterial::setHeight(float base) {
+        if (!std::isfinite(base)) { YR_DEBUG_ALERT("ShapeMaterial::setHeight: 유한하지 않음"); return false; }
+        block.lit[0].x = base;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
+    bool ShapeMaterial::setSpecular(float roughness, float intensity) {
+        if (!(roughness >= 0.0f && roughness <= 1.0f && intensity >= 0.0f && intensity <= 1.0f)) {
+            YR_DEBUG_ALERT("ShapeMaterial::setSpecular: 0~1 밖");
+            return false;
+        }
+        block.lit[1].x = roughness;
+        block.lit[1].y = intensity;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
     bool ShapeMaterial::setMask(const Mask2D* m) {
         if (m && !m->isValid()) { YR_DEBUG_ALERT("ShapeMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m && litOn) { YR_DEBUG_ALERT("ShapeMaterial::setMask: LIT 와 함께 쓰지 않음"); return false; }
         if (m) {
             maskTexture = *m->texture;
             maskSampler = m->sampler ? *m->sampler : Sampler();
@@ -292,6 +325,8 @@ namespace yr {
         }
         colorBuffer = ub;
         kind = pipeline.pass();
+        litKind = pipeline.gbuffer();
+        litFragment = pipeline.polylineLitFragment;
         vertices[0] = pipeline.polylineVertex;
         fragments[0] = pipeline.polylineFragment;
         vertices[1] = pipeline.polylineGradientVertex;
@@ -306,7 +341,7 @@ namespace yr {
 
     bool PolylineMaterial::usePipeline() {
         const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
-        const ShaderModule& frag = fragments[variant];
+        const ShaderModule& frag = litOn ? litFragment : fragments[variant];
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* ts[1] = { &maskTexture };
         const Sampler* ss[1] = { &maskSampler };
@@ -345,8 +380,11 @@ namespace yr {
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = AlphaBlend::pma();
-        if (!setPass(kind, po)) { return false; }
+        po.alphaBlend[0] = litOn ? AlphaBlend::overwrite() : AlphaBlend::pma();
+        po.alphaBlend[1] = AlphaBlend::overwrite();   // LIT 의 G 버퍼 칸 1·2
+        po.alphaBlend[2] = AlphaBlend::overwrite();
+        if (!setPass(litOn ? litKind : kind, po)) { return false; }
+        clearPass(litOn ? kind : litKind);   // 다른 종류의 조리법은 뺌(LIT ↔ 보통)
         setSet(s);
         return true;
     }
@@ -360,6 +398,7 @@ namespace yr {
     bool PolylineMaterial::setGradient(const Gradient2D* g) {
         vec4 packed[detail::GRADIENT_VECTORS];
         if (g && !detail::packGradient(*g, packed)) { YR_DEBUG_ALERT("PolylineMaterial::setGradient: 맞지 않는 그라디언트"); return false; }
+        if (g && litOn) { YR_DEBUG_ALERT("PolylineMaterial::setGradient: LIT 와 함께 쓰지 않음"); return false; }
         const bool was = gradientOn;
         if (g) {
             gradient = *g;
@@ -371,8 +410,35 @@ namespace yr {
         return was == gradientOn ? true : usePipeline();
     }
 
+    bool PolylineMaterial::setLit(bool on) {
+        if (on && (gradientOn || maskOn)) { YR_DEBUG_ALERT("PolylineMaterial::setLit: 그라디언트·마스크와 함께 쓰지 않음"); return false; }
+        if (on == litOn) { return true; }
+        litOn = on;
+        if (!colorBuffer) { return true; }
+        return usePipeline();
+    }
+
+    bool PolylineMaterial::setHeight(float base) {
+        if (!std::isfinite(base)) { YR_DEBUG_ALERT("PolylineMaterial::setHeight: 유한하지 않음"); return false; }
+        block.lit[0].x = base;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
+    bool PolylineMaterial::setSpecular(float roughness, float intensity) {
+        if (!(roughness >= 0.0f && roughness <= 1.0f && intensity >= 0.0f && intensity <= 1.0f)) {
+            YR_DEBUG_ALERT("PolylineMaterial::setSpecular: 0~1 밖");
+            return false;
+        }
+        block.lit[1].x = roughness;
+        block.lit[1].y = intensity;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
     bool PolylineMaterial::setMask(const Mask2D* m) {
         if (m && !m->isValid()) { YR_DEBUG_ALERT("PolylineMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m && litOn) { YR_DEBUG_ALERT("PolylineMaterial::setMask: LIT 와 함께 쓰지 않음"); return false; }
         if (m) {
             maskTexture = *m->texture;
             maskSampler = m->sampler ? *m->sampler : Sampler();
@@ -537,6 +603,8 @@ namespace yr {
         }
         colorBuffer = ub;
         kind = pipeline.pass();
+        litKind = pipeline.gbuffer();
+        litFragment = pipeline.polygonLitFragment;
         vertices[0] = pipeline.polygonVertex;
         fragments[0] = pipeline.polygonFragment;
         vertices[1] = pipeline.polygonGradientVertex;
@@ -551,7 +619,7 @@ namespace yr {
 
     bool PolygonMaterial::usePipeline() {
         const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
-        const ShaderModule& frag = fragments[variant];
+        const ShaderModule& frag = litOn ? litFragment : fragments[variant];
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* ts[1] = { &maskTexture };
         const Sampler* ss[1] = { &maskSampler };
@@ -590,8 +658,11 @@ namespace yr {
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = AlphaBlend::pma();
-        if (!setPass(kind, po)) { return false; }
+        po.alphaBlend[0] = litOn ? AlphaBlend::overwrite() : AlphaBlend::pma();
+        po.alphaBlend[1] = AlphaBlend::overwrite();   // LIT 의 G 버퍼 칸 1·2
+        po.alphaBlend[2] = AlphaBlend::overwrite();
+        if (!setPass(litOn ? litKind : kind, po)) { return false; }
+        clearPass(litOn ? kind : litKind);   // 다른 종류의 조리법은 뺌(LIT ↔ 보통)
         setSet(s);
         return true;
     }
@@ -605,6 +676,7 @@ namespace yr {
     bool PolygonMaterial::setGradient(const Gradient2D* g) {
         vec4 packed[detail::GRADIENT_VECTORS];
         if (g && !detail::packGradient(*g, packed)) { YR_DEBUG_ALERT("PolygonMaterial::setGradient: 맞지 않는 그라디언트"); return false; }
+        if (g && litOn) { YR_DEBUG_ALERT("PolygonMaterial::setGradient: LIT 와 함께 쓰지 않음"); return false; }
         const bool was = gradientOn;
         if (g) {
             gradient = *g;
@@ -616,8 +688,35 @@ namespace yr {
         return was == gradientOn ? true : usePipeline();
     }
 
+    bool PolygonMaterial::setLit(bool on) {
+        if (on && (gradientOn || maskOn)) { YR_DEBUG_ALERT("PolygonMaterial::setLit: 그라디언트·마스크와 함께 쓰지 않음"); return false; }
+        if (on == litOn) { return true; }
+        litOn = on;
+        if (!colorBuffer) { return true; }
+        return usePipeline();
+    }
+
+    bool PolygonMaterial::setHeight(float base) {
+        if (!std::isfinite(base)) { YR_DEBUG_ALERT("PolygonMaterial::setHeight: 유한하지 않음"); return false; }
+        block.lit[0].x = base;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
+    bool PolygonMaterial::setSpecular(float roughness, float intensity) {
+        if (!(roughness >= 0.0f && roughness <= 1.0f && intensity >= 0.0f && intensity <= 1.0f)) {
+            YR_DEBUG_ALERT("PolygonMaterial::setSpecular: 0~1 밖");
+            return false;
+        }
+        block.lit[1].x = roughness;
+        block.lit[1].y = intensity;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
     bool PolygonMaterial::setMask(const Mask2D* m) {
         if (m && !m->isValid()) { YR_DEBUG_ALERT("PolygonMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m && litOn) { YR_DEBUG_ALERT("PolygonMaterial::setMask: LIT 와 함께 쓰지 않음"); return false; }
         if (m) {
             maskTexture = *m->texture;
             maskSampler = m->sampler ? *m->sampler : Sampler();

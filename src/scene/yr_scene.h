@@ -1538,6 +1538,20 @@ namespace yr {
     class Scene2DBase;
     template<class Source> class Scene2D;
     class View2D;
+    class SceneLight2DBase;
+    template<class Source> class SceneLight2D;
+    class Lighting2D;
+
+    namespace detail {
+        /// 보기가 여유 띠(View2D::setHeightMargin)로 넓혀 그릴 종류로 표시합니다(SpritePipeline::gbuffer — spec-32 HLa). 전역, 풀지 않음.
+        void markHeightMarginPass(ScenePass kind);
+        bool isHeightMarginPass(ScenePass kind) noexcept;
+        /// 여유 띠 노드 크기 size 에서 화면 원점까지의 픽셀(scene/yr_light2d.h 머리말 "G 버퍼"): round(size × margin / (1 + 2 × margin)).
+        inline uint32_t heightMarginOffset(uint32_t size, float margin) {
+            if (!(margin > 0.0f)) { return 0; }
+            return uint32_t(double(size) * double(margin) / (1.0 + 2.0 * double(margin)) + 0.5);
+        }
+    }
 
     /// 2D 씬이 컬링에 쓰는 월드 경계의 종류.
     enum class SceneBounds2D : uint8_t {
@@ -1571,6 +1585,88 @@ namespace yr {
         vec4 targetSize;
     };
     static_assert(sizeof(SceneViewData2D) == 176, "SceneViewData2D 는 176B");
+
+    /// 2D 광원 하나(64B, spec-32 HLa — scene/yr_light2d.h). 조명 셰이더의 빛 원소와 std140·std430 으로 같은 꼴입니다. 값은 월드 공간입니다.
+    struct alignas(16) SceneLightData2D {
+        /// 월드 자리 x·y, 높이, 범위(xy 거리).
+        vec4 positionRange;
+        /// 빛이 나아가는 방향(정규화, 3D — 방향광은 고도각으로 z < 0, 스폿은 xy 평면 z = 0)과 종류(LightType 의 값을 float 로).
+        vec4 directionType;
+        /// 선형 RGB 색과 세기.
+        vec4 colorIntensity;
+        /// 스폿의 cos(안쪽 각)·cos(바깥 각), 그림자를 드리우는가(1·0), 0.
+        vec4 spot;
+    };
+    static_assert(sizeof(SceneLightData2D) == 64, "SceneLightData2D 는 64B");
+
+    /// 2D 광원의 출처와 무관한 부분(종류·값·등록 기록). 직접 만들지 않고 SceneLight2D<Source> 로 만듭니다. scene/yr_light2d.h 머리말 "광원".
+    /// 복사·이동하지 않습니다. 소멸하면 등록된 모든 씬에서 빠집니다. tick 스레드 전용.
+    class SceneLight2DBase {
+        friend class Scene2DBase;
+        template<class> friend class Scene2D;
+    public:
+        SceneLight2DBase(const SceneLight2DBase&) = delete;
+        SceneLight2DBase& operator=(const SceneLight2DBase&) = delete;
+
+        /// 종류(3D 와 같은 LightType). 열거형 밖이면 알린 뒤 false(그대로 둠). 기본 POINT.
+        bool setType(LightType t);
+        LightType getType() const noexcept { return type; }
+        /// 선형 RGB 색. 성분이 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 (1, 1, 1).
+        bool setColor(const vec3& c);
+        const vec3& getColor() const noexcept { return color; }
+        /// 세기(색에 곱함, 광원 자리의 밝기). 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 1.
+        bool setIntensity(float i);
+        float getIntensity() const noexcept { return intensity; }
+        /// 범위(xy 거리, 점광·스폿). 0 이하이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 256.
+        bool setRange(float r);
+        float getRange() const noexcept { return range; }
+        /// 높이(월드 단위, 점광·스폿). 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 64.
+        bool setHeight(float h);
+        float getHeight() const noexcept { return height; }
+        /// 스폿의 안쪽·바깥 반각(라디안, xy 평면). 0 ≤ inner ≤ outer < π 가 아니면 알린 뒤 false(그대로 둠). 기본 0·π/4.
+        bool setSpotAngles(float inner, float outer);
+        float getInnerAngle() const noexcept { return inner; }
+        float getOuterAngle() const noexcept { return outer; }
+        /// 방향광의 고도각(라디안, 바닥에서 잰 각). 0 < e ≤ π/2 가 아니면 알린 뒤 false(그대로 둠). 기본 π/4.
+        bool setElevation(float e);
+        float getElevation() const noexcept { return elevation; }
+        /// 그림자를 드리우는가(spec-32 축 5, 그림자 단계 HLc~ 에서 읽음). 기본 켬.
+        void setCastShadow(bool on) noexcept { castShadow = on; }
+        bool getCastShadow() const noexcept { return castShadow; }
+
+    protected:
+        SceneLight2DBase() = default;
+        ~SceneLight2DBase();
+        /// 출처의 전역 행렬(씬 갱신이 광원마다 한 번 부름).
+        virtual cmat3 globalTransform() const = 0;
+
+    private:
+        Array<Scene2DBase*> scenes;   // 등록된 씬(중복 없음)
+        vec3 color{ 1.0f, 1.0f, 1.0f };
+        float intensity = 1.0f;
+        float range = 256.0f;
+        float height = 64.0f;
+        float inner = 0.0f;
+        float outer = 0.785398163f;
+        float elevation = 0.785398163f;
+        LightType type = LightType::POINT;
+        bool castShadow = true;
+    };
+
+    /// 2D 씬에 등록하는 광원 하나. Source 는 TransformTap<2> 또는 TransformRef<2, C>(씬과 같은 것).
+    template<class Source = TransformTap<2>>
+    class SceneLight2D final : public SceneLight2DBase {
+        static_assert(detail::IsSceneSource<Source, 2>::value, "출처는 TransformTap<2> 또는 TransformRef<2, C> 입니다");
+    public:
+        SceneLight2D() = default;
+
+        /// 자리·방향을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(없으면 원점에서 +X).
+        Source source;
+
+    private:
+        cmat3 globalTransform() const override { return source.getGlobalTransform(); }
+    };
+
 
     /// 2D 정렬 기준값을 재는 방식(기준점은 월드 경계의 중심).
     enum class ViewSortMode2D : uint8_t {
@@ -1702,6 +1798,8 @@ namespace yr {
     class Scene2DBase : ExecGraph {
         friend class RenderItem2DBase;
         friend class View2D;
+        friend class SceneLight2DBase;
+        friend class Lighting2D;
     public:
         Scene2DBase(const Scene2DBase&) = delete;
         Scene2DBase& operator=(const Scene2DBase&) = delete;
@@ -1734,6 +1832,15 @@ namespace yr {
         /// Scene2D::add·remove 의 몸통.
         bool addItem(RenderItem2DBase* item);
         void removeItem(RenderItem2DBase* item);
+        /// Scene2D::addLight·removeLight 의 몸통(spec-32 HLa). 광원은 다음 씬 갱신부터 보입니다.
+        bool addLightItem(SceneLight2DBase* light);
+        void removeLightItem(SceneLight2DBase* light);
+        /// 광원 목록에서만 뺍니다(광원 쪽 기록은 부른 쪽이 고침).
+        void dropLight(SceneLight2DBase* light);
+        /// 소멸 때 남은 광원 쪽 기록에서 이 씬을 지웁니다.
+        void forgetLights();
+        /// 광원 대기 목록을 붙이고 자리·방향을 당겨 lightData 를 씁니다(씬 갱신 안, 몸통은 yr_light2d.cpp).
+        void pullLights();
 
         /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
@@ -1770,6 +1877,9 @@ namespace yr {
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;
         Array<View2D*> views;   // 이 씬을 보는 보기
+        Array<SceneLight2DBase*> lights;          // 등록된 광원(spec-32 HLa)
+        Array<SceneLight2DBase*> pendingLights;   // 아직 첫 당김 전
+        Array<SceneLightData2D> lightData;        // lights 와 같은 자리, 씬 갱신이 씀
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1
         SceneBounds2D boundsType;
     };
@@ -1785,6 +1895,10 @@ namespace yr {
         bool add(RenderItem2D<Source>* item) { return addItem(item); }
         /// Scene3D::remove 와 같습니다.
         void remove(RenderItem2D<Source>* item) { removeItem(item); }
+        /// 2D 광원을 등록합니다(scene/yr_light2d.h, spec-32 HLa). nullptr·이미 있음은 알린 뒤 false. 다음 씬 갱신부터 보입니다.
+        bool addLight(SceneLight2D<Source>* light) { return addLightItem(light); }
+        /// 광원을 뺍니다. 없으면 알린 뒤 아무것도 하지 않습니다.
+        void removeLight(SceneLight2D<Source>* light) { removeLightItem(light); }
 
     private:
         /// 씬 갱신.
@@ -1840,6 +1954,7 @@ namespace yr {
     /// 2D 보기. View3D 와 같고 투영·컬링·정렬 기준값만 2D 입니다(위 "2D"). 복사·이동하지 않습니다. tick 스레드 전용.
     class View2D final : ExecGraph, public PassRecorder {
         friend class Scene2DBase;
+        friend class Lighting2D;
     public:
         /// 켜짐, 정렬 AXIS (0, -1).
         View2D();
@@ -1885,6 +2000,12 @@ namespace yr {
         /// 마지막 보기 갱신 뒤의 기록(패스마다 더함)에서 가위 사각과 겹치지 않아 건너뛴 항목 수(spec-31 OS3b).
         uint32_t scissorCulledCount() const noexcept { return scissorCulled.load(std::memory_order_relaxed); }
 
+        /// 높이 G 버퍼의 여유 띠(spec-32 축 8, scene/yr_light2d.h 머리말 "G 버퍼"): 여유 띠 종류(SpritePipeline::gbuffer)가 든 노드는
+        /// 화면보다 사방 margin(화면 한 변에 대한 비율) 넓은 G 버퍼로 보고, 화면 원점을 detail::heightMarginOffset 만큼 안쪽에 두며
+        /// 컬링 사각형도 그만큼 넓힙니다. 0 이상 유한해야 합니다(아니면 알린 뒤 false). 기본 0.125.
+        bool setHeightMargin(float margin);
+        float getHeightMargin() const noexcept { return heightMargin; }
+
         /// View3D::setFrameSet 과 같습니다.
         void setFrameSet(const ShaderResourceSet* s) noexcept { frameSet = s; }
         const ShaderResourceSet* getFrameSet() const noexcept { return frameSet; }
@@ -1905,6 +2026,7 @@ namespace yr {
             Array<float> keys[SCENE_MOTION_COUNT];
             uint32_t count[SCENE_MOTION_COUNT];
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
+            Array<uint32_t> visibleLights;                   // 씬 광원 번호(spec-32 HLa, 보기 갱신이 컬링)
         };
         struct Target {
             PassGraph* pass;
@@ -1913,12 +2035,16 @@ namespace yr {
             uint32_t passCount;
             int key;                                         // 노드 쪽 선행 키
             const ExecGraph* graph;                          // pass 나 present(살았는지 hasSuccessor 로 봄)
+            bool margin;                                     // 여유 띠 종류가 듦(setHeightMargin)
         };
         struct Combo {
             uint32_t width, height;
             ClipConvention clip;
             uint8_t rotation;
+            bool margin;
         };
+        /// 노드의 조합 칸(viewSlot 과 같되 여유 띠 여부까지 맞춤).
+        uint32_t slotFor(const RenderPass& pass, bool margin) const;
 
         /// 보기 갱신.
         void execute() override;
@@ -1937,6 +2063,7 @@ namespace yr {
         vec2 sortAxis{ 0, -1 };
         uint32_t capacity = 0;
         std::atomic<uint32_t> scissorCulled{ 0 };   // record 는 여러 스레드에서 불릴 수 있음
+        float heightMargin = 0.125f;
         bool enabled = true;
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode2D sortMode = ViewSortMode2D::AXIS;

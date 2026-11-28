@@ -69,6 +69,14 @@ namespace yr {
         /// SpriteMaterial::setMask 와 같습니다(정점 nine_slice_mask.vert, 조각 sprite_mask.frag).
         bool setMask(const Mask2D* m);
         const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
+        /// LIT 모드의 빛 입력 텍스처(spec-32 HLa, scene/yr_light2d.h 머리말 "G 버퍼"): 법선(OpenGL 꼴 RGB)·높이(R)·스페큘러(R 거칠기·
+        /// G 세기 배율). nullptr 이면 그 칸 없음(법선은 높이 기울기로 유도, 높이는 바닥만, 스페큘러는 setSpecular 값 그대로). 색 쪽 uv·
+        /// 샘플러를 같이 씁니다(핸들 복사). 세트를 새로 만들고, 만들기 전이면 기억만 합니다. 세트 실패면 false(기억은 바뀜).
+        bool setLightTextures(const Texture* normal, const Texture* height, const Texture* specular);
+        /// LIT 높이(월드 단위) = base + 높이 텍스처 R × scale. 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 0·1.
+        bool setHeight(float base, float scale = 1.0f);
+        /// LIT 스페큘러: 거칠기·세기(수직 반사율 F0, 둘 다 0~1 — 텍스처가 있으면 그 R·G 를 곱함). 범위 밖이면 알린 뒤 false. 기본 0.5·0.04.
+        bool setSpecular(float roughness, float intensity);
 
     private:
         bool makeSet(ShaderResourceSet* out) const;
@@ -76,11 +84,13 @@ namespace yr {
         struct alignas(16) Block {
             vec4 color{ 1, 1, 1, 1 };
             vec4 mask[detail::MASK_VECTORS] = {};
+            vec4 lit[2] = { { 0, 1, 0, 0 }, { 0.5f, 0.04f, 0, 0 } };   // LIT: (바닥, 배율, 높이 텍스처, 법선 텍스처), (거칠기, 세기, 0, 0)
         };
         Texture white;
         Sampler defaultSampler;
-        ShaderModule vertex, fragment, maskVertex, maskFragment;
+        ShaderModule vertex, fragment, maskVertex, maskFragment, litVertex, litFragment;
         ScenePass kind;
+        Texture litTextures[3];   // 법선·높이·스페큘러(LIT, 없으면 빈 핸들)
         Texture texture;
         Sampler sampler;
         Texture maskTexture;

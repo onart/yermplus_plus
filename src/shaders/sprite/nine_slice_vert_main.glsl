@@ -18,6 +18,10 @@ layout(location = 1) out vec4 outColor;
 #ifdef YR_MASK
 layout(location = 2) out vec2 outWorld;   // 월드 점(마스크)
 #endif
+#ifdef YR_LIT
+#include "lit2d_vert.glsl"
+layout(location = 2) out vec4 outFrame;   // 법선 텍스처 → 월드(lit2d.glsl)
+#endif
 
 void main() {
     int v = gl_VertexIndex;
@@ -44,6 +48,10 @@ void main() {
     vec3 clip = view.viewProj * (instance.model * vec3(local, 1.0));
 #ifdef YR_MASK
     outWorld = (instance.model * vec3(local, 1.0)).xy;
+#endif
+#ifdef YR_LIT
+    mat2 m2 = mat2(instance.model[0].xy, instance.model[1].xy) * mat2(inRotation.x, inRotation.y, -inRotation.y, inRotation.x);
+    outFrame = yrLit2DFrame(vec4(m2[0], m2[1]));
 #endif
     outUV = vec2(u, w);
     outColor = inColor;

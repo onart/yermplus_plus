@@ -44,6 +44,14 @@
 #include "sprite/glyph_snap_mask_vert_yrsh.h"
 #include "sprite/glyph_bitmap_mask_frag_yrsh.h"
 #include "sprite/glyph_sdf_mask_frag_yrsh.h"
+#include "sprite/sprite_lit_vert_yrsh.h"
+#include "sprite/sprite_lit_frag_yrsh.h"
+#include "sprite/nine_slice_lit_vert_yrsh.h"
+#include "sprite/tile_lit_vert_yrsh.h"
+#include "sprite/tile_lit_frag_yrsh.h"
+#include "sprite/sdf_shape_lit_frag_yrsh.h"
+#include "sprite/polyline_lit_frag_yrsh.h"
+#include "sprite/polygon_lit_frag_yrsh.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -57,7 +65,14 @@ namespace yr {
             if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
             kind = k;
         }
-        const struct { const uint8_t* data; size_t size; } sources[42] = {
+        if (!gbufferKind.isValid()) {   // LIT 의 G 버퍼 종류(spec-32 HLa), 보기가 여유 띠로 넓혀 그림
+            const ScenePass k = ScenePass::create(ViewSortOrder::BACK_TO_FRONT);
+            if (!k.isValid()) { return false; }
+            detail::markHeightMarginPass(k);
+            gbufferKind = k;
+        }
+        constexpr uint32_t MODULES = 50;
+        const struct { const uint8_t* data; size_t size; } sources[MODULES] = {
             { sprite_vert_yrsh, sprite_vert_yrsh_size },
             { sprite_frag_yrsh, sprite_frag_yrsh_size },
             { glyph_vert_yrsh, glyph_vert_yrsh_size },
@@ -100,10 +115,18 @@ namespace yr {
             { glyph_snap_mask_vert_yrsh, glyph_snap_mask_vert_yrsh_size },
             { glyph_bitmap_mask_frag_yrsh, glyph_bitmap_mask_frag_yrsh_size },
             { glyph_sdf_mask_frag_yrsh, glyph_sdf_mask_frag_yrsh_size },
+            { sprite_lit_vert_yrsh, sprite_lit_vert_yrsh_size },
+            { sprite_lit_frag_yrsh, sprite_lit_frag_yrsh_size },
+            { nine_slice_lit_vert_yrsh, nine_slice_lit_vert_yrsh_size },
+            { tile_lit_vert_yrsh, tile_lit_vert_yrsh_size },
+            { tile_lit_frag_yrsh, tile_lit_frag_yrsh_size },
+            { sdf_shape_lit_frag_yrsh, sdf_shape_lit_frag_yrsh_size },
+            { polyline_lit_frag_yrsh, polyline_lit_frag_yrsh_size },
+            { polygon_lit_frag_yrsh, polygon_lit_frag_yrsh_size },
         };
-        ShaderModule modules[42];
+        ShaderModule modules[MODULES];
         bool ok = true;
-        for (uint32_t i = 0; i < 42 && ok; ++i) {
+        for (uint32_t i = 0; i < MODULES && ok; ++i) {
             ShaderModuleCreationOptions so;
             so.data = sources[i].data;
             so.size = sources[i].size;
@@ -166,6 +189,14 @@ namespace yr {
         glyphSnapMaskVertex = modules[39];
         glyphBitmapMaskFragment = modules[40];
         glyphSdfMaskFragment = modules[41];
+        spriteLitVertex = modules[42];
+        spriteLitFragment = modules[43];
+        nineSliceLitVertex = modules[44];
+        tileLitVertex = modules[45];
+        tileLitFragment = modules[46];
+        sdfShapeLitFragment = modules[47];
+        polylineLitFragment = modules[48];
+        polygonLitFragment = modules[49];
         white = w;
         defaultSampler = ds;
         return true;
@@ -173,10 +204,11 @@ namespace yr {
 
     bool SpriteMaterial::create(const SpritePipeline& pipeline, SpriteMode mode_) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("SpriteMaterial::create: 만들지 않은 SpritePipeline"); return false; }
-        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED) {
+        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED && mode_ != SpriteMode::LIT) {
             YR_DEBUG_ALERT("SpriteMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
+        if (mode_ == SpriteMode::LIT && maskOn) { YR_DEBUG_ALERT("SpriteMaterial::create: LIT 는 마스크와 함께 쓰지 않음(먼저 setMask(nullptr))"); return false; }
         UniformBuffer ub = colorBuffer;
         if (!ub) {
             UniformBufferCreationOptions uo;
@@ -196,13 +228,15 @@ namespace yr {
         const ScenePass prevKind = kind;
         colorBuffer = ub;
         mode = mode_;
-        kind = pipeline.pass();
+        kind = mode_ == SpriteMode::LIT ? pipeline.gbuffer() : pipeline.pass();
         white = pipeline.white;
         defaultSampler = pipeline.defaultSampler;
         vertex = pipeline.spriteVertex;
         maskVertex = pipeline.spriteMaskVertex;
         fragment = pipeline.spriteFragment;
         maskFragment = pipeline.spriteMaskFragment;
+        litVertex = pipeline.spriteLitVertex;
+        litFragment = pipeline.spriteLitFragment;
         ShaderResourceSet s;
         if (!makeSet(&s) || !applyPass()) {
             colorBuffer = prevBuffer;
@@ -210,6 +244,7 @@ namespace yr {
             kind = prevKind;
             return false;
         }
+        if (prevKind.isValid() && prevKind != kind) { clearPass(prevKind); }   // 모드가 종류를 바꿈(LIT ↔ 보통)
         setSet(s);
         return true;
     }
@@ -217,18 +252,22 @@ namespace yr {
     bool SpriteMaterial::makeSet(ShaderResourceSet* out) const {
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* base = texture ? &texture : &white;
-        const Texture* ts[2] = { base, &maskTexture };
+        const bool lit = mode == SpriteMode::LIT;
+        const Texture* ts[4] = { base, &maskTexture, &white, &white };
+        if (lit) {   // 색, 법선, 높이, 스페큘러(없는 칸은 흰 텍스처 — 블록의 있음 표시로 거름)
+            for (uint32_t i = 0; i < 3; ++i) { ts[1 + i] = litTextures[i] ? &litTextures[i] : &white; }
+        }
         // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
         const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
         ShaderResourceSetCreationOptions o;
-        o.shader = maskOn ? &maskFragment : &fragment;
+        o.shader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
         o.textures = ts;
-        o.textureCount = maskOn ? 2 : 1;
+        o.textureCount = lit ? 4 : maskOn ? 2 : 1;
         o.samplers = ss;
-        o.samplerCount = maskOn ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
+        o.samplerCount = (lit || maskOn) ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
         *out = Graphics::createShaderResourceSet(o);
         if (!*out) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
@@ -254,12 +293,15 @@ namespace yr {
         po.instanceAttributeCount = 6;
         po.instanceStride = SpriteBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
-        po.vertexShader = maskOn ? &maskVertex : &vertex;
-        po.fragmentShader = maskOn ? &maskFragment : &fragment;
+        const bool lit = mode == SpriteMode::LIT;
+        po.vertexShader = lit ? &litVertex : maskOn ? &maskVertex : &vertex;
+        po.fragmentShader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
         po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        po.alphaBlend[1] = AlphaBlend::overwrite();   // LIT 의 G 버퍼 칸 1·2
+        po.alphaBlend[2] = AlphaBlend::overwrite();
         return setPass(kind, po);
     }
 
@@ -279,8 +321,43 @@ namespace yr {
         return true;
     }
 
+    bool SpriteMaterial::setLightTextures(const Texture* normal, const Texture* height, const Texture* specular) {
+        litTextures[0] = normal ? *normal : Texture();
+        litTextures[1] = height ? *height : Texture();
+        litTextures[2] = specular ? *specular : Texture();
+        block.lit[0].z = height ? 1.0f : 0.0f;
+        block.lit[0].w = normal ? 1.0f : 0.0f;
+        if (!colorBuffer) { return true; }
+        if (!colorBuffer.update(&block)) { return false; }
+        if (mode != SpriteMode::LIT) { return true; }
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        setSet(s);
+        return true;
+    }
+
+    bool SpriteMaterial::setHeight(float base, float scale) {
+        if (!std::isfinite(base) || !std::isfinite(scale)) { YR_DEBUG_ALERT("SpriteMaterial::setHeight: 유한하지 않음"); return false; }
+        block.lit[0].x = base;
+        block.lit[0].y = scale;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
+    bool SpriteMaterial::setSpecular(float roughness, float intensity) {
+        if (!(roughness >= 0.0f && roughness <= 1.0f && intensity >= 0.0f && intensity <= 1.0f)) {
+            YR_DEBUG_ALERT("SpriteMaterial::setSpecular: 0~1 밖");
+            return false;
+        }
+        block.lit[1].x = roughness;
+        block.lit[1].y = intensity;
+        if (!colorBuffer) { return true; }
+        return colorBuffer.update(&block);
+    }
+
     bool SpriteMaterial::setMask(const Mask2D* m) {
         if (m && !m->isValid()) { YR_DEBUG_ALERT("SpriteMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m && mode == SpriteMode::LIT) { YR_DEBUG_ALERT("SpriteMaterial::setMask: LIT 는 마스크와 함께 쓰지 않음"); return false; }
         const bool was = maskOn;
         if (m) {
             maskTexture = *m->texture;

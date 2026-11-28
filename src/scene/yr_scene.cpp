@@ -3336,6 +3336,145 @@ namespace yr {
         --registrationCount;
     }
 
+    // ================================================================ 여유 띠 종류(spec-32 HLa)
+
+    namespace {
+        uint32_t heightMarginPasses = 0;   // 종류 번호 비트(tick 스레드에서만 씀)
+    }
+
+    void detail::markHeightMarginPass(ScenePass kind) {
+        if (kind.isValid()) { heightMarginPasses |= 1u << kind.index(); }
+    }
+
+    bool detail::isHeightMarginPass(ScenePass kind) noexcept {
+        return kind.isValid() && ((heightMarginPasses >> kind.index()) & 1u) != 0;
+    }
+
+    // ================================================================ SceneLight2DBase
+
+    SceneLight2DBase::~SceneLight2DBase() {
+        for (Scene2DBase* sc : scenes) { sc->dropLight(this); }
+    }
+
+    bool SceneLight2DBase::setType(LightType t) {
+        if (t != LightType::DIRECTIONAL && t != LightType::POINT && t != LightType::SPOT) {
+            YR_DEBUG_ALERT("SceneLight2D::setType: 종류가 열거형 밖", static_cast<uint32_t>(t));
+            return false;
+        }
+        type = t;
+        return true;
+    }
+
+    bool SceneLight2DBase::setColor(const vec3& c) {
+        if (!(c.x >= 0.0f && c.y >= 0.0f && c.z >= 0.0f && std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z))) {
+            YR_DEBUG_ALERT("SceneLight2D::setColor: 음수이거나 유한하지 않은 성분");
+            return false;
+        }
+        color = c;
+        return true;
+    }
+
+    bool SceneLight2DBase::setIntensity(float i) {
+        if (!(i >= 0.0f && std::isfinite(i))) { YR_DEBUG_ALERT("SceneLight2D::setIntensity: 음수이거나 유한하지 않음"); return false; }
+        intensity = i;
+        return true;
+    }
+
+    bool SceneLight2DBase::setRange(float r) {
+        if (!(r > 0.0f && std::isfinite(r))) { YR_DEBUG_ALERT("SceneLight2D::setRange: 0 이하이거나 유한하지 않음"); return false; }
+        range = r;
+        return true;
+    }
+
+    bool SceneLight2DBase::setHeight(float h) {
+        if (!std::isfinite(h)) { YR_DEBUG_ALERT("SceneLight2D::setHeight: 유한하지 않음"); return false; }
+        height = h;
+        return true;
+    }
+
+    bool SceneLight2DBase::setSpotAngles(float inner_, float outer_) {
+        if (!(inner_ >= 0.0f && inner_ <= outer_ && outer_ < 3.14159265f)) { YR_DEBUG_ALERT("SceneLight2D::setSpotAngles: 0 ≤ inner ≤ outer < π 가 아님"); return false; }
+        inner = inner_;
+        outer = outer_;
+        return true;
+    }
+
+    bool SceneLight2DBase::setElevation(float e) {
+        if (!(e > 0.0f && e <= 1.57079633f)) { YR_DEBUG_ALERT("SceneLight2D::setElevation: 0 < e ≤ π/2 가 아님"); return false; }
+        elevation = e;
+        return true;
+    }
+
+    // ================================================================ Scene2D 의 광원 등록(spec-32 HLa)
+
+    bool Scene2DBase::addLightItem(SceneLight2DBase* light) {
+        if (!light) { YR_DEBUG_ALERT("Scene2D::addLight: nullptr"); return false; }
+        for (Scene2DBase* sc : light->scenes) {
+            if (sc == this) { YR_DEBUG_ALERT("Scene2D::addLight: 이미 이 씬에 등록된 광원"); return false; }
+        }
+        light->scenes.pushBack(this);
+        pendingLights.pushBack(light);
+        return true;
+    }
+
+    void Scene2DBase::removeLightItem(SceneLight2DBase* light) {
+        if (light) {
+            for (size_t i = 0; i < light->scenes.size(); ++i) {
+                if (light->scenes[i] != this) { continue; }
+                light->scenes.erase(light->scenes.begin() + i);
+                dropLight(light);
+                return;
+            }
+        }
+        YR_DEBUG_ALERT("Scene2D::removeLight: 이 씬에 등록되지 않은 광원");
+    }
+
+    void Scene2DBase::dropLight(SceneLight2DBase* light) {
+        // 자리를 맨 끝 것으로 메웁니다(보기의 보이는 번호는 다음 보기 갱신에 다시 셈 — 그 사이 record 는 revision 으로 거름).
+        for (size_t i = 0; i < lights.size(); ++i) {
+            if (lights[i] != light) { continue; }
+            lights[i] = lights.back();
+            lights.popBack();
+            if (i < lightData.size()) {
+                lightData[i] = lightData.back();
+                lightData.popBack();
+            }
+            ++revision;
+            return;
+        }
+        pendingLights.erase(yr::removeIf(pendingLights.begin(), pendingLights.end(), [light](SceneLight2DBase* x) { return x == light; }), pendingLights.end());
+    }
+
+    void Scene2DBase::forgetLights() {
+        Scene2DBase* const self = this;
+        for (SceneLight2DBase* x : lights) { x->scenes.erase(yr::removeIf(x->scenes.begin(), x->scenes.end(), [self](Scene2DBase* y) { return y == self; }), x->scenes.end()); }
+        for (SceneLight2DBase* x : pendingLights) { x->scenes.erase(yr::removeIf(x->scenes.begin(), x->scenes.end(), [self](Scene2DBase* y) { return y == self; }), x->scenes.end()); }
+    }
+
+    void Scene2DBase::pullLights() {
+        for (SceneLight2DBase* l : pendingLights) { lights.pushBack(l); }
+        pendingLights.clear();
+        lightData.resize(lights.size());
+        for (size_t i = 0; i < lights.size(); ++i) {
+            const SceneLight2DBase& l = *lights[i];
+            const cmat3 m = l.globalTransform();
+            float dx = m.entry[0], dy = m.entry[1];
+            const float len = std::sqrt(dx * dx + dy * dy);
+            if (len > 0.0f && std::isfinite(len)) { dx /= len; dy /= len; }
+            else { dx = 1.0f; dy = 0.0f; }
+            SceneLightData2D& d = lightData[i];
+            d.positionRange = vec4(m.entry[8], m.entry[9], l.height, l.range);
+            if (l.type == LightType::DIRECTIONAL) {
+                const float c = std::cos(l.elevation), sn = std::sin(l.elevation);
+                d.directionType = vec4(dx * c, dy * c, -sn, float(static_cast<uint32_t>(l.type)));
+            }
+            else { d.directionType = vec4(dx, dy, 0.0f, float(static_cast<uint32_t>(l.type))); }
+            d.colorIntensity = vec4(l.color.x, l.color.y, l.color.z, l.intensity);
+            d.spot = vec4(std::cos(l.inner), std::cos(l.outer), l.castShadow ? 1.0f : 0.0f, 0.0f);
+        }
+    }
+
+
     // ================================================================ Scene2DBase
 
     Scene2DBase::Scene2DBase(SceneBounds2D bounds) : boundsType(bounds) {}
@@ -3348,6 +3487,7 @@ namespace yr {
         }
         for (size_t i = 0; i < pending.items.size(); ++i) { pending.items[i]->dropRegistration(pending.registrationSlot[i]); }
         for (View2D* v : views) { v->dropScene(this); }
+        forgetLights();
     }
 
     bool Scene2DBase::addItem(RenderItem2DBase* item) {
@@ -3636,13 +3776,14 @@ namespace yr {
             if (t.pass == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
         }
         if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View2D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
-        Target added{ node, nullptr, {}, count, key, node };
+        Target added{ node, nullptr, {}, count, key, node, false };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View2D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
                 if (passes[j] == passes[i]) { YR_DEBUG_ALERT("View2D::addTarget: 겹친 종류", i); return false; }
             }
             added.passes[i] = passes[i];
+            if (detail::isHeightMarginPass(passes[i])) { added.margin = true; }
         }
         if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
@@ -3657,7 +3798,7 @@ namespace yr {
             if (t.present == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
         }
         if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View2D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
-        Target added{ nullptr, node, {}, count, key, node };
+        Target added{ nullptr, node, {}, count, key, node, false };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View2D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -3737,6 +3878,22 @@ namespace yr {
         return 0;
     }
 
+    bool View2D::setHeightMargin(float margin) {
+        if (!(margin >= 0.0f) || !std::isfinite(margin)) { YR_DEBUG_ALERT("View2D::setHeightMargin: 음수이거나 유한하지 않음"); return false; }
+        heightMargin = margin;
+        return true;
+    }
+
+    uint32_t View2D::slotFor(const RenderPass& pass, bool margin) const {
+        const ClipConvention clip = pass.clipConvention();
+        const uint32_t rotation = pass.rotationQuarters(), w = pass.width(), h = pass.height();
+        for (uint32_t i = 0; i < combos.size(); ++i) {
+            const Combo& c = combos[i];
+            if (c.clip == clip && c.rotation == rotation && c.width == w && c.height == h && c.margin == margin) { return i; }
+        }
+        return viewSlot(pass);
+    }
+
     void View2D::record(RenderPass& pass) {
         if (!set) { return; }   // 꺼진 보기는 목록이 비어 그릴 것이 없음(setEnabled)
         // 노드의 종류들: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
@@ -3750,9 +3907,12 @@ namespace yr {
             }
         }
         if (!target) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
-        const uint32_t viewIndex = viewSlot(pass);
+        const uint32_t viewIndex = slotFor(pass, target->margin);
         const TargetLayout layout = pass.targetLayout();
         const ShaderResourceSet* frame = frameSet && *frameSet ? frameSet : nullptr;
+        // 여유 띠 노드(setHeightMargin)는 화면 원점이 안쪽에 있어 가위 사각도 그만큼 옮깁니다.
+        const int32_t scissorDx = combos[viewIndex].margin ? int32_t(detail::heightMarginOffset(combos[viewIndex].width, heightMargin)) : 0;
+        const int32_t scissorDy = combos[viewIndex].margin ? int32_t(detail::heightMarginOffset(combos[viewIndex].height, heightMargin)) : 0;
 
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
@@ -3797,13 +3957,15 @@ namespace yr {
                     const SceneGeometry& d = item.getGeometry();
                     if (d.kind == SceneGeometryKind::NONE) { continue; }
                     if (item.hasScissorRect()) {
-                        const ScissorRect2D r = item.getScissorRect();
+                        ScissorRect2D r = item.getScissorRect();
+                        r.x += scissorDx;
+                        r.y += scissorDy;
                         // 월드 경계(AABB: 가운데·반 크기 / 원: 가운데·반지름)를 카메라 공간 축 정렬 상자로 감쌈.
                         const Scene2DBase::BoundsView bv = sc.bounds(static_cast<SceneMotion>(e.motion));
                         const float cx = bv.cx[e.index], cy = bv.cy[e.index];
                         const float ex = bv.ex ? bv.ex[e.index] : bv.r[e.index], ey = bv.ey ? bv.ey[e.index] : bv.r[e.index];
                         const float* m = toCam.entry;
-                        const float px = m[0] * cx + m[4] * cy + m[8], py = m[1] * cx + m[5] * cy + m[9];
+                        const float px = m[0] * cx + m[4] * cy + m[8] + float(scissorDx), py = m[1] * cx + m[5] * cy + m[9] + float(scissorDy);
                         const float hx = std::fabs(m[0]) * ex + std::fabs(m[4]) * ey, hy = std::fabs(m[1]) * ex + std::fabs(m[5]) * ey;
                         if (r.width == 0 || r.height == 0 || px + hx <= float(r.x) || px - hx >= float(r.x) + float(r.width) ||
                             py + hy <= float(r.y) || py - hy >= float(r.y) + float(r.height)) {
@@ -3866,6 +4028,7 @@ namespace yr {
         combos.clear();
         for (const Target& t : targets) {
             Combo c{};
+            c.margin = t.margin && t.pass;
             if (t.pass) {
                 const RenderPass& rp = t.pass->getPass();
                 if (!rp) { continue; }
@@ -3881,23 +4044,34 @@ namespace yr {
             if (c.width == 0 || c.height == 0) { continue; }
             bool seen = false;
             for (const Combo& d : combos) {
-                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { seen = true; break; }
+                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation && d.margin == c.margin) { seen = true; break; }
             }
             if (!seen) { combos.pushBack(c); }
         }
 
         // 3. 세트 1 칸. 픽셀 투영의 x·y 행만 씁니다. 화면 회전은 View3D 와 같게 클립 (x, y) 에 곱합니다.
-        float maxWidth = 0.0f, maxHeight = 0.0f;
+        // 카메라 공간에서 조합들이 덮는 범위(여유 띠 조합은 원점이 안쪽이라 음수 쪽으로 넓음).
+        float minX = 0.0f, minY = 0.0f, maxWidth = 0.0f, maxHeight = 0.0f;
         slots.resize(combos.size());
         for (size_t i = 0; i < combos.size(); ++i) {
             const Combo& c = combos[i];
             const float w = float(c.width), h = float(c.height);
-            maxWidth = yr::max(maxWidth, w);
-            maxHeight = yr::max(maxHeight, h);
+            const float ox = c.margin ? float(detail::heightMarginOffset(c.width, heightMargin)) : 0.0f;
+            const float oy = c.margin ? float(detail::heightMarginOffset(c.height, heightMargin)) : 0.0f;
+            minX = yr::min(minX, -ox);
+            minY = yr::min(minY, -oy);
+            maxWidth = yr::max(maxWidth, w - ox);
+            maxHeight = yr::max(maxHeight, h - oy);
             const cmat4 p = projectionPixels<cmat4>(w, h, c.clip);
             cmat3 proj(p._11, p._12, p._14,
                        p._21, p._22, p._24,
                        0.0f, 0.0f, 1.0f);
+            if (c.margin) {   // 카메라 점 → 패스 픽셀 = 점 + (ox, oy)
+                cmat3 shift;
+                shift.entry[8] = ox;
+                shift.entry[9] = oy;
+                proj = proj * shift;
+            }
             if (c.rotation != 0) {
                 cmat3 r;
                 r.entry[0] = r.entry[5] = 0.0f;
@@ -3958,7 +4132,19 @@ namespace yr {
 
         // 5. 컬링 사각형: 카메라 공간 [0, 가장 넓은 너비] × [0, 가장 높은 높이] 를 카메라 전역 행렬로 감쌉니다. 조합이 없으면 컬링하지 않습니다.
         if (combos.empty()) { return; }
-        rect = bound(Rect(vec2(maxWidth * 0.5f, maxHeight * 0.5f), vec2(maxWidth * 0.5f, maxHeight * 0.5f), complex()), g);
+        rect = bound(Rect(vec2((minX + maxWidth) * 0.5f, (minY + maxHeight) * 0.5f), vec2((maxWidth - minX) * 0.5f, (maxHeight - minY) * 0.5f), complex()), g);
+
+        // 6-0. 광원(spec-32 HLa): 방향광은 늘, 점·스폿은 원(자리, 범위)이 컬링 사각형에 닿으면.
+        for (Link& l : links) {
+            const Scene2DBase& sc = *l.scene;
+            l.visibleLights.clear();
+            for (uint32_t i = 0; i < sc.lightData.size(); ++i) {
+                const SceneLightData2D& d = sc.lightData[i];
+                if (d.directionType.w < 0.5f || intersects(Circle(vec2(d.positionRange.x, d.positionRange.y), d.positionRange.w), rect)) {
+                    l.visibleLights.pushBack(i);
+                }
+            }
+        }
 
         // 6. (씬, 구분)마다 컬링과 정렬 기준값.
         for (Link& l : links) {
@@ -4130,7 +4316,10 @@ namespace yr {
         }
 #endif
 
-        // 5. 세트 3.
+        // 5. 광원(spec-32 HLa, 몸통은 yr_light2d.cpp).
+        pullLights();
+
+        // 6. 세트 3.
         upload();
     }
 
