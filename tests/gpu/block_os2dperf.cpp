@@ -1,4 +1,5 @@
-// os2dperf 블록(spec-31 OS1f·OS2c): 2D 빌트인(SDF 도형·폴리라인·다각형·스프라이트·컷 애니메이션 묶음·9-slice·타일맵)을 수만 개씩 그려 단계마다 잽니다.
+// os2dperf 블록(spec-31 OS1f·OS2c·OS3d): 2D 빌트인(SDF 도형·폴리라인·다각형·스프라이트·컷 애니메이션 묶음·9-slice·타일맵·그라디언트·마스크·가위)을
+// 수만 개씩 그려 단계마다 잽니다.
 // 통과 기준 없는 실측입니다(uiperf 꼴). 빌드 하나·실행 한 번에서 단계를 시간차로 바꾸고, 단계 데이터는 블록이 식(LCG)으로 만듭니다.
 // 단계(프레임은 1 부터, 단계마다 PHASE 프레임, 앞 WARM 프레임은 빼고 셈). 수는 YR_OS2DPERF_SCALE(기본 1)을 곱함:
 //   sdf_mixed   SDF 5만(둥근 사각·타원을 번갈아, 셋에 하나 테두리) 묶음 하나 — 조각 셰이더의 종류 분기가 이웃 픽셀마다 갈림
@@ -14,9 +15,16 @@
 //                 흰 텍스처 × 층 색 반투명). 카메라가 프레임마다 움직여 씬 컬링이 청크를 고름(화면에 층마다 약 1.4만 칸). 매 프레임 tick(애니 표).
 //                 맵 한 변은 1024 × √배율.
 //   tilemap_edit  같은 맵·같은 카메라, 매 프레임 setTile 1천 칸(무작위, × 배율) → 더러운 청크만 다시 올림 + refresh.
+//   sdf_plain     sdf_sorted 와 같은 도형·같은 보통 머티리얼을 그라디언트·마스크 바로 앞에서 다시 — 비교 기준. 같은 그림도 실행 앞쪽 단계(0~2)는
+//                 GPU 값이 작게 나와(vulkan 0.12 대 뒤쪽 0.6 ms — GPU 클럭 상태로 보임, 2026-11-28) 떨어진 단계끼리는 견주지 않음.
+//   sdf_gradient  sdf_sorted 와 같은 도형, 머티리얼에 선형 띠(멈춤 넷) — 그라디언트 조각 셰이더 변형의 값(sdf_plain 과 견줌)
+//   sdf_mask      sdf_sorted 와 같은 도형, 화면 크기 마스크(160×90 텍스처 LINEAR, Mask2D::fromRect) — 마스크 변형의 값
+//   sprite_mask   sprite 와 같은 스프라이트, 같은 마스크 — 스프라이트 마스크 변형의 값
+//   scissor       sprite 의 스프라이트를 항목 64 개로 나눠(i % 64) 항목마다 다른 가위 사각(16×4 격자를 화면 두 배 너비에 — 절반은 화면 밖이라
+//                 기록 때 건너뜀). 가위 바꾸기·가위 컬링의 값(draws 는 넣은 항목 수, 건너뛴 수는 View2D::scissorCulledCount).
 // 매 프레임 그 단계의 데이터를 다시 올립니다(update + apply — CPU 「올리기」 시간). GPU 는 단계 이름의 구간(GpuScope)으로 감싸 testrec 의
 // <이름>.win.gpu.tsv 에 단계마다 한 줄로 나옵니다. 기록(View2D::record) CPU 시간도 잽니다.
-// 찍을 프레임은 마지막 단계 뒤 하나(--frames 441). 결과는 끝(passed)에 YR_LOG 로 냅니다(단계마다 올리기·기록 중앙값/최소 ms, 개수, tick 간격).
+// 찍을 프레임은 마지막 단계 뒤 하나(--frames 641). 결과는 끝(passed)에 YR_LOG 로 냅니다(단계마다 올리기·기록 중앙값/최소 ms, 개수, tick 간격).
 #include "yr_gputest.h"
 #include "yr_gputest_spriteanim_yrpack.h"
 #include "../../src/core/yr_app.h"
@@ -42,9 +50,13 @@ namespace yr {
     namespace {
         constexpr uint32_t PHASE = 40;
         constexpr uint32_t WARM = 5;
-        constexpr uint32_t PHASES = 11;
+        constexpr uint32_t PHASES = 16;
+        // 타일맵 둘은 끝에: tilemap_edit 가 동적 메시 수천 개를 매 프레임 다시 만든 뒤에는 다음 단계들의 GPU 값이 크게 늘어(같은 머티리얼의
+        // SDF 5만이 0.12 → 1.5 ms, vulkan 2026-11-28) 뒤에 둔 단계를 잴 수 없음.
         const char* const NAMES[PHASES] = { "sdf_mixed", "sdf_sorted", "sdf_split", "line_mixed", "line_miter", "polygon", "sprite", "spriteanim", "nineslice",
-                                            "tilemap_view", "tilemap_edit" };
+                                            "sdf_plain", "sdf_gradient", "sdf_mask", "sprite_mask", "scissor", "tilemap_view", "tilemap_edit" };
+        constexpr uint32_t TILE_VIEW = 14, TILE_EDIT = 15;
+        constexpr uint32_t SCISSOR_ITEMS = 64;
         constexpr uint64_t TICK_NS = 16666667ull;
         using GroupTransform = Transform2D<Affine::UNIFORM_SCALE_AFFINE>;
 
@@ -86,7 +98,7 @@ namespace yr {
                           nineMat.create(pipe, SpriteMode::BLENDED);
                 if (!ok) { YR_LOG("[os2dperf] materials\n"); return false; }
                 makeData();
-                if (!makeAnim() || !makeTiles()) { return false; }
+                if (!makeAnim() || !makeTiles() || !makeEffects()) { return false; }
                 items[0].setMaterial(&shapeMat);
                 items[1].setMaterial(&shapeMat);
                 items[2].setMaterial(&lineMat);
@@ -111,7 +123,7 @@ namespace yr {
                 last = now;
                 readGpu();
                 if (phase >= PHASES) { return; }   // 찍는 프레임: 마지막 단계 그대로
-                if (phase >= 9) {   // 타일맵: 카메라를 맵 위에서 대각으로 움직임(청크 경계를 넘나들게)
+                if (phase == TILE_VIEW || phase == TILE_EDIT) {   // 타일맵: 카메라를 맵 위에서 대각으로 움직임(청크 경계를 넘나들게)
                     const float t = float(frame);
                     const float span = float(mapSide) * CELL;
                     camera.setLocalPosition(vec2(std::fmod(100.0f + t * 37.0f, yr::max(span - width, 1.0f)), std::fmod(80.0f + t * 23.0f, yr::max(span - height, 1.0f))));
@@ -143,6 +155,7 @@ namespace yr {
                            NAMES[p], median(uploadMs[p].clone()), minimum(uploadMs[p]), median(recordMs[p].clone()), minimum(recordMs[p]), double(gpuMs[p]),
                            gpuSamples[p], counts[p], draws[p], median(ticks[p].clone()), minimum(ticks[p]));
                 }
+                YR_LOG("[os2dperf] scissor: culled %u of %u items per record\n", scissorCulled, SCISSOR_ITEMS);
                 return !failed;
             }
 
@@ -323,6 +336,54 @@ namespace yr {
                 return true;
             }
 
+            /// 3단 단계(그라디언트·마스크·가위): 머티리얼·마스크 텍스처·가위 항목.
+            bool makeEffects() {
+                // 마스크: 160×90, 가운데가 밝은 둥근 알파(부드러운 값 — LINEAR).
+                const uint32_t mw = 160, mh = 90;
+                Array<uint8_t> px;
+                px.resize(size_t(mw) * mh * 4);
+                for (uint32_t y = 0; y < mh; ++y) {
+                    for (uint32_t x = 0; x < mw; ++x) {
+                        const float dx = (float(x) + 0.5f) / mw - 0.5f, dy = (float(y) + 0.5f) / mh - 0.5f;
+                        const float v = yr::clamp(1.0f - 2.0f * std::sqrt(dx * dx + dy * dy), 0.0f, 1.0f);
+                        uint8_t* q = px.data() + (size_t(y) * mw + x) * 4;
+                        q[0] = q[1] = q[2] = 255;
+                        q[3] = uint8_t(std::lround(v * 255.0f));
+                    }
+                }
+                TextureCreationOptions to;
+                to.format = TextureFormat::RGBA8_UNORM;
+                to.width = mw;
+                to.height = mh;
+                to.data = px.data();
+                maskTex = Graphics::createTexture(to);
+                if (!maskTex) { YR_LOG("[os2dperf] mask texture\n"); return false; }
+                const Mask2D mask = Mask2D::fromRect(&maskTex, nullptr, AABB2D(vec2(0, 0), vec2(width, height)));
+                Gradient2D g;
+                g.a = vec2(0, 0);
+                g.b = vec2(width, height);
+                g.stopCount = 4;
+                g.stops[0] = 0.0f; g.stops[1] = 0.3f; g.stops[2] = 0.7f; g.stops[3] = 1.0f;
+                g.colors[0] = 0xFFFF4040u; g.colors[1] = 0xFF40FF40u; g.colors[2] = 0xFF4040FFu; g.colors[3] = 0x80FFFFFFu;
+                if (!gradMat.create(pipe) || !gradMat.setGradient(&g) || !maskMat.create(pipe) || !maskMat.setMask(&mask) ||
+                    !spriteMaskMat.create(pipe, SpriteMode::BLENDED) || !spriteMaskMat.setMask(&mask)) {
+                    YR_LOG("[os2dperf] effect materials\n");
+                    return false;
+                }
+                items[6].setMaterial(&gradMat);
+                items[9].setMaterial(&shapeMat);
+                items[7].setMaterial(&maskMat);
+                items[8].setMaterial(&spriteMaskMat);
+                // 가위: 16×4 격자를 화면 두 배 너비에(오른쪽 절반은 화면 밖).
+                const uint32_t cw = uint32_t(width * 2.0f) / 16, ch = uint32_t(height) / 4;
+                for (uint32_t i = 0; i < sprites.size(); ++i) { scissorSprites[i % SCISSOR_ITEMS].pushBack(sprites[i]); }
+                for (uint32_t k = 0; k < SCISSOR_ITEMS; ++k) {
+                    scissorItems[k].setMaterial(&spriteMat);
+                    scissorItems[k].setScissorRect(int32_t((k % 16) * cw), int32_t((k / 16) * ch), cw - 2, ch - 2);
+                }
+                return true;
+            }
+
             /// 단계 들어가기: 앞 단계 항목을 씬에서 빼고 이 단계 것을 넣음.
             void enter(uint32_t phase) {
                 for (RenderItem2D<>* it : inScene) { scene.remove(it); }
@@ -336,12 +397,19 @@ namespace yr {
                 case 6: put(&items[4]); break;
                 case 7: put(&group.item); break;
                 case 8: put(&items[5]); break;
-                case 9: case 10:
+                case 9: put(&items[9]); break;
+                case 10: put(&items[6]); break;
+                case 11: put(&items[7]); break;
+                case 12: put(&items[8]); break;
+                case 13:
+                    for (uint32_t i = 0; i < SCISSOR_ITEMS; ++i) { put(&scissorItems[i]); }
+                    break;
+                case TILE_VIEW: case TILE_EDIT:
                     for (uint32_t i = 0; i < tiles.itemCount(); ++i) { put(&tiles.items()[i]); }
                     break;
                 default: break;
                 }
-                if (phase < 9) { camera.setLocalPosition(vec2(0, 0)); }
+                if (phase != TILE_VIEW && phase != TILE_EDIT) { camera.setLocalPosition(vec2(0, 0)); }
                 current = phase;
                 draws[phase] = uint32_t(inScene.size());
             }
@@ -368,8 +436,20 @@ namespace yr {
                     counts[7] = animCount;
                     break;
                 case 8: ok = nineBatch.update(slices.data(), uint32_t(slices.size())); nineBatch.apply(&items[5]); counts[8] = uint32_t(slices.size()); break;
-                case 9: ok = tiles.tick(TICK_NS); counts[9] = tileCount; break;
-                case 10: {
+                case TILE_VIEW: ok = tiles.tick(TICK_NS); counts[TILE_VIEW] = tileCount; break;
+                case 9: ok = plainBatch.update(sorted.data(), uint32_t(sorted.size())); plainBatch.apply(&items[9]); counts[9] = uint32_t(sorted.size()); break;
+                case 10: ok = gradBatch.update(sorted.data(), uint32_t(sorted.size())); gradBatch.apply(&items[6]); counts[10] = uint32_t(sorted.size()); break;
+                case 11: ok = maskBatch.update(sorted.data(), uint32_t(sorted.size())); maskBatch.apply(&items[7]); counts[11] = uint32_t(sorted.size()); break;
+                case 12: ok = spriteMaskBatch.update(sprites.data(), uint32_t(sprites.size())); spriteMaskBatch.apply(&items[8]); counts[12] = uint32_t(sprites.size()); break;
+                case 13:
+                    for (uint32_t k = 0; k < SCISSOR_ITEMS; ++k) {
+                        ok = scissorBatches[k].update(scissorSprites[k].data(), uint32_t(scissorSprites[k].size())) && ok;
+                        scissorBatches[k].apply(&scissorItems[k]);
+                    }
+                    counts[13] = uint32_t(sprites.size());
+                    scissorCulled = yr::max(scissorCulled, view.scissorCulledCount());
+                    break;
+                case TILE_EDIT: {
                     TileMap& m = tiles.map;
                     for (uint32_t i = 0; i < edits; ++i) {
                         const uint32_t l = uint32_t(editRng.next() * 4.0f) % 4;
@@ -379,7 +459,7 @@ namespace yr {
                         m.layer(l).setTile(x, y, c);
                     }
                     ok = tiles.refresh();
-                    counts[10] = edits;
+                    counts[TILE_EDIT] = edits;
                     break;
                 }
                 default: break;
@@ -400,7 +480,7 @@ namespace yr {
             PolygonBatch polyBatch;
             SpriteBatch spriteBatch;
             NineSliceBatch nineBatch;
-            RenderItem2D<> items[6];
+            RenderItem2D<> items[10];   // 6~8: sdf_gradient·sdf_mask·sprite_mask, 9: sdf_plain
             Array<SdfShape> shapes, sorted, rects, ellipses;
             Array<vec2> linePoints, polyPoints;
             Array<Polyline> lines, miters;
@@ -419,6 +499,15 @@ namespace yr {
             Transform2D<> camera;
             Lcg editRng{ 999u };
             uint32_t mapSide = 0, tileCount = 0, edits = 0;
+            ShapeMaterial gradMat, maskMat;
+            SpriteMaterial spriteMaskMat;
+            ShapeBatch gradBatch, maskBatch, plainBatch;
+            SpriteBatch spriteMaskBatch;
+            Texture maskTex;
+            Array<Sprite> scissorSprites[SCISSOR_ITEMS];
+            SpriteBatch scissorBatches[SCISSOR_ITEMS];
+            RenderItem2D<> scissorItems[SCISSOR_ITEMS];
+            uint32_t scissorCulled = 0;
             Array<RenderItem2D<>*> inScene;
             Scene2D<> scene;
             View2D view;
