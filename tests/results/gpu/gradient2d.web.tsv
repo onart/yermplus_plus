@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/gradient2d	platform=web	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=004ea57a83d6	own=94fbad514ec7	tree=765ead01743e5a440daf98cf0b1adbdd2be06c20
+# commit=c1e9ed170a6146d7dc82d5bee2671fe57a8da79b	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-28T16:26:35	build_s=msvc_vulkan:0,web_webgl:26,web_webgpu:16	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	gradient2d_webgl_f10	pass	0,0	909,891	1	same	a18b2d5eaa3cf940	vulkan:within	1	0	new	765ead01743e	c1e9ed170a61+	2026-11-28
+webgpu	gradient2d_webgpu_f10	pass	0,0	1599,1454	1	same	7d9e6db532c70a44	vulkan:same	0	0	new	765ead01743e	c1e9ed170a61+	2026-11-28

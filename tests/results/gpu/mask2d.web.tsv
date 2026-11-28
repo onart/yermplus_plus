@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/mask2d	platform=web	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=ff3a3daee0ae	own=8d187bb4f39b	tree=765ead01743e5a440daf98cf0b1adbdd2be06c20
+# commit=c1e9ed170a6146d7dc82d5bee2671fe57a8da79b	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-28T16:27:02	build_s=msvc_vulkan:0,web_webgl:26,web_webgpu:16	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	mask2d_webgl_f10	pass	0,0	831,781	1	same	5e4efde1da26b088	vulkan:same	0	0	new	765ead01743e	c1e9ed170a61+	2026-11-28
+webgpu	mask2d_webgpu_f10	pass	0,0	1523,1410	1	same	5e4efde1da26b088	vulkan:same	0	0	new	765ead01743e	c1e9ed170a61+	2026-11-28

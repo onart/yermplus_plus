@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/os2dperf	platform=web	config=Debug
-# size=640x360	frames=441	tol=0	depth_tol=1e-06
-# allow=0	suite=a4f11ff9f63f	own=6cd98bde2236	tree=09d65da60844bde0d86b32814622f677a25e4cab
-# commit=67943d791525b3050f91e69d8d61e7aa3d05cd89	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-28T14:18:06	build_s=msvc_vulkan:0,web_webgl:34,web_webgpu:28	mut=-
+# size=640x360	frames=641	tol=0	depth_tol=1e-06
+# allow=0	suite=eeeff6e5f1d9	own=fee313b68f62	tree=0c80bef9e9198e90c240581edff47c394505b797
+# commit=c1e9ed170a6146d7dc82d5bee2671fe57a8da79b	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-28T17:04:05	build_s=msvc_vulkan:0,web_webgl:4,web_webgpu:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	os2dperf_webgl_f441	pass	0,0	15768,15707	0	same	0aa9874c18e3410f	noref:vulkan:same	0	0	new	09d65da60844	67943d791525+	2026-11-28
-webgpu	os2dperf_webgpu_f441	pass	0,0	11098,10757	0	same	0aa9874c18e3410f	noref:vulkan:same	0	0	new	09d65da60844	67943d791525+	2026-11-28
+webgl	os2dperf_webgl_f641	pass	0,0	19390,18296	0	same	cc461398cf746bcb	noref:vulkan:same	0	0	new	0c80bef9e919	c1e9ed170a61+	2026-11-28
+webgpu	os2dperf_webgpu_f641	pass	0,0	14051,13809	0	same	cc461398cf746bcb	noref:vulkan:same	0	0	new	0c80bef9e919	c1e9ed170a61+	2026-11-28
