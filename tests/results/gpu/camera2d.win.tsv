@@ -1,0 +1,26 @@
+# testrec=1	test=gpu/camera2d	platform=win	config=Debug
+# size=640x360	frames=1,3,5,8,10	tol=0	depth_tol=0
+# allow=4	suite=95bc007f6b02	own=1bec33b6ed63	tree=f5dc7fccded031c8ebcc67b95a906d739a80b1c7
+# commit=c4ca71330246f62974ff353448e56b191dbd40b4	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T12:03:57	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	camera2d_vulkan_f1	pass	0,0	473,428	0	same	efc0ccc565b085c6	ref	-	-	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+vulkan	camera2d_vulkan_f10	pass	0,0	473,428	0	same	ada93573d775ff66	ref	-	-	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+vulkan	camera2d_vulkan_f3	pass	0,0	473,428	0	same	bfbdfbfa62a0a546	ref	-	-	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+vulkan	camera2d_vulkan_f5	pass	0,0	473,428	0	same	b58b5db6b6939217	ref	-	-	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+vulkan	camera2d_vulkan_f8	pass	0,0	473,428	0	same	9a8cc9dea90345fe	ref	-	-	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d11	camera2d_d3d11_f1	pass	0,0	399,400	0	same	efc0ccc565b085c6	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d11	camera2d_d3d11_f10	pass	0,0	399,400	0	same	ada93573d775ff66	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d11	camera2d_d3d11_f3	pass	0,0	399,400	0	same	bfbdfbfa62a0a546	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d11	camera2d_d3d11_f5	pass	0,0	399,400	0	same	b58b5db6b6939217	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d11	camera2d_d3d11_f8	pass	0,0	399,400	0	same	9a8cc9dea90345fe	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d12	camera2d_d3d12_f1	pass	0,0	414,416	0	same	efc0ccc565b085c6	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d12	camera2d_d3d12_f10	pass	0,0	414,416	0	same	f755c3e3e19ba1e7	allowed	193	2	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d12	camera2d_d3d12_f3	pass	0,0	414,416	0	same	bfbdfbfa62a0a546	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d12	camera2d_d3d12_f5	pass	0,0	414,416	0	same	583a3905c5219d72	allowed	185	2	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+d3d12	camera2d_d3d12_f8	pass	0,0	414,416	0	same	9a8cc9dea90345fe	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+gl3	camera2d_opengl3_f1	pass	0,0	418,436	0	same	efc0ccc565b085c6	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+gl3	camera2d_opengl3_f10	pass	0,0	418,436	0	same	ada93573d775ff66	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+gl3	camera2d_opengl3_f3	pass	0,0	418,436	0	same	bfbdfbfa62a0a546	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+gl3	camera2d_opengl3_f5	pass	0,0	418,436	0	same	b58b5db6b6939217	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28
+gl3	camera2d_opengl3_f8	pass	0,0	418,436	0	same	9a8cc9dea90345fe	same	0	0	same	f5dc7fccded0	c4ca71330246+	2026-11-28

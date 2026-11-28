@@ -1,0 +1,5 @@
+# testrec=1	test=unit/camera2d	platform=win	suite=399ca00d18ac
+# own=ff182ee10631	tree=f5dc7fccded031c8ebcc67b95a906d739a80b1c7	commit=c4ca71330246f62974ff353448e56b191dbd40b4	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T12:04:14	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	4059	f5dc7fccded0	c4ca71330246+	2026-11-28

@@ -1,0 +1,26 @@
+# testrec_cov=1	test=unit/camera2d	tree=f5dc7fccded031c8ebcc67b95a906d739a80b1c7	commit=c4ca71330246f62974ff353448e56b191dbd40b4
+# files=23
+path	kind	blob	hit	funcs
+src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
+src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_transform.cpp	whole	12d432e8871476bb49d5cec8031a815bd5497984	-	-
+src/core/yr_transform.h	whole	20f1e6618c269b32552e22d66f0a8baf3099504b	-	-
+src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
+src/math/yr_math.cpp	whole	6eb8d17cb387db59e6ef1c45777b95fa26225961	-	-
+src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
+src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
+src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
+src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
+src/scene/yr_camera_rig2d.cpp	whole	bced7fadae6b8df781d93e9e17b800a4651f24b3	-	-
+src/scene/yr_camera_rig2d.h	whole	f4746a5efb6d8464d1b195c4f04286f451ec6cd2	-	-
+tests/unit/camera2d/build.bat	whole	08337faee82d021c572deb05f2c035234ee8049c	-	-
+tests/unit/camera2d/test_camera2d.cpp	whole	cf00ab23334cbb32a9fb74d3fb41e8d9dbf152f5	-	-

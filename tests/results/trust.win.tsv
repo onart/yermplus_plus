@@ -1,14 +1,15 @@
-# testrec_trust=1	platform=win	tree=b0ea10cf206621574e603a416fcd5b4c6f15e408	commit=1d1a15f51b5ecfbd4dc9d9ee72dc439569f8346d
-# dirty=1	date=2026-11-28T11:40:08
+# testrec_trust=1	platform=win	tree=f5dc7fccded031c8ebcc67b95a906d739a80b1c7	commit=c4ca71330246f62974ff353448e56b191dbd40b4
+# dirty=1	date=2026-11-28T12:05:12
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
 gpu/shadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
-gpu/sprite	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
-gpu/shape2d	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
-gpu/polyline2d	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
-gpu/spriteanim	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
-gpu/nineslice	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
-gpu/glyph	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
+gpu/sprite	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/shape2d	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/polyline2d	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/spriteanim	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/nineslice	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/camera2d	ran	f5dc7fccded0	c4ca71330246+	2026-11-28	-	이 트리에서 돎
+gpu/glyph	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
 gpu/ktx2	stale	d04c511eff21	c15453751d38+	2026-11-28	-	노드 GFX ← src/core/yr_gfx_pass.cpp 외 8
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
@@ -20,7 +21,7 @@ gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
 gpu/deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
 gpu/deferred_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
+gpu/ui	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/debugparam	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_debugparam.cpp
 gpu/litreset	stale	-	-	-	-	기록 없음(줄 넣은 커밋 405cace)
@@ -81,8 +82,9 @@ gpu/probegi	stale	9bc4eb3c913d	75b996e8875b	2026-11-20	-	노드 AMBIENT_OCCLUSIO
 gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/bigint	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/spriteanim	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
-unit/nineslice	ran	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	이 트리에서 돎
+unit/spriteanim	deferred	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	c4ca71330246+	BUILD 변경 ← src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 c4ca71330246+)
+unit/camera2d	ran	f5dc7fccded0	c4ca71330246+	2026-11-28	-	이 트리에서 돎
+unit/nineslice	deferred	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	c4ca71330246+	BUILD 변경 ← src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 c4ca71330246+)
 unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 16
 unit/bitflags	deferred	a072c10e68b1	427f03c210c7	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
 unit/const_divisor	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
