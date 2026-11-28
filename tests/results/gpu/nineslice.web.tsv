@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/nineslice	platform=web	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=1e-06
+# allow=0	suite=7d844dc3e6ef	own=3cca178b9cfa	tree=062a17960425842e1f188259a7cba9f49566a3a9
+# commit=194418c84650b6903019a0212f0006afb51fee28	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-28T12:41:51	build_s=msvc_vulkan:0,web_webgl:9,web_webgpu:4	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	nineslice_webgl_f10	pass	0,0	753,783	0	same	b410505874d82e1a	vulkan:same	0	0	changed	062a17960425	194418c84650+	2026-11-28
+webgpu	nineslice_webgpu_f10	pass	0,0	1391,1416	0	same	b410505874d82e1a	vulkan:same	0	0	changed	062a17960425	194418c84650+	2026-11-28

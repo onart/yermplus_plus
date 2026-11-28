@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/sprite	platform=android	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=1e-06
-# allow=0	suite=988e0e82a518	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
-# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+# allow=0	suite=6660a83eeca7	own=56f2385f2300	tree=b7f8d7f39b83e3903d3e8d425d827ed4a092ed4b
+# commit=194418c84650b6903019a0212f0006afb51fee28	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T12:32:50	build_s=msvc_vulkan:0,apk:189	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	sprite_vulkan_f10	pass	0,0	1326,1283	0	same	b627f426a0165c98	vulkan:within	1	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	sprite_opengles3_f10	pass	0,0	1136,1113	0	same	b627f426a0165c98	vulkan:within	1	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	sprite_vulkan_f10	pass	0,0	328,302	0	same	b627f426a0165c98	vulkan:within	1	0	same	b7f8d7f39b83	194418c84650+	2026-11-28
+gles3	sprite_opengles3_f10	pass	0,0	253,251	0	same	b627f426a0165c98	vulkan:within	1	0	same	b7f8d7f39b83	194418c84650+	2026-11-28
