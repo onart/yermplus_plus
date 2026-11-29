@@ -31,20 +31,12 @@ namespace yr::tool {
         LogBuffer* self = static_cast<LogBuffer*>(user);
         size_t n = length;
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) { --n; }
-        {
-            LockGuard<Mutex> lock(self->mutex_);
-            self->pending_.pushBack(Line{ level, String(line, n) });
-        }
+        self->pending_.push(Line{ level, String(line, n) });
         if (self->previous_) { self->previous_(level, line, length, self->previousUser_); }
     }
 
     void LogBuffer::drain(Array<Line>* out) {
-        Array<Line> got;
-        {
-            LockGuard<Mutex> lock(mutex_);
-            got.swap(pending_);
-        }
-        for (Line& l : got) { out->pushBack(std::move(l)); }
+        pending_.drain(out);
     }
 
     // ---- LogList ----

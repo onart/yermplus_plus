@@ -9,10 +9,10 @@
 #include <cstdio>
 #include <atomic>
 #include <thread>
-#include <mutex>
 #include <future>
 #include "../core/yr_function.h"
 #include "../core/yr_array.h"
+#include "../core/yr_mpsc_queue.h"
 #include "../core/yr_string.h"
 #include <string>
 #include "../core/yr_algorithm.h"
@@ -130,9 +130,8 @@ namespace yr {
 
     namespace {
         Array<WindowEvent> eventsA;   // 이벤트 스레드만
-        Array<WindowEvent> eventsB;   // 공유. eventsMtx
+        MpscQueue<WindowEvent> eventsB;   // 공유(이벤트 스레드가 넣고 메인 스레드가 꺼냄)
         Array<WindowEvent> eventsC;   // 메인 스레드만
-        std::mutex eventsMtx;
         Array<WindowValue*> liveWindows;   // 이벤트 스레드가 아는 창(크기 최신값 넘김용)
         Array<WindowValue*> openWindows;   // 메인 스레드가 아는 창(클립보드 요청을 창마다 채움)
         GLFWcursor* cursorCache[size_t(CursorShape::COUNT)] = {};   // 이벤트 스레드만. 새로 glfwInit 할 때 비움(glfwTerminate 가 커서를 부숨)
@@ -158,16 +157,12 @@ namespace yr {
         // ---- 이벤트 스레드와 반대 방향 명령 ----
         std::thread guiThread;
         std::thread::id guiThreadId;
-        std::mutex commandsMtx;
-        Array<Function<void()>> commands;
+        MpscQueue<Function<void()>> commands;   // 메인 스레드가 넣고 이벤트 스레드가 꺼냄
         bool stopping = false;   // 이벤트 스레드만 읽고 씀(명령 안에서 세움)
 
         void runCommands(){
             Array<Function<void()>> todo;
-            {
-                std::lock_guard lock(commandsMtx);
-                todo.swap(commands);
-            }
+            commands.drain(&todo);
             for(auto& f : todo) f();
         }
 
@@ -185,10 +180,7 @@ namespace yr {
                 if(stopping) break;
                 // 넘기기는 기다리기 전에: 명령(setPosition 등)이 바로 낸 레코드도 다음 이벤트를 기다리지 않고 넘어갑니다.
                 queueLatest();
-                if(!eventsA.empty()){
-                    std::lock_guard lock(eventsMtx);
-                    for(WindowEvent& e : eventsA) eventsB.pushBack(std::move(e));
-                }
+                for(WindowEvent& e : eventsA) eventsB.push(std::move(e));
                 eventsA.clear();
                 glfwWaitEvents();
             }
@@ -212,10 +204,7 @@ namespace yr {
             using R = decltype(f());
             std::packaged_task<R()> task(std::forward<F>(f));
             auto result = task.get_future();
-            {
-                std::lock_guard lock(commandsMtx);
-                commands.emplaceBack([&task]{ task(); });
-            }
+            commands.push(Function<void()>([&task]{ task(); }));
             glfwPostEmptyEvent();
             return result.get();
         }
@@ -597,12 +586,9 @@ namespace yr {
             liveWindows.erase(yr::removeIf(liveWindows.begin(), liveWindows.end(), [&](const auto& e_) { return e_ == v; }), liveWindows.end());
             eventsA.erase(yr::removeIf(eventsA.begin(), eventsA.end(), [v](const WindowEvent& e){ return e.window == v; }), eventsA.end());
         });
-        // 메인 쪽: 넘어온 레코드에서도 이 창을 지웁니다.
+        // 메인 쪽: 넘어온 레코드에서도 이 창을 지웁니다. 큐에 있는 것은 C 뒤로 꺼내 함께 거릅니다(순서 그대로 — 다음 pollEvents 가 C 부터 처리).
         auto isV = [v](const WindowEvent& e){ return e.window == v; };
-        {
-            std::lock_guard lock(eventsMtx);
-            eventsB.erase(yr::removeIf(eventsB.begin(), eventsB.end(), isV), eventsB.end());
-        }
+        eventsB.drain(&eventsC);
         eventsC.erase(yr::removeIf(eventsC.begin(), eventsC.end(), isV), eventsC.end());
         openWindows.erase(yr::removeIf(openWindows.begin(), openWindows.end(), [&](const auto& e_) { return e_ == v; }), openWindows.end());
         delete v;
@@ -610,8 +596,8 @@ namespace yr {
         if(--WindowValue::GLFWinstances == 0u){
 #if defined(YR_PLATFORM_WINDOWS)
             stopGuiThread();
-            std::lock_guard lock(eventsMtx);
-            eventsB.clear();
+            Array<WindowEvent> dropped;
+            eventsB.drain(&dropped);
 #else
             glfwTerminate();
 #endif
@@ -643,10 +629,7 @@ namespace yr {
             return true;
         }
 #if defined(YR_PLATFORM_WINDOWS)
-        {
-            std::lock_guard lock(eventsMtx);
-            eventsB.swap(eventsC);
-        }
+        eventsB.drain(&eventsC);
 #else
         glfwPollEvents();
         queueLatest();

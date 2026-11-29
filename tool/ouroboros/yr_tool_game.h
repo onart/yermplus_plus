@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <thread>
 #include "../../src/core/yr_mutex.h"
+#include "../../src/core/yr_mpsc_queue.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -98,9 +99,7 @@ namespace yr::tool {
         uint32_t pid_ = 0;
         std::thread reader_;
         std::atomic<bool> eof_{ false };
-        Mutex mutex_;
-        Array<String> lines_;
-        String partial_;
+        MpscQueue<String> lines_;   // 읽는 스레드가 다 자른 줄을 넣고 툴 메인 스레드가 꺼냄
     };
 
     class GameBuild {

@@ -10,7 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <thread>
-#include "../../src/core/yr_mutex.h"
+#include "../../src/core/yr_mpsc_queue.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -44,8 +44,7 @@ namespace yr::tool {
         void* dir_ = nullptr;
         void* stopEvent_ = nullptr;
         std::thread thread_;
-        Mutex mutex_;
-        Array<Batch> ready_;
+        MpscQueue<Batch> ready_;   // 감시 스레드가 넣고 툴 메인 스레드가 꺼냄
     };
 }
 

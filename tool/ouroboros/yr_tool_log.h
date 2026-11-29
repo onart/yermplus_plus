@@ -13,7 +13,7 @@
 #include "../../src/ui/yr_ui_components.h"
 
 #include <cstdint>
-#include "../../src/core/yr_mutex.h"
+#include "../../src/core/yr_mpsc_queue.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_deque.h"
 #include "../../src/core/yr_string.h"
@@ -39,8 +39,7 @@ namespace yr::tool {
 
     private:
         static void sink(LogLevel level, const char* line, size_t length, void* user);
-        Mutex mutex_;
-        Array<Line> pending_;
+        MpscQueue<Line> pending_;   // 로그를 쓰는 아무 스레드가 넣고 툴 메인 스레드가 꺼냄
         LogSink previous_ = nullptr;
         void* previousUser_ = nullptr;
         bool installed_ = false;

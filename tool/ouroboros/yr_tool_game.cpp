@@ -188,42 +188,36 @@ namespace yr::tool {
         read_ = readEnd;
         eof_ = false;
         {
-            LockGuard<Mutex> lock(mutex_);
-            lines_.clear();
-            partial_.clear();
+            Array<String> dropped;   // 앞 실행이 남긴 것(읽는 스레드는 reset 에서 이미 거둠)
+            lines_.drain(&dropped);
         }
         reader_ = std::thread([this] {
             char buffer[4096];
+            String partial;   // 아직 줄바꿈이 오지 않은 끝 — 이 스레드만
             for (;;) {
                 DWORD got = 0;
                 if (!ReadFile(static_cast<HANDLE>(read_), buffer, sizeof(buffer), &got, nullptr) || got == 0) { break; }
-                LockGuard<Mutex> lock(mutex_);
                 for (DWORD i = 0; i < got; ++i) {
                     const char c = buffer[i];
                     if (c == '\n') {
-                        if (!partial_.empty() && partial_.back() == '\r') { partial_.popBack(); }
-                        lines_.pushBack(std::move(partial_));
-                        partial_.clear();
+                        if (!partial.empty() && partial.back() == '\r') { partial.popBack(); }
+                        lines_.push(std::move(partial));
+                        partial.clear();
                     }
-                    else { partial_.pushBack(c); }
+                    else { partial.pushBack(c); }
                 }
             }
-            LockGuard<Mutex> lock(mutex_);
-            if (!partial_.empty()) {
-                if (partial_.back() == '\r') { partial_.popBack(); }
-                lines_.pushBack(std::move(partial_));
-                partial_.clear();
+            if (!partial.empty()) {
+                if (partial.back() == '\r') { partial.popBack(); }
+                lines_.push(std::move(partial));
+                partial.clear();
             }
             eof_ = true;
         });
         return true;
     }
 
-    void ChildProcess::drain(Array<String>* out) {
-        LockGuard<Mutex> lock(mutex_);
-        for (String& l : lines_) { out->pushBack(std::move(l)); }
-        lines_.clear();
-    }
+    void ChildProcess::drain(Array<String>* out) { lines_.drain(out); }
 
     bool ChildProcess::running() const {
         return process_ && WaitForSingleObject(static_cast<HANDLE>(process_), 0) == WAIT_TIMEOUT;

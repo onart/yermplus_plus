@@ -63,8 +63,7 @@ namespace yr::tool {
                 const DWORD got = WaitForMultipleObjects(2, waits, FALSE, timeout);
                 if (got == WAIT_OBJECT_0 + 1) { break; }
                 if (got == WAIT_TIMEOUT) {
-                    LockGuard<Mutex> lock(mutex_);
-                    ready_.pushBack(std::move(pending));
+                    ready_.push(std::move(pending));
                     pending = Batch();
                     any = false;
                     continue;
@@ -130,16 +129,17 @@ namespace yr::tool {
         CloseHandle(HANDLE(dir_));
         stopEvent_ = nullptr;
         dir_ = nullptr;
-        LockGuard<Mutex> lock(mutex_);
-        ready_.clear();
+        Array<Batch> dropped;
+        ready_.drain(&dropped);
     }
 
     bool AssetWatcher::drain(Batch* out) {
-        LockGuard<Mutex> lock(mutex_);
-        if (ready_.empty()) { return false; }
+        Array<Batch> got;
+        ready_.drain(&got);
+        if (got.empty()) { return false; }
         *out = Batch();
         // 여러 묶음이 쌓였으면 하나로
-        for (Batch& b : ready_) {
+        for (Batch& b : got) {
             for (String& s : b.packs) {
                 if (yr::find(out->packs.begin(), out->packs.end(), s) == out->packs.end()) { out->packs.pushBack(std::move(s)); }
             }
@@ -148,7 +148,6 @@ namespace yr::tool {
             }
             out->overflow = out->overflow || b.overflow;
         }
-        ready_.clear();
         return true;
     }
 }

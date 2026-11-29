@@ -1,6 +1,7 @@
 #include "yr_tool_pipe.h"
 
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_mpsc_queue.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -38,8 +39,7 @@ namespace yr::tool {
         uint64_t id = 0;
         HANDLE pipe = INVALID_HANDLE_VALUE;
         HANDLE outEvent = nullptr;
-        std::mutex outMutex;
-        Array<String> outbox;
+        MpscQueue<String> outbox;   // 툴 메인 스레드가 넣고(send) 이 클라이언트 스레드가 꺼냄(outEvent 로 깨움)
         std::atomic<bool> alive{ true };
         std::thread thread;
     };
@@ -199,10 +199,7 @@ namespace yr::tool {
                         }
                         else if (w == WAIT_OBJECT_0 + 1) {
                             Array<String> out;
-                            {
-                                std::lock_guard<std::mutex> lock(cp->outMutex);
-                                out.swap(cp->outbox);
-                            }
+                            cp->outbox.drain(&out);
                             for (const String& line : out) {
                                 ResetEvent(wov.hEvent);
                                 DWORD n = 0;
@@ -274,10 +271,7 @@ namespace yr::tool {
         LockGuard<Mutex> lock(mutex_);
         for (const SharedPtrMT<Client>& c : clients_) {
             if (c->id != client || !c->alive) { continue; }
-            {
-                std::lock_guard<std::mutex> l(c->outMutex);
-                c->outbox.pushBack(std::move(line));
-            }
+            c->outbox.push(std::move(line));
             SetEvent(c->outEvent);
             return;
         }
