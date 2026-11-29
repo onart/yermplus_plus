@@ -34,7 +34,7 @@
 //           거리 r_b 를 씁니다.
 //           방향광(HLf, 축 4 "회전 격자"): 빛이 나아가는 2D 방향 d 를 따라 G 버퍼 사각을 감싸는 격자(줄 = d 에 수직 간격 1 G 버퍼 픽셀,
 //           칸 = d 를 따라 반 픽셀 — 배율 1)를 아틀라스 뒤쪽 방향광 예산(setDirectionalShadowBudget, 그림자 방향광끼리 같게 나눔)에 두고, 넘치면
-//           두 간격을 같은 배율로 넓힙니다(directionalShadowScale). 같은 누적 노드가 줄마다 (H + k·s)(k = 고도각 tan, s = 줄 시작에서 잰 거리)의
+//           두 간격을 같은 배율로 넓힙니다(directionalShadowScale, 기본 2M 칸이면 1080p 에서 약 2.6). 같은 누적 노드가 줄마다 (H + k·s)(k = 고도각 tan, s = 줄 시작에서 잰 거리)의
 //           누적 최댓값을 낸 가림체 (H_b, s_b) 를 쓰고 — 칸에는 s_b 를 그 칸의 거리에서 뺀 값으로 둬 반정밀도 오차가 가림체까지 거리에 비례 —
 //           화면은 픽셀에서 본 지평선 각과 고도각을 각반지름으로 smoothstep 합니다. 줄이 1024 칸보다 길면 작업 그룹이 1024 칸씩 이어 받습니다.
 //           화면은 2 줄 × 2 칸을 읽어 각각 픽셀에서 본 지평선 각과 광원 각의 차를 겉보기 반지름으로 smoothstep 한 뒤 쌍선형으로 섞습니다
@@ -68,9 +68,6 @@ namespace yr {
         /// 주 경로(HLc·HLd): 점·스폿마다 극좌표 누적 최솟값(지평선), 방향광마다 회전 격자 누적 최댓값(HLf)을 만들고 화면은 읽기 넷으로
         /// 비교(머리말 "그림자"). 누적 길은 setHorizonPath.
         HORIZON,
-        /// 비교 후보(HLg, 측정 전용 — 채택 전): 높이장 최댓값 밉을 compute 로 짓고 픽셀마다 광원 가운데까지 텍셀 걸음을 밉으로 건너뜀(가림 0·1,
-        /// 반그림자 없음, shadow2d_maxmip.glsl). compute 가 있는 타일 판(저장 버퍼)만 — 없으면 setShadowMode 가 false.
-        MAX_MIP,
     };
 
     /// HORIZON 의 누적 길(spec-32 HLd, 머리말 "그림자").
@@ -169,8 +166,9 @@ namespace yr {
         /// 마지막 갱신의 배분 배율(1 이면 원 해상도, detail::ShadowAtlas2D::allocate).
         float shadowScale() const noexcept { return lastScale; }
         /// 방향광 회전 격자의 예산(HLf, 머리말 "그림자"): 아틀라스 뒤쪽 칸 수, 그림자 방향광끼리 같게 나눔(짝수로 올림, 1024 ~ 2^26).
-        /// 범위 밖은 알린 뒤 false. 다음 갱신에 버퍼를 다시 만듭니다. 기본 1024 × 1024.
-        bool setDirectionalShadowBudget(uint32_t cells = 1024u * 1024u);
+        /// 범위 밖은 알린 뒤 false. 다음 갱신에 버퍼를 다시 만듭니다. 기본 2048 × 1024(예산 B 기본과 합 4M 칸 — fragment 길 텍스처 높이 2048,
+        /// GLES 보장 최소. HLg 결정).
+        bool setDirectionalShadowBudget(uint32_t cells = 2048u * 1024u);
         uint32_t getDirectionalShadowBudget() const noexcept { return directionalBudget; }
         /// 마지막 갱신의 방향광 격자 간격 배율(1 = 길 0.5·옆 1 G 버퍼 픽셀, 예산이 모자라면 더 큼 — 방향광이 여럿이면 가장 큰 값).
         float directionalShadowScale() const noexcept { return lastDirectionalScale; }
@@ -202,7 +200,7 @@ namespace yr {
         void recordFragment(RenderPass& pass, uint32_t index);
         /// fragment 길 자원(타깃 두 장·노드 사슬·셰이더 세트)을 지금 예산·원본으로 맞춥니다.
         bool prepareFragment();
-        /// 지금 쓸 조각 셰이더 번호(0 NONE, 1 REFERENCE, 2 HORIZON compute, 3 HORIZON 텍스처, 4 MAX_MIP).
+        /// 지금 쓸 조각 셰이더 번호(0 NONE, 1 REFERENCE, 2 HORIZON compute, 3 HORIZON 텍스처).
         uint32_t shaderIndex() const noexcept;
         /// 타깃 노드의 선행을 지금 길의 사슬 끝으로 다시 겁니다.
         void wire();
@@ -215,9 +213,6 @@ namespace yr {
         void recordScan(ComputePass& pass);
         /// HORIZON 자원(아틀라스·누적 셰이더·세트)을 지금 예산·원본으로 맞춥니다.
         bool prepareHorizon();
-        /// MAX_MIP 자원(밉 버퍼·짓기 셰이더·세트)을 지금 G 버퍼 크기로 맞춥니다(HLg).
-        bool prepareMaxMip();
-        void recordMaxMip(ComputePass& pass);
         /// 보기 갱신 뒤: 빛을 모아 버퍼에 올리고 타깃 배치의 파이프라인을 준비합니다.
         void execute() override;
         /// 지금 모드의 조각 셰이더로 세트·파이프라인을 다시 잡습니다(모드를 바꿀 때).
@@ -232,7 +227,7 @@ namespace yr {
         detail::LightTiles2D tiles;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;        // 지금 모드의 것
-        ShaderModule fragmentShaders[5];    // NONE, REFERENCE, HORIZON(compute 아틀라스), HORIZON(텍스처 아틀라스), MAX_MIP
+        ShaderModule fragmentShaders[4];    // NONE, REFERENCE, HORIZON(compute 아틀라스), HORIZON(텍스처 아틀라스)
         UniformBuffer params;
         UniformBuffer lightBuffer;          // GLES 판
         StorageBuffer storage;              // 타일 판
@@ -251,14 +246,6 @@ namespace yr {
         ShaderResourceSet scanSet;          // 누적 세트 0
         ShaderResourceSet atlasSet;         // 조명 세트 2
         Texture scanSource;                 // scanSet 을 만든 높이 텍스처
-        // MAX_MIP(HLg, 측정 후보)
-        ShaderModule maxMipShader;
-        ComputePipeline maxMipPipeline;
-        StorageBuffer maxMipBuffer;         // 단계 1 부터 이어 붙인 최댓값(float)
-        uint32_t maxMipWidth = 0, maxMipHeight = 0;   // 버퍼를 만든 G 버퍼 크기
-        ShaderResourceSet maxMipBuildSet;   // 짓기 세트 0
-        ShaderResourceSet maxMipSet;        // 조명 세트 2
-        Texture maxMipSource;               // maxMipBuildSet 을 만든 높이 텍스처
         Array<ScanJob> jobs;
         // fragment 길(HLd)
         ShaderModule seedShader, stepShader;
@@ -280,7 +267,7 @@ namespace yr {
         uint32_t shadowBudget = 2048u * 1024u;
         uint32_t minAngles = 64, minDists = 32;
         float lastScale = 1.0f;
-        uint32_t directionalBudget = 1024u * 1024u;
+        uint32_t directionalBudget = 2048u * 1024u;
         float lastDirectionalScale = 1.0f;
         Array<detail::ShadowAtlas2D::Request> requests;
         Array<detail::ShadowAtlas2D::Result> allocation;

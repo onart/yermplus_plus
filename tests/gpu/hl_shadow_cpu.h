@@ -8,8 +8,7 @@
 //             (h_L − H(r)) / r 의 누적 최솟값, 방향광은 빛 방향으로 돌린 격자에서 (H + t·k) 의 누적 최댓값. 누적값을 fp16 으로 저장하는 판과
 //             fp32 판을 같이 냄(polarVisibility·sweepVisibility). 반그림자 없이(가림 0·1).
 //   HORIZON   Lighting2D 주 경로(HLc)의 같은 식: 배정(Lighting2D::execute) + 누적(shadow2d_scan.comp — 칸마다 가림체 (H_b, r_b)) + 읽기(shadow2d_horizon.glsl —
-//             픽셀에서 본 지평선 각) — Horizon. 비교 후보 MAX_MIP(HLg, shadow2d_maxmip.glsl)는 같은 판정을 텍셀 하나씩 걷는 DDA 로 — maxMipVisibility.
-//             방향광 회전 격자(HLf)도 Horizon(assignDirectional — 배정·간격 배율, build·visibility 의 방향광 판).
+//             픽셀에서 본 지평선 각) — Horizon. 방향광 회전 격자(HLf)도 Horizon(assignDirectional — 배정·간격 배율, build·visibility 의 방향광 판).
 #include "../../src/math/yr_math.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_algorithm.h"
@@ -145,44 +144,6 @@ namespace yr {
                 if (!rayBlocked(hf, p, b, step)) { ++lit; }
             }
             return float(lit) / float(count);
-        }
-
-        // ---------------------------------------------------------------- 비교 후보 MAX_MIP(HLg) — 카메라 항등만
-
-        /// shadow2d_maxmip.glsl 과 같은 판정을 단계 0 만으로: 픽셀 → 광원 가운데(방향광은 G 버퍼 밖 끝점) 직선을 자기 텍셀 다음부터 텍셀마다,
-        /// 직선이 그 텍셀을 지나는 구간의 선 높이 최솟값 + 편향보다 텍셀 높이가 크면 가림(0). 띠 밖·끝에 닿으면 안 가림(1).
-        inline float maxMipVisibility(const HeightField& hf, const Light& L, const vec3& p) {
-            const vec3 b = L.type == 0 ? farPoint(hf, p, mul(L.dir, -1.0f)) : L.pos;
-            const float gax = p.x + hf.offset.x, gay = p.y + hf.offset.y;
-            const float dgx = b.x + hf.offset.x - gax, dgy = b.y + hf.offset.y - gay;
-            const float len = std::sqrt(dgx * dgx + dgy * dgy);
-            if (len < 1e-4f) { return 1.0f; }
-            // 텍셀 c 를 빠져나가는 (t, 축) 과 그 다음 텍셀(shadow2d_maxmip.glsl 의 yrMaxMipExit·yrMaxMipNext, 단계 0).
-            auto exitT = [&](int cx, int cy, int* axis) {
-                const float ex = dgx > 1e-9f ? (float(cx + 1) - gax) / dgx : dgx < -1e-9f ? (float(cx) - gax) / dgx : 1e30f;
-                const float ey = dgy > 1e-9f ? (float(cy + 1) - gay) / dgy : dgy < -1e-9f ? (float(cy) - gay) / dgy : 1e30f;
-                *axis = ex <= ey ? 0 : 1;
-                return ex <= ey ? ex : ey;
-            };
-            auto next = [&](int* cx, int* cy, int axis) {
-                if (axis == 0) { *cx += dgx > 0.0f ? 1 : -1; }
-                else { *cy += dgy > 0.0f ? 1 : -1; }
-            };
-            int cx = int(std::floor(gax)), cy = int(std::floor(gay)), axis;
-            float t = exitT(cx, cy, &axis);   // 자기 텍셀은 뺌
-            next(&cx, &cy, axis);
-            for (int it = 0; it < 1 << 16; ++it) {
-                if (t >= 1.0f) { return 1.0f; }
-                if (cx < 0 || cy < 0 || cx >= hf.w || cy >= hf.ht) { return 1.0f; }
-                const float tx = exitT(cx, cy, &axis);
-                const float te = yr::min(tx, 1.0f);
-                const float zmin = yr::min(p.z + (b.z - p.z) * t, p.z + (b.z - p.z) * te);
-                if (hf.at(cx, cy) > zmin + BIAS) { return 0.0f; }
-                if (tx >= 1.0f) { return 1.0f; }
-                next(&cx, &cy, axis);
-                t = tx;
-            }
-            return 1.0f;
         }
 
         // ---------------------------------------------------------------- 주 경로 모의(R16F 판단)

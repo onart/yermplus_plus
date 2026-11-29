@@ -15,8 +15,6 @@
 #include "sprite/lighting2d_tiles_horizon_texture_frag_yrsh.h"
 #include "sprite/shadow2d_seed_frag_yrsh.h"
 #include "sprite/shadow2d_step_frag_yrsh.h"
-#include "sprite/lighting2d_tiles_maxmip_frag_yrsh.h"
-#include "sprite/shadow2d_maxmip_comp_yrsh.h"
 
 #include <cmath>
 #include <cstring>
@@ -52,7 +50,7 @@ namespace yr {
     Lighting2D::Lighting2D() : scanNode(nullptr) {
         scanRecorder.owner = this;
         scanNode.setRecorder(&scanRecorder);
-        scanNode.setDebugName("light2d.shadow");   // GPU 측정·디버거 패스 표시(spec-29 GT) — 누적·최댓값 밉 짓기
+        scanNode.setDebugName("light2d.shadow");   // GPU 측정·디버거 패스 표시(spec-29 GT) — 누적
         for (uint32_t i = 0; i <= FRAGMENT_STEPS; ++i) {
             fragmentRecorders[i].owner = this;
             fragmentRecorders[i].index = i;
@@ -68,7 +66,6 @@ namespace yr {
 
     uint32_t Lighting2D::shaderIndex() const noexcept {
         if (shadowMode == Shadow2DMode::REFERENCE) { return 1; }
-        if (shadowMode == Shadow2DMode::MAX_MIP) { return 4; }
         if (shadowMode == Shadow2DMode::HORIZON) { return fragmentPath() ? 3 : 2; }
         return 0;
     }
@@ -127,21 +124,10 @@ namespace yr {
             step = seed ? Graphics::createShaderModule(so) : ShaderModule();
             if (!step) { fsTexture = ShaderModule(); seed = ShaderModule(); }
         }
-        // 비교 후보 MAX_MIP(HLg): compute 가 있는 타일 판만.
-        ShaderModule fsMaxMip, maxMip;
-        if (fsRef && storageOk && Graphics::supports(GfxFeature::COMPUTE)) {
-            so.data = lighting2d_tiles_maxmip_frag_yrsh; so.size = lighting2d_tiles_maxmip_frag_yrsh_size;
-            fsMaxMip = Graphics::createShaderModule(so);
-            so.data = shadow2d_maxmip_comp_yrsh; so.size = shadow2d_maxmip_comp_yrsh_size;
-            maxMip = fsMaxMip ? Graphics::createShaderModule(so) : ShaderModule();
-            if (!maxMip) { fsMaxMip = ShaderModule(); }
-        }
         computeOk = static_cast<bool>(scan);
         if (horizonPath == Horizon2DPath::COMPUTE && !computeOk) { horizonPath = Horizon2DPath::AUTO; }   // 기억한 길이 이 백엔드에서 안 됨
         if (shadowMode == Shadow2DMode::HORIZON && (fragmentPath() ? !step : !scan)) { shadowMode = Shadow2DMode::NONE; }
-        if (shadowMode == Shadow2DMode::MAX_MIP && !maxMip) { shadowMode = Shadow2DMode::NONE; }
-        const ShaderModule fs = shadowMode == Shadow2DMode::REFERENCE ? fsRef : shadowMode == Shadow2DMode::HORIZON ? (fragmentPath() ? fsTexture : fsHorizon) :
-                                shadowMode == Shadow2DMode::MAX_MIP ? fsMaxMip : fsNone;
+        const ShaderModule fs = shadowMode == Shadow2DMode::REFERENCE ? fsRef : shadowMode == Shadow2DMode::HORIZON ? (fragmentPath() ? fsTexture : fsHorizon) : fsNone;
         SamplerCreationOptions sa;
         sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
         Sampler smp = fsRef ? Graphics::createSampler(sa) : Sampler();
@@ -175,9 +161,6 @@ namespace yr {
         fragmentShaders[1] = fsRef;
         fragmentShaders[2] = fsHorizon;
         fragmentShaders[3] = fsTexture;
-        fragmentShaders[4] = fsMaxMip;
-        maxMipShader = maxMip;
-        maxMipPipeline = ComputePipeline();
         seedShader = seed;
         stepShader = step;
         seedPipeline = Pipeline();
@@ -263,12 +246,11 @@ namespace yr {
     }
 
     bool Lighting2D::setShadowMode(Shadow2DMode mode) {
-        if (mode != Shadow2DMode::NONE && mode != Shadow2DMode::REFERENCE && mode != Shadow2DMode::HORIZON && mode != Shadow2DMode::MAX_MIP) {
+        if (mode != Shadow2DMode::NONE && mode != Shadow2DMode::REFERENCE && mode != Shadow2DMode::HORIZON) {
             YR_DEBUG_ALERT("Lighting2D::setShadowMode: 열거형 밖", uint32_t(mode));
             return false;
         }
         if (mode == Shadow2DMode::HORIZON && isCreated() && !fragmentShaders[fragmentPath() ? 3 : 2]) { return false; }
-        if (mode == Shadow2DMode::MAX_MIP && isCreated() && !fragmentShaders[4]) { return false; }
         if (mode == shadowMode) { return true; }
         shadowMode = mode;
         if (!isCreated()) { return true; }
@@ -278,7 +260,6 @@ namespace yr {
     bool Lighting2D::useShader() {
         fragmentShader = fragmentShaders[shaderIndex()];
         atlasSet = ShaderResourceSet();
-        maxMipSet = ShaderResourceSet();
         textureSets[0] = textureSets[1] = ShaderResourceSet();
         wire();
         cache.clear();
@@ -503,90 +484,7 @@ namespace yr {
         return true;
     }
 
-    bool Lighting2D::prepareMaxMip() {
-        if (!maxMipPipeline) {
-            ComputePipelineCreationOptions cp;
-            cp.computeShader = &maxMipShader;
-            maxMipPipeline = Graphics::createComputePipeline(cp);
-            if (!maxMipPipeline) {
-                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("Lighting2D: 최댓값 밉 파이프라인", static_cast<uint32_t>(Graphics::lastResult())); }
-                return false;
-            }
-        }
-        const uint32_t gw = sources[1].width(), gh = sources[1].height();
-        if (!maxMipBuffer || maxMipWidth != gw || maxMipHeight != gh) {
-            uint32_t total = 0, w = gw, hh = gh;
-            for (uint32_t l = 1; l < 13 && yr::max(w, hh) > 1; ++l) {   // shadow2d_maxmip.glsl 과 같은 배치
-                w = (gw + (1u << l) - 1) >> l;
-                hh = (gh + (1u << l) - 1) >> l;
-                total += w * hh;
-            }
-            StorageBufferCreationOptions o;
-            o.size = yr::max(total, 1u) * 4u;
-            o.writable = true;
-            o.fixed = true;
-            StorageBuffer made = Graphics::createStorageBuffer(o);
-            if (!made) {
-                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("Lighting2D: 최댓값 밉 버퍼", static_cast<uint32_t>(Graphics::lastResult())); }
-                return false;
-            }
-            maxMipBuffer = made;
-            maxMipWidth = gw;
-            maxMipHeight = gh;
-            maxMipBuildSet = ShaderResourceSet();
-            maxMipSet = ShaderResourceSet();
-        }
-        if (!maxMipBuildSet || maxMipSource.get() != sources[1].get()) {
-            const StorageBuffer* sbs[1] = { &maxMipBuffer };
-            const Texture* t[1] = { &sources[1] };
-            const Sampler* s[1] = { &nearest };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &maxMipShader;
-            o.set = 0;
-            o.storageBuffers = sbs;
-            o.storageBufferCount = 1;
-            o.textures = t;
-            o.textureCount = 1;
-            o.samplers = s;
-            o.samplerCount = 1;
-            maxMipBuildSet = Graphics::createShaderResourceSet(o);
-            maxMipSource = maxMipBuildSet ? sources[1] : Texture();
-            if (!maxMipBuildSet) { return false; }
-        }
-        if (!maxMipSet) {
-            const StorageBuffer* sbs[1] = { &maxMipBuffer };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &fragmentShader;
-            o.set = 2;
-            o.storageBuffers = sbs;
-            o.storageBufferCount = 1;
-            maxMipSet = Graphics::createShaderResourceSet(o);
-            if (!maxMipSet) { return false; }
-        }
-        return true;
-    }
-
-    void Lighting2D::recordMaxMip(ComputePass& pass) {
-        if (!maxMipPipeline || !maxMipBuildSet) { return; }
-        pass.bindPipeline(maxMipPipeline);
-        pass.bindSet(0, maxMipBuildSet);
-        const uint32_t gw = maxMipWidth, gh = maxMipHeight;
-        uint32_t pw = gw, ph = gh, prevOffset = 0, offset = 0;
-        for (uint32_t l = 1; l < 13 && yr::max(pw, ph) > 1; ++l) {
-            const uint32_t w = (gw + (1u << l) - 1) >> l, hh = (gh + (1u << l) - 1) >> l;
-            const vec4 push[2] = { vec4(float(l), float(prevOffset), float(offset), 0.0f), vec4(float(pw), float(ph), float(w), float(hh)) };
-            if (l > 1) { pass.memoryBarrier(); }
-            pass.push(push, sizeof(push));
-            pass.dispatch((w + 7) / 8, (hh + 7) / 8);
-            prevOffset = offset;
-            offset += w * hh;
-            pw = w;
-            ph = hh;
-        }
-    }
-
     void Lighting2D::recordScan(ComputePass& pass) {
-        if (ready && shadowMode == Shadow2DMode::MAX_MIP) { recordMaxMip(pass); return; }
         if (!ready || shadowMode != Shadow2DMode::HORIZON || fragmentPath() || jobs.empty() || !scanPipeline || !scanSet) { return; }
         pass.bindPipeline(scanPipeline);
         pass.bindSet(0, scanSet);
@@ -693,7 +591,6 @@ namespace yr {
         recordData.resize(size_t(n) * 2);
         for (vec4& v : recordData) { v = vec4(0, 0, 0, 0); }
         uint32_t maxDists = 0, used = 0;
-        if (shadowMode == Shadow2DMode::MAX_MIP && !prepareMaxMip()) { return; }
         if (shadowMode == Shadow2DMode::HORIZON && (frag ? prepareFragment() : prepareHorizon())) {
             const uint32_t gwOff = detail::heightMarginOffset(sources[0].width(), view->heightMargin);
             const uint32_t ghOff = detail::heightMarginOffset(sources[0].height(), view->heightMargin);
@@ -936,10 +833,6 @@ namespace yr {
         const ShaderResourceSet* shadowSet = nullptr;
         if (shadowMode == Shadow2DMode::HORIZON) {
             shadowSet = fragmentPath() ? &textureSets[fragmentSteps & 1u] : &atlasSet;
-            if (!*shadowSet) { return; }
-        }
-        else if (shadowMode == Shadow2DMode::MAX_MIP) {
-            shadowSet = &maxMipSet;
             if (!*shadowSet) { return; }
         }
         const TargetLayout layout = pass.targetLayout();

@@ -4,10 +4,11 @@
 //   장면  바닥(LIT SDF 사각, G 버퍼 전체, 높이 0) + 기둥 200(SDF 사각, 반변 8~20, 높이 20·40·60·80 넷 중 하나) + 벽 40(폴리라인 길이 60~200,
 //         폭 10, BUTT, 높이 30·50 둘 중 하나) — 자리·크기는 LCG(띠 안). 빛: 방향광 하나(고도 35°, 각반지름 0.02) + 점광 N(자리 화면 안 LCG,
 //         높이 60~120, 범위 화면 높이 / 4, 크기 4 — 넷에 하나는 스폿, 반각 0.5·0.9). 모든 빛 그림자 드리움.
-//   단계  빛 N = 1·16·256 마다 horizon(Shadow2DMode::HORIZON, compute 길)·fragment(HORIZON, Horizon2DPath::FRAGMENT)·maxmip(MAX_MIP — 측정 후보,
-//         compute 없는 백엔드는 건너뜀), N = 1·16 은 reference(REFERENCE, 표본 1·걸음 1 텍셀 — maxmip 과 같은 단단한 그림자, 256 은 너무 느림)도.
+//   단계  빛 N = 1·16·256 마다 horizon(Shadow2DMode::HORIZON, compute 길)·fragment(HORIZON, Horizon2DPath::FRAGMENT), N = 1·16 은
+//         reference(REFERENCE, 표본 1·걸음 1 텍셀 — 반그림자 없는 가장 가벼운 판, 256 은 너무 느림)도. (비교 후보 MAX_MIP 은 HLg 측정 뒤 지움 —
+//         결과는 review/spec-32-hl-measure.md.)
 //         단계마다 PHASE 프레임(vsync 60 이면 2.5 초), 끝 프레임에서 GPU 측정(1 초 창 평균)의 노드 줄을 붙잡음 — 창 전체가 그 단계 안.
-//   노드  gbuffer2d(G 버퍼 패스) · light2d.shadow(누적 compute·최댓값 밉 짓기) · light2d.seed·light2d.step(fragment 길 표본·걸음 열) ·
+//   노드  gbuffer2d(G 버퍼 패스) · light2d.shadow(누적 compute) · light2d.seed·light2d.step(fragment 길 표본·걸음 열) ·
 //         light2d(조명 패스 = 시험 틀 타깃). 합 = 이 다섯의 합.
 //   결과  끝(passed)에 YR_LOG: 단계마다 노드별 ms·합·배분 배율(shadowScale·directionalShadowScale)·끈 빛 수. 그림은 마지막 단계라 대조하지 않음(noref).
 #include "yr_gputest.h"
@@ -42,15 +43,12 @@ namespace yr {
         const Phase PHASES[] = {
             { "n1_horizon", 1, Shadow2DMode::HORIZON, Horizon2DPath::COMPUTE },
             { "n1_fragment", 1, Shadow2DMode::HORIZON, Horizon2DPath::FRAGMENT },
-            { "n1_maxmip", 1, Shadow2DMode::MAX_MIP, Horizon2DPath::AUTO },
             { "n1_reference", 1, Shadow2DMode::REFERENCE, Horizon2DPath::AUTO },
             { "n16_horizon", 16, Shadow2DMode::HORIZON, Horizon2DPath::COMPUTE },
             { "n16_fragment", 16, Shadow2DMode::HORIZON, Horizon2DPath::FRAGMENT },
-            { "n16_maxmip", 16, Shadow2DMode::MAX_MIP, Horizon2DPath::AUTO },
             { "n16_reference", 16, Shadow2DMode::REFERENCE, Horizon2DPath::AUTO },
             { "n256_horizon", 256, Shadow2DMode::HORIZON, Horizon2DPath::COMPUTE },
             { "n256_fragment", 256, Shadow2DMode::HORIZON, Horizon2DPath::FRAGMENT },
-            { "n256_maxmip", 256, Shadow2DMode::MAX_MIP, Horizon2DPath::AUTO },
         };
         constexpr uint32_t PHASE_COUNT = sizeof(PHASES) / sizeof(PHASES[0]);
 
@@ -154,10 +152,9 @@ namespace yr {
                 lighting.setView(&view);
                 lighting.setGBufferNode(gbufferNode.get());
                 if (!ok) { YR_LOG("[hlperf] lighting\n"); return false; }
-                maxMipOk = lighting.setShadowMode(Shadow2DMode::MAX_MIP);
                 Context::setGpuProfile(true);
-                YR_LOG("[hlperf] %ux%u (G buffer %ux%u): pillars %u, walls %u, lights up to %u + directional, %u phases x %u frames, maxmip %s\n", w, h, gw, gh, PILLARS,
-                       WALLS, MAX_LIGHTS, PHASE_COUNT, PHASE, maxMipOk ? "yes" : "skipped (no compute)");
+                YR_LOG("[hlperf] %ux%u (G buffer %ux%u): pillars %u, walls %u, lights up to %u + directional, %u phases x %u frames\n", w, h, gw, gh, PILLARS,
+                       WALLS, MAX_LIGHTS, PHASE_COUNT, PHASE);
                 return true;
             }
 
@@ -178,7 +175,6 @@ namespace yr {
             bool passed() const override {
                 YR_LOG("[hlperf] %-14s %9s %9s %9s %9s %9s %9s  %s\n", "phase", "gbuffer", "shadow", "seed", "step", "light", "sum", "scale dirScale dropped");
                 for (uint32_t p = 0; p < PHASE_COUNT; ++p) {
-                    if (skipped[p]) { YR_LOG("[hlperf] %-14s skipped\n", PHASES[p].name); continue; }
                     float sum = 0;
                     for (uint32_t k = 0; k < NODES; ++k) { sum += ms[p][k]; }
                     YR_LOG("[hlperf] %-14s %9.4f %9.4f %9.4f %9.4f %9.4f %9.4f  %.3f %.3f %u\n", PHASES[p].name, double(ms[p][0]), double(ms[p][1]), double(ms[p][2]),
@@ -195,10 +191,8 @@ namespace yr {
                     if (want && !inScene[i]) { scene.addLight(&lights[i]); inScene[i] = true; }
                     if (!want && inScene[i]) { scene.removeLight(&lights[i]); inScene[i] = false; }
                 }
-                Shadow2DMode mode = ph.mode;
-                if (mode == Shadow2DMode::MAX_MIP && !maxMipOk) { skipped[phase] = true; mode = Shadow2DMode::NONE; }
-                if (mode == Shadow2DMode::HORIZON) { lighting.setHorizonPath(ph.path); }
-                lighting.setShadowMode(mode);
+                if (ph.mode == Shadow2DMode::HORIZON) { lighting.setHorizonPath(ph.path); }
+                lighting.setShadowMode(ph.mode);
                 current = phase;
             }
 
@@ -232,13 +226,11 @@ namespace yr {
             Scene2D<> scene;
             View2D view;
             Lighting2D lighting;
-            bool maxMipOk = false;
             uint32_t current = ~0u;
             TimePoint nextTick;
             float ms[PHASE_COUNT][NODES] = {};
             float scales[PHASE_COUNT] = {}, dirScales[PHASE_COUNT] = {};
             uint32_t dropped[PHASE_COUNT] = {};
-            bool skipped[PHASE_COUNT] = {};
         };
     }
 
