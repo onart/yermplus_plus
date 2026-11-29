@@ -1,14 +1,23 @@
 @echo off
 setlocal
-rem Mutex / LockGuard (spec-24 SD, MUTEX) CPU unit test. Calls MSVC directly, separate from the engine targets.
-rem   build.bat           MSVC /O2 /MT, then run
-rem   build.bat asan      MSVC /fsanitize=address, then run
-rem   build.bat clang     clang-cl from the VS install, then run
+rem Mutex / RecursiveMutex / ConditionVariable / LockGuard (spec-24 SD, spec-36 THa) CPU unit test. Calls MSVC directly, separate from the engine targets.
+rem   build.bat           release, then debug (both run)
+rem   build.bat release   MSVC /O2 /MT /DNDEBUG, then run
+rem   build.bat debug     MSVC /Od /MTd (NDEBUG off: Mutex owner checks + YR_DEBUG_ALERT, links yr_log), then run
+rem   build.bat asan      MSVC /fsanitize=address /DNDEBUG, then run
+rem   build.bat clang     clang-cl from the VS install /DNDEBUG, then run
+rem   build.sh (WSL)      g++ -fsanitize=thread (release and debug)
+rem
+rem NOTE: keep this file pure ASCII.
 
 set "ROOT=%~dp0..\..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 set "MODE=%~1"
-if "%MODE%"=="" set "MODE=release"
+if "%MODE%"=="" (
+    call "%~f0" release || exit /b 1
+    call "%~f0" debug
+    exit /b %ERRORLEVEL%
+)
 set "OUT=%ROOT%\build\unit\mutex\%MODE%"
 if not exist "%OUT%\" mkdir "%OUT%"
 
@@ -21,12 +30,19 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DYR_NO_LOG /D_CRT_SECURE_NO_WARNINGS /I"%ROOT%\src\core""
 set "CC=cl"
-if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
-if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
+set "EXTRA="
+set "PAR=/MP"
+if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
+if "%MODE%"=="debug" (
+    set "FLAGS=%FLAGS% /Od /MTd /Zi /DYR_PLATFORM_WINDOWS"
+    set "EXTRA="%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp""
+)
+if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address /DNDEBUG"
 if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
-    set "FLAGS=%FLAGS% /O2 /MT"
+    set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
+    set "PAR="
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_mutex.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_mutex.cpp" "%ROOT%\src\core\yr_mutex.cpp" || exit /b 1
+"%CC%" %FLAGS% %PAR% /Fe:"%OUT%\test_mutex.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_mutex.cpp" "%ROOT%\src\core\yr_mutex.cpp" %EXTRA% || exit /b 1
 "%OUT%\test_mutex.exe"
 exit /b %ERRORLEVEL%

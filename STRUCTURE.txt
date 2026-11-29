@@ -94,7 +94,8 @@ node FUNCTION
   contract unit/function
 
 node MUTEX
-  what  잠금(Mutex·LockGuard, std::mutex·lock_guard 대신, SD 유형 2)
+  what  잠금(Mutex·RecursiveMutex·ConditionVariable·LockGuard, std::mutex·recursive_mutex·condition_variable·lock_guard 대신, SD 유형 2·spec-36 THa)
+  needs LOG
   file  src/core/yr_mutex.h src/core/yr_mutex.cpp
   test  unit/mutex
   contract unit/mutex

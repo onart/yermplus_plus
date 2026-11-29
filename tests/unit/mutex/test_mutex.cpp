@@ -3,10 +3,19 @@
 //          잠근 안에 동시에 들어온 스레드가 하나뿐(들어온 수를 원자로 셈).
 //   tryLock: 다른 스레드가 쥐고 있으면 false(기다리지 않음), 놓은 뒤엔 true. tryLock 만으로 도는 셈도 정확히 맞음.
 //   LockGuard<M>: 아무것도 안 하는 대역 M 으로 lock·unlock 이 범위 시작·끝에 한 번씩 불림, 템플릿 인수 추론(LockGuard g(m);).
+//   RecursiveMutex(spec-36 THa): 같은 스레드가 세 겹으로 잡음 → 다 풀 때까지 다른 스레드의 tryLock false, 겹쳐 잡는 경합 셈이 정확히 맞음.
+//   ConditionVariable(THa): 생산·소비 핑퐁 N 번이 정확히 맞고 알림이 늘 닿음, notifyAll 한 번이 waitFor(10초)로 기다리는 K 개를 곧바로 다 깨움,
+//          waitFor 시간 다 됨 → false(ms 이상 걸림), 신호 받음 → true, 깨어난 뒤 잠금을 쥐고 있음(다른 스레드 tryLock false).
+//   Debug 판(NDEBUG 없음, build.bat debug): 재진입 → 알림 하나·교착 없음·안쪽 unlock 뒤에도 바깥이 쥔 채, 남의 unlock → 알림·풀리지 않음,
+//          재진입 tryLock → 알림·false, wait·waitFor 를 거친 바른 쓰임에는 알림 없음, 기다린 뒤 주인 기록이 되살아남.
 
 #include "yr_mutex.h"
+#ifndef NDEBUG
+#   include "yr_log.h"
+#endif
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +34,8 @@ static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 static_assert(!std::is_copy_constructible<Mutex>::value && !std::is_copy_assignable<Mutex>::value, "Mutex 복사 없음");
 static_assert(!std::is_move_constructible<Mutex>::value && !std::is_move_assignable<Mutex>::value, "Mutex 이동 없음");
 static_assert(!std::is_copy_constructible<LockGuard<Mutex>>::value, "LockGuard 복사 없음");
+static_assert(!std::is_copy_constructible<RecursiveMutex>::value && !std::is_move_constructible<RecursiveMutex>::value, "RecursiveMutex 복사·이동 없음");
+static_assert(!std::is_copy_constructible<ConditionVariable>::value && !std::is_move_constructible<ConditionVariable>::value, "ConditionVariable 복사·이동 없음");
 
 // ---------------------------------------------------------------- LockGuard 대역
 
@@ -149,11 +160,268 @@ static void testMany() {
     delete[] ms;
 }
 
+// ---------------------------------------------------------------- RecursiveMutex
+
+static void testRecursive() {
+    RecursiveMutex m;
+    m.lock();
+    CHECK(m.tryLock());   // 두 겹
+    {
+        LockGuard g(m);   // 세 겹
+        bool other = true;
+        std::thread a([&] { other = m.tryLock(); if (other) { m.unlock(); } });
+        a.join();
+        CHECK(!other);
+    }
+    m.unlock();   // 한 겹 남음
+    bool other2 = true;
+    std::thread b([&] { other2 = m.tryLock(); if (other2) { m.unlock(); } });
+    b.join();
+    CHECK(!other2);
+    m.unlock();   // 다 풂
+    bool other3 = false;
+    std::thread c([&] { other3 = m.tryLock(); if (other3) { m.unlock(); } });
+    c.join();
+    CHECK(other3);
+
+    // 겹쳐 잡는 경합: 바깥·안쪽 두 겹 아래에서 원자 아닌 셈
+    static const int THREADS = 6;
+    static const int ITERS = 20000;
+    int64_t counter = 0;
+    std::atomic<int> inside{ 0 };
+    std::atomic<int> overlap{ 0 };
+    std::thread th[THREADS];
+    for (int t = 0; t < THREADS; ++t) {
+        th[t] = std::thread([&] {
+            for (int i = 0; i < ITERS; ++i) {
+                LockGuard outer(m);
+                if (inside.fetch_add(1, std::memory_order_relaxed) != 0) { overlap.fetch_add(1, std::memory_order_relaxed); }
+                {
+                    LockGuard inner(m);
+                    const int64_t v = counter;
+                    if ((i & 255) == 0) { std::this_thread::yield(); }
+                    counter = v + 1;
+                }
+                inside.fetch_sub(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (int t = 0; t < THREADS; ++t) { th[t].join(); }
+    CHECK(counter == int64_t(THREADS) * ITERS);
+    CHECK(overlap.load() == 0);
+}
+
+// ---------------------------------------------------------------- ConditionVariable
+
+// 핑퐁: 두 스레드가 차례(turn)를 넘기며 원자 아닌 셈을 올림. 차례를 어기면 셈이 틀림.
+// 기다림은 waitFor(100ms) 고리 — 깨우기가 고장 나도 끝나기는 함(돌연변이 시험이 멈추지 않게).
+static void testPingPong() {
+    static const int ROUNDS = 20000;
+    Mutex m;
+    ConditionVariable cv;
+    int turn = 0;          // 0: ping 차례, 1: pong 차례 — m 이 지킴
+    int64_t counter = 0;   // m 이 지킴
+    int badTurn = 0;
+    std::atomic<int> timeouts{ 0 };
+    std::thread pong([&] {
+        for (int i = 0; i < ROUNDS; ++i) {
+            LockGuard g(m);
+            while (turn != 1) { if (!cv.waitFor(g, 100)) { timeouts.fetch_add(1); } }
+            if (counter != 2 * int64_t(i) + 1) { ++badTurn; }
+            ++counter;
+            turn = 0;
+            cv.notifyOne();
+        }
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < ROUNDS; ++i) {
+        LockGuard g(m);
+        while (turn != 0) { if (!cv.waitFor(g, 100)) { timeouts.fetch_add(1); } }
+        if (counter != 2 * int64_t(i)) { ++badTurn; }
+        ++counter;
+        turn = 1;
+        cv.notifyOne();
+    }
+    pong.join();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(counter == 2 * int64_t(ROUNDS));
+    CHECK(badTurn == 0);
+    CHECK(timeouts.load() == 0);   // 알림이 늘 닿음(100ms 넘게 걸린 차례가 없음)
+    std::printf("  ping-pong: %d rounds in %.1f ms\n", ROUNDS, ms);
+}
+
+// notifyAll: K 개가 waitFor(10초)로 같은 문을 기다리다 한 번의 notifyAll 로 다 깨어남(notifyOne 이면 나머지는 10초를 다 채움).
+static void testNotifyAll() {
+    static const int K = 6;
+    Mutex m;
+    ConditionVariable cv;      // 문
+    ConditionVariable ready;   // "기다리기 시작" 알림
+    bool open = false;
+    int waiting = 0;
+    int woke = 0;
+    std::thread th[K];
+    for (int t = 0; t < K; ++t) {
+        th[t] = std::thread([&] {
+            LockGuard g(m);
+            ++waiting;
+            ready.notifyOne();
+            while (!open) {
+                if (!cv.waitFor(g, 10000)) { break; }   // 시간 다 됨이면 문이 닫힌 채 나감 — woke 안 셈
+            }
+            if (open) { ++woke; }
+        });
+    }
+    {
+        // waiting == K 를 잠금 아래에서 보면 K 개가 모두 cv.waitFor 안에 있음(올린 뒤 잠금을 놓는 곳이 거기뿐)
+        LockGuard g(m);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (waiting != K && std::chrono::steady_clock::now() < until) { ready.waitFor(g, 100); }
+        CHECK(waiting == K);
+        open = true;
+        cv.notifyAll();
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int t = 0; t < K; ++t) { th[t].join(); }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(woke == K);
+    CHECK(ms < 2000.0);
+    std::printf("  notifyAll: %d woke in %.2f ms\n", woke, ms);
+}
+
+static void testWaitFor() {
+    Mutex m;
+    ConditionVariable cv;
+    // 아무도 알리지 않음 → false, ms 이상 걸림(가짜 깨움이면 다시 기다림)
+    {
+        LockGuard g(m);
+        const auto t0 = std::chrono::steady_clock::now();
+        bool got = true;
+        int spurious = 0;
+        while (got && spurious < 1000) {
+            got = cv.waitFor(g, 50);
+            if (got) { ++spurious; }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(!got);
+        CHECK(ms >= 49.0);
+        // 돌아온 뒤 잠금을 쥐고 있음
+        bool other = true;
+        std::thread a([&] { other = m.tryLock(); if (other) { m.unlock(); } });
+        a.join();
+        CHECK(!other);
+        std::printf("  waitFor(50) timeout: %.1f ms, %d spurious\n", ms, spurious);
+    }
+    // 다른 스레드가 알림 → true, 깨어난 뒤 잠금을 쥐고 있음
+    {
+        bool flag = false;
+        bool got = false;
+        std::thread a([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            LockGuard g(m);
+            flag = true;
+            cv.notifyOne();
+        });
+        {
+            LockGuard g(m);
+            int tries = 0;
+            while (!flag && tries < 3) { got = cv.waitFor(g, 5000); ++tries; }
+            CHECK(flag);
+            CHECK(got);
+            bool other = true;
+            std::thread b([&] { other = m.tryLock(); if (other) { m.unlock(); } });
+            b.join();
+            CHECK(!other);
+        }
+        a.join();
+    }
+}
+
+#ifndef NDEBUG
+// ---------------------------------------------------------------- Debug 검사
+
+static void testDebugChecks() {
+    Mutex m;
+    const uint32_t c0 = debugAlertCount();
+    // 재진입: 알림 하나, 교착 없음, 안쪽 unlock 뒤에도 바깥이 쥔 채
+    m.lock();
+    m.lock();
+    CHECK(debugAlertCount() == c0 + 1);
+    m.unlock();
+    bool other = true;
+    std::thread a([&] { other = m.tryLock(); if (other) { m.unlock(); } });
+    a.join();
+    CHECK(!other);
+    // 재진입 tryLock: 알림·false
+    CHECK(!m.tryLock());
+    CHECK(debugAlertCount() == c0 + 2);
+    // 남의 unlock: 알림·풀리지 않음
+    std::thread b([&] { m.unlock(); });
+    b.join();
+    CHECK(debugAlertCount() == c0 + 3);
+    bool other2 = true;
+    std::thread c([&] { other2 = m.tryLock(); if (other2) { m.unlock(); } });
+    c.join();
+    CHECK(!other2);
+    m.unlock();
+    CHECK(debugAlertCount() == c0 + 3);
+    CHECK(m.tryLock());
+    m.unlock();
+
+    // wait·waitFor 를 거친 바른 쓰임: 알림 없음(기다리는 동안 다른 스레드가 같은 잠금을 잡고 풂, 돌아와 이 스레드가 풂)
+    ConditionVariable cv;
+    int posted = 0;
+    int taken = 0;
+    std::thread d([&] {
+        for (int i = 0; i < 4; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            LockGuard g(m);
+            ++posted;
+            cv.notifyAll();
+        }
+    });
+    for (int i = 0; i < 4; ++i) {
+        LockGuard g(m);
+        int tries = 0;
+        while (posted == taken && tries < 50) {
+            if (i & 1) { cv.waitFor(g, 100); } else { cv.wait(g); }
+            ++tries;
+        }
+        ++taken;
+    }
+    d.join();
+    {
+        LockGuard g(m);
+        cv.waitFor(g, 1);
+    }
+    CHECK(taken == 4);
+    CHECK(debugAlertCount() == c0 + 3);
+    // 기다린 뒤 주인 기록이 되살아남: 남의 unlock 이 다시 알림
+    {
+        LockGuard g(m);
+        cv.waitFor(g, 1);
+        std::thread e([&] { m.unlock(); });
+        e.join();
+        CHECK(debugAlertCount() == c0 + 4);
+    }
+    CHECK(debugAlertCount() == c0 + 4);
+    CHECK(m.tryLock());
+    m.unlock();
+}
+#endif
+
 int main() {
     testGuardFake();
     testContention();
     testTryLock();
     testMany();
+    testRecursive();
+    testPingPong();
+    testNotifyAll();
+    testWaitFor();
+#ifndef NDEBUG
+    testDebugChecks();
+    std::printf("(debug checks on) ");
+#endif
     std::printf("mutex: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
