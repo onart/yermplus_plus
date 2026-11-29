@@ -35,6 +35,10 @@
 //           화면은 2 줄 × 2 칸을 읽어 각각 픽셀에서 본 지평선 각과 광원 각의 차를 겉보기 반지름으로 smoothstep 한 뒤 쌍선형으로 섞습니다
 //           (shadow2d_horizon.glsl).
 //           누적 노드는 setGBufferNode 의 노드와 이것 뒤, 타깃 노드 앞에서 돕니다.
+//           fragment 길(HLd, Horizon2DPath::FRAGMENT — GLES·WebGL 은 늘, 데스크톱은 강제할 때): 아틀라스는 RGBA16F 1024 폭 텍스처 두 장(칸 c 의
+//           텍셀 (c & 1023, c >> 10), 값 (v, r_b, H_b, 0), 칸 배치는 compute 길과 같음)이고, 누적 노드 뒤에 표본 노드 하나 + 걸음 노드 열이
+//           사슬로 이어져(걸음 k 는 2^k 앞 칸과 비교, 가장 긴 줄의 log₂ 걸음만 그리고 나머지는 빈 패스) 타깃 노드 앞에서 돕니다. v 도 반정밀도라
+//           compute 길과 고르기가 아주 가끔 다를 수 있습니다(축 7 — 둘 다 기준 판 대비 허용 차 안). 빛 번호 LIGHT2D_UNIFORM_MAX 이상은 안 가림.
 //   잇기    pipe.create();                                  // SpritePipeline
 //           view.addTarget(&gbufferNode, 0, &pipe.gbuffer(), 1);       // 화면 + 띠 크기, 첨부 셋
 //           lighting.create();  lighting.setView(&view);
@@ -45,6 +49,7 @@
 
 #include "yr_scene.h"
 #include "../core/yr_array.h"
+#include "../core/yr_unique_ptr.h"
 
 #include <cstdint>
 
@@ -55,9 +60,19 @@ namespace yr {
         NONE,
         /// 기준 판: 픽셀마다 광원 원판 표본까지 높이장을 촘촘히 더듬음(시험·디버그 전용 — 느림, setReferenceQuality).
         REFERENCE,
-        /// 주 경로(HLc): 점·스폿마다 극좌표 누적 최솟값(지평선)을 compute 로 만들고 화면은 읽기 넷으로 비교(머리말 "그림자"). 방향광은 아직
-        /// 안 가림(HLf). compute 없는 백엔드(GLES·WebGL)는 HLd 전까지 거절.
+        /// 주 경로(HLc·HLd): 점·스폿마다 극좌표 누적 최솟값(지평선)을 만들고 화면은 읽기 넷으로 비교(머리말 "그림자"). 방향광은 아직
+        /// 안 가림(HLf). 누적 길은 setHorizonPath.
         HORIZON,
+    };
+
+    /// HORIZON 의 누적 길(spec-32 HLd, 머리말 "그림자").
+    enum class Horizon2DPath : uint8_t {
+        /// compute 가 있으면 COMPUTE, 없으면(GLES·WebGL) FRAGMENT.
+        AUTO,
+        /// 저장 버퍼 아틀라스 + compute 디스패치 한 번(shadow2d_scan.comp).
+        COMPUTE,
+        /// RGBA16F 텍스처 아틀라스 ping-pong(표본 패스 + log₂(가장 긴 줄) 걸음 — shadow2d_seed.frag·shadow2d_step.frag). 데스크톱에서도 고를 수 있음(시험).
+        FRAGMENT,
     };
 
     /// GLES3·WebGL2 판에서 빛 UBO 에 담는 빛 수의 상한(64B × 256 = 16 KB, 보장 최소 크기). 머리말 "조명".
@@ -118,7 +133,11 @@ namespace yr {
         bool setReferenceQuality(uint32_t samples = 32, float stepTexels = 1.0f);
         uint32_t getReferenceSamples() const noexcept { return referenceSamples; }
         float getReferenceStep() const noexcept { return referenceStep; }
-        /// 주 경로 아틀라스 칸 수(예산 B, 칸당 4 B, 짝수로 올림, 1024 ~ 2^26). 범위 밖은 알린 뒤 false. 다음 갱신에 버퍼를 다시 만듭니다.
+        /// HORIZON 의 누적 길(머리말 "그림자"). COMPUTE 를 못 하는 백엔드에서 COMPUTE 는 조용히 false, 열거형 밖은 알린 뒤 false(그대로).
+        /// 다음 갱신부터 반영합니다. 기본 AUTO.
+        bool setHorizonPath(Horizon2DPath path);
+        Horizon2DPath getHorizonPath() const noexcept { return horizonPath; }
+        /// 주 경로 아틀라스 칸 수(예산 B, 칸당 4 B — fragment 길은 8 B, 짝수로 올림, 1024 ~ 2^26). 범위 밖은 알린 뒤 false. 다음 갱신에 버퍼를 다시 만듭니다.
         /// 기본 2048 × 1024(8 MB).
         bool setShadowBudget(uint32_t cells = 2048u * 1024u);
         uint32_t getShadowBudget() const noexcept { return shadowBudget; }
@@ -142,6 +161,21 @@ namespace yr {
             Lighting2D* owner = nullptr;
             void record(ComputePass& pass) override;
         };
+        /// fragment 길 노드 하나(0 = 표본, k ≥ 1 = 걸음 2^(k−1))의 기록 콜백.
+        struct FragmentRecorder final : PassRecorder {
+            Lighting2D* owner = nullptr;
+            uint32_t index = 0;
+            void record(RenderPass& pass) override;
+        };
+        static constexpr uint32_t FRAGMENT_STEPS = 10;   // log₂ 1024
+        void recordFragment(RenderPass& pass, uint32_t index);
+        /// fragment 길 자원(타깃 두 장·노드 사슬·셰이더 세트)을 지금 예산·원본으로 맞춥니다.
+        bool prepareFragment();
+        /// 지금 쓸 조각 셰이더 번호(0 NONE, 1 REFERENCE, 2 HORIZON compute, 3 HORIZON 텍스처).
+        uint32_t shaderIndex() const noexcept;
+        /// 타깃 노드의 선행을 지금 길의 사슬 끝으로 다시 겁니다.
+        void wire();
+        bool fragmentPath() const noexcept;
         /// 광원 하나의 누적 디스패치(push 꼴 그대로 — shadow2d_scan.comp).
         struct ScanJob {
             vec4 cells, light, angle, view, offset;
@@ -164,7 +198,7 @@ namespace yr {
         detail::LightTiles2D tiles;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;        // 지금 모드의 것
-        ShaderModule fragmentShaders[3];    // NONE, REFERENCE, HORIZON(타일 판만)
+        ShaderModule fragmentShaders[4];    // NONE, REFERENCE, HORIZON(compute 아틀라스), HORIZON(텍스처 아틀라스)
         UniformBuffer params;
         UniformBuffer lightBuffer;          // GLES 판
         StorageBuffer storage;              // 타일 판
@@ -184,6 +218,23 @@ namespace yr {
         ShaderResourceSet atlasSet;         // 조명 세트 2
         Texture scanSource;                 // scanSet 을 만든 높이 텍스처
         Array<ScanJob> jobs;
+        // fragment 길(HLd)
+        ShaderModule seedShader, stepShader;
+        Pipeline seedPipeline, stepPipeline;
+        RenderPass atlasPasses[2];          // ping-pong(RGBA16F 1024 × 줄)
+        uint32_t atlasRows = 0;             // atlasPasses 를 만든 줄 수
+        FragmentRecorder fragmentRecorders[FRAGMENT_STEPS + 1];
+        UniquePtr<PassGraph> fragmentNodes[FRAGMENT_STEPS + 1];
+        UniformBuffer jobBuffer;            // 작업(빛마다 3 vec4)
+        UniformBuffer recordBuffer;         // 조명 세트 2 기록(빛마다 2 vec4)
+        ShaderResourceSet seedSet;          // 작업 + G 버퍼 높이
+        ShaderResourceSet stepSets[2];      // 작업 + atlasPasses[i] 를 읽음
+        ShaderResourceSet textureSets[2];   // 조명 세트 2: 기록 + atlasPasses[i]
+        Texture seedSource;
+        Array<vec4> jobData, recordData;
+        uint32_t fragmentSteps = 0;         // 이번 갱신의 걸음 수(가장 긴 줄의 log₂)
+        uint32_t usedRows = 0;              // 이번 갱신의 아틀라스 줄 수
+        int fragmentKey = 0;
         uint32_t shadowBudget = 2048u * 1024u;
         uint32_t shadowDropped = 0;
         View2D* view = nullptr;
@@ -193,6 +244,8 @@ namespace yr {
         float referenceStep = 1.0f;
         uint32_t referenceSamples = 32;
         Shadow2DMode shadowMode = Shadow2DMode::NONE;
+        Horizon2DPath horizonPath = Horizon2DPath::AUTO;
+        bool computeOk = false;             // 이 백엔드에 compute 길이 있음
         uint32_t listed = 0;
         uint32_t dropped = 0;
         bool tiled = false;

@@ -270,7 +270,8 @@ namespace yr {
                 *next = used + uint32_t(total);
                 return true;
             }
-            void build(const HeightField& hf) {
+            /// halfV: fragment 길(HLd)처럼 후보 기울기도 반정밀도로(min(v, 6e4) 를 둥글려) 견줌.
+            void build(const HeightField& hf, bool halfV = false) {
                 const int na = int(angles), nd = int(dists);
                 cells.resize(size_t(na) * size_t(nd));
                 argr.resize(size_t(na) * size_t(nd));
@@ -289,7 +290,8 @@ namespace yr {
                             const float ex = cx > 1e-9f ? (float(tx + 1) - g0x) / cx : cx < -1e-9f ? (float(tx) - g0x) / cx : 1e30f;
                             const float ey = sy > 1e-9f ? (float(ty + 1) - g0y) / sy : sy < -1e-9f ? (float(ty) - g0y) / sy : 1e30f;
                             const float rx = yr::max(yr::min(ex, ey), r);
-                            const float v = (light->pos.z - hh) / rx;
+                            float v = (light->pos.z - hh) / rx;
+                            if (halfV) { v = toHalf(yr::min(v, 6.0e4f)); }
                             if (v < run) { run = v; runR = rx; runH = hh; }
                         }
                         cells[size_t(a) * size_t(nd) + size_t(j)] = toHalf(runH);

@@ -175,6 +175,7 @@ yr_add_shaders(yr_sprite_shaders
             sprite/sdf_shape_lit.frag sprite/polyline_lit.frag sprite/polygon_lit.frag sprite/lighting2d.frag sprite/lighting2d_tiles.frag
             sprite/lighting2d_reference.frag sprite/lighting2d_tiles_reference.frag
             sprite/lighting2d_tiles_horizon.frag sprite/shadow2d_scan.comp
+            sprite/lighting2d_horizon.frag sprite/lighting2d_tiles_horizon_texture.frag sprite/shadow2d_seed.frag sprite/shadow2d_step.frag
 )
 # UI 빌트인 셰이더(ui/yr_ui_renderer.cpp 가 임베드 헤더를 넣음, spec-08a P3).
 yr_add_shaders(yr_ui_shaders

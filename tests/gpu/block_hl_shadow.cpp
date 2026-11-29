@@ -12,6 +12,8 @@
 // 판 hl_shadow_horizon(YR_HL_SHADOW=horizon, spec-32 HLc): 같은 장면을 Shadow2DMode::HORIZON 으로 그려 같은 식의 CPU 주 경로(hl_shadow_cpu.h
 // Horizon — 방향광은 HLf 전이라 안 가림)와 대조, 기준 판 대비 오차(빛마다 가시성 평균·최대 차, 0.5 판정 뒤집힘, 반그림자 픽셀 수 비)를 로그로.
 // 프레임 1 은 예산을 700k 칸으로 줄여 스폿이 자리를 못 받는지(shadowDroppedCount 1) 보고 프레임 2 부터 기본 예산으로 되돌림.
+// 판 hl_shadow_horizon_fragment(YR_HL_SHADOW=horizon_fragment, spec-32 HLd): 같은 것을 Horizon2DPath::FRAGMENT(텍스처 ping-pong)로 —
+// CPU 주 경로도 후보 기울기를 반정밀도로 견줌.
 #include "yr_gputest.h"
 #include "hl_shadow_cpu.h"
 #include "../../src/core/yr_gfx.h"
@@ -54,7 +56,8 @@ namespace yr {
             bool setup(PassGraph& node) override {
                 if (node.getPass().width() != W || node.getPass().height() != H) { std::printf("[hl_shadow] size must be 640x360\n"); return false; }
                 const char* modeEnv = std::getenv("YR_HL_SHADOW");
-                horizon = modeEnv && std::strcmp(modeEnv, "horizon") == 0;
+                fragment = modeEnv && std::strcmp(modeEnv, "horizon_fragment") == 0;
+                horizon = fragment || (modeEnv && std::strcmp(modeEnv, "horizon") == 0);
                 if (!pipe.create()) { std::printf("[hl_shadow] pipeline\n"); return false; }
                 SamplerCreationOptions so;
                 so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
@@ -131,6 +134,7 @@ namespace yr {
                      lighting.setTarget(&node, 0);
                 lighting.setView(&view);
                 lighting.setGBufferNode(gbufferNode.get());
+                if (fragment) { ok = ok && lighting.setHorizonPath(Horizon2DPath::FRAGMENT) && lighting.getHorizonPath() == Horizon2DPath::FRAGMENT; }
                 // 거절 길.
                 const bool rejects = ok && !lighting.setReferenceQuality(0, 1.0f) && !lighting.setReferenceQuality(16, 0.1f) &&
                                      !dirL.setSourceRadius(1.0f) && !pointL.setSourceRadius(-1.0f) && !lighting.setShadowBudget(100u) &&
@@ -142,11 +146,11 @@ namespace yr {
                     hor[0].light = &L[0];   // 방향광: 배정 없음(HLf 전)
                     hor[1].assign(L[1], used, BUDGET, &next); used = next;
                     hor[2].assign(L[2], used, BUDGET, &next);
-                    hor[1].build(hf);
-                    hor[2].build(hf);
+                    hor[1].build(hf, fragment);
+                    hor[2].build(hf, fragment);
                     ok = ok && lighting.setShadowBudget(SMALL_BUDGET);   // 프레임 1: 스폿이 자리를 못 받음
                 }
-                std::printf("[hl_shadow] rejects %d, mode %s\n", int(rejects), horizon ? "horizon" : "reference");
+                std::printf("[hl_shadow] rejects %d, mode %s\n", int(rejects), fragment ? "horizon_fragment" : horizon ? "horizon" : "reference");
                 return ok && rejects;
             }
 
@@ -322,6 +326,7 @@ namespace yr {
             UniquePtr<PassGraph> gbufferNode;
             HeightField hf;
             bool horizon = false;
+            bool fragment = false;   // 판 hl_shadow_horizon_fragment(Horizon2DPath::FRAGMENT)
             Horizon hor[3];
             int droppedSmall = -1;
             float errSum[3] = {}, errMax[3] = {};
