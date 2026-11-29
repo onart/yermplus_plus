@@ -239,7 +239,7 @@ node TEXT_INPUT
 
 node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
-  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM
+  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
 
 node AUDIO
@@ -919,7 +919,7 @@ node FAKE_GFX
 # ---------------------------------------------------------------- 저작도구(tool/ouroboros)
 node TOOL_BASE
   what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더)
-  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE MUTEX ALGORITHM
+  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE MUTEX MPSC_QUEUE ALGORITHM
   file  tool/ouroboros/yr_tool_view.* tool/ouroboros/yr_tool_camera.* tool/ouroboros/yr_tool_overlay.* tool/ouroboros/yr_tool_titlebar.* tool/ouroboros/yr_tool_log.* tool/ouroboros/ui/* tool/ouroboros/shaders/*
 
 node LIGHTLAB
@@ -943,13 +943,13 @@ node TOOL_EDIT
 
 node TOOL_PROJECT
   what  프로젝트·게임 DLL(열기·지켜보기·다시 읽기·동적 꼴, T4·T5)
-  needs TOOL_BASE ENGINE_DLL ASSET_MANAGER MUTEX ALGORITHM
+  needs TOOL_BASE ENGINE_DLL ASSET_MANAGER MUTEX MPSC_QUEUE ALGORITHM
   file  tool/ouroboros/yr_tool_project.* tool/ouroboros/yr_tool_watch.* tool/ouroboros/yr_tool_game.* tool/ouroboros/yr_tool_nogame.cpp tool/ouroboros/yr_game_entry.cpp
   test  tool/hot_reload tool/dynamic
 
 node TOOL_AUTOMATION
   what  자동화(요청·파이프·MCP·CLI, T7)
-  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT MUTEX FUNCTION ALGORITHM
+  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT MUTEX MPSC_QUEUE FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool_request.* tool/ouroboros/yr_tool_pipe.* tool/ouroboros/yr_tool_mcp.*
   test  tool/cli_mcp
 
