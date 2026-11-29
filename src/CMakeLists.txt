@@ -225,7 +225,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
                 drawindirect_null.vert drawindirect_mesh.vert drawindirect_inst.vert drawindirect.frag
                 dispatchindirect_args.comp dispatchindirect_mark.comp dispatchindirect_show.frag dispatchindirect_bar.vert
                 indirectcull.comp indirectcull.vert
-                texturetable.vert texturetable.frag texturetable_fetch.comp texturetable_strip.vert
+                texturetable.vert texturetable.frag texturetable_fetch.comp texturetable_strip.vert tableset.vert tableset.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures

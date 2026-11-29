@@ -33,8 +33,8 @@ int main(int argc, char** argv) {
     CHECK(load(dir + "/array.yrsh", &a));
     CHECK(load(dir + "/flat.yrsh", &f));
     CHECK(load(dir + "/volume.yrsh", &v));
-    CHECK(a.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 9);
-    CHECK(sizeof(yr::ShaderSetLayout) == 64);
+    CHECK(a.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 10);   // 10: TEXTURE_TABLE(spec-34 IBc)
+    CHECK(sizeof(yr::ShaderSetLayout) == 68);
 
     // image2DArray: 세트 0 에 저장 텍스처 하나, 배열 표시, rgba16f 쓰기만
     CHECK(a.sets[0].count[ST] == 1);

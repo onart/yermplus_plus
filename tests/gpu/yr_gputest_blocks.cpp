@@ -49,6 +49,7 @@ namespace yr {
     GpuTestBlock* createDispatchIndirectBlock();
     GpuTestBlock* createIndirectCullBlock();
     GpuTestBlock* createTextureTableBlock();
+    GpuTestBlock* createTableSetBlock();
     GpuTestBlock* createIntFormatBlock();
     GpuTestBlock* createLimitsBlock();
     GpuTestBlock* createTemporalBlock();
@@ -125,6 +126,7 @@ namespace yr {
         { "dispatchindirect", "IBa GPU-written indirect args across nodes: compute node writes dispatch and draw args, next compute node dispatchIndirect marks a 64x64 grid, capture pass shows the grid and drawIndirect bars; exact expected image; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDispatchIndirectBlock },
         { "indirectcull", "IBb compute culling into indirect args (clear, memoryBarrier, atomicAdd compaction), drawIndirectCount (stride 16) and multi drawIndirect with zeroed unused slots (stride 32), per-instance record index attribute picked by firstInstance reads an object storage buffer; exact expected image; size 640x360; YR_INDIRECT_FALLBACK=1 must match (STORAGE_BUFFER + INDIRECT_FIRST_INSTANCE backends)", createIndirectCullBlock },
         { "texturetable", "IBc texture table of 8 slots read by index (nonuniformEXT) from a draw (instance attribute, RenderPass::bindTable) and a compute fetch (ComputePass::bindTable) into a storage buffer strip; frame 2 replace/remove/add (removed slot not reused yet, empty slot reads the default black); exact expected image at frames 1 and 3; size 640x360 (TEXTURE_TABLE backends, others check UNSUPPORTED)", createTextureTableBlock },
+        { "tableset", "IBd set variant vs table variant: the same 8-texture grid drawn by a texture table (left, one draw; set path where TEXTURE_TABLE is off) and by one material set per draw (right); exact expected image on every backend; table backends also check rejections (slotCount 0, over the limit, array/3D/cube/integer add, ignored replace/remove, full table), others check UNSUPPORTED/NOT_IMPLEMENTED and that a table shader does not load; size 640x360", createTableSetBlock },
         { "intformat", "G10c integer formats R32_UINT/R32_SINT/RG32_UINT: integer clears and shader writes to color targets, texelFetch of uploaded integer textures (utexture2D/itexture2D), integer storage images (write-only and r32ui read_write), copy/readback with values past 2^24; refusals (integer blend, filtering default sampler, sample type mismatch, chain, MSAA); capture 3", createIntFormatBlock },
         { "limits", "spec-19 device limits (Graphics::limits): prints every field, checks spec minimums and that each limit is the refusal edge (uniform/storage binding and total, texture 2D/3D/layers, target width, TLAS instances, sample masks)", createLimitsBlock },
         { "temporal", "RT4a temporal base: depth prepass surface + motion kind (octahedral normal/roughness/metallic, motion in physical pixels) against CPU motion of a moving ortho camera and a moving/rotating DYNAMIC quad (prevModel), zero motion with jitter on a still scene and jitter visible at edges, TemporalHistory valid sequence; capture 9, size >= 256x144", createTemporalBlock },

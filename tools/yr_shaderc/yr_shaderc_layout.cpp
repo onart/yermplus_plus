@@ -131,7 +131,7 @@ namespace yrsc {
                 if(!byType[TABLE].empty()) {
                     for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
                         if(t == TABLE || byType[t].empty()) { continue; }
-                        std::fprintf(stderr, "%s: 세트 %u 에 자원 표 '%s' 와 %s '%s' 가 함께 있습니다. 자원 표는 세트를 통째로 차지합니다(다른 자원은 다른 세트로).\n",
+                        std::fprintf(stderr, "%s: 세트 %u 에 자원 표 '%s' 와 %s '%s' 가 함께 있습니다. 자원 표는 세트를 통째로 차지합니다(다른 자원은 다른 세트로) (table shares a set).\n",
                                      path.cStr(), s, byType[TABLE][0]->name.cStr(), TYPE_NAMES[t], byType[t][0]->name.cStr());
                         setOk = false;
                     }

@@ -555,11 +555,11 @@ namespace yrsc {
             const bool tableDecl = preprocessed.find("yr_texture_table_decl") != std::string::npos;
             if(tableDecl && !out->textureTable) {
                 std::fprintf(stderr, "%s: YR_TEXTURE_TABLE(자원 표)을 쓰려면 #pragma yr_texture_table 를 적으십시오(SPIR-V·DXIL 만 굽고 "
-                             "GL·GLES·WebGPU·D3D11 은 굽지 않음 — 그 백엔드는 세트 판 셰이더를 따로 둡니다).\n", in.path.cStr());
+                             "GL·GLES·WebGPU·D3D11 은 굽지 않음 — 그 백엔드는 세트 판 셰이더를 따로 둡니다) (no pragma).\n", in.path.cStr());
                 return false;
             }
             if(!tableDecl && out->textureTable) {
-                std::fprintf(stderr, "%s: #pragma yr_texture_table 가 있지만 YR_TEXTURE_TABLE 선언이 없습니다(표를 쓰지 않는 단계에는 표시를 두지 마십시오).\n",
+                std::fprintf(stderr, "%s: #pragma yr_texture_table 가 있지만 YR_TEXTURE_TABLE 선언이 없습니다(표를 쓰지 않는 단계에는 표시를 두지 마십시오) (no table).\n",
                              in.path.cStr());
                 return false;
             }

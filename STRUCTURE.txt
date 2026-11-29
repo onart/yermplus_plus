@@ -384,7 +384,7 @@ node TEXTURE_TABLE
   file  src/gfx/yr_gfx_table_none.cpp
   sym   src/core/yr_gfx_resource.h TextureTable TextureTableCreationOptions
   sym   src/gfx/*/yr_gfx_*.cpp TextureTable::* Graphics::createTextureTable RenderPass::bindTable ComputePass::bindTable TableState *Table*
-  test  gpu/texturetable unit/tableslots
+  test  gpu/texturetable gpu/tableset unit/tableslots unit/tableshader
 
 node STORAGE_TEXTURE
   what  저장 텍스처(G10: 밉·배열·3D 쓰기) — 코드는 백엔드 핵심 함수 안에 섞임
@@ -840,7 +840,7 @@ node SHADERC
   what  셰이더 도구(GLSL → SPIR-V·GLSL·ESSL·DXBC·DXIL·WGSL 블롭, 배치 굽기)
   needs SHADER_FORMAT SHADER_STRIP GLSLANG SPIRV_TOOLS SPIRV_CROSS SPIRV_HEADERS TINT ALGORITHM
   file  tools/yr_shaderc/**
-  test  unit/depthload unit/inttex unit/storagetex unit/shaderstrip
+  test  unit/depthload unit/inttex unit/storagetex unit/shaderstrip unit/tableshader
 
 node PACK_TOOL
   what  애셋 팩 굽기(yr_pack)

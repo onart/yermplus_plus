@@ -1,6 +1,6 @@
 // 깊이 읽기 자리(spec-09c RT4b)의 셰이더 도구 쪽 단위 시험: build.bat 이 yr_shaderc 로 재료를 구운 .yrsh 를 읽어
-// ShaderSetLayout::depthLoadTextures(#pragma yr_depth_load(set, binding) 가 그 변수의 SAMPLED_TEXTURE 원소 비트를 세움)를 맞춥니다 — 판 9,
-// 크기 64B. 도구가 거절해야 하는 재료(인자 꼴, 같은 자리 두 번, 없는 자리, 샘플러 자리, 정수 텍스처)는 build.bat 이 종료 코드와 메시지
+// ShaderSetLayout::depthLoadTextures(#pragma yr_depth_load(set, binding) 가 그 변수의 SAMPLED_TEXTURE 원소 비트를 세움)를 맞춥니다 — 판 10,
+// 크기 68B. 도구가 거절해야 하는 재료(인자 꼴, 같은 자리 두 번, 없는 자리, 샘플러 자리, 정수 텍스처)는 build.bat 이 종료 코드와 메시지
 // 꼬리표로 보고 결과를 인자로 넘깁니다. WebGPU 의 묶기(unfilterable-float 로 깊이 받기)는 GPU 블록 taa 가 봅니다.
 //   test_depthload.exe <구운 폴더> <거절 재료 수> <실제로 거절된 수>
 #include "yr_shader_format.h"   // build.bat 이 /I 로 src/shaders 를 줌
@@ -31,8 +31,8 @@ int main(int argc, char** argv) {
 
     yr::ShaderFileHeader g{};
     CHECK(load(dir + "/good.yrsh", &g));
-    CHECK(g.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 9);
-    CHECK(sizeof(yr::ShaderSetLayout) == 64);
+    CHECK(g.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 10);   // 10: TEXTURE_TABLE(spec-34 IBc)
+    CHECK(sizeof(yr::ShaderSetLayout) == 68);
 
     // 세트 0: color(원소 0, 거름)·depth(원소 1)·depths[2](원소 2·3) + 샘플러 → 비트 1·2·3, 변수 나눔은 원소 1·2 에서
     CHECK(g.sets[0].count[TX] == 4 && g.sets[0].count[SM] == 1);

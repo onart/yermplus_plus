@@ -1,6 +1,6 @@
 // 정수 포맷(spec-04r G10c)의 셰이더 도구 쪽 단위 시험: build.bat 이 yr_shaderc 로 재료를 구운 .yrsh 를 읽어 레이아웃
 // (yr_shader_format.h ShaderSetLayout::sampleType·storageTextureFormat)을 맞춥니다 — utexture2D = UINT, itexture2D = INT, texture2D = FLOAT,
-// 저장 이미지 r32ui·r32i·rg32ui = ShaderImageFormat::R32_UINT·R32_SINT·RG32_UINT, 판 9(크기 64B — depthLoadTextures). 도구가 거절해야 하는 재료(한 세트에 샘플 타입 섞음,
+// 저장 이미지 r32ui·r32i·rg32ui = ShaderImageFormat::R32_UINT·R32_SINT·RG32_UINT, 판 10(크기 68B — TEXTURE_TABLE). 도구가 거절해야 하는 재료(한 세트에 샘플 타입 섞음,
 // 정수 텍스처를 샘플러와 짝지음, 정수 결합 샘플러)는 build.bat 이 종료 코드와 메시지 꼬리표로 보고 결과를 인자로 넘깁니다.
 // 백엔드의 세트 대조(MISMATCH·SAMPLE_TYPE)는 GPU 블록 intformat 이 봅니다.
 //   test_inttex.exe <구운 폴더> <거절 재료 수> <실제로 거절된 수>
@@ -34,8 +34,8 @@ int main(int argc, char** argv) {
     yr::ShaderFileHeader s{}, c{};
     CHECK(load(dir + "/sampled.yrsh", &s));
     CHECK(load(dir + "/images.yrsh", &c));
-    CHECK(s.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 9);
-    CHECK(sizeof(yr::ShaderSetLayout) == 64);
+    CHECK(s.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 10);   // 10: TEXTURE_TABLE(spec-34 IBc)
+    CHECK(sizeof(yr::ShaderSetLayout) == 68);
 
     // 샘플 텍스처: 세트 0 utexture2D 둘, 세트 1 itexture2D, 세트 2 texture2D + 샘플러
     CHECK(s.sets[0].count[TX] == 2 && s.sets[0].sampleType == static_cast<uint8_t>(yr::ShaderBaseType::UINT));
