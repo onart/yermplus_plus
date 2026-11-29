@@ -11,7 +11,7 @@
 // 판정 뒤집힘 비율과 fp16↔fp32 다름 비율.
 // 판 hl_shadow_horizon(YR_HL_SHADOW=horizon, spec-32 HLc): 같은 장면을 Shadow2DMode::HORIZON 으로 그려 같은 식의 CPU 주 경로(hl_shadow_cpu.h
 // Horizon — 방향광은 HLf 전이라 안 가림)와 대조, 기준 판 대비 오차(빛마다 가시성 평균·최대 차, 0.5 판정 뒤집힘, 반그림자 픽셀 수 비)를 로그로.
-// 프레임 1 은 예산을 700k 칸으로 줄여 스폿이 자리를 못 받는지(shadowDroppedCount 1) 보고 프레임 2 부터 기본 예산으로 되돌림.
+// 프레임 1 은 예산을 700k 칸으로 줄여 배분이 배율을 낮추는지(shadowScale < 1, 끈 빛 0 — HLe) 보고 프레임 2 부터 기본 예산으로 되돌림.
 // 판 hl_shadow_horizon_fragment(YR_HL_SHADOW=horizon_fragment, spec-32 HLd): 같은 것을 Horizon2DPath::FRAGMENT(텍스처 ping-pong)로 —
 // CPU 주 경로도 후보 기울기를 반정밀도로 견줌.
 #include "yr_gputest.h"
@@ -158,6 +158,7 @@ namespace yr {
                 if (!horizon) { return; }
                 if (frame == 2) {   // 프레임 1 의 갱신 결과
                     droppedSmall = lighting.shadowDroppedCount();
+                    scaleSmall = lighting.shadowScale();
                     lighting.setShadowBudget(BUDGET);
                 }
             }
@@ -220,8 +221,9 @@ namespace yr {
                                     names[k], errCount[k], errSum[k] / float(yr::max(errCount[k], 1)), errMax[k], flips[k],
                                     100.0f * float(flips[k]) / float(yr::max(errCount[k], 1)), penHorizon[k], penReference[k]);
                     }
-                    std::printf("[hl_shadow] budget: dropped small %d (want 1), dropped now %u (want 0)\n", droppedSmall, lighting.shadowDroppedCount());
-                    pass = pass && droppedSmall == 1 && lighting.shadowDroppedCount() == 0;
+                    std::printf("[hl_shadow] budget: small scale %.3f (want < 1) dropped %d (want 0), now scale %.3f dropped %u (want 1, 0)\n", double(scaleSmall),
+                                droppedSmall, double(lighting.shadowScale()), lighting.shadowDroppedCount());
+                    pass = pass && droppedSmall == 0 && scaleSmall < 1.0f && lighting.shadowDroppedCount() == 0 && lighting.shadowScale() == 1.0f;
                 }
                 std::printf("[hl_shadow] f%u: checked %d, shadowed %d, over %d (%.3f%%, allow %.1f%%), max %d at (%d,%d)\n", frame, checked, shadowed, over,
                             100.0f * float(over) / float(yr::max(checked, 1)), 100.0f * ALLOW_RATIO, maxDiff, wx, wy);
@@ -329,6 +331,7 @@ namespace yr {
             bool fragment = false;   // 판 hl_shadow_horizon_fragment(Horizon2DPath::FRAGMENT)
             Horizon hor[3];
             int droppedSmall = -1;
+            float scaleSmall = 1.0f;
             float errSum[3] = {}, errMax[3] = {};
             int errCount[3] = {}, flips[3] = {}, penHorizon[3] = {}, penReference[3] = {};
             bool simulated = false;

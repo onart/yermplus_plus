@@ -56,4 +56,58 @@ namespace yr {
         }
         return uint32_t(out->size());
     }
+
+    float detail::ShadowAtlas2D::allocate(const Request* in, uint32_t count, uint32_t budget, uint32_t minA, uint32_t minD, Result* out) {
+        Array<uint8_t> live;
+        live.resize(count);
+        auto lowA = [&](uint32_t i) { return yr::min(minA, in[i].angles); };
+        auto lowD = [&](uint32_t i) { uint32_t d = yr::min(minD, in[i].dists); return d + (d & 1u); };
+        auto atScale = [&](uint32_t i, float s, uint32_t* a, uint32_t* d) {
+            *a = yr::max(uint32_t(std::ceil(float(in[i].angles) * s)), lowA(i));
+            uint32_t dd = yr::max(uint32_t(std::ceil(float(in[i].dists) * s)), lowD(i));
+            dd += dd & 1u;
+            *d = yr::min(dd, in[i].dists + (in[i].dists & 1u));
+            *a = yr::min(*a, in[i].angles);
+        };
+        auto total = [&](float s) {
+            uint64_t sum = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                if (!live[i]) { continue; }
+                uint32_t a, d;
+                atScale(i, s, &a, &d);
+                sum += uint64_t(a) * d;
+            }
+            return sum;
+        };
+        for (uint32_t i = 0; i < count; ++i) { live[i] = 1; }
+        // 2. 최소로도 넘치면 중요도 낮은 것부터(같으면 뒤 차례부터) 끔.
+        uint64_t minSum = 0;
+        for (uint32_t i = 0; i < count; ++i) { minSum += uint64_t(lowA(i)) * lowD(i); }
+        while (minSum > budget) {
+            uint32_t victim = UINT32_MAX;
+            for (uint32_t i = 0; i < count; ++i) {
+                if (!live[i]) { continue; }
+                if (victim == UINT32_MAX || in[i].importance < in[victim].importance ||
+                    (in[i].importance == in[victim].importance && i > victim)) { victim = i; }
+            }
+            if (victim == UINT32_MAX) { break; }
+            live[victim] = 0;
+            minSum -= uint64_t(lowA(victim)) * lowD(victim);
+        }
+        // 3. 공통 배율.
+        float s = 1.0f;
+        if (total(1.0f) > budget) {
+            float lo = 0.0f, hi = 1.0f;
+            for (int it = 0; it < 32; ++it) {
+                const float mid = 0.5f * (lo + hi);
+                if (total(mid) <= budget) { lo = mid; } else { hi = mid; }
+            }
+            s = lo;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!live[i]) { out[i] = { 0, 0 }; continue; }
+            atScale(i, s, &out[i].angles, &out[i].dists);
+        }
+        return s;
+    }
 }

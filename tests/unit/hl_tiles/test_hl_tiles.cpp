@@ -2,14 +2,18 @@
 // 본 것:
 //   타일 목록(detail::LightTiles2D::build): 무작위 원 묶음을 단순 전수 검사(타일 사각과 원의 최단 거리 ≤ 반지름)와 대조, 목록이 원 번호
 //     오름차순, 격자 밖 원·음수·유한하지 않은 반지름은 빠짐, 빈 격자.
+//   그림자 배분(detail::ShadowAtlas2D::allocate, HLe): 예산 안이면 배율 1·원 해상도, 넘치면 합 ≤ 예산이고 s 를 조금 키우면 넘음(가장 큰 s),
+//     최소 아래로 안 내림, 최소로도 넘치면 중요도 낮은 것·같으면 뒤 차례부터 끔, 같은 입력이면 같은 출력.
 //   여유 띠 오프셋(detail::heightMarginOffset): 화면 + 2 × round(화면 × m) 크기에서 round(화면 × m) 가 나옴, 0 띠.
 //   광원 setter·등록 기록은 엔진 씬과 함께 돌아야 해(가짜 백엔드가 yr_scene.cpp 를 다 못 덮음) gpu/hl_lit 의 setup 검사가 봅니다.
 #include "../../../src/scene/yr_light2d.h"
+#include "../../../src/core/yr_algorithm.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 using namespace yr;
 
@@ -90,9 +94,60 @@ namespace {
 
 }
 
+namespace {
+    uint64_t sumCells(const detail::ShadowAtlas2D::Result* r, uint32_t n) {
+        uint64_t s = 0;
+        for (uint32_t i = 0; i < n; ++i) { s += uint64_t(r[i].angles) * r[i].dists; }
+        return s;
+    }
+
+    void allocation() {
+        using A = detail::ShadowAtlas2D;
+        const A::Request req[5] = { { 2000, 640, 5.0f }, { 900, 300, 1.0f }, { 600, 200, 3.0f }, { 40, 20, 2.0f }, { 1200, 400, 1.0f } };
+        A::Result out[5], again[5];
+        uint64_t full = 0;
+        for (const auto& r : req) { full += uint64_t(r.angles) * r.dists; }
+        // 예산 안
+        float s = A::allocate(req, 5, uint32_t(full), 64, 32, out);
+        bool same = s == 1.0f;
+        for (uint32_t i = 0; i < 5; ++i) { same = same && out[i].angles == req[i].angles && out[i].dists == req[i].dists; }
+        expect(same, "예산 안: 배율 1·원 해상도");
+        // 넘침: 배율로
+        const uint32_t budget = 1000000;
+        s = A::allocate(req, 5, budget, 64, 32, out);
+        bool okMin = true, even = true;
+        for (uint32_t i = 0; i < 5; ++i) {
+            okMin = okMin && out[i].angles >= yr::min(64u, req[i].angles) && out[i].dists >= yr::min(32u, req[i].dists) && out[i].angles <= req[i].angles;
+            even = even && (out[i].dists & 1u) == 0;
+        }
+        expect(s < 1.0f && s > 0.0f && sumCells(out, 5) <= budget, "넘침: 합 ≤ 예산, 0 < s < 1");
+        expect(okMin && even, "최소 아래로 안 내림·칸 짝수");
+        // 가장 큰 s: s 를 1% 키워 같은 규칙으로 세면 넘음
+        {
+            const float s2 = s * 1.01f;
+            uint64_t sum = 0;
+            for (uint32_t i = 0; i < 5; ++i) {
+                uint32_t a = yr::min(yr::max(uint32_t(std::ceil(float(req[i].angles) * s2)), yr::min(64u, req[i].angles)), req[i].angles);
+                uint32_t d = yr::max(uint32_t(std::ceil(float(req[i].dists) * s2)), yr::min(32u, req[i].dists));
+                d += d & 1u;
+                d = yr::min(d, req[i].dists + (req[i].dists & 1u));
+                sum += uint64_t(a) * d;
+            }
+            expect(sum > budget, "가장 큰 s(조금 키우면 넘음)");
+        }
+        expect(A::allocate(req, 5, budget, 64, 32, again) == s && std::memcmp(out, again, sizeof(out)) == 0, "결정적");
+        // 최소로도 넘침: 최소 합 = 64·32 ×4 + 40·20 = 8992 → 예산 6000 이면 중요도 낮은 것부터(1.0 둘 중 뒤 차례 4 → 1 ...) 끔
+        s = A::allocate(req, 5, 6000, 64, 32, out);
+        expect(out[4].angles == 0 && out[1].angles == 0 && out[0].angles > 0 && out[2].angles > 0 && out[3].angles > 0 && sumCells(out, 5) <= 6000,
+               "최소로도 넘침: 중요도 낮은 것(같으면 뒤 차례)부터 끔");
+        std::printf("allocation: s %.4f\n", double(s));
+    }
+}
+
 int main() {
     tiles();
     margin();
+    allocation();
     if (failures) { std::printf("hl_tiles: %d failure(s)\n", failures); return 1; }
     std::printf("hl_tiles: ok\n");
     return 0;

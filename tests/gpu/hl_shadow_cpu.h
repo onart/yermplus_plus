@@ -271,6 +271,20 @@ namespace yr {
                 return true;
             }
             /// halfV: fragment 길(HLd)처럼 후보 기울기도 반정밀도로(min(v, 6e4) 를 둥글려) 견줌.
+            /// 배분이 정한 해상도로 배정(HLe — Lighting2D::execute 의 배정 뒤 단계와 같은 식).
+            void assignFixed(const Light& L, uint32_t na, uint32_t nd) {
+                light = &L;
+                wrap = L.type != 2;
+                float s0 = -3.14159265f, span = 6.28318531f;
+                if (L.type == 2) {
+                    const float outer = std::acos(yr::clamp(L.cosOut, -1.0f, 1.0f));
+                    s0 = std::atan2(L.dir.y, L.dir.x) - outer;
+                    span = 2.0f * outer;
+                }
+                angles = float(na); dists = float(nd);
+                if (na == 0) { return; }
+                dr = L.range / float(nd); a0 = s0; da = span / float(na);
+            }
             void build(const HeightField& hf, bool halfV = false) {
                 const int na = int(angles), nd = int(dists);
                 cells.resize(size_t(na) * size_t(nd));

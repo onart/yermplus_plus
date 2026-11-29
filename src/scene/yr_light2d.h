@@ -29,7 +29,7 @@
 //           곱합니다(셰이더 shadow2d_reference.glsl, 같은 식의 CPU 판 tests/gpu/hl_shadow_cpu.h). G 버퍼 띠 밖은 안 가림으로 봅니다.
 //           setShadowMode(Shadow2DMode::HORIZON)(HLc, spec-32 축 4·5·7·8): 그림자를 드리우는 점·스폿마다 광원 중심 극좌표 아틀라스(줄 = 각도
 //           2π·화면 반경 — 스폿은 바깥 각 범위만, 칸 = 거리 반 화면 픽셀 — 줄당 1024 상한, 짝수)를 저장 버퍼(칸 setShadowBudget 개, 칸마다 반정밀도
-//           둘 = 4 B)에 빛 차례로 이어 붙여 배정하고(넘치면 그 빛은 그림자만 끔 — shadowDroppedCount), 누적 compute 노드(shadow2d_scan.comp, 작업
+//           둘 = 4 B)에 빛 차례로 이어 붙여 배정하고(예산을 넘으면 공통 배율로 해상도를 낮추고 최소로도 넘치면 중요도 낮은 빛부터 그림자만 끔 — detail::ShadowAtlas2D::allocate·shadowScale·shadowDroppedCount, HLe), 누적 compute 노드(shadow2d_scan.comp, 작업
 //           그룹 = 줄)가 줄마다 가림체 후보(표본이 든 텍셀의 높이와 그 텍셀을 빠져나가는 거리)의 기울기 누적 최솟값을 낸 가림체 높이 H_b 와
 //           거리 r_b 를 씁니다.
 //           화면은 2 줄 × 2 칸을 읽어 각각 픽셀에서 본 지평선 각과 광원 각의 차를 겉보기 반지름으로 smoothstep 한 뒤 쌍선형으로 섞습니다
@@ -93,6 +93,19 @@ namespace yr {
             Array<uint32_t> counts;
             Array<uint32_t> pairs;   // (타일, 원) 쌍
         };
+
+        /// 그림자 아틀라스 배분(spec-32 HLe, 축 5 — 머리말 "그림자"). 그래픽스 없는 순수 함수입니다.
+        ///   1. 원 해상도(계수 1)의 칸 합이 예산 이하면 그대로(배율 1).
+        ///   2. 빛마다 최소(각도 줄 min(minAngles, 원 줄)·거리 칸 min(minDists, 원 칸))로도 넘치면 중요도 낮은 빛부터(같으면 뒤 차례부터) 끕니다.
+        ///   3. 남은 빛에 같은 배율 s(줄·칸 각각 ceil(원 × s), 최소 아래로는 안 내림, 칸은 짝수로 올림)를 주되 합이 예산 이하인 가장 큰 s
+        ///      (이분 탐색 32 번)를 고릅니다.
+        /// out[i] 은 빛 i 의 (줄, 칸), 끈 빛은 (0, 0). 돌려주는 값은 s(끈 빛뿐이거나 빛이 없으면 1). 결정적입니다(같은 입력이면 같은 출력).
+        class ShadowAtlas2D {
+        public:
+            struct Request { uint32_t angles, dists; float importance; };
+            struct Result { uint32_t angles, dists; };
+            static float allocate(const Request* in, uint32_t count, uint32_t budget, uint32_t minAngles, uint32_t minDists, Result* out);
+        };
     }
 
     /// 2D 조명 패스(머리말 "조명"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
@@ -143,6 +156,10 @@ namespace yr {
         uint32_t getShadowBudget() const noexcept { return shadowBudget; }
         /// 마지막 갱신에서 아틀라스 자리가 모자라 그림자를 끈 빛 수(HORIZON).
         uint32_t shadowDroppedCount() const noexcept { return shadowDropped; }
+        /// 예산 배분의 빛마다 최소 해상도(HLe, 머리말 "그림자"): 각도 줄 1 이상·거리 칸 2 이상(짝수로 올림). 범위 밖은 알린 뒤 false. 기본 64·32.
+        bool setShadowMinResolution(uint32_t angles = 64, uint32_t dists = 32);
+        /// 마지막 갱신의 배분 배율(1 이면 원 해상도, detail::ShadowAtlas2D::allocate).
+        float shadowScale() const noexcept { return lastScale; }
 
         /// 마지막 갱신에서 빛 목록에 넣은 빛 수와, GLES 판 상한으로 잘라 버린 빛 수(디버그 통계).
         uint32_t lightCount() const noexcept { return listed; }
@@ -236,6 +253,11 @@ namespace yr {
         uint32_t usedRows = 0;              // 이번 갱신의 아틀라스 줄 수
         int fragmentKey = 0;
         uint32_t shadowBudget = 2048u * 1024u;
+        uint32_t minAngles = 64, minDists = 32;
+        float lastScale = 1.0f;
+        Array<detail::ShadowAtlas2D::Request> requests;
+        Array<detail::ShadowAtlas2D::Result> allocation;
+        Array<uint32_t> requestLight;       // requests[k] 의 빛 번호
         uint32_t shadowDropped = 0;
         View2D* view = nullptr;
         PassGraph* node = nullptr;
