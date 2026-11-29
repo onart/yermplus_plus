@@ -1,5 +1,5 @@
 # testrec=1	test=unit/hl_tiles	platform=win	suite=744fe844b743
-# own=9b22bcb3be19	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16	commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:01:48	mut=-
+# own=9b22bcb3be19	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c	commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T14:20:56	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	2009	c4c60d053326	690f5049d55a+	2026-11-29
+pass	0	1999	7bf5ffb02495	d71ca2d7d208+	2026-11-29

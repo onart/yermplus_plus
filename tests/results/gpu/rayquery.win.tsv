@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/rayquery	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=b785ac9dcb13	own=dc2daee2074f	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
-# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-29T12:47:10	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+# allow=0	suite=b785ac9dcb13	own=dc2daee2074f	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c
+# commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T14:06:57	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rayquery_vulkan_f10	pass	0,0	169,158	0	same	5abb780c2a75db70	ref	-	-	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d11	rayquery_d3d11_f10	pass	0,0	77,75	0	same	293d11d972f6b3d4	skip:RAY_QUERY	255	136007	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d12	rayquery_d3d12_f10	pass	0,0	290,275	0	same	5abb780c2a75db70	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-gl3	rayquery_opengl3_f10	pass	0,0	76,79	0	same	293d11d972f6b3d4	skip:RAY_QUERY	255	136007	same	c4c60d053326	690f5049d55a+	2026-11-29
+vulkan	rayquery_vulkan_f10	pass	0,0	356,404	0	same	5abb780c2a75db70	ref	-	-	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d11	rayquery_d3d11_f10	pass	0,0	165,161	0	same	293d11d972f6b3d4	skip:RAY_QUERY	255	136007	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d12	rayquery_d3d12_f10	pass	0,0	660,965	0	same	5abb780c2a75db70	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+gl3	rayquery_opengl3_f10	pass	0,0	144,180	0	same	293d11d972f6b3d4	skip:RAY_QUERY	255	136007	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29

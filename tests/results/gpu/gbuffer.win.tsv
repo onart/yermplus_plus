@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/gbuffer	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=de31040d7c63	own=3451a6789d3f	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
-# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-29T12:41:40	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+# allow=0	suite=de31040d7c63	own=3451a6789d3f	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c
+# commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T14:03:14	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	gbuffer_vulkan_f10	pass	0,0	229,223	0	same	680a182a042c552d	ref	-	-	same	c4c60d053326	690f5049d55a+	2026-11-29
-vulkan	gbuffer_vulkan_f10_depth	pass	0,0	229,223	0	same	5a670a29a55d7d24	ref	-	-	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d11	gbuffer_d3d11_f10	pass	0,0	237,184	0	same	680a182a042c552d	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d11	gbuffer_d3d11_f10_depth	pass	0,0	237,184	0	same	5a670a29a55d7d24	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d12	gbuffer_d3d12_f10	pass	0,0	205,198	0	same	680a182a042c552d	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d12	gbuffer_d3d12_f10_depth	pass	0,0	205,198	0	same	5a670a29a55d7d24	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-gl3	gbuffer_opengl3_f10	pass	0,0	190,181	0	same	680a182a042c552d	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-gl3	gbuffer_opengl3_f10_depth	pass	0,0	190,181	0	same	5a670a29a55d7d24	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
+vulkan	gbuffer_vulkan_f10	pass	0,0	188,191	0	same	680a182a042c552d	ref	-	-	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+vulkan	gbuffer_vulkan_f10_depth	pass	0,0	188,191	0	same	5a670a29a55d7d24	ref	-	-	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d11	gbuffer_d3d11_f10	pass	0,0	179,171	0	same	680a182a042c552d	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d11	gbuffer_d3d11_f10_depth	pass	0,0	179,171	0	same	5a670a29a55d7d24	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d12	gbuffer_d3d12_f10	pass	0,0	207,215	0	same	680a182a042c552d	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d12	gbuffer_d3d12_f10_depth	pass	0,0	207,215	0	same	5a670a29a55d7d24	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+gl3	gbuffer_opengl3_f10	pass	0,0	189,167	0	same	680a182a042c552d	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+gl3	gbuffer_opengl3_f10_depth	pass	0,0	189,167	0	same	5a670a29a55d7d24	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29

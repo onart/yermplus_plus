@@ -1,120 +1,119 @@
-# testrec_trust=1	platform=win	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16	commit=690f5049d55a7c19c10c28653adac51cf2bb4527
-# dirty=1	date=2026-11-29T13:31:19
+# testrec_trust=1	platform=win	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c	commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce
+# dirty=1	date=2026-11-29T14:33:07
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/shadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/sprite	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/shape2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/polyline2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/spriteanim	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/nineslice	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/pattern	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/shadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/sprite	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/shape2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/polyline2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/spriteanim	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/nineslice	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/tilemap	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/tileasset	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/gradient2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/scissor2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/mask2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hl_lit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon_fragment	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_maxmip	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hl_budget	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/hlperf	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/glyph	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/camera2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/tilemap	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/tileasset	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/gradient2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/scissor2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/mask2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/hl_lit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_horizon	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_horizon_fragment	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/hl_budget	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/hlperf	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/glyph	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ktx2	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/gbuffer	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/gbuffer_tm	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/lighting	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/lighting_tm	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/deferred_tm	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/subpass	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/gbuffer	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/gbuffer_tm	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/lighting	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/lighting_tm	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/deferred_tm	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ui	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/litreset	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/debugparam	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/litreset	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 unit/gpuprofile	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-gpu/gpuprofile	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/viewray	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/proxybox	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/rayquery	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/rtshadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/rtmask	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/rtmaskpath	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/rtmaskgi	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/gpuprofile	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/viewray	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/proxybox	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/rayquery	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/rtshadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/rtmask	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/rtmaskpath	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/rtmaskgi	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/storagecopy	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/setdisturb	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/intformat	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/limits	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/temporal	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/taa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/depthpyramid	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/depthpyramid_nearest	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit_deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit_deferred_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssr	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_deferred_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_deferred_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactshadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_deferred_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_ao_ssr	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/motionvec	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/reproject	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/screenmsaa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/storagearray	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/storagecopy	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/setdisturb	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/intformat	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/limits	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/temporal	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/taa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/depthpyramid	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/depthpyramid_nearest	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit_deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit_deferred_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssr	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_deferred_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_deferred_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactshadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_deferred_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_ao_ssr	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/motionvec	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/reproject	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/screenmsaa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/mesh_flat	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/mesh_expand	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/datamesh	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/msaa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/msaaresolve	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/chainmsaa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/chainmsaa_unmerged	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/mesh	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/mesh_flat	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/mesh_expand	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/datamesh	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/msaa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/msaaresolve	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/chainmsaa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/chainmsaa_unmerged	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/probesynth	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/probegi	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-gpu/probeconv	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/stage	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/probesynth	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/probegi	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/probeconv	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/bigint	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/spriteanim	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/spriteanim	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/camera2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/nineslice	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/mask2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/hl_tiles	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-unit/gradient2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/tilemap	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/triangulate	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/nineslice	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/mask2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/hl_tiles	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+unit/gradient2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/tilemap	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/triangulate	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/bitflags	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/const_divisor	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/debugalert	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/depthload	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/framestats	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/inttex	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/raymask	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/raymask	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/sharedptr	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/stage	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+unit/stage	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
 unit/storagetex	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/tensor	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/containers	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
@@ -131,11 +130,11 @@ unit/textconvert	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BU
 unit/path	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/textmirror	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/debugparam	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-gpu/lighting_cluster	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-tool/capture	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
-tool/hot_reload	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-tool/cli_mcp	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-tool/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-tool/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+gpu/lighting_cluster	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+tool/capture	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+tool/hot_reload	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/cli_mcp	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 tool/dynamic	excluded	-	-	-	-	기본 제외(manual)
-tool/lightlab	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/lightlab	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)

@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/contactlit_probe	platform=win	config=Debug
 # size=256x144	frames=8	tol=0.0005	depth_tol=0
-# allow=0	suite=7e42d3a41fd4	own=81c17a4fcf07	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
-# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-29T12:56:05	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+# allow=0	suite=7e42d3a41fd4	own=81c17a4fcf07	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c
+# commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T14:15:22	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	contactlit_vulkan_f8	pass	0,0	264,245	0	same	5085701417cadcf7	ref	-	-	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d11	contactlit_d3d11_f8	pass	0,0	42,29	0	same	e2cb5afe35973e76	skip:RAY_QUERY	1	36864	same	c4c60d053326	690f5049d55a+	2026-11-29
-d3d12	contactlit_d3d12_f8	pass	0,0	394,504	0	same	08c779987bd45755	within	5.96046448e-08	0	same	c4c60d053326	690f5049d55a+	2026-11-29
-gl3	contactlit_opengl3_f8	pass	0,0	26,31	0	same	e2cb5afe35973e76	skip:RAY_QUERY	1	36864	same	c4c60d053326	690f5049d55a+	2026-11-29
+vulkan	contactlit_vulkan_f8	pass	0,0	219,218	0	same	5085701417cadcf7	ref	-	-	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d11	contactlit_d3d11_f8	pass	0,0	29,29	0	same	e2cb5afe35973e76	skip:RAY_QUERY	1	36864	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+d3d12	contactlit_d3d12_f8	pass	0,0	381,380	0	same	08c779987bd45755	within	5.96046448e-08	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+gl3	contactlit_opengl3_f8	pass	0,0	27,28	0	same	e2cb5afe35973e76	skip:RAY_QUERY	1	36864	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
