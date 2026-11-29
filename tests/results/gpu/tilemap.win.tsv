@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/tilemap	platform=win	config=Debug
 # size=640x360	frames=1,3	tol=0	depth_tol=0
-# allow=0	suite=bf2b6701af4d	own=14ebead8dcfe	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c
-# commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-29T13:57:54	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+# allow=0	suite=bf2b6701af4d	own=14ebead8dcfe	tree=a5f0f1657a5fb60548443c5bcb2a57a20d9bec76
+# commit=e955808522181a9c0f258d2105a9ea802c73ed89	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T15:44:59	build_s=msvc_vulkan:0,msvc_d3d11:16,msvc_d3d12:17,msvc_gl3:16,cov_vulkan:49,cov_d3d11:25,cov_d3d12:24,cov_gl3:24	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	tilemap_vulkan_f1	pass	0,0	211,218	0	same	1ac5dca528dab06c	ref	-	-	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-vulkan	tilemap_vulkan_f3	pass	0,0	211,218	0	same	2a229abc40c0dddf	ref	-	-	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-d3d11	tilemap_d3d11_f1	pass	0,0	206,213	0	same	1ac5dca528dab06c	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-d3d11	tilemap_d3d11_f3	pass	0,0	206,213	0	same	2a229abc40c0dddf	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-d3d12	tilemap_d3d12_f1	pass	0,0	224,216	0	same	1ac5dca528dab06c	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-d3d12	tilemap_d3d12_f3	pass	0,0	224,216	0	same	2a229abc40c0dddf	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-gl3	tilemap_opengl3_f1	pass	0,0	190,191	0	same	1ac5dca528dab06c	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
-gl3	tilemap_opengl3_f3	pass	0,0	190,191	0	same	2a229abc40c0dddf	same	0	0	same	7bf5ffb02495	d71ca2d7d208+	2026-11-29
+vulkan	tilemap_vulkan_f1	pass	0,0	209,209	0	same	1ac5dca528dab06c	ref	-	-	same	a5f0f1657a5f	e95580852218	2026-11-29
+vulkan	tilemap_vulkan_f3	pass	0,0	209,209	0	same	2a229abc40c0dddf	ref	-	-	same	a5f0f1657a5f	e95580852218	2026-11-29
+d3d11	tilemap_d3d11_f1	pass	0,0	195,238	0	same	1ac5dca528dab06c	same	0	0	same	a5f0f1657a5f	e95580852218	2026-11-29
+d3d11	tilemap_d3d11_f3	pass	0,0	195,238	0	same	2a229abc40c0dddf	same	0	0	same	a5f0f1657a5f	e95580852218	2026-11-29
+d3d12	tilemap_d3d12_f1	pass	0,0	209,206	0	same	1ac5dca528dab06c	same	0	0	same	a5f0f1657a5f	e95580852218	2026-11-29
+d3d12	tilemap_d3d12_f3	pass	0,0	209,206	0	same	2a229abc40c0dddf	same	0	0	same	a5f0f1657a5f	e95580852218	2026-11-29
+gl3	tilemap_opengl3_f1	pass	0,0	196,187	0	same	1ac5dca528dab06c	same	0	0	same	a5f0f1657a5f	e95580852218	2026-11-29
+gl3	tilemap_opengl3_f3	pass	0,0	196,187	0	same	2a229abc40c0dddf	same	0	0	same	a5f0f1657a5f	e95580852218	2026-11-29

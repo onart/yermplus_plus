@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/spriteanim	tree=a4a74452d1195e7f9cef9a55075b51405cfb80db	commit=84a3b2c8ff52273424caa55a0cf05d0ec19c6d00
+# testrec_cov=1	test=unit/spriteanim	tree=a5f0f1657a5fb60548443c5bcb2a57a20d9bec76	commit=e955808522181a9c0f258d2105a9ea802c73ed89
 # files=53
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -43,10 +43,10 @@ src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
 src/scene/yr_mask2d.h	whole	1a62a84fc6d6c123cc412caf48188acca09f5466	-	-
 src/scene/yr_material.h	whole	e52d61830cb7f6c8f76f1c79665d87cd052c5f73	-	-
-src/scene/yr_nine_slice.h	whole	04360b03ae40dee2b12928c7e11f1ce5c3ff778e	-	-
+src/scene/yr_nine_slice.h	whole	965427e75bfc9aed7f51d9ca11e48754c7395b26	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
-src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
-src/scene/yr_sprite.h	whole	537af567dfadc00785904904f8afbf92a5052f79	-	-
+src/scene/yr_scene.h	whole	306e7136c3bdd27770266f0a883cfa746e1a0bc6	-	-
+src/scene/yr_sprite.h	whole	46890acb3509a420e1b76f70d9fc30c2bfad20d3	-	-
 src/scene/yr_sprite_anim.cpp	whole	b4c11679efe82c91bafb39341fc939b7cded217c	-	-
 src/scene/yr_sprite_anim.h	whole	5842d32058d36613d9a04b18091424f7e490f89c	-	-
 src/scene/yr_sprite_sheet.cpp	whole	18b57b11bdde03e2480be44281ca5b46ebe5fb86	-	-
