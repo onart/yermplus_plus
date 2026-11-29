@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=c44ed5d4c3d19cfb80a9cd0ab2f971bbb6524730	commit=253c891439d21e2f918724be441eb551ab30797c
-# dirty=1	date=2026-11-29T09:39:07
+# testrec_trust=1	platform=win	tree=4c8a760ddd95047b32e86b99e6f3f5b20a8893ff	commit=737d1f62baf754d8aceadbdfbb45fab21b4e4ddb
+# dirty=1	date=2026-11-29T10:06:48
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/shadow	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
@@ -15,9 +15,10 @@ gpu/tileasset	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD
 gpu/gradient2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/scissor2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/mask2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
-gpu/hl_lit	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
+gpu/hl_lit	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_horizon	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_horizon_fragment	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
 gpu/glyph	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
 gpu/ktx2	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
@@ -71,9 +72,9 @@ gpu/contactlit_probe	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2
 gpu/contactlit_ao	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/contactlit_deferred_ao	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/contactlit_ao_ssr	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
-gpu/motionvec	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
-gpu/reproject	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
-gpu/screenmsaa	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
+gpu/motionvec	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
+gpu/reproject	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
+gpu/screenmsaa	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
 gpu/mesh	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
@@ -82,8 +83,8 @@ gpu/mesh_expand	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUI
 gpu/datamesh	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/msaa	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/msaaresolve	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
-gpu/chainmsaa	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
-gpu/chainmsaa_unmerged	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
+gpu/chainmsaa	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
+gpu/chainmsaa_unmerged	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/stage	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 gpu/probesynth	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
@@ -95,7 +96,7 @@ unit/spriteanim	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUI
 unit/camera2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/nineslice	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/mask2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
-unit/hl_tiles	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
+unit/hl_tiles	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
 unit/gradient2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/tilemap	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/triangulate	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
@@ -109,7 +110,7 @@ unit/export	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD �
 unit/inttex	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/raymask	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/sharedptr	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
-unit/stage	ran	c44ed5d4c3d1	253c891439d2+	2026-11-29	-	이 트리에서 돎
+unit/stage	ran	4c8a760ddd95	737d1f62baf7+	2026-11-29	-	이 트리에서 돎
 unit/storagetex	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/tensor	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)
 unit/containers	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt (유예 커밋 253c891439d2+)

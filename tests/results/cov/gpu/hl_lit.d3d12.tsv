@@ -1,10 +1,10 @@
-# testrec_cov=1	test=gpu/hl_lit	backend=d3d12	tree=c44ed5d4c3d19cfb80a9cd0ab2f971bbb6524730
-# commit=253c891439d21e2f918724be441eb551ab30797c	functions=3191/28257	exit=0
+# testrec_cov=1	test=gpu/hl_lit	backend=d3d12	tree=4c8a760ddd95047b32e86b99e6f3f5b20a8893ff
+# commit=737d1f62baf754d8aceadbdfbb45fab21b4e4ddb	functions=3209/28276	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	79588f83c487616e4e9e037c87ad4d2e871d6152	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-
 samples/lightlab/lab_app.h	whole	09f90a867edb7b5feb8f44aa5609882ef60dfc70	-	-
-src/CMakeLists.txt	whole	12950aeccb9ab11c165b40e912cfb1ae46415b2d	-	-
+src/CMakeLists.txt	whole	c983a39c0a5bd62a7a9a380cd609e887139b9adb	-	-
 src/audio/sources.cmake	whole	87b205015afa97c78b0327b0726ec4d296d5e6ac	-	-
 src/audio/yr_adpcm.h	whole	0cc4a541632bd2624ca177108403c1bbc33a9881	-	-
 src/audio/yr_audio.cpp	code	5ef49776ce4b5baed022704bd003fb425126ebfa	429-435,440-450,687-734,736-751,753-756	44-44,72-76,79-92,94-118,167-170,173-185,189-198,201-218,222-259,263-287,290-297,300-304,308-312,316-327,334-346,349-389,391-412,429-435,440-450,452-470,473-478,480-487,491-496,498-517,519-540,542-596,598-600,606-608,611-621,623-629,631-634,636-638,640-642,644-647,649-651,653-656,658-664,666-679,681-684,687-734,736-751,753-756,758-809,811-813,815-818,820-823,825-827,829-833,835-837
@@ -32,7 +32,7 @@ src/core/yr_frame_stats.h	whole	44d66bed4f7fc8c7b41b291e3c4e7683418864dc	-	-
 src/core/yr_function.h	code	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	38-40,45-45,66-76,111-111,114-114,122-127	38-45,50-57,62-63,66-82,90-104,111-111,113-114,122-127
 src/core/yr_generic_update.cpp	code	1fe2e8b452fed72402a9143429e887b106543254	47-50,60-63,136-144	14-14,17-17,19-24,26-26,28-32,47-50,54-57,60-63,67-67,69-69,73-73,75-75,81-88,90-96,98-100,102-105,107-126,128-134,136-144
 src/core/yr_generic_update.h	whole	50f62d31bdc1a8d254ae5a2913bc17c0bca8a95c	-	-
-src/core/yr_gfx.cpp	code	6fe6e738a0854e76bc5000ff10055c20b691410e	26-28,32-51,53-61,63-69,71-81,83-87,89-93,172-174,177-177,179-183,189-194,196-201,210-220	18-20,26-28,32-51,53-61,63-69,71-81,83-87,89-93,105-117,120-120,122-142,172-174,177-177,179-183,189-194,196-201,203-208,210-220,222-226,232-236,238-240,242-245
+src/core/yr_gfx.cpp	code	6fe6e738a0854e76bc5000ff10055c20b691410e	26-28,32-51,63-69,71-81,83-87,89-93,172-174,177-177,179-183,189-194,196-201,210-220	18-20,26-28,32-51,53-61,63-69,71-81,83-87,89-93,105-117,120-120,122-142,172-174,177-177,179-183,189-194,196-201,203-208,210-220,222-226,232-236,238-240,242-245
 src/core/yr_gfx.h	code	81edcec0929dc7d37ed52b5c72c0a69bfe3cdccf	216-216,223-223	215-216,222-223,285-285,289-289,293-294
 src/core/yr_gfx_pass.cpp	code	c0ca70eadef4c197638a23658aec3271a570069e	9-9,11-11,18-23,31-31,33-33	9-9,11-11,13-16,18-23,25-29,31-31,33-33,35-35,37-37,41-41,43-43,45-48,53-56,59-99,101-109,111-115,117-130,132-141
 src/core/yr_gfx_pass.h	code	abfd34a4a8c8714a314445b28e67aa103e0d1909	249-249,264-264,267-268,473-473,480-480,492-492	249-249,264-264,267-268,415-416,419-420,473-473,480-480,491-492,529-529,536-536,547-548
@@ -119,8 +119,8 @@ src/scene/yr_contact_shadow.h	whole	268b0d90f15858c29362c3859049d6ef6a316f8e	-	-
 src/scene/yr_depth_pyramid.h	whole	feaad8c1f8943bf0b4fe36b4c6a16b85d730e38e	-	-
 src/scene/yr_gradient2d.cpp	code	f0e848324a3872d4e78db8c86fbe99241835e202	6-17,20-49	6-17,20-49,52-77
 src/scene/yr_gradient2d.h	whole	1dcaaa17bf8646e327c6b6da47035a16bc20c74a	-	-
-src/scene/yr_light2d.cpp	code	4649ddc62e939a793552d3a6636395d2c7007d88	43-46,48-48,50-52,54-120,122-125,127-138,146-175,177-183,296-305,307-314,316-523,525-544	43-46,48-48,50-52,54-120,122-125,127-138,140-144,146-175,177-183,185-197,199-223,225-233,235-239,241-294,296-305,307-314,316-523,525-544
-src/scene/yr_light2d.h	code	95f00d49554039024d5fb4a97d4bae03bf9df11a	95-95,129-130	95-95,112-112,116-116,119-120,124-124,126-126,129-130
+src/scene/yr_light2d.cpp	code	04ddaedf2d403e2c5a9a5a680bcaa6710cf2b23b	48-55,57-57,60-62,70-83,85-87,89-174,176-179,181-192,200-229,231-242,467-476,478-485,487-720,722-745	48-55,57-58,60-62,64-68,70-83,85-87,89-174,176-179,181-192,194-198,200-229,231-242,244-254,256-282,284-292,294-304,306-386,388-404,406-410,412-465,467-476,478-485,487-720,722-745
+src/scene/yr_light2d.h	code	ce8617a9e48fe15ac6f96be76a72b470db9ccbf7	110-110,148-149	110-110,127-127,131-131,134-135,139-139,143-143,145-145,148-149
 src/scene/yr_light2d_tiles.cpp	code	21224983946194a46b7deef7196d47f1403ca7a5	10-58	10-58
 src/scene/yr_mask2d.cpp	code	43c937c470ee488e197951930f8cca3339eb49c8	6-21,28-34,37-42	6-21,23-26,28-34,37-42
 src/scene/yr_mask2d.h	whole	1a62a84fc6d6c123cc412caf48188acca09f5466	-	-
@@ -166,10 +166,12 @@ src/shaders/sprite/glyph_snap.vert	whole	9d87cca04e4f18cdb786d7c6310eebb6c50ab64
 src/shaders/sprite/glyph_snap_mask.vert	whole	bc4184ee1669b73f938ff9243f81e32632d728a6	-	-
 src/shaders/sprite/gradient.glsl	whole	f26e29c4f461cb8c919875b130b3592752db8068	-	-
 src/shaders/sprite/lighting2d.frag	whole	11da44569a3ab6e4548a2a727f463cf1a6386877	-	-
+src/shaders/sprite/lighting2d_horizon.frag	whole	39d17a28bab226d0d6716f54c81952f9b508249d	-	-
 src/shaders/sprite/lighting2d_main.glsl	whole	647acb8e39d43a605498898a5237e74dc40aeadd	-	-
 src/shaders/sprite/lighting2d_reference.frag	whole	b3171c6b1ca1fb54b8a7a8e52dad0da2ac8e04f5	-	-
 src/shaders/sprite/lighting2d_tiles.frag	whole	82e538bc1c8cbb3fd2fd15e93b2af4a9b66a62d4	-	-
 src/shaders/sprite/lighting2d_tiles_horizon.frag	whole	d003f6f63046a7c6adf925fb3dae32528ee6e718	-	-
+src/shaders/sprite/lighting2d_tiles_horizon_texture.frag	whole	ee9834eb890655787b1c64200243ea2e76558707	-	-
 src/shaders/sprite/lighting2d_tiles_reference.frag	whole	a38e45d8c1d4e19c1a0fd7a32cc8f8a50de5f3d0	-	-
 src/shaders/sprite/lit2d.glsl	whole	78384c0c0f8f8431e4db9d0d2e20e4122e967908	-	-
 src/shaders/sprite/lit2d_fields.glsl	whole	f16e4756c61e96f8af73bb639864baf15f754512	-	-
@@ -212,9 +214,12 @@ src/shaders/sprite/sdf_shape_lit.frag	whole	3ac92c00a86acf355c3ff03f9c58102026a5
 src/shaders/sprite/sdf_shape_mask.frag	whole	4b5d5f06dae776df992ae7bbb1e3a0a8dfb59f0f	-	-
 src/shaders/sprite/sdf_shape_mask.vert	whole	e1bf40dbe489074103b23a5c27d4f3c5ca6cee1f	-	-
 src/shaders/sprite/sdf_shape_vert_main.glsl	whole	3ecf7a293b2b406f9fdc5db87a08a45694f75c87	-	-
-src/shaders/sprite/shadow2d_horizon.glsl	whole	a719a573cb83de32d1d7a4cec110ebc5a5d37832	-	-
+src/shaders/sprite/shadow2d_fragment.glsl	whole	e28b89c37ea45b7f4f071e2c29f6bcb1a6c9f7ef	-	-
+src/shaders/sprite/shadow2d_horizon.glsl	whole	493c88cd54e5d957929e96c44746fa62c25c7944	-	-
 src/shaders/sprite/shadow2d_reference.glsl	whole	156aab004313510a95b3a1fe2292616caa291ce0	-	-
 src/shaders/sprite/shadow2d_scan.comp	whole	2391ba01750b4b9184fc7961e36d191c5fcb3a28	-	-
+src/shaders/sprite/shadow2d_seed.frag	whole	ef6582d5e1c39d6902fb2b8bf98a9a1987854480	-	-
+src/shaders/sprite/shadow2d_step.frag	whole	87b752786d85a3f5ce1e8a0f5b504ada48008332	-	-
 src/shaders/sprite/sprite.frag	whole	3f6f991ede434541c94ecbc3176fc3360e9aba35	-	-
 src/shaders/sprite/sprite.vert	whole	0ca99c091116df2468ca963ba18901d313820ebe	-	-
 src/shaders/sprite/sprite_frag_main.glsl	whole	0c603b7ed8b226ce8115f686dfec08c6680d6807	-	-
