@@ -1,0 +1,5 @@
+# testrec=1	test=unit/tableshader	platform=win	suite=32b1758c65b2
+# own=2362e4c3226b	tree=c9d2a71b36b37039537e19aed2af2f610ffd7e43	commit=812542d60c204a50bb70696a375b312b96561384	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T11:10:01	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	2222	c9d2a71b36b3	812542d60c20	2026-11-29

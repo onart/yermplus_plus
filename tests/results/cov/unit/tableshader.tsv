@@ -1,0 +1,19 @@
+# testrec_cov=1	test=unit/tableshader	tree=c9d2a71b36b37039537e19aed2af2f610ffd7e43	commit=812542d60c204a50bb70696a375b312b96561384
+# files=16
+path	kind	blob	hit	funcs
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
+tests/unit/tableshader/array.frag	whole	da1388855c567e7124a8673faf7b93a96968ad1b	-	-
+tests/unit/tableshader/binding1.frag	whole	a096b91903585c11d3fceac97aa861a93c778655	-	-
+tests/unit/tableshader/build.bat	whole	9f379ad266bf0bcfbebaab5d66e704e19f3b52c2	-	-
+tests/unit/tableshader/good.frag	whole	98d5b7f77914bf5891d480faa46a8f5a75fee8bb	-	-
+tests/unit/tableshader/integer.frag	whole	d77b241e33b4227584370c07bafd8c6dd8a498b6	-	-
+tests/unit/tableshader/mixed.frag	whole	d911096d1567ff97bef917e9bb8c9bb09f65634e	-	-
+tests/unit/tableshader/nopragma.frag	whole	627eab24009d1cccd250b9e9048def76a7252569	-	-
+tests/unit/tableshader/onlypragma.frag	whole	15af2647710bdf00bb0c57eb1d520fd5106315a7	-	-
+tests/unit/tableshader/raw.frag	whole	2b6a96873323946d0e87bb5681d0dedb2b1588e6	-	-
+tests/unit/tableshader/test_tableshader.cpp	whole	2c2cebf00753993515985f1d7fb43218e7de473c	-	-
