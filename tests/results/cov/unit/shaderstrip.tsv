@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/shaderstrip	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
+# testrec_cov=1	test=unit/shaderstrip	tree=99e010bf349d237fc8d2f42b1273e1ab8761e426	commit=f41fd651221398678cba61d70ee5e7aa4fa14c71
 # files=44
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -11,8 +11,8 @@ src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
 src/core/yr_map.cpp	whole	f93aa6b77a1e08231859e45d8dbcfc61401ee674	-	-
 src/core/yr_map.h	whole	096e6fea84c53fb070e6a01dfc13e741b0c352de	-	-
-src/core/yr_mutex.cpp	whole	55ac2ba0379474a00d4b48f2cb70d9e3120a2a03	-	-
-src/core/yr_mutex.h	whole	57b0470d2c7559b4e4d438f72ed5ea03a92f707b	-	-
+src/core/yr_mutex.cpp	whole	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	-	-
+src/core/yr_mutex.h	whole	3f764dde2c167661c1f51cb32489b8a9e136ad9f	-	-
 src/core/yr_pack_format.h	whole	6cb2bf5d0250b72b6897553112ea964f45a3947c	-	-
 src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
@@ -26,7 +26,7 @@ src/platform/yr_file_internal.h	whole	5a17c68590a583a4707c042ca26f13cf908d2cc2	-
 src/platform/yr_file_std.cpp	whole	8b178c394d1241cd7b8d9733cd0393eadfd4e786	-	-
 src/shaders/yr_shader_blob.cpp	whole	03b1e9ef5db412d1f6d0574bbedbec84e3886eb7	-	-
 src/shaders/yr_shader_blob.h	whole	75bc0696bb11c96b6577e5dacb8643d282fd3ee0	-	-
-src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
+src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-
 src/shaders/yr_shader_strip.cpp	whole	9992290c6e225c0d01a57b986502b297d335cd86	-	-
 src/shaders/yr_shader_strip.h	whole	32da7b3fd2efb7766676219f59b13182baef1112	-	-
 tests/unit/shaderstrip/build.bat	whole	503c88363f2570e56f923c7f5d3c49a66282f31a	-	-
@@ -36,12 +36,12 @@ tools/yr_pack/CMakeLists.txt	whole	b309bd8655c077ba8663ab7e8a1c70667ea7477b	-	-
 tools/yr_pack/yr_pack.cpp	whole	891bb05b1a948c14fda534cb932dd68e6b6ee073	-	-
 tools/yr_shaderc/CMakeLists.txt	whole	747ab0f0e72197efd47e77e5a26ce17924c36f96	-	-
 tools/yr_shaderc/shim/absl/strings/charconv.h	whole	a133fe5a8cb447e26da789ff78a45110fea9ad0a	-	-
-tools/yr_shaderc/yr_shaderc.cpp	whole	a02ceb8783a6f1c10ed33db235069421ab97b14d	-	-
-tools/yr_shaderc/yr_shaderc_compile.cpp	whole	058683bc44b7881029c28544a8d3a040714bd3e0	-	-
-tools/yr_shaderc/yr_shaderc_compile.h	whole	d9b3843d4660849f24b706ae643ebb23e338c565	-	-
-tools/yr_shaderc/yr_shaderc_container.cpp	whole	5c20dce92335a702053c2a427cabf8afed9510de	-	-
+tools/yr_shaderc/yr_shaderc.cpp	whole	a297f504109d46f29c2c92d44af3a7d9965c3d05	-	-
+tools/yr_shaderc/yr_shaderc_compile.cpp	whole	e7a33152497cc7f28504f7c3991c280c080fbeb0	-	-
+tools/yr_shaderc/yr_shaderc_compile.h	whole	1dfd8fda3386edbc48e179fd21478d9585970201	-	-
+tools/yr_shaderc/yr_shaderc_container.cpp	whole	a21bca047607cc4f14bf6ee39107f18e51f8554c	-	-
 tools/yr_shaderc/yr_shaderc_container.h	whole	e919d7ba6e690dc332b7201a92256c3aa3999eb2	-	-
-tools/yr_shaderc/yr_shaderc_layout.cpp	whole	9f43fc067ac869a3119de410db0f0297dc7758d4	-	-
-tools/yr_shaderc/yr_shaderc_layout.h	whole	22271b088884e15e89c4e4ef7da921d6a5832214	-	-
-tools/yr_shaderc/yr_shaderc_targets.cpp	whole	e0811a310dfb332b61df6829d19989534eb08365	-	-
+tools/yr_shaderc/yr_shaderc_layout.cpp	whole	0919a18d64027d8ac88c188dea22ce1af49e2489	-	-
+tools/yr_shaderc/yr_shaderc_layout.h	whole	356fa36cae774a433f39e187d2959042ce6adeb1	-	-
+tools/yr_shaderc/yr_shaderc_targets.cpp	whole	06a5f85140c019d27f36bffdf4e6ea67915fee95	-	-
 tools/yr_shaderc/yr_shaderc_targets.h	whole	9c2c953280a3e49c02c417d4753a4e68d27d40ed	-	-

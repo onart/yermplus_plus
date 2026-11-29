@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/stage	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c	commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce
+# testrec_cov=1	test=unit/stage	tree=99e010bf349d237fc8d2f42b1273e1ab8761e426	commit=f41fd651221398678cba61d70ee5e7aa4fa14c71
 # files=66
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -24,7 +24,7 @@ src/core/yr_mesh_asset.h	whole	775ab6fba7ad067fd5028703d1a24e38c15e4320	-	-
 src/core/yr_mesh_format.h	whole	0b2f4797c8c96eb37896bfcb2400427a4e633d43	-	-
 src/core/yr_model_asset.h	whole	3323480f0cb8a151b5270946c73226560c5c9d8c	-	-
 src/core/yr_model_format.h	whole	753f6331af968c42d7a70a43aa777c87aa17429d	-	-
-src/core/yr_mutex.h	whole	57b0470d2c7559b4e4d438f72ed5ea03a92f707b	-	-
+src/core/yr_mutex.h	whole	3f764dde2c167661c1f51cb32489b8a9e136ad9f	-	-
 src/core/yr_pack_format.h	whole	6cb2bf5d0250b72b6897553112ea964f45a3947c	-	-
 src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
 src/core/yr_piecewise.h	whole	de8f66adefd78f78b0cef9d9f667712bdae61b6a	-	-
@@ -58,7 +58,7 @@ src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
 src/platform/yr_file.h	whole	9c6e063435a901c22f9ca200823e63d9a2c7ff57	-	-
 src/scene/yr_material.h	whole	e52d61830cb7f6c8f76f1c79665d87cd052c5f73	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
-src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
+src/scene/yr_scene.h	whole	306e7136c3bdd27770266f0a883cfa746e1a0bc6	-	-
 src/scene/yr_stage_scene.cpp	whole	75b17cb13db5b94bea5cd75b0073da94e11a32d4	-	-
 src/scene/yr_stage_scene.h	whole	96adb39e51a17480c1ff6a936470580660a6ff7f	-	-
 src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-

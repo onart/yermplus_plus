@@ -1,0 +1,10 @@
+# testrec_mut=1	test=unit/mutex	platform=win	total=6
+# killed=5	survived=0	timeout=1	build_fail=0
+# score=0.83	tree=99e010bf349d237fc8d2f42b1273e1ab8761e426	commit=f41fd651221398678cba61d70ee5e7aa4fa14c71	date=2026-11-29T15:04:44
+file	line	op	result	killed_by	blob	tree	commit	date
+src/core/yr_mutex.cpp	117	wait·waitFor 뒤 주인 기록 되살리기 뺌(Debug)	killed	testDebugChecks(rc=3)	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	99e010bf349d	f41fd6512213	2026-11-29
+src/core/yr_mutex.cpp	139	waitFor 반환 뒤집음	killed	testPingPong	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	99e010bf349d	f41fd6512213	2026-11-29
+src/core/yr_mutex.cpp	143	notifyAll→notify_one	killed	testNotifyAll	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	99e010bf349d	f41fd6512213	2026-11-29
+src/core/yr_mutex.cpp	46	재진입 검사 뺌(Debug)	timeout	testDebugChecks(교착, 상한 20초)	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	99e010bf349d	f41fd6512213	2026-11-29
+src/core/yr_mutex.cpp	89	RecursiveMutex→std::mutex	killed	testRecursive	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	99e010bf349d	f41fd6512213	2026-11-29
+src/core/yr_mutex.cpp	58	남의 unlock 검사 뺌(Debug)	killed	testDebugChecks(CRT 중단)	f10fdcd186c23f2e42279c18092ca3ba5aeb7f51	99e010bf349d	f41fd6512213	2026-11-29

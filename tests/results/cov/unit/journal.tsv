@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/journal	tree=a4a74452d1195e7f9cef9a55075b51405cfb80db	commit=84a3b2c8ff52273424caa55a0cf05d0ec19c6d00
+# testrec_cov=1	test=unit/journal	tree=99e010bf349d237fc8d2f42b1273e1ab8761e426	commit=f41fd651221398678cba61d70ee5e7aa4fa14c71
 # files=10
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
