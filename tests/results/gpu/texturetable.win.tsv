@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/texturetable	platform=win	config=Debug
+# size=640x360	frames=1,3	tol=0	depth_tol=0
+# allow=0	suite=6f96fe7ea634	own=d46b3c8bf10b	tree=07f81d85e95e688997a7e064ff1af9ae6d5681d5
+# commit=06b58a4e68de5e2255ef1bf2e1de334aa11383c6	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T10:25:32	build_s=msvc_vulkan:29,msvc_d3d11:8,msvc_d3d12:8,msvc_gl3:8,cov_vulkan:42,cov_d3d11:19,cov_d3d12:20,cov_gl3:21	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	texturetable_vulkan_f1	pass	0,0	176,160	0	same	5ebee1b13a93165a	ref	-	-	new	07f81d85e95e	06b58a4e68de	2026-11-29
+vulkan	texturetable_vulkan_f3	pass	0,0	176,160	0	same	81cb5d0f7afb3dce	ref	-	-	new	07f81d85e95e	06b58a4e68de	2026-11-29
+d3d11	texturetable_d3d11_f1	pass	0,0	148,148	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	new	07f81d85e95e	06b58a4e68de	2026-11-29
+d3d11	texturetable_d3d11_f3	pass	0,0	148,148	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	new	07f81d85e95e	06b58a4e68de	2026-11-29
+d3d12	texturetable_d3d12_f1	pass	0,0	181,178	0	same	5ebee1b13a93165a	same	0	0	new	07f81d85e95e	06b58a4e68de	2026-11-29
+d3d12	texturetable_d3d12_f3	pass	0,0	181,178	0	same	81cb5d0f7afb3dce	same	0	0	new	07f81d85e95e	06b58a4e68de	2026-11-29
+gl3	texturetable_opengl3_f1	pass	0,0	155,147	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	new	07f81d85e95e	06b58a4e68de	2026-11-29
+gl3	texturetable_opengl3_f3	pass	0,0	155,147	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	new	07f81d85e95e	06b58a4e68de	2026-11-29

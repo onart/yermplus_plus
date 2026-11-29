@@ -1,0 +1,17 @@
+# testrec_cov=1	test=unit/tableslots	tree=07f81d85e95e688997a7e064ff1af9ae6d5681d5	commit=06b58a4e68de5e2255ef1bf2e1de334aa11383c6
+# files=14
+path	kind	blob	hit	funcs
+src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_texture_table_slots.h	whole	a901992a90bada2581b4a5499ab99320c6450e60	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+tests/unit/tableslots/build.bat	whole	eb16bd312aeb7f05bbb4363564910d00a8958c8c	-	-
+tests/unit/tableslots/test_tableslots.cpp	whole	435ed5eb36b07552ad0d1d893a4543219e561637	-	-

@@ -1,0 +1,5 @@
+# testrec=1	test=unit/tableslots	platform=win	suite=4d166419d0f4
+# own=64bdca8e1a4d	tree=07f81d85e95e688997a7e064ff1af9ae6d5681d5	commit=06b58a4e68de5e2255ef1bf2e1de334aa11383c6	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T10:25:47	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	1647	07f81d85e95e	06b58a4e68de	2026-11-29
