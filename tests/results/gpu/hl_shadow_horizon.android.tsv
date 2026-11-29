@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/hl_shadow_horizon	platform=android	config=Debug
+# size=640x360	frames=2	tol=1	depth_tol=1e-06
+# allow=64	suite=fe04709b5fb0	own=ac17f735340c	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
+# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:12:39	build_s=msvc_vulkan:0,apk:87	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	hl_shadow_vulkan_f2	pass	0,0	18656,18507	7	same	8818f33937febfcd	vulkan:allowed	2	38	new	c4c60d053326	690f5049d55a+	2026-11-29
+gles3	hl_shadow_opengles3_f2	pass	0,0	2905,2906	7	same	2ee5508c5490ada6	vulkan:allowed	2	38	new	c4c60d053326	690f5049d55a+	2026-11-29

@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/stage	tree=7be52b656bdbdc210131cfdc2f49c7798ca84b6b	commit=574bb77fd571e9abc025e5f1217e7c336007d504
+# testrec_cov=1	test=unit/stage	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16	commit=690f5049d55a7c19c10c28653adac51cf2bb4527
 # files=66
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-

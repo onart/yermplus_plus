@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/hl_lit	platform=web	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=b9908c25cf4a	own=6e9f69b0fec4	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
+# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T13:22:24	build_s=msvc_vulkan:0,web_webgl:0,web_webgpu:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	hl_lit_webgl_f10	pass	0,0	961,868	9	same	d1b5147058731354	vulkan:same	0	0	new	c4c60d053326	690f5049d55a+	2026-11-29
+webgpu	hl_lit_webgpu_f10	pass	0,0	1531,1430	9	same	d1b5147058731354	vulkan:same	0	0	new	c4c60d053326	690f5049d55a+	2026-11-29

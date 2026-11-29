@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/temporal	platform=win	config=Debug
 # size=256x144	frames=9	tol=0	depth_tol=0
-# allow=0	suite=3c5a24523dfb	own=f6995a76756d	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
-# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-29T12:24:49	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0	mut=-
+# allow=0	suite=3c5a24523dfb	own=f6995a76756d	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
+# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T12:50:54	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	temporal_vulkan_f9	pass	0,0	105,69	0	same	a046698dedc1e3b1	ref	-	-	same	192a6d04b3a8	ccf55340feff	2026-11-29
-d3d11	temporal_d3d11_f9	pass	0,0	84,60	0	same	a046698dedc1e3b1	same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
-d3d12	temporal_d3d12_f9	pass	0,0	96,76	0	same	a046698dedc1e3b1	same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
-gl3	temporal_opengl3_f9	pass	0,0	78,57	0	same	a046698dedc1e3b1	same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+vulkan	temporal_vulkan_f9	pass	0,0	74,71	0	same	a046698dedc1e3b1	ref	-	-	same	c4c60d053326	690f5049d55a+	2026-11-29
+d3d11	temporal_d3d11_f9	pass	0,0	57,55	0	same	a046698dedc1e3b1	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
+d3d12	temporal_d3d12_f9	pass	0,0	76,72	0	same	a046698dedc1e3b1	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29
+gl3	temporal_opengl3_f9	pass	0,0	63,54	0	same	a046698dedc1e3b1	same	0	0	same	c4c60d053326	690f5049d55a+	2026-11-29

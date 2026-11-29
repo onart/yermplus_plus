@@ -1,118 +1,120 @@
-# testrec_trust=1	platform=win	tree=7be52b656bdbdc210131cfdc2f49c7798ca84b6b	commit=574bb77fd571e9abc025e5f1217e7c336007d504
-# dirty=1	date=2026-11-29T11:32:04
+# testrec_trust=1	platform=win	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16	commit=690f5049d55a7c19c10c28653adac51cf2bb4527
+# dirty=1	date=2026-11-29T13:31:19
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/shadow	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/sprite	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/shape2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/polyline2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/spriteanim	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/nineslice	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/pattern	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/shadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/sprite	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/shape2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/polyline2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/spriteanim	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/nineslice	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/tilemap	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/tileasset	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/gradient2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/scissor2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/mask2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/hl_lit	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon_fragment	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/hl_budget	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/glyph	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/camera2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/tilemap	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/tileasset	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/gradient2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/scissor2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/mask2d	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hl_lit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_horizon	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_horizon_fragment	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hl_shadow_maxmip	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hl_budget	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/hlperf	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/glyph	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/ktx2	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/gbuffer	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/gbuffer_tm	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/lighting	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/lighting_tm	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/deferred	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/deferred_tm	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/subpass	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/gbuffer	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/gbuffer_tm	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/lighting	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/lighting_tm	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/deferred_tm	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/ui	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/litreset	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/debugparam	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/litreset	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 unit/gpuprofile	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-gpu/gpuprofile	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/viewray	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/proxybox	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/rayquery	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/rtshadow	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/rtmask	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/rtmaskpath	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/rtmaskgi	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/gpuprofile	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/viewray	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/proxybox	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/rayquery	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/rtshadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/rtmask	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/rtmaskpath	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/rtmaskgi	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/storagecopy	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/setdisturb	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/intformat	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/limits	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/temporal	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/taa	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/depthpyramid	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/depthpyramid_nearest	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssao	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssaolit	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssaolit_deferred	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssaolit_probe	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssaolit_deferred_probe	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssr	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssrlit	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssrlit_deferred	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssrlit_probe	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssrlit_deferred_probe	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssrlit_ao	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/ssrlit_deferred_ao	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactshadow	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactlit	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactlit_deferred	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactlit_probe	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactlit_ao	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactlit_deferred_ao	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/contactlit_ao_ssr	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/motionvec	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/reproject	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/screenmsaa	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
+gpu/storagearray	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/storagecopy	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/setdisturb	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/intformat	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/limits	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/temporal	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/taa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/depthpyramid	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/depthpyramid_nearest	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit_deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssaolit_deferred_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssr	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_deferred_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/ssrlit_deferred_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactshadow	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_deferred	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_probe	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_deferred_ao	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/contactlit_ao_ssr	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/motionvec	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/reproject	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/screenmsaa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/mesh_flat	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/mesh_expand	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/datamesh	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/msaa	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/msaaresolve	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/chainmsaa	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-gpu/chainmsaa_unmerged	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
+gpu/mesh	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/mesh_flat	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/mesh_expand	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/datamesh	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/msaa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/msaaresolve	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/chainmsaa	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/chainmsaa_unmerged	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/probesynth	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/probegi	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-gpu/probeconv	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/stage	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/probesynth	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/probegi	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+gpu/probeconv	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/bigint	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/spriteanim	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+unit/spriteanim	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/camera2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/nineslice	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-unit/mask2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-unit/hl_tiles	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
-unit/gradient2d	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-unit/tilemap	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-unit/triangulate	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+unit/nineslice	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/mask2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/hl_tiles	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+unit/gradient2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/tilemap	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/triangulate	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/bitflags	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/const_divisor	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/debugalert	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/depthload	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/framestats	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/journal	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-unit/export	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+unit/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/inttex	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/raymask	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+unit/raymask	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 unit/sharedptr	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/stage	ran	7be52b656bdb	574bb77fd571+	2026-11-29	-	이 트리에서 돎
+unit/stage	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
 unit/storagetex	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/tensor	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/containers	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
@@ -129,11 +131,11 @@ unit/textconvert	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BU
 unit/path	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/textmirror	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
 unit/debugparam	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-gpu/lighting_cluster	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-tool/capture	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-tool/hot_reload	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-tool/cli_mcp	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-tool/journal	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
-tool/export	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+gpu/lighting_cluster	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+tool/capture	ran	c4c60d053326	690f5049d55a+	2026-11-29	-	이 트리에서 돎
+tool/hot_reload	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/cli_mcp	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
 tool/dynamic	excluded	-	-	-	-	기본 제외(manual)
-tool/lightlab	trusted	a4a74452d119	84a3b2c8ff52+	2026-11-29	-	닿는 노드 안 바뀜
+tool/lightlab	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)

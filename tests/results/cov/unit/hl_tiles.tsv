@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/hl_tiles	tree=7be52b656bdbdc210131cfdc2f49c7798ca84b6b	commit=574bb77fd571e9abc025e5f1217e7c336007d504
+# testrec_cov=1	test=unit/hl_tiles	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16	commit=690f5049d55a7c19c10c28653adac51cf2bb4527
 # files=39
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -33,7 +33,7 @@ src/math/yr_projection.h	whole	e65fb9a58e6fe12c207f9ebaf98b7cb570183df0	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
-src/scene/yr_light2d.h	whole	a1533ed7b844c6b97b1a2a52e58ce00f6a3f68d6	-	-
+src/scene/yr_light2d.h	whole	fa547ed73f57cd08c6e61c4318179a63ed1bd5e9	-	-
 src/scene/yr_light2d_tiles.cpp	whole	b1454db696f7bc0a9747bc1f5c333d4742f28dc0	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
 src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-

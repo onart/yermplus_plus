@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/hl_shadow_maxmip	platform=win	config=Debug
+# size=640x360	frames=2	tol=1	depth_tol=0
+# allow=64	suite=745bc619236d	own=ac17f735340c	tree=c4c60d053326b24028f8f09c89d6b3254e4e1c16
+# commit=690f5049d55a7c19c10c28653adac51cf2bb4527	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T12:39:43	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:8,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	hl_shadow_vulkan_f2	pass	0,0	2702,2550	7	same	36409a5113ffa905	ref	-	-	new	c4c60d053326	690f5049d55a+	2026-11-29
+d3d11	hl_shadow_d3d11_f2	pass	0,0	2503,2463	7	same	36409a5113ffa905	same	0	0	new	c4c60d053326	690f5049d55a+	2026-11-29
+d3d12	hl_shadow_d3d12_f2	pass	0,0	2484,2709	7	same	aa112e3d630fc26a	within	1	0	new	c4c60d053326	690f5049d55a+	2026-11-29
+gl3	hl_shadow_opengl3_f2	pass	0,0	2660,2673	7	same	e6fac4142de8d113	within	1	0	new	c4c60d053326	690f5049d55a+	2026-11-29
