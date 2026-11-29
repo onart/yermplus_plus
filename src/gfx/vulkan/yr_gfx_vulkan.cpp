@@ -1004,6 +1004,9 @@ namespace yr {
                                                     // descriptorBindingVariableDescriptorCount
             } features;
             uint32_t tableSlots = 0;                // 자원 표 칸 상한(GfxLimits::maxTextureTableSlots, 표 세트 레이아웃의 가변 개수 상한)
+            /// 자원 표 풀을 레이아웃 상한(tableSlots) 크기로 잡아야 하는 장치: 가변 개수 세트를 잡을 때 실제 개수가 아니라 레이아웃 상한만큼 풀에서
+            /// 떼는 드라이버(Adreno 740, 2026-11-29 S23 — 사양은 실제 개수). 첫 표의 사본 잡기가 OUT_OF_POOL_MEMORY 면 켜고 그 뒤 표는 처음부터
+            bool tablePoolAtLimit = false;
             PFN_vkCmdDrawIndirectCount cmdDrawIndirectCount = nullptr;            // features.drawIndirectCount 일 때(1.2 코어)
             PFN_vkCmdDrawIndexedIndirectCount cmdDrawIndexedIndirectCount = nullptr;
             uint32_t instanceApi = VK_API_VERSION_1_0;   // 인스턴스를 만든 판(로더 판과 VULKAN_API_CAP 중 작은 쪽)
@@ -1162,6 +1165,7 @@ namespace yr {
                 hasTransferQueue = false;
                 features = {};
                 rq = {};
+                tablePoolAtLimit = false;
                 deviceApi = VK_API_VERSION_1_0;
                 device = VK_NULL_HANDLE;
                 graphicsQueue = VK_NULL_HANDLE;
@@ -1474,9 +1478,48 @@ namespace yr {
                 // 한도에서 다른 세트 몫(TABLE_OTHER_SETS)을 빼고 TABLE_SLOT_CAP 으로 자릅니다(update-after-bind 를 안 써 보통 한도).
                 ctx->tableSlots = 0;
                 if(ctx->features.textureTable) {
-                    const uint32_t room = yr::min(l.maxPerStageDescriptorSampledImages, l.maxDescriptorSetSampledImages);
-                    ctx->tableSlots = room > TABLE_OTHER_SETS ? yr::min(TABLE_SLOT_CAP, room - TABLE_OTHER_SETS) : 0u;
+                    uint32_t room = yr::min(l.maxPerStageDescriptorSampledImages, l.maxDescriptorSetSampledImages);
+                    // 세트 하나의 디스크립터 전체 한도(1.1 maxPerSetDescriptors — Adreno 740 은 샘플 이미지 한도보다 작아 큰 표 레이아웃을 만들지 못함,
+                    // 2026-11-29 S23 BACKEND_ERROR)
+                    auto getProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(ctx->instance, "vkGetPhysicalDeviceProperties2"));
+                    if(getProperties2) {
+                        VkPhysicalDeviceMaintenance3Properties m3{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES };
+                        VkPhysicalDeviceProperties2 p2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+                        p2.pNext = &m3;
+                        getProperties2(ctx->gpu, &p2);
+                        if(m3.maxPerSetDescriptors) room = yr::min(room, m3.maxPerSetDescriptors);
+                    }
+                    uint32_t slots = room > TABLE_OTHER_SETS ? yr::min(TABLE_SLOT_CAP, room - TABLE_OTHER_SETS) : 0u;
+                    // 장치에 표 레이아웃(가변 개수 SAMPLED_IMAGE, ALL_GRAPHICS | COMPUTE)이 되는지 묻고, 안 되면 되는 개수까지 반씩 줄임
+                    auto layoutSupport = reinterpret_cast<PFN_vkGetDescriptorSetLayoutSupport>(vkGetDeviceProcAddr(ctx->device, "vkGetDescriptorSetLayoutSupport"));
+                    while(slots && layoutSupport) {
+                        VkDescriptorSetLayoutBinding vb{};
+                        vb.binding = 0;
+                        vb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                        vb.descriptorCount = slots;
+                        vb.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
+                        const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+                        VkDescriptorSetLayoutBindingFlagsCreateInfo fi{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
+                        fi.bindingCount = 1;
+                        fi.pBindingFlags = &flags;
+                        VkDescriptorSetLayoutCreateInfo info{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+                        info.pNext = &fi;
+                        info.bindingCount = 1;
+                        info.pBindings = &vb;
+                        VkDescriptorSetVariableDescriptorCountLayoutSupport vs{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_LAYOUT_SUPPORT };
+                        VkDescriptorSetLayoutSupport support{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT };
+                        support.pNext = &vs;
+                        layoutSupport(ctx->device, &info, &support);
+                        if(support.supported) {
+                            if(vs.maxVariableDescriptorCount && vs.maxVariableDescriptorCount < slots) slots = vs.maxVariableDescriptorCount;
+                            break;
+                        }
+                        slots /= 2;
+                    }
+                    ctx->tableSlots = slots;
                     if(ctx->tableSlots == 0) ctx->features.textureTable = false;
+                    LOGWITH("texture table slots", ctx->tableSlots, "(sampled image limits", l.maxPerStageDescriptorSampledImages, l.maxDescriptorSetSampledImages,
+                        "per-set", room, ")");
                 }
                 ctx->layouts.tableSlots = ctx->tableSlots;
                 g.maxTextureTableSlots = ctx->tableSlots;
@@ -5274,6 +5317,7 @@ namespace yr {
         desc.count[uint32_t(ShaderResourceType::TEXTURE_TABLE)] = 1;
         VkResult r = ctx->layouts.acquireSet(ctx->device, desc, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT, &s->layout);
         if(r != VK_SUCCESS) {
+            LOGWITH("createTextureTable: table set layout failed", static_cast<int>(r), "slots", ctx->tableSlots);
             failVk(r);
             return {};
         }
@@ -5288,14 +5332,25 @@ namespace yr {
         s->textures.assign(o.slotCount, t.empty);
         t.slotVersion.assign(o.slotCount, 1);
         t.slots.init(o.slotCount);
-        VkDescriptorPoolSize size{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, o.slotCount * Graphics::MAX_RING_COPIES };
-        VkDescriptorPoolCreateInfo pi{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-        pi.maxSets = Graphics::MAX_RING_COPIES;
-        pi.poolSizeCount = 1;
-        pi.pPoolSizes = &size;
-        r = vkCreateDescriptorPool(ctx->device, &pi, nullptr, &t.pool);
-        if(r == VK_SUCCESS) r = allocateTableCopy(s.get(), &t.copies[0]);
+        // 풀: 사본마다 칸 수만큼(사양 — 가변 개수 세트는 실제 개수를 뗌). 레이아웃 상한만큼 떼는 드라이버면 상한 크기로(tablePoolAtLimit)
+        for(uint32_t attempt = 0; attempt < 2; ++attempt) {
+            const uint32_t perSet = ctx->tablePoolAtLimit ? ctx->tableSlots : o.slotCount;
+            VkDescriptorPoolSize size{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, perSet * Graphics::MAX_RING_COPIES };
+            VkDescriptorPoolCreateInfo pi{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+            pi.maxSets = Graphics::MAX_RING_COPIES;
+            pi.poolSizeCount = 1;
+            pi.pPoolSizes = &size;
+            r = vkCreateDescriptorPool(ctx->device, &pi, nullptr, &t.pool);
+            if(r == VK_SUCCESS) r = allocateTableCopy(s.get(), &t.copies[0]);
+            if(r != VK_ERROR_OUT_OF_POOL_MEMORY || ctx->tablePoolAtLimit) break;
+            vkDestroyDescriptorPool(ctx->device, t.pool, nullptr);
+            t.pool = VK_NULL_HANDLE;
+            ctx->tablePoolAtLimit = true;
+            LOGWITH("texture table: the driver takes the layout's upper bound from the pool for a variable-count set; table pools hold", ctx->tableSlots,
+                "descriptors per copy from now on");
+        }
         if(r != VK_SUCCESS) {
+            LOGWITH("createTextureTable: descriptor pool or set failed", static_cast<int>(r), "slots", o.slotCount);
             if(t.pool) vkDestroyDescriptorPool(ctx->device, t.pool, nullptr);
             failVk(r);
             return {};
