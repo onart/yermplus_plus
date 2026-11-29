@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/mask2d	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
+# testrec_cov=1	test=unit/mask2d	tree=a4a74452d1195e7f9cef9a55075b51405cfb80db	commit=84a3b2c8ff52273424caa55a0cf05d0ec19c6d00
 # files=10
 path	kind	blob	hit	funcs
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-

@@ -1,29 +1,20 @@
-# testrec_cov=1	test=unit/export	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
-# files=26
+# testrec_cov=1	test=unit/export	tree=a4a74452d1195e7f9cef9a55075b51405cfb80db	commit=84a3b2c8ff52273424caa55a0cf05d0ec19c6d00
+# files=17
 path	kind	blob	hit	funcs
-src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
 src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
-src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
-src/core/yr_json.cpp	whole	a6b2fba5ed20bb8fc00f6f9e6bbe7bc631eeb74b	-	-
 src/core/yr_json.h	whole	d01b3bb34f1634a489874ea4f6dfc53ef3065d3a	-	-
-src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
-src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
-src/core/yr_map.cpp	whole	f93aa6b77a1e08231859e45d8dbcfc61401ee674	-	-
 src/core/yr_map.h	whole	096e6fea84c53fb070e6a01dfc13e741b0c352de	-	-
-src/core/yr_mutex.cpp	whole	55ac2ba0379474a00d4b48f2cb70d9e3120a2a03	-	-
 src/core/yr_mutex.h	whole	57b0470d2c7559b4e4d438f72ed5ea03a92f707b	-	-
 src/core/yr_pack_format.h	whole	6cb2bf5d0250b72b6897553112ea964f45a3947c	-	-
 src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
-src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 tests/unit/export/build.bat	whole	bbbdf9201012983989b6924c95ce4bd1c8d27b0e	-	-
 tests/unit/export/test_export.cpp	whole	bdcd36b862755e6dddf606e1bbdc7c80fb1d2b7b	-	-
 tool/ouroboros/yr_tool_export.cpp	whole	ae0f075fcba3c25374d1f287ddc723bb1ad79bf6	-	-
 tool/ouroboros/yr_tool_export.h	whole	f043875e025862dc84f94ce3ea414901f5b19131	-	-
-tool/ouroboros/yr_tool_game.cpp	whole	07b415b956152d4813e3082dc6ceea3c151cd5cb	-	-
 tool/ouroboros/yr_tool_game.h	whole	4557f4fc49db8a753683cab355789247afdeebf0	-	-
 tool/ouroboros/yr_tool_project.cpp	whole	75a245b0014d1dadd0fdee07f88535aa67dd3b44	-	-
 tool/ouroboros/yr_tool_project.h	whole	f044dbf0fb02e0d930432e2a3f0cf98d166928b6	-	-
