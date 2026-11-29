@@ -143,6 +143,10 @@ namespace yr {
         /// dynamicIndices 는 세트에 든 동적 UBO·동적 저장 버퍼마다 칸 번호 하나(동적 UBO 먼저, 각각 세트를 만들 때의 순서).
         /// 개수가 다르거나 칸을 넘으면 알리고 무시.
         void bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices = nullptr, uint32_t dynamicIndexCount = 0);
+        /// 세트 자리 slot 에 자원 표를 정합니다(spec-34 IBc, 셰이더의 YR_TEXTURE_TABLE(slot, 0, name)). 묶는 때·생략 규칙은 bindSet 과 같고, 그 자리의
+        /// 세트를 갈아 끼웁니다(뒤에 같은 자리 bindSet 을 부르면 세트로 돌아감). 그리기는 그때 표의 내용(지금 사본)을 읽습니다 — 기록 뒤에 바꾼 칸은
+        /// 다음 제출부터. 파이프라인이 그 자리를 표로 선언하지 않았으면 알리고 건너뜁니다.
+        void bindTable(uint32_t slot, const TextureTable& table);
         /// push 상수 [offset, offset + size). 파이프라인을 묶은 뒤에 부르고, 오프셋·크기는 4 의 배수입니다.
         /// 지금 파이프라인의 push 크기를 넘으면 알림 후 무시. push 크기가 다른 파이프라인으로 바꾸면 값이 남지 않으니 다시 부릅니다.
         void push(const void* data, uint32_t size, uint32_t offset = 0);
@@ -467,6 +471,8 @@ namespace yr {
         void bindPipeline(const ComputePipeline& pipeline);
         /// RenderPass::bindSet 과 같습니다(다음 디스패치 직전에 지금 파이프라인이 선언한 자리만 묶음).
         void bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices = nullptr, uint32_t dynamicIndexCount = 0);
+        /// RenderPass::bindTable 과 같습니다(spec-34 IBc).
+        void bindTable(uint32_t slot, const TextureTable& table);
         /// RenderPass::push 와 같습니다.
         void push(const void* data, uint32_t size, uint32_t offset = 0);
         /// 작업 묶음(셰이더의 local_size) x × y × z 개. 축마다 장치 한도를 넘거나 0 이면 알리고 건너뜁니다.

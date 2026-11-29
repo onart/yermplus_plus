@@ -2090,7 +2090,8 @@ namespace yr {
             return {};
         }
         // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급, 가속 구조 — Vulkan·D3D12 만)
-        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::ACCELERATION_STRUCTURE)) {
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::ACCELERATION_STRUCTURE)
+            || count(ShaderResourceType::TEXTURE_TABLE)) {   // 자원 표는 Vulkan·D3D12 만(spec-34 IBc)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -2282,6 +2283,7 @@ namespace yr {
             case GfxFeature::MULTI_DRAW_INDIRECT: return !ctx->indirectFallback;   // glMultiDraw*Indirect(4.3 코어)
             case GfxFeature::DRAW_INDIRECT_COUNT: return !ctx->indirectFallback;   // glMultiDraw*IndirectCount(4.6 코어)
             case GfxFeature::INDIRECT_FIRST_INSTANCE: return true;                  // baseInstance(4.2 코어)
+            case GfxFeature::TEXTURE_TABLE: return false;   // 자원 표는 Vulkan·D3D12 만(spec-34 IBc 축 7)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;

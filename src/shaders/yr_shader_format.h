@@ -91,13 +91,17 @@ namespace yr {
         /// 가속 구조(TLAS, accelerationStructureEXT, spec-09a RT2). Vulkan ACCELERATION_STRUCTURE_KHR, D3D12 t 레지스터(SRV). 그 밖의
         /// 대상에는 블롭이 없습니다(#pragma yr_ray_query 셰이더만 씀).
         ACCELERATION_STRUCTURE,
+        /// 자원 표(spec-34 IBc, 원본의 YR_TEXTURE_TABLE(set, 0, name) + #pragma yr_texture_table): 크기 없는 texture2D 배열 하나가 세트를
+        /// 통째로 차지합니다(그 세트에 다른 자원이면 도구가 거절, 바인딩 0). 개수는 늘 1 이고 칸 수는 묶는 TextureTable 이 정합니다.
+        /// Vulkan 은 가변 개수 SAMPLED_IMAGE 배열, D3D12 는 크기 없는 t 범위(space = 세트)입니다. 그 밖의 대상에는 블롭이 없습니다.
+        TEXTURE_TABLE,
     };
-    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 10;
+    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 11;
 
     /// ShaderResourceType 의 나열 순서. 열거형을 고치면 이것도 같이 고칩니다(아래 static_assert 가 개수를 봅니다).
     constexpr char SHADER_RESOURCE_TYPE_ORDER[] =
         "STATIC_UBO,DYNAMIC_UBO,COMBINED_SAMPLER,INPUT_ATTACHMENT,STATIC_STORAGE,DYNAMIC_STORAGE,SAMPLED_TEXTURE,SAMPLER,STORAGE_TEXTURE,"
-        "ACCELERATION_STRUCTURE";
+        "ACCELERATION_STRUCTURE,TEXTURE_TABLE";
 
     /// 세트 상한.
     constexpr uint32_t SHADER_SET_COUNT = 4;
@@ -121,9 +125,9 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 9;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
+    constexpr uint32_t SHADER_FILE_VERSION = 10;  // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
                                                   // 7: storageArray(spec-04r G10), 8: sampleType·정수 이미지 포맷(spec-04r G10c),
-                                                  // 9: depthLoadTextures(spec-09c RT4b)
+                                                  // 9: depthLoadTextures(spec-09c RT4b), 10: TEXTURE_TABLE(spec-34 IBc — ShaderSetLayout 68 바이트)
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
@@ -214,7 +218,7 @@ namespace yr {
         /// 늘 받으므로 보지 않음). 기술자를 직접 쓰면 0.
         uint32_t depthLoadTextures;
     };
-    static_assert(sizeof(ShaderSetLayout) == 64, "ShaderSetLayout 크기");
+    static_assert(sizeof(ShaderSetLayout) == 68, "ShaderSetLayout 크기");
 
     /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
     struct ShaderBlobRange {
@@ -279,7 +283,7 @@ namespace yr {
         uint32_t flags;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 64 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 68 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
 }
 
 #endif

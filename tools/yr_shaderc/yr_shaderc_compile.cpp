@@ -156,6 +156,24 @@ namespace yrsc {
                     out->inputMultisample = true;
                     continue;
                 }
+                // 자원 표 판(spec-34 IBc): "#pragma yr_texture_table" — 인자 없음. YR_TEXTURE_TABLE 을 펼치고 대상을 SPIR-V·DXIL 로 좁힙니다.
+                size_t tt = line.find("yr_texture_table", p);
+                if(tt != yr::String::NPOS) {
+                    bool clean = true;
+                    for(size_t i = tt + std::strlen("yr_texture_table"); i < line.size(); ++i) {
+                        clean = clean && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r');
+                    }
+                    if(!clean) {
+                        std::fprintf(stderr, "%s: #pragma yr_texture_table 는 인자를 받지 않습니다.\n", path.cStr());
+                        return false;
+                    }
+                    if(out->textureTable) {
+                        std::fprintf(stderr, "%s: #pragma yr_texture_table 가 둘 이상입니다.\n", path.cStr());
+                        return false;
+                    }
+                    out->textureTable = true;
+                    continue;
+                }
                 // 깊이 읽기 자리(spec-09c RT4b): "#pragma yr_depth_load(set, binding)" — 그 샘플 텍스처를 texelFetch 로만 읽는 깊이로 적습니다.
                 size_t d = line.find("yr_depth_load", p);
                 if(d != yr::String::NPOS) {
@@ -233,7 +251,13 @@ namespace yrsc {
             "#define YR_INPUT_ATTACHMENTS(s, m) yr_input_attachments_decl(s, m)\n"
             "#define YR_INPUT_ATTACHMENT_LOAD(a) yr_input_attachment_load(a)\n"
             "#define YR_INPUT_DEPTH(s) yr_input_depth_decl(s)\n"
-            "#define YR_INPUT_DEPTH_LOAD() yr_input_depth_load()\n";
+            "#define YR_INPUT_DEPTH_LOAD() yr_input_depth_load()\n"
+            "#define YR_TEXTURE_TABLE(s, b, name) yr_texture_table_decl(s, b, name)\n";
+        /// 자원 표 판(#pragma yr_texture_table)의 컴파일 머리말(spec-34 IBc). 표는 크기 없는 texture2D 배열이고, 번호에 nonuniformEXT 를 붙이는 것은
+        /// 쓰는 쪽입니다(도구가 짐작해 붙이지 않음).
+        const char* const TABLE_PREAMBLE =
+            "#extension GL_EXT_nonuniform_qualifier : require\n"
+            "#define YR_TEXTURE_TABLE(s, b, name) layout(set = s, binding = b) uniform texture2D name[]\n";
 
         /// 정수 상수식 하나(10진·16진, u 접미사, ( ) ~ - * + << >> & ^ |). 전처리 결과의 매크로 인자를 읽는 데만 씁니다.
         class IntExpr {
@@ -527,6 +551,18 @@ namespace yrsc {
             }
             if(!readBackendPragma(in.path, yr::StringView(preprocessed.data(), preprocessed.size()), out)) { return false; }
             if(!readInputAttachments(in.path, in.stage, yr::StringView(preprocessed.data(), preprocessed.size()), out)) { return false; }
+            // 자원 표(spec-34 IBc): 표시 없이 YR_TEXTURE_TABLE 을 쓰면 도구 오류, 표시만 있고 표가 없어도 오류(판 표시가 대상을 좁히므로).
+            const bool tableDecl = preprocessed.find("yr_texture_table_decl") != std::string::npos;
+            if(tableDecl && !out->textureTable) {
+                std::fprintf(stderr, "%s: YR_TEXTURE_TABLE(자원 표)을 쓰려면 #pragma yr_texture_table 를 적으십시오(SPIR-V·DXIL 만 굽고 "
+                             "GL·GLES·WebGPU·D3D11 은 굽지 않음 — 그 백엔드는 세트 판 셰이더를 따로 둡니다).\n", in.path.cStr());
+                return false;
+            }
+            if(!tableDecl && out->textureTable) {
+                std::fprintf(stderr, "%s: #pragma yr_texture_table 가 있지만 YR_TEXTURE_TABLE 선언이 없습니다(표를 쓰지 않는 단계에는 표시를 두지 마십시오).\n",
+                             in.path.cStr());
+                return false;
+            }
         }
 
         // 2. 컴파일. 이때 include 를 의존성과 해시에 넣습니다. 입력 첨부는 in.variant 의 꼴로 펼칩니다.
@@ -534,7 +570,8 @@ namespace yrsc {
             std::fprintf(stderr, "%s: #pragma yr_input_multisample 는 입력 첨부(YR_INPUT_ATTACHMENTS·YR_INPUT_DEPTH)를 쓰는 조각 셰이더만 씁니다.\n", in.path.cStr());
             return false;
         }
-        const yr::String preamble = inputPreamble(in.variant, out->inputAttachmentMask, out->inputMultisample);
+        yr::String preamble = inputPreamble(in.variant, out->inputAttachmentMask, out->inputMultisample);
+        if(out->textureTable) { preamble += TABLE_PREAMBLE; }
         glslang::TShader shader(lang);
         setupVulkanShader(&shader, lang, &text, &len, &name, preamble, out->rayQuery);
         Includer includer(in.includeDirs, out, true);

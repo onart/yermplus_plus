@@ -5,4 +5,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/../gles_common/yr_gfx_gles_common.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_gfx_compute_none.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_gfx_accel_none.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../yr_gfx_table_none.cpp
 )

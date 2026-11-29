@@ -45,6 +45,8 @@ namespace yrsc {
         bool rayQuery = false;
         /// #pragma yr_input_multisample 가 있었는지(spec-04q G9c — 입력 첨부를 표본마다 읽는 판: subpassInputMS·texture2DMS·gl_SampleID).
         bool inputMultisample = false;
+        /// #pragma yr_texture_table 가 있었는지(spec-34 IBc — 자원 표 판: YR_TEXTURE_TABLE 을 펼치고 대상은 SPIR-V·DXIL 만).
+        bool textureTable = false;
         /// #pragma yr_depth_load(set, binding) 로 적은 자리들(spec-09c RT4b, ShaderSetLayout::depthLoadTextures — applyDepthLoads 가 옮김).
         yr::Array<yr::Pair<uint32_t, uint32_t>> depthLoads;
         /// samplerShadow 를 선언한 세트 비트(쓰지 않아도 — 링커 객체에서). WGSL 에서 그 세트의 텍스처·샘플러를 깊이·비교로 적습니다.

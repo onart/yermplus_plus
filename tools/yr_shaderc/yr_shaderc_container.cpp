@@ -218,7 +218,7 @@ namespace yrsc {
         static const char* const STAGES[] = { "vertex", "fragment", "geometry", "tess_control", "tess_evaluation", "compute" };
         static const char* const TYPES[] = { "STATIC_UBO", "DYNAMIC_UBO", "COMBINED_SAMPLER", "INPUT_ATTACHMENT",
                                              "STATIC_STORAGE", "DYNAMIC_STORAGE", "SAMPLED_TEXTURE", "SAMPLER", "STORAGE_TEXTURE",
-                                             "ACCELERATION_STRUCTURE" };
+                                             "ACCELERATION_STRUCTURE", "TEXTURE_TABLE" };
         static_assert(sizeof(TYPES) / sizeof(TYPES[0]) == yr::SHADER_RESOURCE_TYPE_COUNT, "타입 이름");
         static const char* const IMAGE_FORMATS[] = { "none", "rgba8", "r8", "rg8", "rgba16f", "r32f", "r32ui", "r32i", "rg32ui" };
         static_assert(std::size(IMAGE_FORMATS) == size_t(yr::ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");

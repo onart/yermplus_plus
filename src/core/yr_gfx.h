@@ -96,6 +96,8 @@ namespace yr {
         static AccelerationStructure createBottomLevel(const Mesh& mesh, const BottomLevelCreationOptions& opts = {});
         /// 준고급(GfxFeature::RAY_QUERY). 인스턴스 capacity 개까지의 TLAS 를 만듭니다(인스턴스 0 개로 시작). capacity 0 은 INVALID_ARGUMENT.
         static AccelerationStructure createTopLevel(uint32_t capacity, const TopLevelCreationOptions& opts = {});
+        /// 준고급(GfxFeature::TEXTURE_TABLE, yr_gfx_resource.h 의 자원 표 절, spec-34 IBc). 칸이 모두 빈(기본 텍스처) 표를 만듭니다.
+        static TextureTable createTextureTable(const TextureTableCreationOptions& opts);
         /// 오프스크린 패스(yr_gfx_pass.h). 타깃 이미지까지 만듭니다.
         static RenderPass createRenderPass(const RenderPassCreationOptions& opts);
         /// 렌더 패스 사슬(yr_gfx_pass.h, spec-06f S7a). 첨부 이미지까지 만듭니다. 구성이 틀리면 INVALID_ARGUMENT, 포맷은 createRenderPass 와 같은 검사

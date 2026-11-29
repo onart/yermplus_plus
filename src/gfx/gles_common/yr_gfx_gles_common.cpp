@@ -1869,7 +1869,8 @@ namespace yr {
         // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급, 저장 버퍼·저장 텍스처 — ES 3.0·WebGL 2 에 없음, 가속 구조 — Vulkan·D3D12 만)
         if(count(ShaderResourceType::COMBINED_SAMPLER)
             || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
-            || count(ShaderResourceType::STORAGE_TEXTURE) || count(ShaderResourceType::ACCELERATION_STRUCTURE)) {
+            || count(ShaderResourceType::STORAGE_TEXTURE) || count(ShaderResourceType::ACCELERATION_STRUCTURE)
+            || count(ShaderResourceType::TEXTURE_TABLE)) {   // 자원 표는 Vulkan·D3D12 만(spec-34 IBc)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }

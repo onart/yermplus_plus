@@ -376,6 +376,14 @@ node INDIRECT
   sym   src/core/yr_gfx_resource.h DrawIndirectArgs DrawIndexedIndirectArgs DispatchIndirectArgs
   test  gpu/drawindirect gpu/dispatchindirect gpu/indirectcull gpu/indirectcull_fallback unit/indirectargs
 
+node TEXTURE_TABLE
+  what  자원 표(spec-34 IBc: TextureTable·칸 바꿈·링 사본·지연 놓기, Vulkan·D3D12 만 — 그 밖은 빈 정의) — 백엔드 코드는 핵심 안에 섞임
+  needs COMPUTE GFX_VULKAN GFX_D3D12 GFX_D3D11 GFX_GL GFX_GLES_COMMON GFX_WEBGPU
+  file  src/gfx/yr_gfx_table_none.cpp src/core/yr_texture_table_slots.h
+  sym   src/core/yr_gfx_resource.h TextureTable TextureTableCreationOptions
+  sym   src/gfx/*/yr_gfx_*.cpp TextureTable::* Graphics::createTextureTable RenderPass::bindTable ComputePass::bindTable TableState *Table*
+  test  gpu/texturetable unit/tableslots
+
 node STORAGE_TEXTURE
   what  저장 텍스처(G10: 밉·배열·3D 쓰기) — 코드는 백엔드 핵심 함수 안에 섞임
   needs COMPUTE GFX_VULKAN GFX_D3D12 GFX_D3D11 GFX_GL GFX_GLES_COMMON GFX_WEBGPU

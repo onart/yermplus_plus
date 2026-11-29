@@ -225,6 +225,8 @@ namespace yrsc {
             }
             // 가속 구조는 SRV(RaytracingAccelerationStructure)라 t 입니다. DXIL(D3D12)만 닿습니다(supportedTargets 가 DXBC 를 뺌).
             if(type == yr::ShaderResourceType::ACCELERATION_STRUCTURE) { *cls = RegisterClass::T; return true; }
+            // 자원 표(spec-34 IBc)는 크기 없는 Texture2D 배열(SRV)이라 t 이고, 세트를 통째로 차지해 space 안 t0 입니다(DXIL 만 — supportedTargets).
+            if(type == yr::ShaderResourceType::TEXTURE_TABLE) { *cls = RegisterClass::T; return true; }
             // 결합 샘플러는 supportedTargets 가 이미 D3D 를 뺐습니다.
             return false;
         }

@@ -10,7 +10,7 @@ namespace yrsc {
     namespace {
 
         const char* const TYPE_NAMES[yr::SHADER_RESOURCE_TYPE_COUNT] = {
-            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러", "저장 텍스처", "가속 구조",
+            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러", "저장 텍스처", "가속 구조", "자원 표",
         };
         static_assert(sizeof(TYPE_NAMES) / sizeof(TYPE_NAMES[0]) == yr::SHADER_RESOURCE_TYPE_COUNT, "타입 이름");
 
@@ -22,9 +22,9 @@ namespace yrsc {
             return s.startsWith(prefix);
         }
 
-        /// 변수 하나를 읽어 LayoutResource 로. 배열은 1차원·고정 크기만 받습니다.
+        /// 변수 하나를 읽어 LayoutResource 로. 배열은 1차원·고정 크기만 받습니다. runtime 이면 크기 없는 배열(자원 표)만 받습니다(개수 1).
         bool readResource(const yr::String& path, const spirv_cross::Compiler& comp, const spirv_cross::Resource& r,
-                          yr::ShaderResourceType type, bool block, LayoutResource* out) {
+                          yr::ShaderResourceType type, bool block, LayoutResource* out, bool runtime = false) {
             const spirv_cross::SPIRType& t = comp.get_type(r.type_id);
             if(!comp.has_decoration(r.id, spv::DecorationBinding)) {
                 std::fprintf(stderr, "%s: '%s' 에 binding 이 없습니다. layout(set = s, binding = b) 를 쓰십시오.\n", path.cStr(), r.name.c_str());
@@ -41,9 +41,15 @@ namespace yrsc {
                 std::fprintf(stderr, "%s: '%s' 는 다차원 배열입니다(1차원만 됨).\n", path.cStr(), r.name.c_str());
                 return false;
             }
-            if(t.array.size() == 1) {
+            if(runtime) {
+                if(t.array.size() != 1 || !t.array_size_literal[0] || t.array[0] != 0) {
+                    std::fprintf(stderr, "%s: '%s' — 자원 표는 크기 없는 배열이어야 합니다(YR_TEXTURE_TABLE 로 선언).\n", path.cStr(), r.name.c_str());
+                    return false;
+                }
+            }
+            else if(t.array.size() == 1) {
                 if(!t.array_size_literal[0] || t.array[0] == 0) {
-                    std::fprintf(stderr, "%s: '%s' 의 배열 크기가 고정 상수가 아닙니다(크기 없는 배열·특수화 상수는 안 됨).\n",
+                    std::fprintf(stderr, "%s: '%s' 의 배열 크기가 고정 상수가 아닙니다(특수화 상수는 안 됨, 크기 없는 텍스처 배열은 #pragma yr_texture_table + YR_TEXTURE_TABLE 로만).\n",
                                  path.cStr(), r.name.c_str());
                     return false;
                 }
@@ -117,6 +123,16 @@ namespace yrsc {
                     if(byType[t].size() > 1 && !many) {
                         std::fprintf(stderr, "%s: 세트 %u 에 %s 이 둘입니다('%s', '%s'). 이 타입은 세트마다 하나(배열)만 됩니다(여럿은 텍스처·샘플러만).\n",
                                      path.cStr(), s, TYPE_NAMES[t], byType[t][0]->name.cStr(), byType[t][1]->name.cStr());
+                        setOk = false;
+                    }
+                }
+                // 자원 표(spec-34 IBc)는 세트를 통째로 차지합니다(바인딩 0, 다른 자원 없음 — 사용자 2026-11-29).
+                const uint32_t TABLE = static_cast<uint32_t>(yr::ShaderResourceType::TEXTURE_TABLE);
+                if(!byType[TABLE].empty()) {
+                    for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                        if(t == TABLE || byType[t].empty()) { continue; }
+                        std::fprintf(stderr, "%s: 세트 %u 에 자원 표 '%s' 와 %s '%s' 가 함께 있습니다. 자원 표는 세트를 통째로 차지합니다(다른 자원은 다른 세트로).\n",
+                                     path.cStr(), s, byType[TABLE][0]->name.cStr(), TYPE_NAMES[t], byType[t][0]->name.cStr());
                         setOk = false;
                     }
                 }
@@ -217,7 +233,7 @@ namespace yrsc {
         return false;
     }
 
-    bool reflectLayout(const yr::String& path, const yr::Array<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack) {
+    bool reflectLayout(const yr::String& path, const yr::Array<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack, bool textureTable) {
         *out = Layout{};
         out->stage = stage;
         for(yr::ShaderSetLayout& s : out->sets) {
@@ -265,12 +281,26 @@ namespace yrsc {
                 // 입력 첨부의 텍스처 판(InputVariant::TEXTURE)은 이름 yr_input_attachments 의 texture2D 배열이고, Vulkan 판과 같은 자리라
                 // INPUT_ATTACHMENT 로 셉니다.
                 const bool input = type == yr::ShaderResourceType::SAMPLED_TEXTURE && r.name == "yr_input_attachments";
+                // 자원 표(spec-34 IBc, #pragma yr_texture_table): 크기 없는 texture2D 배열. 표시가 없으면 readResource 가 크기 없는 배열을 거절합니다.
+                const spirv_cross::SPIRType& it = comp.get_type(r.type_id);
+                const bool table = textureTable && type == yr::ShaderResourceType::SAMPLED_TEXTURE && it.array.size() == 1 && it.array_size_literal[0] &&
+                                   it.array[0] == 0;
+                if(table && (it.image.dim != spv::Dim2D || it.image.arrayed || it.image.ms || it.image.depth)) {
+                    std::fprintf(stderr, "%s: '%s' — 자원 표는 texture2D(2D·배열 아님·다중 표본 아님)만 됩니다.\n", path.cStr(), r.name.c_str());
+                    ok = false;
+                    continue;
+                }
                 LayoutResource lr;
-                ok = readResource(path, comp, r, input ? yr::ShaderResourceType::INPUT_ATTACHMENT : type, false, &lr) && ok;
+                ok = readResource(path, comp, r, input ? yr::ShaderResourceType::INPUT_ATTACHMENT : table ? yr::ShaderResourceType::TEXTURE_TABLE : type,
+                                  false, &lr, table) && ok;
                 // 샘플 타입(spec-04r G10c): utexture2D = UINT, itexture2D = INT, 나머지(깊이 포함) FLOAT.
                 const spirv_cross::SPIRType::BaseType sampled = comp.get_type(comp.get_type(r.type_id).image.type).basetype;
                 lr.sampleType = sampled == spirv_cross::SPIRType::UInt ? yr::ShaderBaseType::UINT
                               : sampled == spirv_cross::SPIRType::Int ? yr::ShaderBaseType::INT : yr::ShaderBaseType::FLOAT;
+                if(table && lr.sampleType != yr::ShaderBaseType::FLOAT) {
+                    std::fprintf(stderr, "%s: '%s' — 자원 표는 float texture2D 만 됩니다(정수 텍스처 표는 없음).\n", path.cStr(), r.name.c_str());
+                    ok = false;
+                }
                 if(lr.sampleType != yr::ShaderBaseType::FLOAT && type == yr::ShaderResourceType::COMBINED_SAMPLER) {
                     std::fprintf(stderr, "%s: '%s' — 정수 결합 샘플러(usampler·isampler)는 안 됩니다. utexture2D·itexture2D 를 texelFetch 로 읽으십시오.\n",
                                  path.cStr(), r.name.c_str());
@@ -405,6 +435,9 @@ namespace yrsc {
         }
         if(usesType(layout, yr::ShaderResourceType::ACCELERATION_STRUCTURE)) {
             drop(GLS | bit(yr::ShaderTarget::DXBC) | WGSL, "GLSL·ESSL·DXBC·WGSL 없음: 가속 구조는 Vulkan·D3D12 만");
+        }
+        if(usesType(layout, yr::ShaderResourceType::TEXTURE_TABLE)) {
+            drop(GLS | bit(yr::ShaderTarget::DXBC) | WGSL, "GLSL·ESSL·DXBC·WGSL 없음: 자원 표는 Vulkan·D3D12 만(spec-34 IBc)");
         }
         if(usesType(layout, yr::ShaderResourceType::COMBINED_SAMPLER)) {
             drop(D3D | WGSL, "DXBC·DXIL·WGSL 없음: 결합 샘플러는 D3D·WebGPU 에 없음");

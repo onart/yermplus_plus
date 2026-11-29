@@ -273,6 +273,8 @@ namespace yr {
         uint64_t maxAccelPrimitives = 0;
         /// RenderPass::drawIndirect 의 drawCount·drawIndirectCount 의 maxDrawCount 상한(spec-34 IBb). 하나씩 부르는 백엔드는 UINT32_MAX.
         uint32_t maxDrawIndirectCount = 0;
+        /// 자원 표(TextureTable) 하나의 칸 수 상한(spec-34 IBc, TextureTableCreationOptions::slotCount). GfxFeature::TEXTURE_TABLE 이 거짓이면 0.
+        uint32_t maxTextureTableSlots = 0;
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -325,6 +327,10 @@ namespace yr {
         /// 간접 인자의 firstInstance ≠ 0(spec-34 IBb, 인스턴스 속성으로 읽는 기록 번호 길). 거짓이면 0 이 아닌 값의 결과가 정해지지 않습니다.
         /// Vulkan drawIndirectFirstInstance·WebGPU indirect-first-instance 가 장치 기능이고, D3D11·D3D12·GL 4.6 은 늘 참입니다.
         INDIRECT_FIRST_INSTANCE,
+        /// 자원 표(spec-34 IBc, TextureTable·#pragma yr_texture_table 셰이더). Vulkan(1.2 runtimeDescriptorArray·shaderSampledImageArrayNonUniformIndexing·
+        /// descriptorBindingVariableDescriptorCount)·D3D12(바인딩 Tier 2 이상)만 참이 될 수 있습니다. 거짓이면 표·그 셰이더 모듈 생성이
+        /// UNSUPPORTED 이고 lastReason 이 DEVICE_FEATURE(Vulkan·D3D12) 또는 NOT_IMPLEMENTED(그 밖의 백엔드 — 윗단은 세트 판 셰이더로)입니다.
+        TEXTURE_TABLE,
     };
 
     // =====================================================================
@@ -1250,6 +1256,38 @@ namespace yr {
         uint64_t memorySize() const;
         /// 한 번이라도 빌드했는가(빌드를 기록한 노드를 냈는가).
         bool isBuilt() const;
+    };
+
+    // =====================================================================
+    // 자원 표 (spec-34 IBc, 준고급 GfxFeature::TEXTURE_TABLE)
+    // =====================================================================
+    //
+    // 2D 텍스처 칸 N 개의 표입니다. 셰이더는 #pragma yr_texture_table + YR_TEXTURE_TABLE(set, 0, name) 으로 세트 하나를 통째로 표에 주고
+    // name[번호] 로 읽습니다(번호가 그리기 안에서 갈리면 nonuniformEXT(번호) — 쓰는 쪽이 붙임). 패스에는 RenderPass·ComputePass::bindTable 로 묶습니다.
+    // 칸: add 가 빈 칸 번호를 내주고, replace 가 칸을 바꾸고, remove 가 칸을 비웁니다. 바뀐 내용은 다음 제출부터 보입니다(이미 기록한 그리기는
+    // 그때의 내용을 봄 — 백엔드는 GPU 가 다 읽은 사본에 씀). 빈 칸은 엔진 기본 텍스처(1×1 검정 불투명)를 읽습니다.
+    // 수명: 표는 칸 텍스처의 참조를 쥡니다. 바꾸거나 비운 칸의 옛 텍스처는 그때까지 표를 쓴 제출이 끝난 뒤 놓고, 비운 칸 번호도 그 뒤에야 add 가
+    // 다시 내줍니다(GPU 가 아직 읽는 기록 번호가 새 텍스처를 가리키지 않게).
+    // 텍스처는 샘플링할 수 있는 2D(배열·3D·큐브·다중 표본·정수 포맷이 아님)여야 합니다. 렌더 타깃의 colorTarget 도 됩니다.
+
+    struct TextureTableCreationOptions {
+        /// 칸 수(1 ~ GfxLimits::maxTextureTableSlots). 넘거나 0 이면 UNSUPPORTED·RESOURCE_LIMIT 또는 INVALID_ARGUMENT.
+        uint32_t slotCount = 0;
+    };
+
+    /// 칸을 바꿀 수 있는 텍스처 표. 세트 불변 규칙의 유일한 예외입니다. tick 스레드에서만 바꿉니다.
+    class TextureTable : public detail::GfxHandle<TextureTable> {
+        YR_GFX_HANDLE_BODY(TextureTable)
+    public:
+        /// add 가 빈 칸이 없을 때 돌려주는 값.
+        static constexpr uint32_t NO_SLOT = UINT32_MAX;
+        uint32_t slotCount() const;
+        /// 빈 칸 하나에 넣고 그 번호를 돌려줍니다. 빈 칸이 없거나(비운 칸이 아직 GPU 에 쓰이는 중 포함) 텍스처가 맞지 않으면 알리고 NO_SLOT.
+        uint32_t add(const Texture& texture);
+        /// add 로 받은(쓰는) 칸의 텍스처를 바꿉니다. 빈 칸·칸 수 밖이거나 텍스처가 맞지 않으면 알리고 무시.
+        void replace(uint32_t slot, const Texture& texture);
+        /// 칸을 비웁니다(기본 텍스처를 읽음). 이미 빈 칸이거나 칸 수 밖이면 알리고 무시.
+        void remove(uint32_t slot);
     };
 
 // YR_GFX_HANDLE_BODY 는 yr_gfx_pass.h(RenderPass)도 씁니다. 그 헤더 끝에서 지웁니다.

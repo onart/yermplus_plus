@@ -59,6 +59,7 @@
 #include "../../core/yr_unique_ptr.h"
 #include <mutex>
 #include "../../core/yr_array.h"
+#include "../../core/yr_texture_table_slots.h"
 
 static_assert(VK_HEADER_VERSION >= 204, "externals/vulkan 헤더가 예상보다 오래되었습니다.");
 
@@ -86,6 +87,9 @@ namespace yr {
         /// RAY_QUERY 에 필요한 장치 확장(1.2 코어 밖). buffer_device_address·descriptor_indexing·spirv_1_4 는 1.2 코어입니다.
         const char* const RAY_QUERY_EXTENSIONS[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
+        /// 자원 표(spec-34 IBc) 칸 상한과, 표 세트 레이아웃의 가변 개수 상한을 정할 때 다른 세트 몫으로 남기는 샘플 이미지 수.
+        constexpr uint32_t TABLE_SLOT_CAP = 16384;
+        constexpr uint32_t TABLE_OTHER_SETS = 128;
 
         // ---- 큐 제출 번호 (spec-04b §6) ------------------------------------------------------
         //
@@ -282,6 +286,7 @@ namespace yr {
             VK_DESCRIPTOR_TYPE_SAMPLER,                  // SAMPLER
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,            // STORAGE_TEXTURE
             VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,   // ACCELERATION_STRUCTURE(장치가 RAY_QUERY 일 때만 세트에 옴)
+            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,            // TEXTURE_TABLE(가변 개수 배열 — 표가 자기 풀에서 세트를 잡음, spec-34 IBc)
         };
         static_assert(std::size(DESCRIPTOR_TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
 
@@ -323,9 +328,46 @@ namespace yr {
             };
             Array<UniquePtr<SetLayoutEntry>> sets;
             Array<UniquePtr<PipelineLayoutEntry>> pipelines;
+            uint32_t tableSlots = 0;   // 자원 표 세트 레이아웃의 가변 개수 상한(VulkanContext::tableSlots)
 
             /// 기술자 하나의 세트 레이아웃(없으면 만듦). 실패하면 *out 을 건드리지 않습니다.
             VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
+                // 자원 표(spec-34 IBc): 세트를 통째로 차지하는 가변 개수 SAMPLED_IMAGE 배열 하나(VARIABLE_DESCRIPTOR_COUNT, 상한 tableSlots).
+                // 그래픽스·컴퓨트가 같은 표 세트를 묶도록 단계는 늘 ALL_GRAPHICS | COMPUTE 이고, 표 레이아웃은 장치에 하나입니다.
+                constexpr uint32_t TABLE = static_cast<uint32_t>(ShaderResourceType::TEXTURE_TABLE);
+                if(desc.count[TABLE]) {
+                    const VkShaderStageFlags all = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
+                    for(const auto& e : sets) {
+                        if(e->count[TABLE]) {
+                            *out = e.get();
+                            return VK_SUCCESS;
+                        }
+                    }
+                    if(tableSlots == 0) return VK_ERROR_FEATURE_NOT_PRESENT;   // 모듈 생성이 걸렀으므로 닿지 않음
+                    auto e = makeUnique<SetLayoutEntry>();
+                    e->count[TABLE] = 1;
+                    e->stages = all;
+                    e->bindings[0] = { ShaderResourceType::TEXTURE_TABLE, 0, tableSlots, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0 };
+                    e->bindingCount = 1;
+                    VkDescriptorSetLayoutBinding vb{};
+                    vb.binding = 0;
+                    vb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                    vb.descriptorCount = tableSlots;
+                    vb.stageFlags = all;
+                    const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+                    VkDescriptorSetLayoutBindingFlagsCreateInfo fi{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
+                    fi.bindingCount = 1;
+                    fi.pBindingFlags = &flags;
+                    VkDescriptorSetLayoutCreateInfo info{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+                    info.pNext = &fi;
+                    info.bindingCount = 1;
+                    info.pBindings = &vb;
+                    const VkResult r = vkCreateDescriptorSetLayout(device, &info, nullptr, &e->layout);
+                    if(r != VK_SUCCESS) return r;
+                    *out = e.get();
+                    sets.pushBack(std::move(e));
+                    return VK_SUCCESS;
+                }
                 for(const auto& e : sets) {
                     if(e->stages == stages && e->readonlyStorage == desc.readonlyStorage
                         && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess && e->storageArray == desc.storageArray && e->sampleType == desc.sampleType
@@ -688,7 +730,7 @@ namespace yr {
                 // 새 블록: 타입마다 세트당 넉넉한 기본값(UBO 2·동적 UBO 1·저장 버퍼 1·동적 저장 버퍼 1·텍스처 4·샘플러 2·저장 텍스처 1
                 // → × 세트 수), 이 세트가 더 크면 그만큼. 가속 구조는 그 확장을 켠 장치에서만 풀에 둘 수 있어 기본값이 0 이고, 그 타입을 쓰는
                 // 세트가 처음 올 때 세트 16 개분을 둡니다(세트 1 광선 판 — 씬·조합마다 하나라 적음).
-                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 1, 1, 4, 2, 1, 0 };
+                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 1, 1, 4, 2, 1, 0, 0 };   // 표는 자기 풀(TableState)
                 constexpr uint32_t ACCEL = static_cast<uint32_t>(ShaderResourceType::ACCELERATION_STRUCTURE);
                 auto b = makeUnique<Block>();
                 b->sets = SETS_PER_BLOCK;
@@ -958,7 +1000,10 @@ namespace yr {
                 bool multiDrawIndirect = false;     // 간접 그리기 여럿을 명령 하나로(spec-34 IBb, YR_INDIRECT_FALLBACK=1 이면 끔)
                 bool drawIndirectCount = false;     // 1.2 drawIndirectCount(개수 버퍼, YR_INDIRECT_FALLBACK=1 이면 끔)
                 bool drawIndirectFirstInstance = false;   // 간접 인자의 firstInstance ≠ 0
+                bool textureTable = false;          // 자원 표(spec-34 IBc): 1.2 runtimeDescriptorArray·shaderSampledImageArrayNonUniformIndexing·
+                                                    // descriptorBindingVariableDescriptorCount
             } features;
+            uint32_t tableSlots = 0;                // 자원 표 칸 상한(GfxLimits::maxTextureTableSlots, 표 세트 레이아웃의 가변 개수 상한)
             PFN_vkCmdDrawIndirectCount cmdDrawIndirectCount = nullptr;            // features.drawIndirectCount 일 때(1.2 코어)
             PFN_vkCmdDrawIndexedIndirectCount cmdDrawIndexedIndirectCount = nullptr;
             uint32_t instanceApi = VK_API_VERSION_1_0;   // 인스턴스를 만든 판(로더 판과 VULKAN_API_CAP 중 작은 쪽)
@@ -1425,6 +1470,16 @@ namespace yr {
                 g.maxVertexAttributes = l.maxVertexInputAttributes;
                 g.maxVertexStride = l.maxVertexInputBindingStride;
                 g.maxDrawIndirectCount = ctx->features.multiDrawIndirect ? l.maxDrawIndirectCount : UINT32_MAX;   // 하나씩이면 상한 없음
+                // 자원 표 칸(spec-34 IBc): 표 세트 레이아웃의 가변 개수 상한이 파이프라인 레이아웃 한도에 통째로 들므로, 단계당·세트당 샘플 이미지
+                // 한도에서 다른 세트 몫(TABLE_OTHER_SETS)을 빼고 TABLE_SLOT_CAP 으로 자릅니다(update-after-bind 를 안 써 보통 한도).
+                ctx->tableSlots = 0;
+                if(ctx->features.textureTable) {
+                    const uint32_t room = yr::min(l.maxPerStageDescriptorSampledImages, l.maxDescriptorSetSampledImages);
+                    ctx->tableSlots = room > TABLE_OTHER_SETS ? yr::min(TABLE_SLOT_CAP, room - TABLE_OTHER_SETS) : 0u;
+                    if(ctx->tableSlots == 0) ctx->features.textureTable = false;
+                }
+                ctx->layouts.tableSlots = ctx->tableSlots;
+                g.maxTextureTableSlots = ctx->tableSlots;
                 if(ctx->rq.enabled) {
                     g.maxAccelInstances = static_cast<uint32_t>(yr::min<uint64_t>(ctx->rq.maxInstances, UINT32_MAX));
                     g.maxAccelPrimitives = ctx->rq.maxPrimitives;
@@ -1583,12 +1638,15 @@ namespace yr {
                 if(rqReason == GfxReason::NONE && (!getFeatures2 || !getProperties2)) rqReason = GfxReason::API_VERSION;
                 // 개수 버퍼 간접 그리기(spec-34 IBb): 1.2 기능 비트 drawIndirectCount
                 bool countAvailable = false;
+                bool tableAvailable = false;   // 자원 표(spec-34 IBc): 1.2 기능 비트 셋
                 if(deviceApi >= VK_API_VERSION_1_2 && getFeatures2) {
                     VkPhysicalDeviceVulkan12Features q12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
                     VkPhysicalDeviceFeatures2 qf{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
                     qf.pNext = &q12;
                     getFeatures2(gpu, &qf);
                     countAvailable = q12.drawIndirectCount == VK_TRUE;
+                    tableAvailable = q12.runtimeDescriptorArray == VK_TRUE && q12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE
+                        && q12.descriptorBindingVariableDescriptorCount == VK_TRUE;
                 }
                 if(rqReason == GfxReason::NONE) {
                     features2.pNext = &vk12;
@@ -1611,6 +1669,9 @@ namespace yr {
                     VkPhysicalDeviceVulkan12Features want12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
                     want12.bufferDeviceAddress = VK_TRUE;
                     want12.drawIndirectCount = countAvailable ? VK_TRUE : VK_FALSE;
+                    want12.runtimeDescriptorArray = tableAvailable ? VK_TRUE : VK_FALSE;
+                    want12.shaderSampledImageArrayNonUniformIndexing = tableAvailable ? VK_TRUE : VK_FALSE;
+                    want12.descriptorBindingVariableDescriptorCount = tableAvailable ? VK_TRUE : VK_FALSE;
                     vk12 = want12;
                     VkPhysicalDeviceAccelerationStructureFeaturesKHR wantAs{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
                     wantAs.accelerationStructure = VK_TRUE;
@@ -1625,14 +1686,17 @@ namespace yr {
                     for(const char* e : RAY_QUERY_EXTENSIONS) extensions.pushBack(e);
                 }
 
-                if(rqReason != GfxReason::NONE && countAvailable) {   // ray query 없이 1.2 기능 하나만: 사슬은 drawIndirectCount 만
+                if(rqReason != GfxReason::NONE && (countAvailable || tableAvailable)) {   // ray query 없이 1.2 기능만: 사슬은 vk12 하나
                     VkPhysicalDeviceVulkan12Features want12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
-                    want12.drawIndirectCount = VK_TRUE;
+                    want12.drawIndirectCount = countAvailable ? VK_TRUE : VK_FALSE;
+                    want12.runtimeDescriptorArray = tableAvailable ? VK_TRUE : VK_FALSE;
+                    want12.shaderSampledImageArrayNonUniformIndexing = tableAvailable ? VK_TRUE : VK_FALSE;
+                    want12.descriptorBindingVariableDescriptorCount = tableAvailable ? VK_TRUE : VK_FALSE;
                     vk12 = want12;
                     features2.pNext = &vk12;
                     features2.features = wanted;
                 }
-                const bool chained = rqReason == GfxReason::NONE || countAvailable;
+                const bool chained = rqReason == GfxReason::NONE || countAvailable || tableAvailable;
 
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -1733,6 +1797,7 @@ namespace yr {
                     }
                     ctx->features.drawIndirectCount = ctx->cmdDrawIndirectCount && ctx->cmdDrawIndexedIndirectCount;
                 }
+                ctx->features.textureTable = tableAvailable;
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -3126,6 +3191,7 @@ namespace yr {
             VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
+            bool volume = false;      // TEXTURE_3D 로 만듦(자원 표는 2D 만 받음, spec-34 IBc)
             Array<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
         };
 
@@ -3300,6 +3366,7 @@ namespace yr {
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->storage = o.storage;
         t->arrayType = array;
+        t->volume = volume;
         t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
@@ -3636,6 +3703,13 @@ namespace yr {
         // ray query 셰이더(SPIR-V 1.4)는 ray query 장치에서만(아니면 그 원인)
         if(blob.rayQuery() && !ctx->rq.enabled) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        // 자원 표 셰이더(#pragma yr_texture_table, spec-34 IBc)는 표 장치에서만
+        bool usesTable = false;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) usesTable = usesTable || blob.setLayout(s)->count[uint32_t(ShaderResourceType::TEXTURE_TABLE)];
+        if(usesTable && !ctx->features.textureTable) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEVICE_FEATURE);
             return {};
         }
         size_t codeSize = 0;
@@ -4624,6 +4698,26 @@ namespace yr {
             void close();
         };
 
+        /// 자원 표(spec-34 IBc)의 백엔드 상태. 표는 SetObject 이고(묶기·그리기 검사·피드백 검사·번호 찍기를 세트 길 그대로 탐) 이것을 table 로 듭니다.
+        /// 칸 텍스처는 SetObject::textures(칸 수만큼, 빈 칸은 empty)이고, 디스크립터는 링 사본(VkDescriptorSet, 자기 풀)입니다. 칸을 바꾸면
+        /// GPU 가 다 읽은 사본에 바뀐 칸만 씁니다(칸마다 바뀐 판 번호 slotVersion, 사본마다 써 둔 판 version — 갱신 가능 버퍼의 링 사본과 같은 규칙,
+        /// update-after-bind 를 쓰지 않음). 사본의 마지막 사용은 표의 graphicsUse 로 셉니다(지금 사본을 떠날 때 lastUse 에 옮김).
+        struct TableState {
+            struct Copy {
+                VkDescriptorSet set{};
+                uint64_t lastUse = 0;   // 지금 사본이 아닐 때만 뜻이 있음(떠날 때의 표 graphicsUse)
+                uint64_t version = 0;   // 이 사본에 쓴 판
+            };
+            VkDescriptorPool pool{};
+            Copy copies[Graphics::MAX_RING_COPIES]{};
+            uint32_t copyCount = 0;
+            uint32_t current = 0;
+            Array<uint64_t> slotVersion;   // 칸마다 마지막으로 바뀐 판
+            uint64_t version = 1;
+            Texture empty;                 // 빈 칸이 읽는 1×1 검정 불투명(표마다 하나)
+            detail::TextureTableSlots slots;
+        };
+
         struct SetObject : VulkanObject {
             struct Variant {
                 uint64_t key;                        // 갱신 가능 버퍼마다 지금 사본 번호 2비트
@@ -4652,6 +4746,7 @@ namespace yr {
             bool writesStorage = false;                         // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
             Array<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
             std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
+            UniquePtr<TableState> table;                        // 자원 표(TextureTable, spec-34 IBc)면 있음 — 변형 대신 표의 지금 사본
 
             ~SetObject() { delete variants.load(std::memory_order_relaxed); }
 
@@ -4659,6 +4754,10 @@ namespace yr {
             /// 병렬 기록 노드의 작업 스레드도 부릅니다. 찾기는 내보낸 판을 잠금 없이 읽고(그리기마다 불려 잠그면 스레드끼리 다툼 —
             /// G5 측정), 없어서 만들 때만 기록 풀이 있으면 디스크립터 풀·판 교체를 잠급니다.
             VkResult current(VkDescriptorSet* out) {
+                if(table) {   // 자원 표: 칸을 바꿀 때(tick) 이미 지금 사본에 썼음
+                    *out = table->copies[table->current].set;
+                    return VK_SUCCESS;
+                }
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
                 const VariantList* list = variants.load(std::memory_order_acquire);
@@ -4774,6 +4873,11 @@ namespace yr {
 
         void destroySet(VulkanObject* o, VmaAllocator vma) {
             auto s = static_cast<SetObject*>(o);
+            if(s->table) {   // 자원 표: 사본은 자기 풀과 함께
+                if(vma && s->table->pool) vkDestroyDescriptorPool(ctx->device, s->table->pool, nullptr);
+                delete s;   // 칸 텍스처·빈 칸 텍스처의 참조도 여기서 놓임
+                return;
+            }
             if(vma) {
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 풀에서 변형을 만들 수 있음
                 if(ctx->pool) lock.lock();
@@ -4785,7 +4889,131 @@ namespace yr {
         }
 
         void releaseSetGpu(VulkanObject* o, VmaAllocator) {
-            delete static_cast<SetObject*>(o)->variants.exchange(nullptr, std::memory_order_relaxed);   // 풀이 곧 통째로 놓임
+            auto s = static_cast<SetObject*>(o);
+            if(s->table) {   // 자원 표의 풀은 표가 들고 있어 여기서 놓음(사본 세트도 함께)
+                if(s->table->pool) vkDestroyDescriptorPool(ctx->device, s->table->pool, nullptr);
+                s->table->pool = VK_NULL_HANDLE;
+                for(TableState::Copy& c : s->table->copies) c = TableState::Copy{};
+                s->table->copyCount = 0;
+                return;
+            }
+            delete s->variants.exchange(nullptr, std::memory_order_relaxed);   // 풀이 곧 통째로 놓임
+        }
+
+        /// 자원 표 사본 하나에 바뀐 칸(slotVersion > 사본의 판)만 씁니다(spec-34 IBc).
+        void writeTableCopy(SetObject* s, TableState::Copy& c) {
+            TableState& t = *s->table;
+            Array<VkDescriptorImageInfo> images;
+            Array<uint32_t> at;
+            for(uint32_t i = 0; i < t.slotVersion.size(); ++i) {
+                if(t.slotVersion[i] <= c.version) continue;
+                auto to = static_cast<const TextureObject*>(s->textures[i].get());
+                images.pushBack({ VK_NULL_HANDLE, to->view, to->shaderLayout });
+                at.pushBack(i);
+            }
+            Array<VkWriteDescriptorSet> writes(images.size());
+            for(size_t k = 0; k < images.size(); ++k) {
+                VkWriteDescriptorSet& w = writes[k];
+                w = VkWriteDescriptorSet{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+                w.dstSet = c.set;
+                w.dstBinding = 0;
+                w.dstArrayElement = at[k];
+                w.descriptorCount = 1;
+                w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                w.pImageInfo = &images[k];
+            }
+            if(!writes.empty()) vkUpdateDescriptorSets(ctx->device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+            c.version = t.version;
+        }
+
+        /// 자원 표 사본 하나를 풀에서 잡습니다(가변 개수 = 칸 수).
+        VkResult allocateTableCopy(SetObject* s, TableState::Copy* c) {
+            const uint32_t count = static_cast<uint32_t>(s->textures.size());
+            VkDescriptorSetVariableDescriptorCountAllocateInfo vi{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO };
+            vi.descriptorSetCount = 1;
+            vi.pDescriptorCounts = &count;
+            VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+            ai.pNext = &vi;
+            ai.descriptorPool = s->table->pool;
+            ai.descriptorSetCount = 1;
+            ai.pSetLayouts = &s->layout->layout;
+            const VkResult r = vkAllocateDescriptorSets(ctx->device, &ai, &c->set);
+#if YR_GPU_PROFILE
+            if(r == VK_SUCCESS) nameVk(s->debugName.cStr(), GpuDebugObjectType::SET, c->set);
+#endif
+            c->version = 0;
+            c->lastUse = 0;
+            return r;
+        }
+
+        /// 칸을 바꾼 뒤(tick): 지금 사본이 GPU 에 쓰이는 중이면 다 읽은 사본(없으면 늘리고, 상한이면 가장 먼저 끝날 것을 기다림)으로 옮기고,
+        /// 그 사본에 바뀐 칸을 씁니다. 아직 제출하지 않은 기록만 쓰는 사본뿐이라 기다릴 수 없으면 false(이번 바꿈은 다음 바꿈 때 함께 씀).
+        bool refreshTable(SetObject* s) {
+            TableState& t = *s->table;
+            QueueTimeline& g = ctx->gq;
+            if(t.copyCount == 0) return false;   // 디바이스를 놓은 뒤
+            if(!g.isDone(ctx->device, s->graphicsUse)) {
+                t.copies[t.current].lastUse = s->graphicsUse;
+                uint32_t next = UINT32_MAX;
+                for(uint32_t i = 0; i < t.copyCount && next == UINT32_MAX; ++i) {
+                    if(i != t.current && g.isDone(ctx->device, t.copies[i].lastUse)) next = i;
+                }
+                if(next == UINT32_MAX && t.copyCount < Graphics::MAX_RING_COPIES) {
+                    if(allocateTableCopy(s, &t.copies[t.copyCount]) == VK_SUCCESS) next = t.copyCount++;
+                    else t.copies[t.copyCount] = TableState::Copy{};
+                }
+                if(next == UINT32_MAX) {
+                    uint32_t oldest = UINT32_MAX;   // 지금 사본 밖에서 가장 먼저 끝날 것
+                    for(uint32_t i = 0; i < t.copyCount; ++i) {
+                        if(i != t.current && (oldest == UINT32_MAX || t.copies[i].lastUse < t.copies[oldest].lastUse)) oldest = i;
+                    }
+                    if(oldest == UINT32_MAX || !g.waitFor(ctx->device, t.copies[oldest].lastUse)) {
+                        YR_DEBUG_ALERT("TextureTable: every copy is used by command buffers not yet submitted; the change shows after the next change");
+                        return false;
+                    }
+                    next = oldest;
+                }
+                t.current = next;
+            }
+            writeTableCopy(s, t.copies[t.current]);
+            return true;
+        }
+
+        /// 표에 넣을 수 있는 텍스처인가(지금 디바이스의 샘플링할 수 있는 float 2D). 아니면 알리고 nullptr.
+        TextureObject* tableTexture(const Texture& texture, const char* what) {
+            auto to = static_cast<TextureObject*>(texture.get());
+            if(!to || !isCurrent(to)) {
+                YR_DEBUG_ALERT(what, ": empty or stale Texture handle");
+                return nullptr;
+            }
+            if(to->arrayType || to->volume || to->layers != 1 || formatBaseType(to->engineFormat) != ShaderBaseType::FLOAT) {
+                YR_DEBUG_ALERT(what, ": a texture table takes float 2D textures (not array, cube, 3D or integer formats)");
+                return nullptr;
+            }
+            return to;
+        }
+
+        /// 칸 slot 의 텍스처를 바꿉니다(tick, 검사 뒤). 옛 텍스처는 그때까지 표를 쓴 제출이 끝난 뒤 놓이게 번호를 옮겨 둡니다.
+        void setTableSlot(SetObject* s, uint32_t slot, const Texture& texture) {
+            auto old = static_cast<TextureObject*>(s->textures[slot].get());
+            if(old) old->graphicsUse = yr::max(old->graphicsUse, s->graphicsUse);
+            s->textures[slot] = texture;
+            s->table->slotVersion[slot] = ++s->table->version;
+            refreshTable(s);
+        }
+
+        /// 표를 바꾸기 전에(tick): 병렬 기록이 찍을 번호를 거두고, 끝난 제출이 쓰던 비운 칸을 돌려받습니다.
+        SetObject* tableForChange(detail::GfxObject* o, const char* what) {
+            YR_GFX_TICK_ONLY(nullptr);
+            auto s = static_cast<SetObject*>(o);
+            if(!s || !isCurrent(s) || !s->table) {
+                YR_DEBUG_ALERT(what, ": empty or stale TextureTable handle");
+                return nullptr;
+            }
+            waitRecording();
+            ctx->gq.poll(ctx->device);
+            s->table->slots.reclaim(ctx->gq.completed);
+            return s;
         }
     }
 
@@ -4833,6 +5061,12 @@ namespace yr {
         // 가속 구조 자리는 ray query 장치에서만(아니면 그 원인)
         if(count(ShaderResourceType::ACCELERATION_STRUCTURE) && !ctx->rq.enabled) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        // 자원 표 자리(spec-34 IBc)는 세트가 아니라 TextureTable 로 채웁니다(Graphics::createTextureTable + bindTable)
+        if(count(ShaderResourceType::TEXTURE_TABLE)) {
+            LOGWITH("createShaderResourceSet: set", o.set, "is a texture table (YR_TEXTURE_TABLE) — use Graphics::createTextureTable and bindTable");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
 
@@ -5017,6 +5251,104 @@ namespace yr {
 
     void ShaderResourceSet::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
+    // ---- 자원 표(spec-34 IBc) ------------------------------------------------------------------
+
+    TextureTable Graphics::createTextureTable(const TextureTableCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(!ctx->features.textureTable) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEVICE_FEATURE);
+            return {};
+        }
+        if(o.slotCount == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.slotCount > ctx->tableSlots) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        auto s = makeUnique<SetObject>();
+        s->table = makeUnique<TableState>();
+        TableState& t = *s->table;
+        ShaderSetLayout desc{};
+        desc.count[uint32_t(ShaderResourceType::TEXTURE_TABLE)] = 1;
+        VkResult r = ctx->layouts.acquireSet(ctx->device, desc, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT, &s->layout);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        // 빈 칸이 읽는 1×1 검정 불투명(엔진 기본 텍스처 — partially bound 에 기대지 않음)
+        const uint8_t black[4] = { 0, 0, 0, 255 };
+        TextureCreationOptions eo;
+        eo.width = 1;
+        eo.height = 1;
+        eo.data = black;
+        t.empty = createTexture(eo);
+        if(!t.empty) return {};   // createTexture 가 결과를 남김
+        s->textures.assign(o.slotCount, t.empty);
+        t.slotVersion.assign(o.slotCount, 1);
+        t.slots.init(o.slotCount);
+        VkDescriptorPoolSize size{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, o.slotCount * Graphics::MAX_RING_COPIES };
+        VkDescriptorPoolCreateInfo pi{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+        pi.maxSets = Graphics::MAX_RING_COPIES;
+        pi.poolSizeCount = 1;
+        pi.pPoolSizes = &size;
+        r = vkCreateDescriptorPool(ctx->device, &pi, nullptr, &t.pool);
+        if(r == VK_SUCCESS) r = allocateTableCopy(s.get(), &t.copies[0]);
+        if(r != VK_SUCCESS) {
+            if(t.pool) vkDestroyDescriptorPool(ctx->device, t.pool, nullptr);
+            failVk(r);
+            return {};
+        }
+        t.copyCount = 1;
+        writeTableCopy(s.get(), t.copies[0]);
+        s->destroy = destroySet;
+        s->releaseGpu = releaseSetGpu;
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return TextureTable(s.release());
+    }
+
+    void TextureTable::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    uint32_t TextureTable::slotCount() const {
+        auto s = static_cast<const SetObject*>(get());
+        return s && s->table ? static_cast<uint32_t>(s->textures.size()) : 0u;
+    }
+
+    uint32_t TextureTable::add(const Texture& texture) {
+        SetObject* s = tableForChange(get(), "TextureTable::add");
+        if(!s || !tableTexture(texture, "TextureTable::add")) return NO_SLOT;
+        const uint32_t slot = s->table->slots.acquire();
+        if(slot == detail::TextureTableSlots::NONE) {
+            YR_DEBUG_ALERT("TextureTable::add: no free slot (", s->table->slots.pendingCount(), "slots are waiting for the GPU)");
+            return NO_SLOT;
+        }
+        setTableSlot(s, slot, texture);
+        return slot;
+    }
+
+    void TextureTable::replace(uint32_t slot, const Texture& texture) {
+        SetObject* s = tableForChange(get(), "TextureTable::replace");
+        if(!s || !tableTexture(texture, "TextureTable::replace")) return;
+        if(!s->table->slots.used(slot)) {
+            YR_DEBUG_ALERT("TextureTable::replace: slot", slot, "is not in use (add it first)");
+            return;
+        }
+        setTableSlot(s, slot, texture);
+    }
+
+    void TextureTable::remove(uint32_t slot) {
+        SetObject* s = tableForChange(get(), "TextureTable::remove");
+        if(!s) return;
+        if(!s->table->slots.release(slot, s->graphicsUse)) {
+            YR_DEBUG_ALERT("TextureTable::remove: slot", slot, "is not in use");
+            return;
+        }
+        setTableSlot(s, slot, s->table->empty);
+    }
+
     // 준고급 기능은 인터페이스가 생길 때 채웁니다.
     bool Graphics::isDeviceReady() { return ctx && ctx->device; }
 
@@ -5049,6 +5381,7 @@ namespace yr {
             case GfxFeature::MULTI_DRAW_INDIRECT: return ctx->features.multiDrawIndirect;
             case GfxFeature::DRAW_INDIRECT_COUNT: return ctx->features.drawIndirectCount;
             case GfxFeature::INDIRECT_FIRST_INSTANCE: return ctx->features.drawIndirectFirstInstance;
+            case GfxFeature::TEXTURE_TABLE: return ctx->features.textureTable;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -5888,6 +6221,18 @@ namespace yr {
             }
             w.offsets[i] = dynamicIndices[i] * b->elementStride;
         }
+        p->wanted[slot] = w;
+    }
+
+    // 자원 표(spec-34 IBc): 표는 SetObject 라 그리기의 세트 길(레이아웃 대조·지금 사본·피드백 검사·번호 찍기)을 그대로 탐.
+    void RenderPass::bindTable(uint32_t slot, const TextureTable& table) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::bindTable outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindTable slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(table.get());
+        if(!s || !isCurrent(s) || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
         p->wanted[slot] = w;
     }
 
@@ -8519,6 +8864,17 @@ namespace yr {
             }
             w.offsets[i] = dynamicIndices[i] * b->elementStride;
         }
+        d->wanted[slot] = w;
+    }
+
+    void ComputePass::bindTable(uint32_t slot, const TextureTable& table) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindTable outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindTable slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(table.get());
+        if(!s || !isCurrent(s) || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
         d->wanted[slot] = w;
     }
 

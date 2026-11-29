@@ -129,7 +129,7 @@ namespace {
         if(!yrsc::compileGlsl(in, &compiled)) { return false; }
         if(compiled.hasInputAttachments && !yrsc::fixInputAttachmentBinding(a.input, &compiled.spirv)) { return false; }
         yrsc::Layout layout;
-        if(!yrsc::reflectLayout(a.input, compiled.spirv, in.stage, &layout)) { return false; }
+        if(!yrsc::reflectLayout(a.input, compiled.spirv, in.stage, &layout, true, compiled.textureTable)) { return false; }
         layout.comparisonSetMask = compiled.comparisonSetMask;
         if(!yrsc::applyDepthLoads(a.input, compiled.depthLoads, &layout)) { return false; }
 
@@ -140,7 +140,7 @@ namespace {
             yrsc::CompileInput tin = in;
             tin.variant = yrsc::InputVariant::TEXTURE;
             if(!yrsc::compileGlsl(tin, &textured) || !yrsc::fixInputAttachmentBinding(a.input, &textured.spirv) ||
-               !yrsc::reflectLayout(a.input, textured.spirv, in.stage, &texturedLayout)) {
+               !yrsc::reflectLayout(a.input, textured.spirv, in.stage, &texturedLayout, true, textured.textureTable)) {
                 std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판을 만들지 못했습니다.\n", a.input.cStr());
                 return false;
             }
@@ -156,7 +156,7 @@ namespace {
             // 다중 표본 입력 판(#pragma yr_input_multisample)의 fetch 판은 아직 굽지 않습니다 — ESSL 300 의 gl_SampleID 는 OES_sample_variables
             // 확장이 있어야 해 GLES fetch 길(spec-04q G9c-c)에서 넣음. 그때까지 GLES 는 사슬 MSAA 거짓.
             if(!compiled.inputMultisample &&
-               (!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false))) {
+               (!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false, fetched.textureTable))) {
                 std::fprintf(stderr, "%s: 입력 첨부의 fetch 판을 만들지 못했습니다.\n", a.input.cStr());
                 return false;
             }
@@ -185,6 +185,16 @@ namespace {
         else if(yrsc::usesType(layout, yr::ShaderResourceType::ACCELERATION_STRUCTURE)) {
             std::fprintf(stderr, "%s: 가속 구조는 ray query 셰이더에서만 씁니다(#pragma yr_ray_query).\n", a.input.cStr());
             return false;
+        }
+        // 자원 표 판(#pragma yr_texture_table, spec-34 IBc): SPIR-V·DXIL 만 굽습니다(축 8 — 그 밖의 백엔드는 세트 판 셰이더를 따로 둠).
+        if(compiled.textureTable) {
+            const uint32_t keep = (1u << static_cast<uint32_t>(yr::ShaderTarget::SPIRV)) | (1u << static_cast<uint32_t>(yr::ShaderTarget::DXIL));
+            for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
+                if((mask & (1u << t)) && !(keep & (1u << t))) {
+                    why.pushBack(yr::String(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_texture_table(SPIR-V·DXIL 만)");
+                }
+            }
+            mask &= keep;
         }
         // 다중 표본 입력 판(#pragma yr_input_multisample, spec-04q G9c): ESSL 텍스처 판은 다중 표본 텍스처가 없어(ES 3.0) 굽지 않습니다 —
         // GLES 는 fetch 판(ESSL_FETCH)만, WebGL2 는 사슬 MSAA 가 없음.

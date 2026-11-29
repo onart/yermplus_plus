@@ -1,0 +1,14 @@
+#version 450
+#pragma yr_texture_table
+#extension GL_EXT_samplerless_texture_functions : require
+// texturetable 블록(spec-34 IBc): 컴퓨트가 자원 표(세트 0)의 칸 0~7 에서 텍셀 (0, 0) 을 읽어 저장 버퍼(세트 1)에 씁니다
+// (ComputePass::bindTable 길). 호출마다 칸이 달라 nonuniformEXT 를 붙입니다.
+layout(local_size_x = 8) in;
+
+YR_TEXTURE_TABLE(0, 0, table);
+layout(set = 1, binding = 0, std430) writeonly buffer Colors { vec4 c[]; } colors;
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    colors.c[i] = texelFetch(table[nonuniformEXT(i)], ivec2(0, 0), 0);
+}

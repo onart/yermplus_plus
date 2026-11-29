@@ -51,6 +51,7 @@
 #include "../../core/yr_algorithm.h"
 #include "../../core/yr_pair.h"
 #include "../../core/yr_string.h"
+#include "../../core/yr_texture_table_slots.h"
 
 namespace yr {
     const char* backendName() noexcept { return "d3d12"; }
@@ -399,6 +400,8 @@ namespace yr {
         /// 셰이더에 보이는 CBV/SRV 힙의 칸 수(세트가 영구로 자리를 잡음, 사용자 2026-10-24). 칸 하나 32 바이트 안팎이라 4 MiB 쯤이고,
         /// 바인딩 티어 1 의 한도(1,000,000)보다 작게 둡니다. 모자라면 세트 생성이 OUT_OF_DEVICE_MEMORY 로 실패합니다.
         constexpr uint32_t GPU_DESCRIPTOR_CAPACITY = 1u << 17;
+        /// 자원 표(spec-34 IBc) 하나의 칸 상한(GfxLimits::maxTextureTableSlots, 바인딩 티어 2 이상). 표의 링 사본마다 위 힙에서 칸 수만큼 잡습니다.
+        constexpr uint32_t TABLE_SLOT_CAP = 16384;
         /// 셰이더에 안 보이는 힙(텍스처 SRV·샘플러의 원본, 렌더 타깃 RTV·DSV)의 블록 크기.
         constexpr uint32_t CPU_DESCRIPTOR_BLOCK = 256;
 
@@ -436,7 +439,8 @@ namespace yr {
                     const ShaderSetLayout& l = sets[s];
                     if(l.count[uint32_t(ShaderResourceType::STATIC_UBO)] + l.count[uint32_t(ShaderResourceType::SAMPLED_TEXTURE)]
                         + l.count[uint32_t(ShaderResourceType::STATIC_STORAGE)] + l.count[uint32_t(ShaderResourceType::STORAGE_TEXTURE)]
-                        + l.count[uint32_t(ShaderResourceType::INPUT_ATTACHMENT)] + l.count[uint32_t(ShaderResourceType::ACCELERATION_STRUCTURE)]) n += 1;
+                        + l.count[uint32_t(ShaderResourceType::INPUT_ATTACHMENT)] + l.count[uint32_t(ShaderResourceType::ACCELERATION_STRUCTURE)]
+                        + l.count[uint32_t(ShaderResourceType::TEXTURE_TABLE)]) n += 1;
                     if(l.count[uint32_t(ShaderResourceType::SAMPLER)]) n += 1;
                     n += 2u * (l.count[uint32_t(ShaderResourceType::DYNAMIC_UBO)] + l.count[uint32_t(ShaderResourceType::DYNAMIC_STORAGE)]);
                 }
@@ -491,6 +495,10 @@ namespace yr {
                     if(count(ShaderResourceType::ACCELERATION_STRUCTURE)) {   // TLAS SRV(RaytracingAccelerationStructure)
                         ranges[s][rangeCount++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, count(ShaderResourceType::ACCELERATION_STRUCTURE),
                             reg(ShaderResourceType::ACCELERATION_STRUCTURE), s, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
+                    }
+                    if(count(ShaderResourceType::TEXTURE_TABLE)) {   // 자원 표(spec-34 IBc): 세트 통째의 크기 없는 SRV 범위(바인딩 티어 2 이상)
+                        ranges[s][rangeCount++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, reg(ShaderResourceType::TEXTURE_TABLE), s,
+                            D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
                     }
                     if(rangeCount) {
                         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -746,6 +754,8 @@ namespace yr {
             Array<StrideSignature> strideSignatures;
             std::mutex signatureMutex;
             bool indirectFallback = false;   // YR_INDIRECT_FALLBACK=1(시험): 다중·개수를 끄고 하나씩·최대 수로
+            /// 자원 표(spec-34 IBc): 바인딩 티어 2 이상(크기 없는 SRV 범위). 칸 상한은 TABLE_SLOT_CAP.
+            bool textureTable() const { return bindingTier >= D3D12_RESOURCE_BINDING_TIER_2; }
             Array<ReadbackStaging> freeStaging;      // 다시 쓸 중간 버퍼(링)
             Array<PendingReadback> readbacks;        // 요청 순서
 
@@ -1070,6 +1080,7 @@ namespace yr {
                     g.maxVertexAttributes = D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT;
                     g.maxVertexStride = D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES;
                     g.maxDrawIndirectCount = UINT32_MAX;   // ExecuteIndirect 의 MaxCommandCount(UINT)
+                    g.maxTextureTableSlots = ctx->textureTable() ? TABLE_SLOT_CAP : 0u;   // 자원 표(spec-34 IBc)
                     {   // 시험용 YR_INDIRECT_FALLBACK=1(spec-34 IBb): 다중·개수를 끔
                         char* e = nullptr;
                         size_t len = 0;
@@ -2131,6 +2142,7 @@ namespace yr {
             uint32_t depth = 1;       // TEXTURE_3D 의 z 칸 수(그 밖 1)
             bool storage = false;
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
+            bool volume = false;      // TEXTURE_3D 로 만듦(자원 표는 2D 만 받음, spec-34 IBc)
             bool target = false;      // 패스 타깃(상태는 아래 state 가 따라감 — 타깃 공유로 패스 여럿이 같은 리소스를 쓸 수 있음)
             D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;   // 패스 타깃: 기록 순서대로 따라가는 지금 상태
             bool keptSamples = false; // MSAA 본체를 keepSamples 로 만듦(LOAD·공유 가능)
@@ -2297,6 +2309,7 @@ namespace yr {
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->depth = volume ? o.depth : 1;
+        t->volume = volume;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
         SamplerCreationOptions intSampler{};
@@ -2624,6 +2637,13 @@ namespace yr {
         // ray query 셰이더(SM 6.5)는 ray query 장치에서만(아니면 그 원인)
         if(blob.rayQuery() && !ctx->rq.enabled) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        // 자원 표 셰이더(#pragma yr_texture_table, spec-34 IBc)는 바인딩 티어 2 이상에서만
+        bool usesTable = false;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) usesTable = usesTable || blob.setLayout(s)->count[uint32_t(ShaderResourceType::TEXTURE_TABLE)];
+        if(usesTable && !ctx->textureTable()) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEVICE_FEATURE);
             return {};
         }
         size_t codeSize = 0;
@@ -3491,6 +3511,24 @@ namespace yr {
         ///
         /// 저장 리소스(G5d): 쓰는 저장 버퍼(writable)와 저장 텍스처는 노드 사이 늘 COMMON 이고, 컴퓨트 노드가 디스패치 직전에 이 세트가
         /// 원하는 상태(storageUses)로 명시 전이합니다(컴퓨트 노드 절). 다른 자리(읽기만 하는 저장 버퍼, 그래픽스 패스)는 암묵 승격으로 읽습니다.
+        /// 자원 표(spec-34 IBc)의 백엔드 상태. 표는 SetObject 이고(묶기·그리기 검사·피드백 검사·번호 찍기를 세트 길 그대로 탐) 이것을 table 로 듭니다.
+        /// 칸 텍스처는 SetObject::textures(칸 수만큼, 빈 칸은 empty)이고, 테이블 칸은 링 사본(cbvSrvGpu 의 연속 칸 수만큼)입니다. 칸을 바꾸면
+        /// GPU 가 다 읽은 사본에 바뀐 칸만 복사합니다(Vulkan 과 같은 규칙 — 칸마다 바뀐 판 slotVersion, 사본마다 써 둔 판 version).
+        struct TableState {
+            struct Copy {
+                DescriptorAllocator::Range range;
+                uint64_t lastUse = 0;   // 지금 사본이 아닐 때만 뜻이 있음(떠날 때의 표 graphicsUse)
+                uint64_t version = 0;
+            };
+            Copy copies[Graphics::MAX_RING_COPIES]{};
+            uint32_t copyCount = 0;
+            uint32_t current = 0;
+            Array<uint64_t> slotVersion;
+            uint64_t version = 1;
+            Texture empty;                 // 빈 칸이 읽는 1×1 검정 불투명(표마다 하나)
+            detail::TextureTableSlots slots;
+        };
+
         struct SetObject : D3D12Object {
             struct Variant {
                 uint64_t key;                       // 갱신 가능 정적 버퍼마다 지금 사본 번호 2비트
@@ -3522,9 +3560,15 @@ namespace yr {
             };
             Array<const BufferObject*> updatable;         // 갱신 가능 정적 UBO·저장 버퍼(변형 열쇠의 순서)
             std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
+            UniquePtr<TableState> table;                        // 자원 표(TextureTable, spec-34 IBc)면 있음 — 변형 대신 표의 지금 사본
 
             ~SetObject() override { releaseGpu(); }
             void releaseGpu() override {
+                if(table) {   // 자원 표: 사본 칸을 돌려줌(tick 만 바꾸므로 잠그지 않음)
+                    for(TableState::Copy& c : table->copies) ctx->cbvSrvGpu.free(&c.range);
+                    table->copyCount = 0;
+                    return;
+                }
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 변형을 만들 수 있음
                 if(ctx->pool) lock.lock();
                 VariantList* list = variants.exchange(nullptr, std::memory_order_relaxed);
@@ -3538,6 +3582,10 @@ namespace yr {
             /// 병렬 기록 노드의 작업 스레드도 부릅니다. 찾기는 내보낸 판을 잠금 없이 읽고(그리기마다 불려 잠그면 스레드끼리 다툼 —
             /// G5 측정), 없어서 만들 때만 기록 풀이 있으면 힙·판 교체를 잠급니다.
             HRESULT current(Variant* out) {
+                if(table) {   // 자원 표: 칸을 바꿀 때(tick) 이미 지금 사본에 복사했음
+                    *out = Variant{ 0, table->copies[table->current].range };
+                    return S_OK;
+                }
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
                 const VariantList* list = variants.load(std::memory_order_acquire);
@@ -3635,6 +3683,174 @@ namespace yr {
         };
     }
 
+    namespace {
+        /// 자원 표 사본 하나에 바뀐 칸(slotVersion > 사본의 판)만 복사합니다(spec-34 IBc).
+        void writeTableCopy(SetObject* s, TableState::Copy& c) {
+            TableState& t = *s->table;
+            for(uint32_t i = 0; i < t.slotVersion.size(); ++i) {
+                if(t.slotVersion[i] <= c.version) continue;
+                auto to = static_cast<const TextureObject*>(s->textures[i].get());
+                ctx->device->CopyDescriptorsSimple(1, ctx->cbvSrvGpu.cpu(c.range, i), ctx->srvCpu.cpu(to->srv, 0), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            }
+            c.version = t.version;
+        }
+
+        /// 칸을 바꾼 뒤(tick): 지금 사본이 GPU 에 쓰이는 중이면 다 읽은 사본(없으면 늘리고, 상한이면 가장 먼저 끝날 것을 기다림)으로 옮기고
+        /// 그 사본에 바뀐 칸을 복사합니다. 기다릴 수 없으면 false(이번 바꿈은 다음 바꿈 때 함께 씀).
+        bool refreshTable(SetObject* s) {
+            TableState& t = *s->table;
+            QueueTimeline& g = ctx->gq;
+            if(t.copyCount == 0) return false;
+            if(!g.isDone(s->graphicsUse)) {
+                t.copies[t.current].lastUse = s->graphicsUse;
+                uint32_t next = UINT32_MAX;
+                for(uint32_t i = 0; i < t.copyCount && next == UINT32_MAX; ++i) {
+                    if(i != t.current && g.isDone(t.copies[i].lastUse)) next = i;
+                }
+                if(next == UINT32_MAX && t.copyCount < Graphics::MAX_RING_COPIES) {
+                    TableState::Copy& c = t.copies[t.copyCount];
+                    if(SUCCEEDED(ctx->cbvSrvGpu.allocate(ctx->device, static_cast<uint32_t>(s->textures.size()), &c.range))) {
+                        c.version = 0;
+                        c.lastUse = 0;
+                        next = t.copyCount++;
+                    }
+                    else LOGWITH("TextureTable: shader-visible descriptor heap is full; waiting for an older copy");
+                }
+                if(next == UINT32_MAX) {
+                    uint32_t oldest = UINT32_MAX;
+                    for(uint32_t i = 0; i < t.copyCount; ++i) {
+                        if(i != t.current && (oldest == UINT32_MAX || t.copies[i].lastUse < t.copies[oldest].lastUse)) oldest = i;
+                    }
+                    if(oldest == UINT32_MAX || !g.waitFor(t.copies[oldest].lastUse)) {
+                        YR_DEBUG_ALERT("TextureTable: every copy is used by command lists not yet submitted; the change shows after the next change");
+                        return false;
+                    }
+                    next = oldest;
+                }
+                t.current = next;
+            }
+            writeTableCopy(s, t.copies[t.current]);
+            return true;
+        }
+
+        /// 표에 넣을 수 있는 텍스처인가(지금 디바이스의 샘플링할 수 있는 float 2D). 아니면 알리고 nullptr.
+        TextureObject* tableTexture(const Texture& texture, const char* what) {
+            auto to = static_cast<TextureObject*>(texture.get());
+            if(!to || !to->isCurrent()) {
+                YR_DEBUG_ALERT(what, ": empty or stale Texture handle");
+                return nullptr;
+            }
+            if(to->arrayType || to->volume || to->layers != 1 || !to->srv.block || formatBaseType(to->engineFormat) != ShaderBaseType::FLOAT) {
+                YR_DEBUG_ALERT(what, ": a texture table takes float 2D textures (not array, cube, 3D or integer formats)");
+                return nullptr;
+            }
+            return to;
+        }
+
+        /// 칸 slot 의 텍스처를 바꿉니다(tick, 검사 뒤). 옛 텍스처는 그때까지 표를 쓴 제출이 끝난 뒤 놓이게 번호를 옮겨 둡니다.
+        void setTableSlot(SetObject* s, uint32_t slot, const Texture& texture) {
+            auto old = static_cast<TextureObject*>(s->textures[slot].get());
+            if(old) old->graphicsUse = yr::max(old->graphicsUse, s->graphicsUse);
+            s->textures[slot] = texture;
+            s->table->slotVersion[slot] = ++s->table->version;
+            refreshTable(s);
+        }
+
+        /// 표를 바꾸기 전에(tick): 병렬 기록이 찍을 번호를 거두고, 끝난 제출이 쓰던 비운 칸을 돌려받습니다.
+        SetObject* tableForChange(detail::GfxObject* o, const char* what) {
+            YR_GFX_TICK_ONLY(nullptr);
+            auto s = static_cast<SetObject*>(o);
+            if(!s || !s->isCurrent() || !s->table) {
+                YR_DEBUG_ALERT(what, ": empty or stale TextureTable handle");
+                return nullptr;
+            }
+            waitRecording();
+            ctx->gq.poll();
+            s->table->slots.reclaim(ctx->gq.completed);
+            return s;
+        }
+    }
+
+    TextureTable Graphics::createTextureTable(const TextureTableCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        if(!ctx->textureTable()) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEVICE_FEATURE);
+            return {};
+        }
+        if(o.slotCount == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.slotCount > TABLE_SLOT_CAP) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        auto s = makeUnique<SetObject>();
+        s->table = makeUnique<TableState>();
+        TableState& t = *s->table;
+        s->layout.count[uint32_t(ShaderResourceType::TEXTURE_TABLE)] = 1;
+        // 빈 칸이 읽는 1×1 검정 불투명(엔진 기본 텍스처)
+        const uint8_t black[4] = { 0, 0, 0, 255 };
+        TextureCreationOptions eo;
+        eo.width = 1;
+        eo.height = 1;
+        eo.data = black;
+        t.empty = createTexture(eo);
+        if(!t.empty) return {};   // createTexture 가 결과를 남김
+        s->textures.assign(o.slotCount, t.empty);
+        t.slotVersion.assign(o.slotCount, 1);
+        t.slots.init(o.slotCount);
+        const HRESULT hr = ctx->cbvSrvGpu.allocate(ctx->device, o.slotCount, &t.copies[0].range);
+        if(FAILED(hr)) {
+            if(hr == E_OUTOFMEMORY) LOGWITH("Shader-visible descriptor heap is full (", GPU_DESCRIPTOR_CAPACITY, "descriptors)");
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        t.copyCount = 1;
+        writeTableCopy(s.get(), t.copies[0]);
+        return TextureTable(adopt(std::move(s)));
+    }
+
+    void TextureTable::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    uint32_t TextureTable::slotCount() const {
+        auto s = static_cast<const SetObject*>(get());
+        return s && s->table ? static_cast<uint32_t>(s->textures.size()) : 0u;
+    }
+
+    uint32_t TextureTable::add(const Texture& texture) {
+        SetObject* s = tableForChange(get(), "TextureTable::add");
+        if(!s || !tableTexture(texture, "TextureTable::add")) return NO_SLOT;
+        const uint32_t slot = s->table->slots.acquire();
+        if(slot == detail::TextureTableSlots::NONE) {
+            YR_DEBUG_ALERT("TextureTable::add: no free slot (", s->table->slots.pendingCount(), "slots are waiting for the GPU)");
+            return NO_SLOT;
+        }
+        setTableSlot(s, slot, texture);
+        return slot;
+    }
+
+    void TextureTable::replace(uint32_t slot, const Texture& texture) {
+        SetObject* s = tableForChange(get(), "TextureTable::replace");
+        if(!s || !tableTexture(texture, "TextureTable::replace")) return;
+        if(!s->table->slots.used(slot)) {
+            YR_DEBUG_ALERT("TextureTable::replace: slot", slot, "is not in use (add it first)");
+            return;
+        }
+        setTableSlot(s, slot, texture);
+    }
+
+    void TextureTable::remove(uint32_t slot) {
+        SetObject* s = tableForChange(get(), "TextureTable::remove");
+        if(!s) return;
+        if(!s->table->slots.release(slot, s->graphicsUse)) {
+            YR_DEBUG_ALERT("TextureTable::remove: slot", slot, "is not in use");
+            return;
+        }
+        setTableSlot(s, slot, s->table->empty);
+    }
+
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions& o) {
         if(!deviceReady()) return {};
         collectRetired();
@@ -3676,6 +3892,12 @@ namespace yr {
         // 가속 구조 자리는 ray query 장치에서만(아니면 그 원인)
         if(count(ShaderResourceType::ACCELERATION_STRUCTURE) && !ctx->rq.enabled) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        // 자원 표 자리(spec-34 IBc)는 세트가 아니라 TextureTable 로 채웁니다(Graphics::createTextureTable + bindTable)
+        if(count(ShaderResourceType::TEXTURE_TABLE)) {
+            LOGWITH("createShaderResourceSet: set", o.set, "is a texture table (YR_TEXTURE_TABLE) — use Graphics::createTextureTable and bindTable");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
 
@@ -3893,6 +4115,7 @@ namespace yr {
             case GfxFeature::MULTI_DRAW_INDIRECT: return !ctx->indirectFallback;   // ExecuteIndirect 의 MaxCommandCount
             case GfxFeature::DRAW_INDIRECT_COUNT: return !ctx->indirectFallback;   // ExecuteIndirect 의 개수 버퍼
             case GfxFeature::INDIRECT_FIRST_INSTANCE: return true;                  // StartInstanceLocation
+            case GfxFeature::TEXTURE_TABLE: return ctx->textureTable();              // 바인딩 티어 2 이상(spec-34 IBc)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -4771,6 +4994,18 @@ namespace yr {
             }
             w.offsets[i] = dynamicIndices[i] * b->elementStride;
         }
+        p->wanted[slot] = w;
+    }
+
+    // 자원 표(spec-34 IBc): 표는 SetObject 라 그리기의 세트 길(레이아웃 대조·지금 사본·피드백 검사·번호 찍기)을 그대로 탐.
+    void RenderPass::bindTable(uint32_t slot, const TextureTable& table) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->list) { YR_DEBUG_ALERT("RenderPass::bindTable outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindTable slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(table.get());
+        if(!s || !s->isCurrent() || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
         p->wanted[slot] = w;
     }
 
@@ -6475,6 +6710,17 @@ namespace yr {
             }
             w.offsets[i] = dynamicIndices[i] * b->elementStride;
         }
+        d->wanted[slot] = w;
+    }
+
+    void ComputePass::bindTable(uint32_t slot, const TextureTable& table) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindTable outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindTable slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(table.get());
+        if(!s || !s->isCurrent() || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
         d->wanted[slot] = w;
     }
 
