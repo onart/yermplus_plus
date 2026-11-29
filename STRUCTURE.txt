@@ -285,6 +285,8 @@ node GFX
   needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS
   file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   test  gpu/pattern gpu/setdisturb
+  file  src/core/yr_texture_table_slots.h   # 자원 표 칸 할당(spec-34 IBc) — 백엔드 핵심(GFX_VULKAN·GFX_D3D12)이 include 하므로 앞면에 둠(시험은 TEXTURE_TABLE 의 unit/tableslots)
+  test  gpu/pattern
 
 node GFX_VULKAN
   what  Vulkan 백엔드 핵심(장치·큐·업로드·자원·패스·세트)
@@ -379,7 +381,7 @@ node INDIRECT
 node TEXTURE_TABLE
   what  자원 표(spec-34 IBc: TextureTable·칸 바꿈·링 사본·지연 놓기, Vulkan·D3D12 만 — 그 밖은 빈 정의) — 백엔드 코드는 핵심 안에 섞임
   needs COMPUTE GFX_VULKAN GFX_D3D12 GFX_D3D11 GFX_GL GFX_GLES_COMMON GFX_WEBGPU
-  file  src/gfx/yr_gfx_table_none.cpp src/core/yr_texture_table_slots.h
+  file  src/gfx/yr_gfx_table_none.cpp
   sym   src/core/yr_gfx_resource.h TextureTable TextureTableCreationOptions
   sym   src/gfx/*/yr_gfx_*.cpp TextureTable::* Graphics::createTextureTable RenderPass::bindTable ComputePass::bindTable TableState *Table*
   test  gpu/texturetable unit/tableslots
