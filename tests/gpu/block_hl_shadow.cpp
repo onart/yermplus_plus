@@ -9,6 +9,9 @@
 // 검사(4 픽셀마다, 가장자리 2 px 뺌): 성분 차 TOLERANCE 넘는 픽셀이 ALLOW_RATIO 이하(표본 경계의 부동소수 뒤집힘), 그림자 든 픽셀 수 ≥ MIN_SHADOWED.
 // R16F 모의(로그만): 같은 높이장으로 주 경로(점·스폿 극좌표 누적 최솟값, 방향광 회전 격자 누적 최댓값)를 fp32·fp16 으로 — 반지름 0 기준 판과의
 // 판정 뒤집힘 비율과 fp16↔fp32 다름 비율.
+// 판 hl_shadow_horizon(YR_HL_SHADOW=horizon, spec-32 HLc): 같은 장면을 Shadow2DMode::HORIZON 으로 그려 같은 식의 CPU 주 경로(hl_shadow_cpu.h
+// Horizon — 방향광은 HLf 전이라 안 가림)와 대조, 기준 판 대비 오차(빛마다 가시성 평균·최대 차, 0.5 판정 뒤집힘, 반그림자 픽셀 수 비)를 로그로.
+// 프레임 1 은 예산을 700k 칸으로 줄여 스폿이 자리를 못 받는지(shadowDroppedCount 1) 보고 프레임 2 부터 기본 예산으로 되돌림.
 #include "yr_gputest.h"
 #include "hl_shadow_cpu.h"
 #include "../../src/core/yr_gfx.h"
@@ -20,6 +23,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace yr {
     namespace {
@@ -48,6 +53,8 @@ namespace yr {
 
             bool setup(PassGraph& node) override {
                 if (node.getPass().width() != W || node.getPass().height() != H) { std::printf("[hl_shadow] size must be 640x360\n"); return false; }
+                const char* modeEnv = std::getenv("YR_HL_SHADOW");
+                horizon = modeEnv && std::strcmp(modeEnv, "horizon") == 0;
                 if (!pipe.create()) { std::printf("[hl_shadow] pipeline\n"); return false; }
                 SamplerCreationOptions so;
                 so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
@@ -118,18 +125,37 @@ namespace yr {
                 ok = ok && scene.addLight(&dirL) && scene.addLight(&pointL) && scene.addLight(&spotL);
                 const ScenePass gk = pipe.gbuffer();
                 ok = ok && view.addScene(&scene) && view.addTarget(gbufferNode.get(), 0, &gk, 1) &&
-                     lighting.setShadowMode(Shadow2DMode::REFERENCE) && lighting.create() && lighting.setReferenceQuality(SAMPLES, 1.0f) &&
+                     lighting.setShadowMode(horizon ? Shadow2DMode::HORIZON : Shadow2DMode::REFERENCE) && lighting.create() &&
+                     lighting.setReferenceQuality(SAMPLES, 1.0f) && lighting.getShadowMode() == (horizon ? Shadow2DMode::HORIZON : Shadow2DMode::REFERENCE) &&
                      lighting.setAmbient(vec3(0.1f, 0.1f, 0.1f)) && lighting.setSources(gp.colorTarget(0), gp.colorTarget(1), gp.colorTarget(2)) &&
                      lighting.setTarget(&node, 0);
                 lighting.setView(&view);
-                node.setPredecessor(1, gbufferNode.get());
+                lighting.setGBufferNode(gbufferNode.get());
                 // 거절 길.
                 const bool rejects = ok && !lighting.setReferenceQuality(0, 1.0f) && !lighting.setReferenceQuality(16, 0.1f) &&
-                                     !dirL.setSourceRadius(1.0f) && !pointL.setSourceRadius(-1.0f) && lighting.getShadowMode() == Shadow2DMode::REFERENCE &&
+                                     !dirL.setSourceRadius(1.0f) && !pointL.setSourceRadius(-1.0f) && !lighting.setShadowBudget(100u) &&
+                                     !lighting.setShadowBudget(1u << 27) &&
                                      lighting.getReferenceSamples() == uint32_t(SAMPLES) && pointL.getSourceRadius() == L[1].radius;
                 buildHeightField();
-                std::printf("[hl_shadow] rejects %d\n", int(rejects));
+                if (horizon) {   // CPU 주 경로: 같은 배정(빛 차례 — 점 다음 스폿)
+                    uint32_t used = 0, next = 0;
+                    hor[0].light = &L[0];   // 방향광: 배정 없음(HLf 전)
+                    hor[1].assign(L[1], used, BUDGET, &next); used = next;
+                    hor[2].assign(L[2], used, BUDGET, &next);
+                    hor[1].build(hf);
+                    hor[2].build(hf);
+                    ok = ok && lighting.setShadowBudget(SMALL_BUDGET);   // 프레임 1: 스폿이 자리를 못 받음
+                }
+                std::printf("[hl_shadow] rejects %d, mode %s\n", int(rejects), horizon ? "horizon" : "reference");
                 return ok && rejects;
+            }
+
+            void update(uint32_t frame) override {
+                if (!horizon) { return; }
+                if (frame == 2) {   // 프레임 1 의 갱신 결과
+                    droppedSmall = lighting.shadowDroppedCount();
+                    lighting.setShadowBudget(BUDGET);
+                }
             }
 
             bool check(uint32_t frame, const ReadbackResult& img) override {
@@ -151,7 +177,19 @@ namespace yr {
                         for (int k = 0; k < 3; ++k) {
                             vec3 s = shade(L[k], pp, n, albedo, rough, f0);
                             if (s.x > 0 || s.y > 0 || s.z > 0) {
-                                const float v = referenceVisibility(hf, L[k], pp, SAMPLES, 1.0f);
+                                float v;
+                                if (horizon) {
+                                    v = k == 0 ? 1.0f : hor[k].visibility(pp);
+                                    if (k > 0) {   // 기준 판 대비 오차(로그)
+                                        const float ref = referenceVisibility(hf, L[k], pp, SAMPLES, 1.0f);
+                                        const float e = std::fabs(v - ref);
+                                        errSum[k] += e; errMax[k] = yr::max(errMax[k], e); ++errCount[k];
+                                        flips[k] += (v < 0.5f) != (ref < 0.5f);
+                                        penHorizon[k] += v > 0.0f && v < 1.0f;
+                                        penReference[k] += ref > 0.0f && ref < 1.0f;
+                                    }
+                                }
+                                else { v = referenceVisibility(hf, L[k], pp, SAMPLES, 1.0f); }
                                 if (v < 1.0f) { any = true; }
                                 s = mul(s, v);
                             }
@@ -170,10 +208,20 @@ namespace yr {
                         if (diff > maxDiff) { maxDiff = diff; wx = int(px); wy = int(py); }
                     }
                 }
-                const bool pass = checked > 0 && float(over) <= ALLOW_RATIO * float(checked) && shadowed >= MIN_SHADOWED;
+                bool pass = checked > 0 && float(over) <= ALLOW_RATIO * float(checked) && shadowed >= MIN_SHADOWED;
+                if (horizon) {
+                    const char* names[3] = { "", "point", "spot" };
+                    for (int k = 1; k < 3; ++k) {
+                        std::printf("[hl_shadow] horizon vs reference %s: pixels %d, mean %.4f, max %.3f, flips %d (%.3f%%), penumbra px horizon %d / reference %d\n",
+                                    names[k], errCount[k], errSum[k] / float(yr::max(errCount[k], 1)), errMax[k], flips[k],
+                                    100.0f * float(flips[k]) / float(yr::max(errCount[k], 1)), penHorizon[k], penReference[k]);
+                    }
+                    std::printf("[hl_shadow] budget: dropped small %d (want 1), dropped now %u (want 0)\n", droppedSmall, lighting.shadowDroppedCount());
+                    pass = pass && droppedSmall == 1 && lighting.shadowDroppedCount() == 0;
+                }
                 std::printf("[hl_shadow] f%u: checked %d, shadowed %d, over %d (%.3f%%, allow %.1f%%), max %d at (%d,%d)\n", frame, checked, shadowed, over,
                             100.0f * float(over) / float(yr::max(checked, 1)), 100.0f * ALLOW_RATIO, maxDiff, wx, wy);
-                if (!simulated) { simulate(); simulated = true; }
+                if (!simulated && !horizon) { simulate(); simulated = true; }
                 return pass;
             }
 
@@ -270,8 +318,14 @@ namespace yr {
                 }
             }
 
+            static constexpr uint32_t BUDGET = 2048u * 1024u, SMALL_BUDGET = 700000u;
             UniquePtr<PassGraph> gbufferNode;
             HeightField hf;
+            bool horizon = false;
+            Horizon hor[3];
+            int droppedSmall = -1;
+            float errSum[3] = {}, errMax[3] = {};
+            int errCount[3] = {}, flips[3] = {}, penHorizon[3] = {}, penReference[3] = {};
             bool simulated = false;
             SpritePipeline pipe;
             Sampler nearest;

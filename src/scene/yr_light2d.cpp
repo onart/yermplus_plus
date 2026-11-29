@@ -9,6 +9,8 @@
 #include "sprite/lighting2d_tiles_frag_yrsh.h"
 #include "sprite/lighting2d_reference_frag_yrsh.h"
 #include "sprite/lighting2d_tiles_reference_frag_yrsh.h"
+#include "sprite/lighting2d_tiles_horizon_frag_yrsh.h"
+#include "sprite/shadow2d_scan_comp_yrsh.h"
 
 #include <cmath>
 #include <cstring>
@@ -33,10 +35,20 @@ namespace yr {
         };
         constexpr uint32_t TILE = 16;
         constexpr uint32_t LIGHT_WORDS = sizeof(SceneLightData2D) / 4;
+        constexpr uint32_t RECORD_WORDS = 8;      // 그림자 배정 기록(shadow2d_horizon.glsl "기록")
+        constexpr uint32_t SCAN_MAX_DISTS = 1024; // shadow2d_scan.comp 의 스레드 × 칸
+        constexpr float TWO_PI = 6.28318531f;
     }
 
+    Lighting2D::Lighting2D() : scanNode(nullptr) {
+        scanRecorder.owner = this;
+        scanNode.setRecorder(&scanRecorder);
+    }
+
+    void Lighting2D::ScanRecorder::record(ComputePass& pass) { owner->recordScan(pass); }
+
     Lighting2D::~Lighting2D() {
-        if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+        if (node && scanNode.hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
     }
 
     bool Lighting2D::create() {
@@ -52,7 +64,17 @@ namespace yr {
         if (storageOk) { so.data = lighting2d_tiles_reference_frag_yrsh; so.size = lighting2d_tiles_reference_frag_yrsh_size; }
         else { so.data = lighting2d_reference_frag_yrsh; so.size = lighting2d_reference_frag_yrsh_size; }
         ShaderModule fsRef = fsNone ? Graphics::createShaderModule(so) : ShaderModule();
-        const ShaderModule fs = shadowMode == Shadow2DMode::REFERENCE ? fsRef : fsNone;
+        // 주 경로(HLc): compute 가 있는 타일 판만. 없으면 HORIZON 을 거절(HLd 전).
+        ShaderModule fsHorizon, scan;
+        if (fsRef && storageOk && Graphics::supports(GfxFeature::COMPUTE)) {
+            so.data = lighting2d_tiles_horizon_frag_yrsh; so.size = lighting2d_tiles_horizon_frag_yrsh_size;
+            fsHorizon = Graphics::createShaderModule(so);
+            so.data = shadow2d_scan_comp_yrsh; so.size = shadow2d_scan_comp_yrsh_size;
+            scan = fsHorizon ? Graphics::createShaderModule(so) : ShaderModule();
+            if (!scan) { fsHorizon = ShaderModule(); }
+        }
+        if (shadowMode == Shadow2DMode::HORIZON && !scan) { shadowMode = Shadow2DMode::NONE; }   // 기억한 모드가 이 백엔드에서 안 됨
+        const ShaderModule fs = shadowMode == Shadow2DMode::REFERENCE ? fsRef : shadowMode == Shadow2DMode::HORIZON ? fsHorizon : fsNone;
         SamplerCreationOptions sa;
         sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
         Sampler smp = fsRef ? Graphics::createSampler(sa) : Sampler();
@@ -84,6 +106,9 @@ namespace yr {
         fragmentShader = fs;
         fragmentShaders[0] = fsNone;
         fragmentShaders[1] = fsRef;
+        fragmentShaders[2] = fsHorizon;
+        scanShader = scan;
+        scanPipeline = ComputePipeline();
         nearest = smp;
         params = pb;
         lightBuffer = lb;
@@ -104,10 +129,18 @@ namespace yr {
         if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("Lighting2D::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
         clearTarget();
         node_->setRecorder(this);
-        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        // 보기 → 이것(빛·배정) → [G 버퍼] → 누적 → 타깃.
+        scanNode.setPredecessor(0, static_cast<ExecGraph*>(this));
+        node_->setPredecessor(key_, &scanNode);
         node = node_;
         key = key_;
         return true;
+    }
+
+    void Lighting2D::setGBufferNode(PassGraph* g) {
+        gbufferNode = g;
+        if (g) { scanNode.setPredecessor(1, g); }
+        else { scanNode.setPredecessor(1, nullptr); }
     }
 
     bool Lighting2D::setSources(const Texture& albedo, const Texture& normalHeight, const Texture& specular) {
@@ -142,15 +175,21 @@ namespace yr {
     }
 
     void Lighting2D::clearTarget() {
-        if (node && hasSuccessor(node)) {
+        if (node && scanNode.hasSuccessor(node)) {
             if (node->getRecorder() == this) { node->setRecorder(nullptr); }
-            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+            if (node->getPredecessor(key) == &scanNode) { node->setPredecessor(key, nullptr); }
         }
         node = nullptr;
     }
 
     bool Lighting2D::setShadowMode(Shadow2DMode mode) {
-        if (mode != Shadow2DMode::NONE && mode != Shadow2DMode::REFERENCE) { YR_DEBUG_ALERT("Lighting2D::setShadowMode: 열거형 밖", uint32_t(mode)); return false; }
+        if (mode != Shadow2DMode::NONE && mode != Shadow2DMode::REFERENCE && mode != Shadow2DMode::HORIZON) {
+            YR_DEBUG_ALERT("Lighting2D::setShadowMode: 열거형 밖", uint32_t(mode));
+            return false;
+        }
+        // 주 경로는 compute·저장 버퍼가 있는 백엔드만(GLES·WebGL 은 HLd 전까지 거절, 조용히).
+        if (mode == Shadow2DMode::HORIZON && !(Graphics::supports(GfxFeature::COMPUTE) && Graphics::supports(GfxFeature::STORAGE_BUFFER))) { return false; }
+        if (mode == Shadow2DMode::HORIZON && isCreated() && !fragmentShaders[2]) { return false; }
         if (mode == shadowMode) { return true; }
         shadowMode = mode;
         if (!isCreated()) { return true; }
@@ -158,7 +197,8 @@ namespace yr {
     }
 
     bool Lighting2D::useShader() {
-        fragmentShader = fragmentShaders[shadowMode == Shadow2DMode::REFERENCE ? 1 : 0];
+        fragmentShader = fragmentShaders[shadowMode == Shadow2DMode::REFERENCE ? 1 : shadowMode == Shadow2DMode::HORIZON ? 2 : 0];
+        atlasSet = ShaderResourceSet();
         cache.clear();
         // 세트는 셰이더로 만들므로 다시: 세트 0(있으면), 세트 1(GLES 판은 바로, 타일 판은 다음 갱신에 버퍼째).
         bool ok = true;
@@ -190,6 +230,78 @@ namespace yr {
         referenceSamples = samples;
         referenceStep = stepTexels;
         return true;
+    }
+
+    bool Lighting2D::setShadowBudget(uint32_t cells) {
+        if (cells < 1024u || cells > (1u << 26)) { YR_DEBUG_ALERT("Lighting2D::setShadowBudget: 1024 ~ 2^26 밖", cells); return false; }
+        shadowBudget = (cells + 1u) & ~1u;
+        return true;
+    }
+
+    bool Lighting2D::prepareHorizon() {
+        if (!scanPipeline) {
+            ComputePipelineCreationOptions cp;
+            cp.computeShader = &scanShader;
+            scanPipeline = Graphics::createComputePipeline(cp);
+            if (!scanPipeline) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("Lighting2D: 누적 파이프라인", static_cast<uint32_t>(Graphics::lastResult())); }
+                return false;
+            }
+        }
+        if (!atlas || atlasCells != shadowBudget) {
+            StorageBufferCreationOptions o;
+            o.size = shadowBudget * 4u;   // 칸마다 반정밀도 둘(m, r_b)
+            o.writable = true;
+            o.fixed = true;
+            StorageBuffer made = Graphics::createStorageBuffer(o);
+            if (!made) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("Lighting2D: 아틀라스 버퍼", static_cast<uint32_t>(Graphics::lastResult())); }
+                return false;
+            }
+            atlas = made;
+            atlasCells = shadowBudget;
+            scanSet = ShaderResourceSet();
+            atlasSet = ShaderResourceSet();
+        }
+        if (!scanSet || scanSource.get() != sources[1].get()) {
+            const StorageBuffer* sbs[1] = { &atlas };
+            const Texture* t[1] = { &sources[1] };
+            const Sampler* s[1] = { &nearest };
+            ShaderResourceSetCreationOptions o;
+            o.shader = &scanShader;
+            o.set = 0;
+            o.storageBuffers = sbs;
+            o.storageBufferCount = 1;
+            o.textures = t;
+            o.textureCount = 1;
+            o.samplers = s;
+            o.samplerCount = 1;
+            scanSet = Graphics::createShaderResourceSet(o);
+            scanSource = scanSet ? sources[1] : Texture();
+            if (!scanSet) { return false; }
+        }
+        if (!atlasSet) {
+            const StorageBuffer* sbs[1] = { &atlas };
+            ShaderResourceSetCreationOptions o;
+            o.shader = &fragmentShader;
+            o.set = 2;
+            o.storageBuffers = sbs;
+            o.storageBufferCount = 1;
+            atlasSet = Graphics::createShaderResourceSet(o);
+            if (!atlasSet) { return false; }
+        }
+        return true;
+    }
+
+    void Lighting2D::recordScan(ComputePass& pass) {
+        if (!ready || shadowMode != Shadow2DMode::HORIZON || jobs.empty() || !scanPipeline || !scanSet) { return; }
+        pass.bindPipeline(scanPipeline);
+        pass.bindSet(0, scanSet);
+        for (const ScanJob& j : jobs) {
+            const vec4 push[5] = { j.cells, j.light, j.angle, j.view, j.offset };
+            pass.push(push, sizeof(push));
+            pass.dispatch(j.rows);
+        }
     }
 
     bool Lighting2D::setAmbient(const vec3& c) {
@@ -292,12 +404,53 @@ namespace yr {
             }
             Array<uint32_t> table;
             tiles.build(circles.data(), n, TILE, columns, rows, &table);
-            const uint32_t tableStart = n * LIGHT_WORDS;
+            const uint32_t recordStart = n * LIGHT_WORDS;
+            const uint32_t tableStart = recordStart + n * RECORD_WORDS;
             words.resize(tableStart + uint32_t(table.size()));
             if (n) { std::memcpy(words.data(), gathered.data(), size_t(n) * sizeof(SceneLightData2D)); }
+            std::memset(words.data() + recordStart, 0, size_t(n) * RECORD_WORDS * 4);
             if (!table.empty()) { std::memcpy(words.data() + tableStart, table.data(), table.size() * 4); }
             if (words.empty()) { words.pushBack(0); }
-            pr.offsets = uvec4(tableStart, tableStart + columns * rows * 2, TILE, 0);
+            pr.offsets = uvec4(tableStart, tableStart + columns * rows * 2, TILE, recordStart);
+            // 그림자 주 경로(HLc): 빛 차례로 아틀라스 배정, 넘치면 그 빛은 그림자만 끔(머리말 "그림자").
+            jobs.clear();
+            shadowDropped = 0;
+            if (shadowMode == Shadow2DMode::HORIZON && prepareHorizon()) {
+                const uint32_t gwOff = detail::heightMarginOffset(sources[0].width(), view->heightMargin);
+                const uint32_t ghOff = detail::heightMarginOffset(sources[0].height(), view->heightMargin);
+                const vec4 toG(worldToCam.entry[0], worldToCam.entry[4], worldToCam.entry[1], worldToCam.entry[5]);
+                const vec4 offG(worldToCam.entry[8] + float(gwOff), worldToCam.entry[9] + float(ghOff), 0.0f, 0.0f);
+                uint32_t used = 0;
+                for (uint32_t i = directional; i < n; ++i) {
+                    const SceneLightData2D& d = gathered[i];
+                    if (!(d.spot.z > 0.5f)) { continue; }
+                    const float rangePx = d.positionRange.w * scale;
+                    uint32_t dists = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), SCAN_MAX_DISTS);   // 칸 = 반 화면 픽셀(scan 머리말)
+                    dists += dists & 1u;
+                    const bool spot = d.directionType.w > 1.5f;
+                    float a0 = -3.14159265f, span = TWO_PI;
+                    if (spot) {
+                        const float outer = std::acos(yr::clamp(d.spot.y, -1.0f, 1.0f));
+                        a0 = std::atan2(d.directionType.y, d.directionType.x) - outer;
+                        span = 2.0f * outer;
+                    }
+                    const uint32_t angles = yr::max(uint32_t(std::ceil(span * yr::max(rangePx, 1.0f))), 1u);
+                    const uint64_t cells = uint64_t(angles) * dists;
+                    if (used + cells > shadowBudget) { ++shadowDropped; continue; }
+                    const float dr = d.positionRange.w / float(dists), da = span / float(angles);
+                    const float rec[RECORD_WORDS] = { float(used), float(angles), float(dists), dr, a0, da, spot ? 0.0f : 1.0f, 0.0f };
+                    std::memcpy(words.data() + recordStart + i * RECORD_WORDS, rec, sizeof(rec));
+                    ScanJob j;
+                    j.cells = vec4(float(used), float(angles), float(dists), dr);
+                    j.light = vec4(d.positionRange.x, d.positionRange.y, d.positionRange.z, a0);
+                    j.angle = vec4(da, 0.0f, float(sources[1].width()), float(sources[1].height()));
+                    j.view = toG;
+                    j.offset = offG;
+                    j.rows = angles;
+                    jobs.pushBack(j);
+                    used += uint32_t(cells);
+                }
+            }
             const uint32_t need = uint32_t(words.size());
             if (need > storageCapacity || !storage) {
                 const uint32_t cap = yr::max(need, storageCapacity * 2);
@@ -371,6 +524,7 @@ namespace yr {
 
     void Lighting2D::record(RenderPass& pass) {
         if (!ready || !sourceSet || !lightSet) { return; }
+        if (shadowMode == Shadow2DMode::HORIZON && !atlasSet) { return; }
         const TargetLayout layout = pass.targetLayout();
         const Cached* cached = nullptr;
         for (const Cached& k : cache) {
@@ -382,6 +536,7 @@ namespace yr {
         d.pipeline = &cached->pipeline;
         d.sets[0] = &sourceSet;
         d.sets[1] = &lightSet;
+        if (shadowMode == Shadow2DMode::HORIZON) { d.sets[2] = &atlasSet; }
         d.push = push;
         d.pushSize = sizeof(push);
         d.count = 3;

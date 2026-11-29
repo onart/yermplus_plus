@@ -7,6 +7,8 @@
 //   주 경로   R16F 판단용 모의(spec-32 축 4·7, HLb 갈래 4): 점·스폿은 광원 중심 극좌표(줄 = 각도, 칸 = 거리 1 텍셀)에서 줄마다 기울기
 //             (h_L − H(r)) / r 의 누적 최솟값, 방향광은 빛 방향으로 돌린 격자에서 (H + t·k) 의 누적 최댓값. 누적값을 fp16 으로 저장하는 판과
 //             fp32 판을 같이 냄(polarVisibility·sweepVisibility). 반그림자 없이(가림 0·1).
+//   HORIZON   Lighting2D 주 경로(HLc)의 같은 식: 배정(Lighting2D::execute) + 누적(shadow2d_scan.comp — 칸마다 가림체 (H_b, r_b)) + 읽기(shadow2d_horizon.glsl —
+//             픽셀에서 본 지평선 각) — Horizon.
 #include "../../src/math/yr_math.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_algorithm.h"
@@ -233,6 +235,104 @@ namespace yr {
                 const int j = int(std::floor(t - origin.x)) - 2;   // 자기 칸·바로 앞 칸 뺌
                 if (j < 0) { return 1.0f; }
                 return m[size_t(li) * size_t(steps) + size_t(yr::min(j, steps - 1))] > p.z + t * k + BIAS ? 0.0f : 1.0f;
+            }
+        };
+
+        // ---------------------------------------------------------------- HORIZON(HLc) — 카메라 항등만
+
+        /// 빛 하나의 배정(Lighting2D::execute 와 같은 식) + 아틀라스 칸(반정밀도로 둥근 누적 최솟값).
+        struct Horizon {
+            float base = 0, angles = 0, dists = 0, dr = 1, a0 = 0, da = 1;
+            bool wrap = true;
+            Array<float> cells;  // 누적 최솟값을 낸 칸의 가림체 높이 H_b(반정밀도, 없으면 0)
+            Array<float> argr;   // 그 거리 r_b(반정밀도, 없으면 0)
+            const Light* light = nullptr;
+            static constexpr uint32_t MAX_DISTS = 1024;   // 칸 = 반 화면 픽셀(Lighting2D::execute 와 같게)
+
+            /// used 칸부터 배정. 예산을 넘으면 false(배정 없음 = 안 가림).
+            bool assign(const Light& L, uint32_t used, uint32_t budget, uint32_t* next) {
+                light = &L;
+                angles = 0;
+                const float rangePx = L.range;
+                uint32_t d = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), MAX_DISTS);
+                d += d & 1u;
+                float s0 = -3.14159265f, span = 6.28318531f;
+                wrap = L.type != 2;
+                if (L.type == 2) {
+                    const float outer = std::acos(yr::clamp(L.cosOut, -1.0f, 1.0f));
+                    s0 = std::atan2(L.dir.y, L.dir.x) - outer;
+                    span = 2.0f * outer;
+                }
+                const uint32_t na = yr::max(uint32_t(std::ceil(span * yr::max(rangePx, 1.0f))), 1u);
+                const uint64_t total = uint64_t(na) * d;
+                if (used + total > budget) { return false; }
+                base = float(used); angles = float(na); dists = float(d); dr = L.range / float(d); a0 = s0; da = span / float(na);
+                *next = used + uint32_t(total);
+                return true;
+            }
+            void build(const HeightField& hf) {
+                const int na = int(angles), nd = int(dists);
+                cells.resize(size_t(na) * size_t(nd));
+                argr.resize(size_t(na) * size_t(nd));
+                for (int a = 0; a < na; ++a) {
+                    const float th = a0 + (float(a) + 0.5f) * da;
+                    const float cx = std::cos(th), sy = std::sin(th);
+                    float run = 1e30f, runR = 0.0f, runH = 0.0f;
+                    // 표본이 든 텍셀의 가림체 후보 — shadow2d_scan.comp 의 yrBlockerAt(카메라 항등: G 버퍼 = 월드 + 오프셋).
+                    const float g0x = light->pos.x + hf.offset.x, g0y = light->pos.y + hf.offset.y;
+                    for (int j = 0; j < nd; ++j) {
+                        const float r = float(j + 1) * dr;
+                        const float gxf = g0x + cx * r, gyf = g0y + sy * r;
+                        const int tx = int(std::floor(gxf)), ty = int(std::floor(gyf));
+                        if (hf.inside(tx, ty)) {
+                            const float hh = hf.at(tx, ty);
+                            const float ex = cx > 1e-9f ? (float(tx + 1) - g0x) / cx : cx < -1e-9f ? (float(tx) - g0x) / cx : 1e30f;
+                            const float ey = sy > 1e-9f ? (float(ty + 1) - g0y) / sy : sy < -1e-9f ? (float(ty) - g0y) / sy : 1e30f;
+                            const float rx = yr::max(yr::min(ex, ey), r);
+                            const float v = (light->pos.z - hh) / rx;
+                            if (v < run) { run = v; runR = rx; runH = hh; }
+                        }
+                        cells[size_t(a) * size_t(nd) + size_t(j)] = toHalf(runH);
+                        argr[size_t(a) * size_t(nd) + size_t(j)] = toHalf(runR);
+                    }
+                }
+            }
+            static float compare(float atanSp, float m, float alpha) {
+                const float d = atanSp - std::atan(m);
+                const float t = yr::clamp((d + alpha) / (2.0f * alpha), 0.0f, 1.0f);
+                return 1.0f - t * t * (3.0f - 2.0f * t);
+            }
+            /// shadow2d_horizon.glsl: 칸의 가림체 (H_b, r_b) 로 픽셀에서 본 지평선 각과 광원 각을 견줌.
+            float visibility(const vec3& p) const {
+                if (angles < 0.5f) { return 1.0f; }
+                const float dx = p.x - light->pos.x, dy = p.y - light->pos.y;
+                const float r = std::sqrt(dx * dx + dy * dy);
+                const float fr = r / dr - 2.0f;
+                if (fr < 0.0f) { return 1.0f; }
+                const float fa = (std::atan2(dy, dx) - a0) / da - 0.5f;
+                const vec3 toL = sub(light->pos, p);
+                const float dist = std::sqrt(dot3(toL, toL));
+                const float alpha = yr::max(std::atan(light->radius / yr::max(dist, 1e-4f)), 1e-4f);
+                const float betaL = std::atan((light->pos.z - p.z - 0.01f) / r);
+                const int na = int(angles + 0.5f), nd = int(dists + 0.5f);
+                int a = int(std::floor(fa));
+                const float wa = fa - float(a);
+                const int j = int(std::floor(fr));
+                const float wj = fr - float(j);
+                int a1 = a + 1;
+                if (wrap) { a = ((a % na) + na) % na; a1 = ((a1 % na) + na) % na; }
+                else { a = yr::clamp(a, 0, na - 1); a1 = yr::clamp(a1, 0, na - 1); }
+                const int j0 = yr::min(j, nd - 1), j1 = yr::min(j + 1, nd - 1);
+                auto one = [&](int aa, int jj) {
+                    const float hb = cells[size_t(aa) * size_t(nd) + size_t(jj)];
+                    const float rb = argr[size_t(aa) * size_t(nd) + size_t(jj)];
+                    if (rb <= 0.0f || rb >= r) { return 1.0f; }
+                    const float betaB = std::atan((hb - p.z) / (r - rb));
+                    return 1.0f - compare(betaL, std::tan(betaB), alpha);   // 빛 각 > 지평선 각이면 밝음
+                };
+                const float v00 = one(a, j0), v01 = one(a, j1), v10 = one(a1, j0), v11 = one(a1, j1);
+                const float top = v00 + (v01 - v00) * wj, bottom = v10 + (v11 - v10) * wj;
+                return top + (bottom - top) * wa;
             }
         };
     }

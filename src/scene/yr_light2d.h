@@ -27,6 +27,14 @@
 //   그림자  setShadowMode(Shadow2DMode::REFERENCE)(HLb): 그림자를 드리우는 빛(setCastShadow)마다 광원 원판(setSourceRadius — 점·스폿 반지름,
 //           방향광 각반지름)의 Vogel 표본 N 개로 픽셀에서 표본점까지 높이장을 걸음 s 텍셀로 더듬어 가리지 않은 비율을 그 빛의 확산·정반사에
 //           곱합니다(셰이더 shadow2d_reference.glsl, 같은 식의 CPU 판 tests/gpu/hl_shadow_cpu.h). G 버퍼 띠 밖은 안 가림으로 봅니다.
+//           setShadowMode(Shadow2DMode::HORIZON)(HLc, spec-32 축 4·5·7·8): 그림자를 드리우는 점·스폿마다 광원 중심 극좌표 아틀라스(줄 = 각도
+//           2π·화면 반경 — 스폿은 바깥 각 범위만, 칸 = 거리 반 화면 픽셀 — 줄당 1024 상한, 짝수)를 저장 버퍼(칸 setShadowBudget 개, 칸마다 반정밀도
+//           둘 = 4 B)에 빛 차례로 이어 붙여 배정하고(넘치면 그 빛은 그림자만 끔 — shadowDroppedCount), 누적 compute 노드(shadow2d_scan.comp, 작업
+//           그룹 = 줄)가 줄마다 가림체 후보(표본이 든 텍셀의 높이와 그 텍셀을 빠져나가는 거리)의 기울기 누적 최솟값을 낸 가림체 높이 H_b 와
+//           거리 r_b 를 씁니다.
+//           화면은 2 줄 × 2 칸을 읽어 각각 픽셀에서 본 지평선 각과 광원 각의 차를 겉보기 반지름으로 smoothstep 한 뒤 쌍선형으로 섞습니다
+//           (shadow2d_horizon.glsl).
+//           누적 노드는 setGBufferNode 의 노드와 이것 뒤, 타깃 노드 앞에서 돕니다.
 //   잇기    pipe.create();                                  // SpritePipeline
 //           view.addTarget(&gbufferNode, 0, &pipe.gbuffer(), 1);       // 화면 + 띠 크기, 첨부 셋
 //           lighting.create();  lighting.setView(&view);
@@ -47,6 +55,9 @@ namespace yr {
         NONE,
         /// 기준 판: 픽셀마다 광원 원판 표본까지 높이장을 촘촘히 더듬음(시험·디버그 전용 — 느림, setReferenceQuality).
         REFERENCE,
+        /// 주 경로(HLc): 점·스폿마다 극좌표 누적 최솟값(지평선)을 compute 로 만들고 화면은 읽기 넷으로 비교(머리말 "그림자"). 방향광은 아직
+        /// 안 가림(HLf). compute 없는 백엔드(GLES·WebGL)는 HLd 전까지 거절.
+        HORIZON,
     };
 
     /// GLES3·WebGL2 판에서 빛 UBO 에 담는 빛 수의 상한(64B × 256 = 16 KB, 보장 최소 크기). 머리말 "조명".
@@ -73,7 +84,7 @@ namespace yr {
     /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다. 보기(setView)를 선행으로 걸어 보기 갱신 뒤에 빛 목록을 올립니다.
     class Lighting2D final : ExecGraph, public PassRecorder {
     public:
-        Lighting2D() = default;
+        Lighting2D();
         /// 타깃 노드의 기록 콜백이 이것이면 비웁니다(그래프 연결은 ExecGraph 가 끊음).
         ~Lighting2D() override;
         Lighting2D(const Lighting2D&) = delete;
@@ -91,6 +102,9 @@ namespace yr {
         /// 읽을 G 버퍼 텍스처(머리말 "G 버퍼" 의 첨부 0·1·2, 같은 크기). 만들기 전·빈 핸들·크기가 다름은 알린 뒤 false,
         /// 세트를 만들지 못하면 false(이전 그대로). G 버퍼 노드를 다시 만들면 다시 부릅니다.
         bool setSources(const Texture& albedo, const Texture& normalHeight, const Texture& specular);
+        /// G 버퍼를 그리는 노드(HLc): 안의 누적 compute 노드가 이 노드와 Lighting2D 를 선행으로 걸고, 타깃 노드는 누적 노드를 선행으로 겁니다.
+        /// HORIZON 이 아니면 순서만 잇고 디스패치하지 않습니다. nullptr 이면 풉니다.
+        void setGBufferNode(PassGraph* node);
         /// setTarget 이 한 것을 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐).
         void clearTarget();
         /// 환경광(선형 RGB, 알베도에 곱함). 성분이 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 (0, 0, 0).
@@ -104,6 +118,12 @@ namespace yr {
         bool setReferenceQuality(uint32_t samples = 32, float stepTexels = 1.0f);
         uint32_t getReferenceSamples() const noexcept { return referenceSamples; }
         float getReferenceStep() const noexcept { return referenceStep; }
+        /// 주 경로 아틀라스 칸 수(예산 B, 칸당 4 B, 짝수로 올림, 1024 ~ 2^26). 범위 밖은 알린 뒤 false. 다음 갱신에 버퍼를 다시 만듭니다.
+        /// 기본 2048 × 1024(8 MB).
+        bool setShadowBudget(uint32_t cells = 2048u * 1024u);
+        uint32_t getShadowBudget() const noexcept { return shadowBudget; }
+        /// 마지막 갱신에서 아틀라스 자리가 모자라 그림자를 끈 빛 수(HORIZON).
+        uint32_t shadowDroppedCount() const noexcept { return shadowDropped; }
 
         /// 마지막 갱신에서 빛 목록에 넣은 빛 수와, GLES 판 상한으로 잘라 버린 빛 수(디버그 통계).
         uint32_t lightCount() const noexcept { return listed; }
@@ -117,6 +137,19 @@ namespace yr {
             TargetLayout layout;
             Pipeline pipeline;   // 비었으면 실패 기록
         };
+        /// 누적 compute 노드의 기록 콜백.
+        struct ScanRecorder final : ComputeRecorder {
+            Lighting2D* owner = nullptr;
+            void record(ComputePass& pass) override;
+        };
+        /// 광원 하나의 누적 디스패치(push 꼴 그대로 — shadow2d_scan.comp).
+        struct ScanJob {
+            vec4 cells, light, angle, view, offset;
+            uint32_t rows;
+        };
+        void recordScan(ComputePass& pass);
+        /// HORIZON 자원(아틀라스·누적 셰이더·세트)을 지금 예산·원본으로 맞춥니다.
+        bool prepareHorizon();
         /// 보기 갱신 뒤: 빛을 모아 버퍼에 올리고 타깃 배치의 파이프라인을 준비합니다.
         void execute() override;
         /// 지금 모드의 조각 셰이더로 세트·파이프라인을 다시 잡습니다(모드를 바꿀 때).
@@ -131,7 +164,7 @@ namespace yr {
         detail::LightTiles2D tiles;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;        // 지금 모드의 것
-        ShaderModule fragmentShaders[2];    // NONE, REFERENCE
+        ShaderModule fragmentShaders[3];    // NONE, REFERENCE, HORIZON(타일 판만)
         UniformBuffer params;
         UniformBuffer lightBuffer;          // GLES 판
         StorageBuffer storage;              // 타일 판
@@ -140,6 +173,19 @@ namespace yr {
         ShaderResourceSet lightSet;         // 세트 1
         Sampler nearest;
         Texture sources[3];
+        ScanRecorder scanRecorder;
+        ComputeGraph scanNode;              // 누적(HLc)
+        PassGraph* gbufferNode = nullptr;
+        ShaderModule scanShader;
+        ComputePipeline scanPipeline;
+        StorageBuffer atlas;                // 칸마다 packHalf2x16(H_b, r_b)
+        uint32_t atlasCells = 0;            // atlas 를 만든 예산
+        ShaderResourceSet scanSet;          // 누적 세트 0
+        ShaderResourceSet atlasSet;         // 조명 세트 2
+        Texture scanSource;                 // scanSet 을 만든 높이 텍스처
+        Array<ScanJob> jobs;
+        uint32_t shadowBudget = 2048u * 1024u;
+        uint32_t shadowDropped = 0;
         View2D* view = nullptr;
         PassGraph* node = nullptr;
         int key = 0;
