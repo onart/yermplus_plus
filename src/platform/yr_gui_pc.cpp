@@ -731,6 +731,12 @@ namespace yr {
         *height = p ? WV->height : 0;
     }
 
+    void Window::getSafeArea(int* x, int* y, int* width, int* height) const {
+        *x = 0;
+        *y = 0;
+        getSize(width, height);
+    }
+
     bool Window::setSize(int width, int height){
         if(!p || width <= 0 || height <= 0 || WV->fullscreen.active()) return false;
         GLFWwindow* h = WV->handle;

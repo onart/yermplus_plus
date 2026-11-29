@@ -1374,9 +1374,11 @@ namespace yr::lab {
                 stickBase->setOpacity(stickOn ? 1.0f : 0.0f);
                 stickKnob->setOpacity(stickOn ? 1.0f : 0.0f);
                 if (stickOn) {
-                    stickBase->setOffset(stickCenter - vec2(STICK_RADIUS, STICK_RADIUS));
+                    // offset 은 루트(안전 영역) 왼쪽 위 기준, 터치는 창 좌표
+                    const vec2 origin{ root.target().x, root.target().y };
+                    stickBase->setOffset(stickCenter - origin - vec2(STICK_RADIUS, STICK_RADIUS));
                     const vec2 knob = stickCenter + push * STICK_RADIUS;
-                    stickKnob->setOffset(knob - vec2(STICK_KNOB * 0.5f, STICK_KNOB * 0.5f));
+                    stickKnob->setOffset(knob - origin - vec2(STICK_KNOB * 0.5f, STICK_KNOB * 0.5f));
                 }
             }
 
@@ -1765,7 +1767,17 @@ namespace yr::lab {
                 updateOverlay();
                 gpuParams.update();
                 paramView.update();
-                root.setTarget(ui::Rect{ 0, 0, float(pw), float(ph) });
+                {
+                    // UI 루트는 안전 영역(spec-35 SA — android 상태바·내비 바·컷아웃을 피함, PC·웹은 창 전체). 창 px 라 화면 패스 크기로 비율을 맞춤.
+                    int ww = 0, wh = 0, sx = 0, sy = 0, sw = 0, sh = 0;
+                    w.getSize(&ww, &wh);
+                    w.getSafeArea(&sx, &sy, &sw, &sh);
+                    if (ww > 0 && wh > 0 && sw > 0 && sh > 0) {
+                        const float kx = float(pw) / float(ww), ky = float(ph) / float(wh);
+                        root.setTarget(ui::Rect{ float(sx) * kx, float(sy) * ky, float(sw) * kx, float(sh) * ky });
+                    }
+                    else { root.setTarget(ui::Rect{ 0, 0, float(pw), float(ph) }); }
+                }
                 root.update();
                 input.feed(w);
                 root.update();

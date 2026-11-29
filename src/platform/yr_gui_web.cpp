@@ -590,6 +590,11 @@ namespace yr {
         *width = isValid() ? gui.width : 0;
         *height = isValid() ? gui.height : 0;
     }
+    void Window::getSafeArea(int* x, int* y, int* width, int* height) const {
+        *x = 0;
+        *y = 0;
+        getSize(width, height);
+    }
     bool Window::setSize(int, int){ return false; }
     bool Window::setRect(int, int, int, int){ return false; }
     bool Window::setDecorated(bool){ return false; }

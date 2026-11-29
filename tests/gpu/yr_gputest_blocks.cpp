@@ -44,6 +44,7 @@ namespace yr {
     GpuTestBlock* createRtMaskPerfBlock();
     GpuTestBlock* createStorageArrayBlock();
     GpuTestBlock* createSetDisturbBlock();
+    GpuTestBlock* createSafeAreaBlock();
     GpuTestBlock* createStorageCopyBlock();
     GpuTestBlock* createDrawIndirectBlock();
     GpuTestBlock* createDispatchIndirectBlock();
@@ -122,6 +123,7 @@ namespace yr {
         { "rtmaskperf", "RTD-c direct shadow cost: ms/frame, rays/frame (mask ray counter) and memory for lights 1/8/32 x YR_RTMASKPERF_MODE=map|inline|mask (full/half/quarter), mask culling checks (rays 0); capture after the frame the log names (Release, --size 1920x1080)", createRtMaskPerfBlock },
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
         { "setdisturb", "Vulkan descriptor-set disturbance: layout A (set 0 storage) -> layout B (set 0 empty, set 1) -> A again, in a compute node and a draw pass; three bands red/green/blue + counts Vulkan validation errors (must be 0; STORAGE_BUFFER backends)", createSetDisturbBlock },
+        { "safearea", "SA Window::getSafeArea self-check every frame: PC/web equal the whole window (0, 0, getSize), android inside the window and not empty (values logged); clear color only", createSafeAreaBlock },
         { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
         { "drawindirect", "IBa indirect draw from CPU-written args equals the direct draw byte for byte (left half direct, right half indirect): null mesh, indexed mesh with firstIndex/vertexOffset, instance mesh, dynamic updatable args slot; refusals (non-indirect buffer, stride smaller than the struct) draw nothing; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDrawIndirectBlock },
         { "dispatchindirect", "IBa GPU-written indirect args across nodes: compute node writes dispatch and draw args, next compute node dispatchIndirect marks a 64x64 grid, capture pass shows the grid and drawIndirect bars; exact expected image; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDispatchIndirectBlock },

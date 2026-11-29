@@ -186,6 +186,11 @@ namespace yr {
             bool setPosition(int x, int y);
             /// 창(프레임버퍼) 크기. 창 좌표 정책상 창 크기와 같은 단위입니다. 최소화면 0 일 수 있습니다.
             void getSize(int* width, int* height) const;
+            /// 안전 영역: 상태바·내비게이션 바·디스플레이 컷아웃에 가리지 않는 창 안쪽 사각형(창 좌표, getSize 와 같은 px, spec-35).
+            /// android 는 GameActivity 창 insets(systemBars 와 displayCutout 의 변마다 큰 값)를 창 크기에서 뺀 것이고, PC·웹은 창 전체
+            /// (0, 0, getSize)입니다. getSize 처럼 pollEvents 에서 갱신되는 사본이고 바뀜 콜백은 없습니다(회전·바 숨김 뒤 다시 질의).
+            /// 표면이 없거나 크기가 0 이면 모두 0. UI 루트에 넣을지는 응용이 고릅니다(엔진은 스스로 쓰지 않음).
+            void getSafeArea(int* x, int* y, int* width, int* height) const;
             bool setSize(int width, int height);
             /// 위치와 크기를 이벤트 스레드 한 번에 놓습니다(가장자리를 끌어 크기를 바꿀 때 — 따로 부르면 그 사이가 보일 수 있음).
             bool setRect(int x, int y, int width, int height);

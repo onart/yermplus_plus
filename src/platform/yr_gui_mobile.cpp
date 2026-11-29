@@ -24,6 +24,8 @@ namespace yr {
     static struct {
         android_app* app{};
         int width, height;
+        // 창 insets(px, 변마다 systemBars ∪ displayCutout). INSETS_CHANGED·표면 붙음·크기 바뀜 때 읽음(getSafeArea).
+        int insetLeft = 0, insetTop = 0, insetRight = 0, insetBottom = 0;
         bool active = false; // =true
         bool minimized = false; // APP_CMD_STOP ~ START. 화면에서 완전히 사라진 동안
         bool closed = false;
@@ -168,6 +170,20 @@ namespace yr {
     static void windowSizeCallback(int w, int h){
         gui.width = w;
         gui.height = h;
+    }
+
+    /// GameActivity 가 자바 쪽에서 받아 둔 창 insets 를 읽습니다(onAppCmd 안 — 그 사본은 INSETS_CHANGED 전에 채워짐).
+    /// 상태바·내비 바(systemBars)와 컷아웃은 겹칠 수 있어 변마다 큰 값을 씁니다. 표면(SurfaceView)은 edge-to-edge 라 창 전체이고
+    /// ANativeWindow 크기도 그 px 이라 insets 를 그대로 창 좌표에서 뺍니다.
+    static void windowInsetsCallback(){
+        if(!gui.app || !gui.app->activity) return;
+        ARect bars{}, cutout{};
+        GameActivity_getWindowInsets(gui.app->activity, GAMECOMMON_INSETS_TYPE_SYSTEM_BARS, &bars);
+        GameActivity_getWindowInsets(gui.app->activity, GAMECOMMON_INSETS_TYPE_DISPLAY_CUTOUT, &cutout);
+        gui.insetLeft = bars.left > cutout.left ? bars.left : cutout.left;
+        gui.insetTop = bars.top > cutout.top ? bars.top : cutout.top;
+        gui.insetRight = bars.right > cutout.right ? bars.right : cutout.right;
+        gui.insetBottom = bars.bottom > cutout.bottom ? bars.bottom : cutout.bottom;
     }
 
     /// lo <= v <= hi 를 비교 하나로. 부호 없는 뺄셈이라 v 가 lo 보다 작으면 큰 수가 되어 걸러집니다. lo <= hi 여야 합니다.
@@ -435,6 +451,7 @@ namespace yr {
         switch(cmd){
             case APP_CMD_INIT_WINDOW:
                 if(p->window) surfaceAttachedCallback(p->window);
+                windowInsetsCallback();
                 break;
             case APP_CMD_TERM_WINDOW:
                 // 이 콜백 안에서는 p->window 가 아직 살아 있고, 반환하면 glue 가 nullptr 로 만듭니다.
@@ -446,7 +463,9 @@ namespace yr {
                     windowSizeCallback(ANativeWindow_getWidth(p->window),
                                           ANativeWindow_getHeight(p->window));
                 }
+                windowInsetsCallback();
                 break;
+            case APP_CMD_WINDOW_INSETS_CHANGED: windowInsetsCallback(); break;
             case APP_CMD_GAINED_FOCUS: windowFocusCallback(1); break;
             case APP_CMD_LOST_FOCUS:   windowFocusCallback(0); break;
             case APP_CMD_DESTROY:      windowCloseCallback();    break;
@@ -493,6 +512,7 @@ namespace yr {
         if(gui.app->window){
             // 창보다 표면이 먼저 와 있던 경우. INIT_WINDOW 는 이미 지나갔으므로 여기서 붙입니다.
             surfaceAttachedCallback(gui.app->window);
+            windowInsetsCallback();
         }
         else{
             gui.width = 0;
@@ -856,6 +876,22 @@ namespace yr {
     void Window::getSize(int* width, int* height) const {
         *width = isValid() ? (gui.surfaceLost ? 0 : gui.width) : 0;
         *height = isValid() ? (gui.surfaceLost ? 0 : gui.height) : 0;
+    }
+    void Window::getSafeArea(int* x, int* y, int* width, int* height) const {
+        int w = 0, h = 0;
+        getSize(&w, &h);
+        // 창 안으로 자름(insets 가 창보다 크거나 음수인 순간 — 회전 중 크기·insets 가 따로 올 때)
+        int l = gui.insetLeft < 0 ? 0 : (gui.insetLeft > w ? w : gui.insetLeft);
+        int t = gui.insetTop < 0 ? 0 : (gui.insetTop > h ? h : gui.insetTop);
+        int r = w - (gui.insetRight < 0 ? 0 : gui.insetRight);
+        int b = h - (gui.insetBottom < 0 ? 0 : gui.insetBottom);
+        if(r < l) r = l;
+        if(b < t) b = t;
+        if(w == 0 || h == 0){ l = 0; t = 0; r = 0; b = 0; }
+        *x = l;
+        *y = t;
+        *width = r - l;
+        *height = b - t;
     }
     bool Window::setSize(int, int){ return false; }
     bool Window::setRect(int, int, int, int){ return false; }
