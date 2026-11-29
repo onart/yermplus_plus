@@ -1,5 +1,5 @@
-# testrec_cov=1	test=gpu/motionvec	backend=d3d11	tree=a4a74452d1195e7f9cef9a55075b51405cfb80db
-# commit=84a3b2c8ff52273424caa55a0cf05d0ec19c6d00	functions=2365/27128	exit=0
+# testrec_cov=1	test=gpu/motionvec	backend=d3d11	tree=7be52b656bdbdc210131cfdc2f49c7798ca84b6b
+# commit=574bb77fd571e9abc025e5f1217e7c336007d504	functions=2365/27139	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	79588f83c487616e4e9e037c87ad4d2e871d6152	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-
