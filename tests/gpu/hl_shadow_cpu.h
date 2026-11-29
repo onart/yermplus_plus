@@ -8,7 +8,7 @@
 //             (h_L − H(r)) / r 의 누적 최솟값, 방향광은 빛 방향으로 돌린 격자에서 (H + t·k) 의 누적 최댓값. 누적값을 fp16 으로 저장하는 판과
 //             fp32 판을 같이 냄(polarVisibility·sweepVisibility). 반그림자 없이(가림 0·1).
 //   HORIZON   Lighting2D 주 경로(HLc)의 같은 식: 배정(Lighting2D::execute) + 누적(shadow2d_scan.comp — 칸마다 가림체 (H_b, r_b)) + 읽기(shadow2d_horizon.glsl —
-//             픽셀에서 본 지평선 각) — Horizon.
+//             픽셀에서 본 지평선 각) — Horizon. 방향광 회전 격자(HLf)도 Horizon(assignDirectional — 배정·간격 배율, build·visibility 의 방향광 판).
 #include "../../src/math/yr_math.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_algorithm.h"
@@ -245,7 +245,11 @@ namespace yr {
             float base = 0, angles = 0, dists = 0, dr = 1, a0 = 0, da = 1;
             bool wrap = true;
             Array<float> cells;  // 누적 최솟값을 낸 칸의 가림체 높이 H_b(반정밀도, 없으면 0)
-            Array<float> argr;   // 그 거리 r_b(반정밀도, 없으면 0)
+            Array<float> argr;   // 그 거리 r_b(반정밀도, 없으면 0) — 방향광은 s_b(fp32 로 되살린 값, 없으면 1e30)
+            // 방향광(HLf): 격자 모서리 p0, 줄 간격 dl(칸 크기는 dr), 나아가는 2D 방향 d, 고도 기울기 k, 간격 배율 sigma.
+            bool directional = false;
+            vec2 p0{ 0, 0 }, dvec{ 1, 0 };
+            float dl = 1, k = 0, sigma = 1;
             const Light* light = nullptr;
             static constexpr uint32_t MAX_DISTS = 1024;   // 칸 = 반 화면 픽셀(Lighting2D::execute 와 같게)
 
@@ -285,7 +289,104 @@ namespace yr {
                 if (na == 0) { return; }
                 dr = L.range / float(nd); a0 = s0; da = span / float(na);
             }
+            /// 방향광 배정(Lighting2D::execute 의 HLf 단계와 같은 식, 카메라 항등 — 화면 픽셀 = 월드). per = 이 빛의 칸 예산.
+            void assignDirectional(const Light& L, uint32_t per, const HeightField& hf) {
+                light = &L;
+                directional = true;
+                wrap = false;
+                const float lxy = std::sqrt(L.dir.x * L.dir.x + L.dir.y * L.dir.y);
+                dvec = vec2(L.dir.x / lxy, L.dir.y / lxy);
+                const vec2 nv(-dvec.y, dvec.x);
+                k = -L.dir.z / lxy;
+                const vec2 corners[4] = { vec2(-hf.offset.x, -hf.offset.y), vec2(float(hf.w) - hf.offset.x, -hf.offset.y),
+                                          vec2(-hf.offset.x, float(hf.ht) - hf.offset.y), vec2(float(hf.w) - hf.offset.x, float(hf.ht) - hf.offset.y) };
+                float s0 = INFINITY, s1 = -INFINITY, l0 = INFINITY, l1 = -INFINITY;
+                for (const vec2& c : corners) {
+                    const float s = c.x * dvec.x + c.y * dvec.y, l = c.x * nv.x + c.y * nv.y;
+                    s0 = yr::min(s0, s); s1 = yr::max(s1, s); l0 = yr::min(l0, l); l1 = yr::max(l1, l);
+                }
+                const float drBase = 0.5f, dlBase = 1.0f;
+                auto fit = [&](float sg, uint32_t* rows, uint32_t* cc) {
+                    *rows = yr::max(uint32_t(std::ceil((l1 - l0) / (dlBase * sg))), 1u);
+                    *cc = uint32_t(std::ceil((s1 - s0) / (drBase * sg))) + 1u;
+                };
+                auto over = [&](uint32_t r, uint32_t cc) { return uint64_t(r) * cc > per || cc > 8192u || r > 65535u; };
+                sigma = 1.0f;
+                uint32_t rowsN, cellsN;
+                fit(sigma, &rowsN, &cellsN);
+                if (over(rowsN, cellsN)) {
+                    sigma = yr::max(std::sqrt(float(uint64_t(rowsN) * cellsN) / float(per)), 1.0f);
+                    fit(sigma, &rowsN, &cellsN);
+                    while (over(rowsN, cellsN)) { sigma *= 1.01f; fit(sigma, &rowsN, &cellsN); }
+                }
+                angles = float(rowsN); dists = float(cellsN);
+                dr = drBase * sigma; dl = dlBase * sigma;
+                p0 = vec2(dvec.x * s0 + nv.x * l0, dvec.y * s0 + nv.y * l0);
+            }
+            /// 방향광 누적(shadow2d_scan.comp 방향광 판 — fragment 면 shadow2d_seed·step: s_x 를 상위 + 나머지 반정밀도로, 값은 되살려 견줌).
+            void buildDirectional(const HeightField& hf, bool fragment) {
+                const int na = int(angles), nd = int(dists);
+                cells.resize(size_t(na) * size_t(nd));
+                argr.resize(size_t(na) * size_t(nd));
+                const vec2 nv(-dvec.y, dvec.x);
+                for (int a = 0; a < na; ++a) {
+                    const float off = (float(a) + 0.5f) * dl;
+                    const vec2 o(p0.x + nv.x * off, p0.y + nv.y * off);
+                    const float g0x = o.x + hf.offset.x, g0y = o.y + hf.offset.y;
+                    float run = 1e30f, runS = 0.0f, runH = 0.0f;
+                    for (int j = 0; j < nd; ++j) {
+                        const float r = float(j) * dr;
+                        const float gxf = g0x + dvec.x * r, gyf = g0y + dvec.y * r;
+                        const int tx = int(std::floor(gxf)), ty = int(std::floor(gyf));
+                        if (hf.inside(tx, ty)) {
+                            const float hh = hf.at(tx, ty);
+                            const float ex = dvec.x > 1e-9f ? (float(tx + 1) - g0x) / dvec.x : dvec.x < -1e-9f ? (float(tx) - g0x) / dvec.x : 1e30f;
+                            const float ey = dvec.y > 1e-9f ? (float(ty + 1) - g0y) / dvec.y : dvec.y < -1e-9f ? (float(ty) - g0y) / dvec.y : 1e30f;
+                            float rx = yr::max(yr::min(ex, ey), r);
+                            float hv = hh;
+                            if (fragment) { const float hi = toHalf(rx); rx = hi + toHalf(rx - hi); hv = toHalf(hh); }
+                            const float v = -(hv + k * rx);
+                            if (v < run) { run = v; runS = rx; runH = hv; }
+                        }
+                        const size_t idx = size_t(a) * size_t(nd) + size_t(j);
+                        if (run > 1e29f) { cells[idx] = 0.0f; argr[idx] = 1e30f; }
+                        else if (fragment) { cells[idx] = runH; argr[idx] = runS; }
+                        else { cells[idx] = toHalf(runH); argr[idx] = r + toHalf(runS - r); }
+                    }
+                }
+            }
+            /// shadow2d_horizon.glsl 의 yrShadowDirectional.
+            float visibilityDirectional(const vec3& p) const {
+                if (angles < 0.5f) { return 1.0f; }
+                const float lxy = std::sqrt(light->dir.x * light->dir.x + light->dir.y * light->dir.y);
+                const float qx = p.x - p0.x, qy = p.y - p0.y;
+                const float sp = qx * dvec.x + qy * dvec.y, lp = qx * -dvec.y + qy * dvec.x;
+                const float fr = sp / dr - 1.0f;
+                if (fr < 0.0f) { return 1.0f; }
+                const float fa = lp / dl - 0.5f;
+                const float elevation = std::atan2(-light->dir.z, lxy);
+                const float alpha = yr::max(light->radius, 1e-4f);
+                const int na = int(angles + 0.5f), nd = int(dists + 0.5f);
+                const int a = int(std::floor(fa));
+                const float wa = fa - float(a);
+                const int j = int(std::floor(fr));
+                const float wj = fr - float(j);
+                const int a0 = yr::clamp(a, 0, na - 1), a1 = yr::clamp(a + 1, 0, na - 1);
+                const int j0 = yr::min(j, nd - 1), j1 = yr::min(j + 1, nd - 1);
+                auto one = [&](int aa, int jj) {
+                    const float hb = cells[size_t(aa) * size_t(nd) + size_t(jj)];
+                    const float sb = argr[size_t(aa) * size_t(nd) + size_t(jj)];
+                    if (!(sb < sp)) { return 1.0f; }
+                    const float betaB = std::atan((hb - p.z - BIAS) / (sp - sb));
+                    const float t = yr::clamp((elevation - betaB + alpha) / (2.0f * alpha), 0.0f, 1.0f);
+                    return t * t * (3.0f - 2.0f * t);
+                };
+                const float v00 = one(a0, j0), v01 = one(a0, j1), v10 = one(a1, j0), v11 = one(a1, j1);
+                const float top = v00 + (v01 - v00) * wj, bottom = v10 + (v11 - v10) * wj;
+                return top + (bottom - top) * wa;
+            }
             void build(const HeightField& hf, bool halfV = false) {
+                if (directional) { buildDirectional(hf, halfV); return; }
                 const int na = int(angles), nd = int(dists);
                 cells.resize(size_t(na) * size_t(nd));
                 argr.resize(size_t(na) * size_t(nd));
@@ -320,6 +421,7 @@ namespace yr {
             }
             /// shadow2d_horizon.glsl: 칸의 가림체 (H_b, r_b) 로 픽셀에서 본 지평선 각과 광원 각을 견줌.
             float visibility(const vec3& p) const {
+                if (directional) { return visibilityDirectional(p); }
                 if (angles < 0.5f) { return 1.0f; }
                 const float dx = p.x - light->pos.x, dy = p.y - light->pos.y;
                 const float r = std::sqrt(dx * dx + dy * dy);

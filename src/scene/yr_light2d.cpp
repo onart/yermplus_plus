@@ -42,7 +42,9 @@ namespace yr {
         constexpr uint32_t RECORD_WORDS = 8;      // 그림자 배정 기록(shadow2d_horizon.glsl "기록")
         constexpr uint32_t SCAN_MAX_DISTS = 1024; // shadow2d_scan.comp 의 스레드 × 칸
         constexpr float TWO_PI = 6.28318531f;
-        constexpr uint32_t ATLAS_WIDTH = 1024;    // fragment 길 아틀라스 폭(shadow2d_fragment.glsl)
+        constexpr uint32_t ATLAS_WIDTH = 2048;    // fragment 길 아틀라스 폭(shadow2d_fragment.glsl)
+        constexpr uint32_t DIRECTIONAL_MAX_CELLS = 8192;   // 방향광 줄당 칸 상한(fragment 길 걸음 13 = Lighting2D::FRAGMENT_STEPS)
+        constexpr uint32_t DIRECTIONAL_MAX_ROWS = 65535;   // 디스패치 x 상한
     }
 
     Lighting2D::Lighting2D() : scanNode(nullptr) {
@@ -70,7 +72,7 @@ namespace yr {
     void Lighting2D::wire() {
         // fragment 길 노드 사슬은 실행 밖(여기 — setTarget·setShadowMode·setHorizonPath)에서만 만들고 잇습니다(갱신 중 구조 변경 금지).
         // 패스는 prepareFragment 가 갱신마다 갈아 끼웁니다(처음엔 빈 패스).
-        if (shadowMode == Shadow2DMode::HORIZON && fragmentPath() && !fragmentNodes[0]) {   // 누적 → 표본 → 걸음 1 … → 걸음 10
+        if (shadowMode == Shadow2DMode::HORIZON && fragmentPath() && !fragmentNodes[0]) {   // 누적 → 표본 → 걸음 1 … → 걸음 13(방향광 줄 8192 칸)
             for (uint32_t i = 0; i <= FRAGMENT_STEPS; ++i) {
                 fragmentNodes[i] = makeUnique<PassGraph>(atlasPasses[i & 1u], &fragmentRecorders[i]);
                 fragmentNodes[i]->setPredecessor(0, i == 0 ? static_cast<ExecGraph*>(&scanNode) : static_cast<ExecGraph*>(fragmentNodes[i - 1].get()));
@@ -305,7 +307,7 @@ namespace yr {
 
     bool Lighting2D::prepareFragment() {
         if (!Graphics::supportsFormat(TextureFormat::RGBA16_FLOAT, FormatUsage::COLOR_TARGET)) { return false; }
-        const uint32_t rows = (shadowBudget + ATLAS_WIDTH - 1) / ATLAS_WIDTH;
+        const uint32_t rows = (shadowBudget + directionalBudget + ATLAS_WIDTH - 1) / ATLAS_WIDTH;
         if (!atlasPasses[0] || atlasRows != rows) {
             RenderPassCreationOptions po;
             po.width = ATLAS_WIDTH;
@@ -419,6 +421,12 @@ namespace yr {
         return true;
     }
 
+    bool Lighting2D::setDirectionalShadowBudget(uint32_t cells) {
+        if (cells < 1024u || cells > (1u << 26)) { YR_DEBUG_ALERT("Lighting2D::setDirectionalShadowBudget: 1024 ~ 2^26 밖", cells); return false; }
+        directionalBudget = (cells + 1u) & ~1u;
+        return true;
+    }
+
     bool Lighting2D::prepareHorizon() {
         if (!scanPipeline) {
             ComputePipelineCreationOptions cp;
@@ -429,9 +437,9 @@ namespace yr {
                 return false;
             }
         }
-        if (!atlas || atlasCells != shadowBudget) {
+        if (!atlas || atlasCells != shadowBudget + directionalBudget) {
             StorageBufferCreationOptions o;
-            o.size = shadowBudget * 4u;   // 칸마다 반정밀도 둘(m, r_b)
+            o.size = (shadowBudget + directionalBudget) * 4u;   // 칸마다 반정밀도 둘(H_b, r_b) — 방향광 예산은 뒤쪽
             o.writable = true;
             o.fixed = true;
             StorageBuffer made = Graphics::createStorageBuffer(o);
@@ -440,7 +448,7 @@ namespace yr {
                 return false;
             }
             atlas = made;
-            atlasCells = shadowBudget;
+            atlasCells = shadowBudget + directionalBudget;
             scanSet = ShaderResourceSet();
             atlasSet = ShaderResourceSet();
         }
@@ -569,8 +577,9 @@ namespace yr {
         }
         listed = n;
 
-        // 3. 그림자 주 경로(HLc·HLd): 빛 차례로 아틀라스 배정, 넘치면 그 빛은 그림자만 끔(머리말 "그림자"). 기록은 빛마다 2 vec4
-        //    (시작 칸, 각도 줄, 거리 칸, 칸 크기), (시작 각, 각 간격, 감쌈, 0) — compute 길은 빛 단어 뒤에, fragment 길은 기록 UBO 에.
+        // 3. 그림자 주 경로(HLc·HLd·HLe·HLf): 점·스폿은 배분(allocate) 뒤 빛 차례로 아틀라스 배정, 방향광은 그 뒤 방향광 예산에(머리말 "그림자").
+        //    기록은 빛마다 2 vec4 (시작 칸, 각도 줄, 거리 칸, 칸 크기), (시작 각, 각 간격, 감쌈, 0) — 방향광은 (시작 칸, 줄, 줄당 칸, 칸 크기),
+        //    (격자 모서리 xy, 줄 간격, 1) — compute 길은 빛 단어 뒤에, fragment 길은 기록 UBO 에.
         const float sx = std::sqrt(worldToCam.entry[0] * worldToCam.entry[0] + worldToCam.entry[1] * worldToCam.entry[1]);
         const float sy = std::sqrt(worldToCam.entry[4] * worldToCam.entry[4] + worldToCam.entry[5] * worldToCam.entry[5]);
         const float scale = yr::max(sx, sy);
@@ -590,10 +599,15 @@ namespace yr {
             const float rx0 = -float(gwOff), ry0 = -float(ghOff), rx1 = float(w) + float(gwOff), ry1 = float(h) + float(ghOff);
             requests.clear();
             requestLight.clear();
+            uint32_t dirShadows = 0;   // 그림자 드리우는 방향광(2D 방향이 있는 것)
+            for (uint32_t i = 0; i < directional; ++i) {
+                const SceneLightData2D& d = gathered[i];
+                if (d.spot.z > 0.5f && d.directionType.x * d.directionType.x + d.directionType.y * d.directionType.y > 1e-12f) { ++dirShadows; }
+            }
             for (uint32_t i = directional; i < n; ++i) {
                 const SceneLightData2D& d = gathered[i];
                 if (!(d.spot.z > 0.5f)) { continue; }
-                if (frag && (i >= LIGHT2D_UNIFORM_MAX || requests.size() >= LIGHT2D_UNIFORM_MAX)) { ++shadowDropped; continue; }   // 기록·작업 UBO 상한
+                if (frag && (i >= LIGHT2D_UNIFORM_MAX || requests.size() + dirShadows >= LIGHT2D_UNIFORM_MAX)) { ++shadowDropped; continue; }   // 기록·작업 UBO 상한
                 const float rangePx = d.positionRange.w * scale;
                 uint32_t dists = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), SCAN_MAX_DISTS);   // 칸 = 반 화면 픽셀(scan 머리말)
                 dists += dists & 1u;
@@ -647,6 +661,58 @@ namespace yr {
                 used += uint32_t(cells);
                 maxDists = yr::max(maxDists, dists);
             }
+            // 방향광 회전 격자(HLf): 예산 뒤쪽에 빛마다 directionalBudget / dirShadows 칸. 간격 기준(배율 1)은 길 0.5·옆 1 G 버퍼 픽셀.
+            lastDirectionalScale = 1.0f;
+            if (dirShadows) {
+                const uint32_t per = directionalBudget / dirShadows;
+                const float* gc = g.entry;   // 카메라 픽셀 → 월드
+                const float gwF = float(sources[1].width()), ghF = float(sources[1].height());
+                const vec2 corners[4] = { vec2(-float(gwOff), -float(ghOff)), vec2(gwF - float(gwOff), -float(ghOff)),
+                                          vec2(-float(gwOff), ghF - float(ghOff)), vec2(gwF - float(gwOff), ghF - float(ghOff)) };
+                for (uint32_t i = 0; i < directional; ++i) {
+                    const SceneLightData2D& d = gathered[i];
+                    const float lxy2 = d.directionType.x * d.directionType.x + d.directionType.y * d.directionType.y;
+                    if (!(d.spot.z > 0.5f) || !(lxy2 > 1e-12f)) { continue; }
+                    const float lxy = std::sqrt(lxy2);
+                    const vec2 dv(d.directionType.x / lxy, d.directionType.y / lxy), nv(-dv.y, dv.x);
+                    const float k = -d.directionType.z / lxy;
+                    float s0 = INFINITY, s1 = -INFINITY, l0 = INFINITY, l1 = -INFINITY;
+                    for (const vec2& cp : corners) {
+                        const float wx = gc[0] * cp.x + gc[4] * cp.y + gc[8], wy = gc[1] * cp.x + gc[5] * cp.y + gc[9];
+                        const float s = wx * dv.x + wy * dv.y, l = wx * nv.x + wy * nv.y;
+                        s0 = yr::min(s0, s); s1 = yr::max(s1, s); l0 = yr::min(l0, l); l1 = yr::max(l1, l);
+                    }
+                    const float drBase = 0.5f / scale, dlBase = 1.0f / scale;
+                    auto fit = [&](float sigma, uint32_t* rows, uint32_t* cellsPerRow) {
+                        *rows = yr::max(uint32_t(std::ceil((l1 - l0) / (dlBase * sigma))), 1u);
+                        *cellsPerRow = uint32_t(std::ceil((s1 - s0) / (drBase * sigma))) + 1u;
+                    };
+                    auto over = [&](uint32_t r, uint32_t cc) { return uint64_t(r) * cc > per || cc > DIRECTIONAL_MAX_CELLS || r > DIRECTIONAL_MAX_ROWS; };
+                    float sigma = 1.0f;
+                    uint32_t rowsN, cellsN;
+                    fit(sigma, &rowsN, &cellsN);
+                    if (over(rowsN, cellsN)) {
+                        sigma = yr::max(std::sqrt(float(uint64_t(rowsN) * cellsN) / float(per)), 1.0f);
+                        fit(sigma, &rowsN, &cellsN);
+                        while (over(rowsN, cellsN)) { sigma *= 1.01f; fit(sigma, &rowsN, &cellsN); }
+                    }
+                    const float dr = drBase * sigma, dl = dlBase * sigma;
+                    const vec2 p0(dv.x * s0 + nv.x * l0, dv.y * s0 + nv.y * l0);
+                    recordData[size_t(i) * 2] = vec4(float(used), float(rowsN), float(cellsN), dr);
+                    recordData[size_t(i) * 2 + 1] = vec4(p0.x, p0.y, dl, 1.0f);
+                    ScanJob jb;
+                    jb.cells = vec4(float(used), float(rowsN), float(cellsN), dr);
+                    jb.light = vec4(p0.x, p0.y, k, 0.0f);
+                    jb.angle = vec4(dl, 1.0f, gwF, ghF);
+                    jb.view = toG;
+                    jb.offset = vec4(offG.x, offG.y, dv.x, dv.y);
+                    jb.rows = rowsN;
+                    jobs.pushBack(jb);
+                    used += rowsN * cellsN;
+                    maxDists = yr::max(maxDists, cellsN);
+                    lastDirectionalScale = yr::max(lastDirectionalScale, sigma);
+                }
+            }
         }
         if (frag && !jobs.empty()) {
             jobData.resize(2 + jobs.size() * 3);
@@ -655,7 +721,7 @@ namespace yr {
             for (size_t k = 0; k < jobs.size(); ++k) {
                 jobData[2 + k * 3] = jobs[k].light;
                 jobData[2 + k * 3 + 1] = jobs[k].cells;
-                jobData[2 + k * 3 + 2] = vec4(jobs[k].angle.x, 0.0f, 0.0f, 0.0f);
+                jobData[2 + k * 3 + 2] = vec4(jobs[k].angle.x, jobs[k].angle.y, jobs[k].offset.z, jobs[k].offset.w);
             }
             const uint32_t nr = yr::min(n, LIGHT2D_UNIFORM_MAX);
             if (!jobBuffer.update(jobData.data(), 0, 0, uint32_t(jobData.size() * sizeof(vec4))) ||

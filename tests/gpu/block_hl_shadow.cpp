@@ -10,7 +10,8 @@
 // R16F 모의(로그만): 같은 높이장으로 주 경로(점·스폿 극좌표 누적 최솟값, 방향광 회전 격자 누적 최댓값)를 fp32·fp16 으로 — 반지름 0 기준 판과의
 // 판정 뒤집힘 비율과 fp16↔fp32 다름 비율.
 // 판 hl_shadow_horizon(YR_HL_SHADOW=horizon, spec-32 HLc): 같은 장면을 Shadow2DMode::HORIZON 으로 그려 같은 식의 CPU 주 경로(hl_shadow_cpu.h
-// Horizon — 방향광은 HLf 전이라 안 가림)와 대조, 기준 판 대비 오차(빛마다 가시성 평균·최대 차, 0.5 판정 뒤집힘, 반그림자 픽셀 수 비)를 로그로.
+// Horizon — 방향광은 회전 격자, HLf)와 대조, 기준 판 대비 오차(빛마다 가시성 평균·최대 차, 0.5 판정 뒤집힘, 반그림자 픽셀 수 비)를 로그로.
+// 방향광 격자는 기본 방향광 예산(1M 칸)이 모자라 간격 배율 > 1, 줄이 1024 칸보다 김(이어 받기) — directionalShadowScale 이 CPU 배정과 같은지.
 // 프레임 1 은 예산을 700k 칸으로 줄여 배분이 배율을 낮추는지(shadowScale < 1, 끈 빛 0 — HLe) 보고 프레임 2 부터 기본 예산으로 되돌림.
 // 판 hl_shadow_horizon_fragment(YR_HL_SHADOW=horizon_fragment, spec-32 HLd): 같은 것을 Horizon2DPath::FRAGMENT(텍스처 ping-pong)로 —
 // CPU 주 경로도 후보 기울기를 반정밀도로 견줌.
@@ -138,12 +139,14 @@ namespace yr {
                 // 거절 길.
                 const bool rejects = ok && !lighting.setReferenceQuality(0, 1.0f) && !lighting.setReferenceQuality(16, 0.1f) &&
                                      !dirL.setSourceRadius(1.0f) && !pointL.setSourceRadius(-1.0f) && !lighting.setShadowBudget(100u) &&
-                                     !lighting.setShadowBudget(1u << 27) &&
+                                     !lighting.setShadowBudget(1u << 27) && !lighting.setDirectionalShadowBudget(100u) &&
+                                     lighting.getDirectionalShadowBudget() == DIRECTIONAL_BUDGET &&
                                      lighting.getReferenceSamples() == uint32_t(SAMPLES) && pointL.getSourceRadius() == L[1].radius;
                 buildHeightField();
                 if (horizon) {   // CPU 주 경로: 같은 배정(빛 차례 — 점 다음 스폿)
                     uint32_t used = 0, next = 0;
-                    hor[0].light = &L[0];   // 방향광: 배정 없음(HLf 전)
+                    hor[0].assignDirectional(L[0], DIRECTIONAL_BUDGET, hf);
+                    hor[0].build(hf, fragment);
                     hor[1].assign(L[1], used, BUDGET, &next); used = next;
                     hor[2].assign(L[2], used, BUDGET, &next);
                     hor[1].build(hf, fragment);
@@ -184,8 +187,8 @@ namespace yr {
                             if (s.x > 0 || s.y > 0 || s.z > 0) {
                                 float v;
                                 if (horizon) {
-                                    v = k == 0 ? 1.0f : hor[k].visibility(pp);
-                                    if (k > 0) {   // 기준 판 대비 오차(로그)
+                                    v = hor[k].visibility(pp);
+                                    {   // 기준 판 대비 오차(로그)
                                         const float ref = referenceVisibility(hf, L[k], pp, SAMPLES, 1.0f);
                                         const float e = std::fabs(v - ref);
                                         errSum[k] += e; errMax[k] = yr::max(errMax[k], e); ++errCount[k];
@@ -215,8 +218,8 @@ namespace yr {
                 }
                 bool pass = checked > 0 && float(over) <= ALLOW_RATIO * float(checked) && shadowed >= MIN_SHADOWED;
                 if (horizon) {
-                    const char* names[3] = { "", "point", "spot" };
-                    for (int k = 1; k < 3; ++k) {
+                    const char* names[3] = { "directional", "point", "spot" };
+                    for (int k = 0; k < 3; ++k) {
                         std::printf("[hl_shadow] horizon vs reference %s: pixels %d, mean %.4f, max %.3f, flips %d (%.3f%%), penumbra px horizon %d / reference %d\n",
                                     names[k], errCount[k], errSum[k] / float(yr::max(errCount[k], 1)), errMax[k], flips[k],
                                     100.0f * float(flips[k]) / float(yr::max(errCount[k], 1)), penHorizon[k], penReference[k]);
@@ -224,6 +227,10 @@ namespace yr {
                     std::printf("[hl_shadow] budget: small scale %.3f (want < 1) dropped %d (want 0), now scale %.3f dropped %u (want 1, 0)\n", double(scaleSmall),
                                 droppedSmall, double(lighting.shadowScale()), lighting.shadowDroppedCount());
                     pass = pass && droppedSmall == 0 && scaleSmall < 1.0f && lighting.shadowDroppedCount() == 0 && lighting.shadowScale() == 1.0f;
+                    const float ds = lighting.directionalShadowScale();
+                    std::printf("[hl_shadow] directional grid: %d rows x %d cells, scale gpu %.4f cpu %.4f (want same within 1e-3, > 1)\n", int(hor[0].angles), int(hor[0].dists),
+                                double(ds), double(hor[0].sigma));
+                    pass = pass && std::fabs(ds - hor[0].sigma) < 1e-3f && ds > 1.0f && hor[0].dists > 1024.0f;
                 }
                 std::printf("[hl_shadow] f%u: checked %d, shadowed %d, over %d (%.3f%%, allow %.1f%%), max %d at (%d,%d)\n", frame, checked, shadowed, over,
                             100.0f * float(over) / float(yr::max(checked, 1)), 100.0f * ALLOW_RATIO, maxDiff, wx, wy);
@@ -324,7 +331,7 @@ namespace yr {
                 }
             }
 
-            static constexpr uint32_t BUDGET = 2048u * 1024u, SMALL_BUDGET = 700000u;
+            static constexpr uint32_t BUDGET = 2048u * 1024u, SMALL_BUDGET = 700000u, DIRECTIONAL_BUDGET = 1024u * 1024u;
             UniquePtr<PassGraph> gbufferNode;
             HeightField hf;
             bool horizon = false;

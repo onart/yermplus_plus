@@ -1,19 +1,23 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 2D 높이장 그림자 주 경로(spec-32 HLc, Shadow2DMode::HORIZON)의 누적: 작업 그룹 하나가 광원 하나의 각도 줄 하나를 맡습니다.
-// 줄 a 의 각 θ = 시작 각 + (a + 0.5)·각 간격, 칸 j(0..거리 칸 − 1) 의 표본 거리 r_j = (j + 1)·칸 크기(월드, 칸 크기 ≈ 0.5 화면 픽셀).
+// 2D 높이장 그림자 주 경로(spec-32 HLc, Shadow2DMode::HORIZON)의 누적: 작업 그룹 하나가 광원 하나의 줄 하나를 맡습니다.
+// 점·스폿(극좌표): 줄 a 의 각 θ = 시작 각 + (a + 0.5)·각 간격, 칸 j(0..거리 칸 − 1) 의 표본 거리 r_j = (j + 1)·칸 크기(월드, 칸 크기 ≈ 0.5 화면 픽셀).
 // 표본이 든 G 버퍼 텍셀(가까운 텍셀)의 높이 H 와, 광선이 그 텍셀을 빠져나가는 거리 r_x(텍셀 가장자리 — 각도에 따라 연속)로 가림체 후보
 // (기울기 (h_L − H) / r_x, 거리 r_x, 높이 H)를 냅니다. 가림체 꼭대기의 가장 먼 점이 가장 작은 기울기를 주고, r_x 가 연속이라 r_b 가 칸으로
 // 끊겨 그림자 끝이 계단이 되던 것이 없어집니다. 표본 간격이 반 텍셀이라 경계에서 표본 하나의 텍셀이 백엔드 cos·sin 정밀도로 뒤집혀도 같은
 // 텍셀을 다른 표본이 잡습니다(결정 기록 HLc). 띠 밖은 가리지 않음. 공유 메모리 스캔으로 누적 최솟값을 낸 후보(같으면 가까운 쪽)의
 // (H_b, r_b) 를 칸마다 packHalf2x16 으로 씁니다(가림체 없음은 (0, 0)). m 대신 H_b 를 두는 것은 H_b = h_L − m·r_b 되살리기가 비슷한 큰 수의
 // 뺄셈이라 반정밀도 오차가 불어나기 때문이고, 넣기 전에 반정밀도 격자로 가장 가까운 짝수 반올림(yrRoundHalf)을 해 두어 백엔드의 변환
-// 반올림(D3D f32tof16 은 0 쪽 버림)과 무관하게 같은 비트가 됩니다. 디스패치 = 광원 하나(push), x = 각도 줄 수.
+// 반올림(D3D f32tof16 은 0 쪽 버림)과 무관하게 같은 비트가 됩니다.
+// 방향광(회전 격자, HLf — angle.y = 1): 줄 a 의 시작점 = 격자 모서리 + (a + 0.5)·줄 간격·n(n = d 의 왼쪽 수직), 칸 j 의 표본 거리 s_j = j·칸 크기를
+// d(빛이 나아가는 2D 방향) 쪽으로. 후보 값은 −(H + k·s_x)(k = 고도각 tan, s_x 는 빠져나가는 거리)로 같은 누적 최솟값(= H + k·s 의 누적 최댓값)이고,
+// 칸에는 (H_b, s_b − s_j) 를 씁니다(가림체 없음은 (0, 65504)) — s_b 그대로는 줄 길이(수천)에서 반정밀도 간격이 2 라서.
+// 줄이 1024 칸(스레드 256 × 4)보다 길면 1024 칸 묶음마다 스캔하고 앞 묶음의 끝 값을 이어 받습니다(축 7). 디스패치 = 광원 하나(push), x = 줄 수.
 // tests/gpu/hl_shadow_cpu.h 의 Horizon 과 같은 식입니다.
 #include "yr_shader.glsl"
 
 #define YR_SCAN_THREADS 256
-#define YR_SCAN_CELLS 4   // 스레드당 칸(줄당 최대 1024)
+#define YR_SCAN_CELLS 4   // 스레드당 칸(묶음당 1024)
 
 layout(local_size_x = YR_SCAN_THREADS) in;
 
@@ -32,25 +36,24 @@ float yrRoundHalf(float x) {
 }
 
 layout(push_constant) uniform Push {
-    vec4 cells;     // 시작 칸, 각도 줄 수, 거리 칸 수, 칸 크기(월드)
-    vec4 light;     // 자리 xy, 높이, 시작 각
-    vec4 angle;     // 각 간격, 0, G 버퍼 너비·높이
+    vec4 cells;     // 시작 칸, 줄 수, 줄당 칸 수, 칸 크기(월드)
+    vec4 light;     // 점·스폿: 자리 xy, 높이, 시작 각 / 방향광: 격자 모서리 xy, k, 0
+    vec4 angle;     // 점·스폿: 각 간격, 0, G 버퍼 너비·높이 / 방향광: 줄 간격, 1, G 버퍼 너비·높이
     vec4 view;      // 월드 → G 버퍼 2×2 (00, 01, 10, 11)
-    vec4 offset;    // 월드 → G 버퍼 이동 xy, 0, 0
+    vec4 offset;    // 월드 → G 버퍼 이동 xy, 방향광은 d xy(점·스폿 0, 0)
 } pc;
 
-// 거리 r 의 표본이 든 텍셀의 가림체 후보 (기울기, 빠져나가는 거리, 높이). 띠 밖이면 기울기 1e30.
-vec3 yrBlockerAt(float r, vec2 dir, ivec2 size) {
-    vec2 g0 = vec2(pc.view.x * pc.light.x + pc.view.z * pc.light.y, pc.view.y * pc.light.x + pc.view.w * pc.light.y) + pc.offset.xy;
+// 시작점 o 에서 dir 쪽 거리 r 의 표본이 든 텍셀의 (높이, 빠져나가는 거리). 띠 밖이면 거리 −1.
+vec2 yrBlockerAt(vec2 o, float r, vec2 dir, ivec2 size) {
+    vec2 g0 = vec2(pc.view.x * o.x + pc.view.z * o.y, pc.view.y * o.x + pc.view.w * o.y) + pc.offset.xy;
     vec2 dg = vec2(pc.view.x * dir.x + pc.view.z * dir.y, pc.view.y * dir.x + pc.view.w * dir.y);   // 월드 1 당 G 버퍼 이동
     vec2 g = g0 + dg * r;
     ivec2 tx = ivec2(floor(g));
-    if (tx.x < 0 || tx.y < 0 || tx.x >= size.x || tx.y >= size.y) { return vec3(1e30, 0.0, 0.0); }
+    if (tx.x < 0 || tx.y < 0 || tx.x >= size.x || tx.y >= size.y) { return vec2(0.0, -1.0); }
     float h = texelFetch(sampler2D(heightTexture, heightSampler), tx, 0).z;
     float ex = dg.x > 1e-9 ? (float(tx.x + 1) - g0.x) / dg.x : dg.x < -1e-9 ? (float(tx.x) - g0.x) / dg.x : 1e30;
     float ey = dg.y > 1e-9 ? (float(tx.y + 1) - g0.y) / dg.y : dg.y < -1e-9 ? (float(tx.y) - g0.y) / dg.y : 1e30;
-    float rx = max(min(ex, ey), r);
-    return vec3((pc.light.z - h) / rx, rx, h);
+    return vec2(h, max(min(ex, ey), r));
 }
 
 shared float partialV[YR_SCAN_THREADS];
@@ -61,41 +64,65 @@ void main() {
     uint row = gl_WorkGroupID.x;
     uint t = gl_LocalInvocationID.x;
     uint dists = uint(pc.cells.z + 0.5);
-    float th = pc.light.w + (float(row) + 0.5) * pc.angle.x;
-    vec2 dir = vec2(cos(th), sin(th));
+    bool directional = pc.angle.y > 0.5;
+    vec2 o, dir;
+    if (directional) {
+        dir = pc.offset.zw;
+        o = pc.light.xy + vec2(-dir.y, dir.x) * ((float(row) + 0.5) * pc.angle.x);
+    }
+    else {
+        float th = pc.light.w + (float(row) + 0.5) * pc.angle.x;
+        dir = vec2(cos(th), sin(th));
+        o = pc.light.xy;
+    }
     ivec2 size = ivec2(pc.angle.zw);
-
-    // 1. 내 칸 넷의 기울기와 그 안 누적(기울기, 거리, 높이) — 엄격히 작을 때만 바꿈(같으면 가까운 쪽).
-    vec3 s[YR_SCAN_CELLS];
-    vec3 run = vec3(1e30, 0.0, 0.0);
-    for (uint k = 0u; k < uint(YR_SCAN_CELLS); ++k) {
-        uint j = t * uint(YR_SCAN_CELLS) + k;
-        if (j < dists) {
-            vec3 c = yrBlockerAt(float(j + 1u) * pc.cells.w, dir, size);
-            if (c.x < run.x) { run = c; }
-        }
-        s[k] = run;
-    }
-    // 2. 스레드 사이 포함 스캔(Hillis–Steele, 공유 메모리) — 앞쪽이 같거나 작으면 앞쪽.
-    partialV[t] = run.x;
-    partialR[t] = run.y;
-    partialH[t] = run.z;
-    barrier();
-    for (uint d = 1u; d < uint(YR_SCAN_THREADS); d <<= 1u) {
-        vec3 o = vec3(1e30, 0.0, 0.0);
-        if (t >= d) { o = vec3(partialV[t - d], partialR[t - d], partialH[t - d]); }
-        barrier();
-        if (o.x <= partialV[t]) { partialV[t] = o.x; partialR[t] = o.y; partialH[t] = o.z; }
-        barrier();
-    }
-    vec3 before = t > 0u ? vec3(partialV[t - 1u], partialR[t - 1u], partialH[t - 1u]) : vec3(1e30, 0.0, 0.0);
-    // 3. 칸마다 단어 하나.
     uint base = uint(pc.cells.x + 0.5) + row * dists;
-    for (uint k = 0u; k < uint(YR_SCAN_CELLS); ++k) {
-        uint j = t * uint(YR_SCAN_CELLS) + k;
-        if (j < dists) {
-            vec3 c = before.x <= s[k].x ? before : s[k];
-            atlas.words[base + j] = packHalf2x16(vec2(yrRoundHalf(c.z), yrRoundHalf(c.y)));   // 가림체 없음은 (0, 0)
+    vec3 carry = vec3(1e30, 0.0, 0.0);   // 앞 묶음까지의 누적(기울기, 거리, 높이)
+
+    for (uint c0 = 0u; c0 < dists; c0 += uint(YR_SCAN_THREADS * YR_SCAN_CELLS)) {
+        // 1. 내 칸 넷의 후보와 그 안 누적(값, 거리, 높이) — 엄격히 작을 때만 바꿈(같으면 가까운 쪽).
+        vec3 s[YR_SCAN_CELLS];
+        vec3 run = vec3(1e30, 0.0, 0.0);
+        for (uint k = 0u; k < uint(YR_SCAN_CELLS); ++k) {
+            uint j = c0 + t * uint(YR_SCAN_CELLS) + k;
+            if (j < dists) {
+                float r = directional ? float(j) * pc.cells.w : float(j + 1u) * pc.cells.w;
+                vec2 b = yrBlockerAt(o, r, dir, size);
+                if (b.y >= 0.0) {
+                    float v = directional ? -(b.x + pc.light.z * b.y) : (pc.light.z - b.x) / b.y;
+                    if (v < run.x) { run = vec3(v, b.y, b.x); }
+                }
+            }
+            s[k] = run;
         }
+        // 2. 스레드 사이 포함 스캔(Hillis–Steele, 공유 메모리) — 앞쪽이 같거나 작으면 앞쪽.
+        partialV[t] = run.x;
+        partialR[t] = run.y;
+        partialH[t] = run.z;
+        barrier();
+        for (uint d = 1u; d < uint(YR_SCAN_THREADS); d <<= 1u) {
+            vec3 q = vec3(1e30, 0.0, 0.0);
+            if (t >= d) { q = vec3(partialV[t - d], partialR[t - d], partialH[t - d]); }
+            barrier();
+            if (q.x <= partialV[t]) { partialV[t] = q.x; partialR[t] = q.y; partialH[t] = q.z; }
+            barrier();
+        }
+        vec3 before = t > 0u ? vec3(partialV[t - 1u], partialR[t - 1u], partialH[t - 1u]) : vec3(1e30, 0.0, 0.0);
+        if (carry.x <= before.x) { before = carry; }
+        // 3. 칸마다 단어 하나.
+        for (uint k = 0u; k < uint(YR_SCAN_CELLS); ++k) {
+            uint j = c0 + t * uint(YR_SCAN_CELLS) + k;
+            if (j < dists) {
+                vec3 c = before.x <= s[k].x ? before : s[k];
+                vec2 outv;
+                if (directional) { outv = c.x < 1e29 ? vec2(yrRoundHalf(c.z), yrRoundHalf(c.y - float(j) * pc.cells.w)) : vec2(0.0, 65504.0); }
+                else { outv = vec2(yrRoundHalf(c.z), yrRoundHalf(c.y)); }   // 가림체 없음은 (0, 0)
+                atlas.words[base + j] = packHalf2x16(outv);
+            }
+        }
+        // 4. 이어 받기: 이 묶음 끝(마지막 스레드의 포함 스캔)까지.
+        vec3 last = vec3(partialV[YR_SCAN_THREADS - 1], partialR[YR_SCAN_THREADS - 1], partialH[YR_SCAN_THREADS - 1]);
+        if (last.x < carry.x) { carry = last; }
+        barrier();
     }
 }

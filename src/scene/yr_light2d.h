@@ -32,11 +32,16 @@
 //           둘 = 4 B)에 빛 차례로 이어 붙여 배정하고(예산을 넘으면 공통 배율로 해상도를 낮추고 최소로도 넘치면 중요도 낮은 빛부터 그림자만 끔 — detail::ShadowAtlas2D::allocate·shadowScale·shadowDroppedCount, HLe), 누적 compute 노드(shadow2d_scan.comp, 작업
 //           그룹 = 줄)가 줄마다 가림체 후보(표본이 든 텍셀의 높이와 그 텍셀을 빠져나가는 거리)의 기울기 누적 최솟값을 낸 가림체 높이 H_b 와
 //           거리 r_b 를 씁니다.
+//           방향광(HLf, 축 4 "회전 격자"): 빛이 나아가는 2D 방향 d 를 따라 G 버퍼 사각을 감싸는 격자(줄 = d 에 수직 간격 1 G 버퍼 픽셀,
+//           칸 = d 를 따라 반 픽셀 — 배율 1)를 아틀라스 뒤쪽 방향광 예산(setDirectionalShadowBudget, 그림자 방향광끼리 같게 나눔)에 두고, 넘치면
+//           두 간격을 같은 배율로 넓힙니다(directionalShadowScale). 같은 누적 노드가 줄마다 (H + k·s)(k = 고도각 tan, s = 줄 시작에서 잰 거리)의
+//           누적 최댓값을 낸 가림체 (H_b, s_b) 를 쓰고 — 칸에는 s_b 를 그 칸의 거리에서 뺀 값으로 둬 반정밀도 오차가 가림체까지 거리에 비례 —
+//           화면은 픽셀에서 본 지평선 각과 고도각을 각반지름으로 smoothstep 합니다. 줄이 1024 칸보다 길면 작업 그룹이 1024 칸씩 이어 받습니다.
 //           화면은 2 줄 × 2 칸을 읽어 각각 픽셀에서 본 지평선 각과 광원 각의 차를 겉보기 반지름으로 smoothstep 한 뒤 쌍선형으로 섞습니다
 //           (shadow2d_horizon.glsl).
 //           누적 노드는 setGBufferNode 의 노드와 이것 뒤, 타깃 노드 앞에서 돕니다.
-//           fragment 길(HLd, Horizon2DPath::FRAGMENT — GLES·WebGL 은 늘, 데스크톱은 강제할 때): 아틀라스는 RGBA16F 1024 폭 텍스처 두 장(칸 c 의
-//           텍셀 (c & 1023, c >> 10), 값 (v, r_b, H_b, 0), 칸 배치는 compute 길과 같음)이고, 누적 노드 뒤에 표본 노드 하나 + 걸음 노드 열이
+//           fragment 길(HLd, Horizon2DPath::FRAGMENT — GLES·WebGL 은 늘, 데스크톱은 강제할 때): 아틀라스는 RGBA16F 2048 폭 텍스처 두 장(칸 c 의
+//           텍셀 (c & 2047, c >> 11), 값 (v, r_b, H_b, 0) — 방향광은 (없음 표시, s_b 상위, H_b, s_b 나머지), 칸 배치는 compute 길과 같음)이고, 누적 노드 뒤에 표본 노드 하나 + 걸음 노드 열이
 //           사슬로 이어져(걸음 k 는 2^k 앞 칸과 비교, 가장 긴 줄의 log₂ 걸음만 그리고 나머지는 빈 패스) 타깃 노드 앞에서 돕니다. v 도 반정밀도라
 //           compute 길과 고르기가 아주 가끔 다를 수 있습니다(축 7 — 둘 다 기준 판 대비 허용 차 안). 빛 번호 LIGHT2D_UNIFORM_MAX 이상은 안 가림.
 //   잇기    pipe.create();                                  // SpritePipeline
@@ -60,8 +65,8 @@ namespace yr {
         NONE,
         /// 기준 판: 픽셀마다 광원 원판 표본까지 높이장을 촘촘히 더듬음(시험·디버그 전용 — 느림, setReferenceQuality).
         REFERENCE,
-        /// 주 경로(HLc·HLd): 점·스폿마다 극좌표 누적 최솟값(지평선)을 만들고 화면은 읽기 넷으로 비교(머리말 "그림자"). 방향광은 아직
-        /// 안 가림(HLf). 누적 길은 setHorizonPath.
+        /// 주 경로(HLc·HLd): 점·스폿마다 극좌표 누적 최솟값(지평선), 방향광마다 회전 격자 누적 최댓값(HLf)을 만들고 화면은 읽기 넷으로
+        /// 비교(머리말 "그림자"). 누적 길은 setHorizonPath.
         HORIZON,
     };
 
@@ -160,6 +165,12 @@ namespace yr {
         bool setShadowMinResolution(uint32_t angles = 64, uint32_t dists = 32);
         /// 마지막 갱신의 배분 배율(1 이면 원 해상도, detail::ShadowAtlas2D::allocate).
         float shadowScale() const noexcept { return lastScale; }
+        /// 방향광 회전 격자의 예산(HLf, 머리말 "그림자"): 아틀라스 뒤쪽 칸 수, 그림자 방향광끼리 같게 나눔(짝수로 올림, 1024 ~ 2^26).
+        /// 범위 밖은 알린 뒤 false. 다음 갱신에 버퍼를 다시 만듭니다. 기본 1024 × 1024.
+        bool setDirectionalShadowBudget(uint32_t cells = 1024u * 1024u);
+        uint32_t getDirectionalShadowBudget() const noexcept { return directionalBudget; }
+        /// 마지막 갱신의 방향광 격자 간격 배율(1 = 길 0.5·옆 1 G 버퍼 픽셀, 예산이 모자라면 더 큼 — 방향광이 여럿이면 가장 큰 값).
+        float directionalShadowScale() const noexcept { return lastDirectionalScale; }
 
         /// 마지막 갱신에서 빛 목록에 넣은 빛 수와, GLES 판 상한으로 잘라 버린 빛 수(디버그 통계).
         uint32_t lightCount() const noexcept { return listed; }
@@ -184,7 +195,7 @@ namespace yr {
             uint32_t index = 0;
             void record(RenderPass& pass) override;
         };
-        static constexpr uint32_t FRAGMENT_STEPS = 10;   // log₂ 1024
+        static constexpr uint32_t FRAGMENT_STEPS = 13;   // log₂ 8192(방향광 줄 상한)
         void recordFragment(RenderPass& pass, uint32_t index);
         /// fragment 길 자원(타깃 두 장·노드 사슬·셰이더 세트)을 지금 예산·원본으로 맞춥니다.
         bool prepareFragment();
@@ -255,6 +266,8 @@ namespace yr {
         uint32_t shadowBudget = 2048u * 1024u;
         uint32_t minAngles = 64, minDists = 32;
         float lastScale = 1.0f;
+        uint32_t directionalBudget = 1024u * 1024u;
+        float lastDirectionalScale = 1.0f;
         Array<detail::ShadowAtlas2D::Request> requests;
         Array<detail::ShadowAtlas2D::Result> allocation;
         Array<uint32_t> requestLight;       // requests[k] 의 빛 번호
