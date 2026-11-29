@@ -1,0 +1,8 @@
+# testrec_mut=1	test=unit/mpscqueue	platform=win	total=4
+# killed=4	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=660056c13f14b9042cbaedc9be6f5958da7a3703	commit=627217ec72669d3c908eeb435de09e086d09a28f	date=2026-11-29T15:30:12
+file	line	op	result	killed_by	blob	tree	commit	date
+src/core/yr_mpsc_queue.h	34	drain 이 늘 바꿔치기(out 덮음)	killed	testBasic	96dfd22bc95b8fd8e3590248a1830a201598eecf	660056c13f14	627217ec7266	2026-11-29
+src/core/yr_mpsc_queue.h	29	push 가 안 잠금	killed	testStress(접근 위반)	96dfd22bc95b8fd8e3590248a1830a201598eecf	660056c13f14	627217ec7266	2026-11-29
+src/core/yr_mpsc_queue.h	44	붙이기 길이 마지막을 빠뜨림	killed	testBasic	96dfd22bc95b8fd8e3590248a1830a201598eecf	660056c13f14	627217ec7266	2026-11-29
+src/core/yr_mpsc_queue.h	35	바꿔치기 길이 안 잠금	killed	TSan data race(build.sh)	96dfd22bc95b8fd8e3590248a1830a201598eecf	660056c13f14	627217ec7266	2026-11-29

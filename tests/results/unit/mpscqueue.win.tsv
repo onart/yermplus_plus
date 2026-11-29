@@ -1,0 +1,5 @@
+# testrec=1	test=unit/mpscqueue	platform=win	suite=3a1f25be317b
+# own=cf93431ef6ad	tree=660056c13f14b9042cbaedc9be6f5958da7a3703	commit=627217ec72669d3c908eeb435de09e086d09a28f	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T15:29:30	mut=4/4
+result	exit	time_ms	tree	commit	date
+pass	0	2483	660056c13f14	627217ec7266	2026-11-29
