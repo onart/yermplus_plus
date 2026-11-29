@@ -1,140 +1,132 @@
-# testrec_trust=1	platform=win	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c	commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce
-# dirty=1	date=2026-11-29T14:33:07
+# testrec_trust=1	platform=win	tree=0c80bef9e9198e90c240581edff47c394505b797	commit=c1e9ed170a6146d7dc82d5bee2671fe57a8da79b
+# dirty=1	date=2026-11-28T17:02:28
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/shadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/sprite	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/shape2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/polyline2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/spriteanim	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/nineslice	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/tilemap	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/tileasset	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/gradient2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/scissor2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/mask2d	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/hl_lit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/hl_shadow_horizon_fragment	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/hl_budget	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/hlperf	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/glyph	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/pattern	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/shadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
+gpu/sprite	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/shape2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/polyline2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/spriteanim	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/nineslice	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/os2dperf	ran	0c80bef9e919	c1e9ed170a61+	2026-11-28	-	이 트리에서 돎
+gpu/camera2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/tilemap	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/tileasset	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/gradient2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/scissor2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/mask2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/glyph	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ktx2	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/gbuffer	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/gbuffer_tm	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/lighting	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/lighting_tm	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/deferred_tm	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/subpass	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/gbuffer	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/gbuffer_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/lighting	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
+gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
+gpu/deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
+gpu/deferred_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/ui	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/litreset	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-unit/gpuprofile	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-gpu/gpuprofile	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/viewray	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/proxybox	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/rayquery	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/rtshadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/rtmask	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/rtmaskpath	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/rtmaskgi	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/debugparam	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_debugparam.cpp
+gpu/litreset	stale	-	-	-	-	기록 없음(줄 넣은 커밋 405cace)
+unit/gpuprofile	stale	a8625edc90d0	726e71e77908+	2026-11-22	-	노드 GFX ← src/core/yr_gfx_pass.cpp 외 3
+gpu/gpuprofile	stale	951266cc0bc5	ead2bd32a7a4+	2026-11-22	-	노드 GFX ← src/core/yr_gfx_pass.cpp 외 9
+gpu/viewray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/proxybox	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
+gpu/rayquery	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 27
+gpu/rtshadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/rtmask	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
+gpu/rtmaskpath	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	suite 줄 바뀜
+gpu/rtmaskgi	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/storagecopy	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/setdisturb	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/intformat	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/limits	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/temporal	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/taa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/depthpyramid	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/depthpyramid_nearest	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit_deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssaolit_deferred_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssr	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_deferred_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/ssrlit_deferred_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactshadow	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_deferred	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_probe	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_deferred_ao	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/contactlit_ao_ssr	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/motionvec	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/reproject	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/screenmsaa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/storagearray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 28
+gpu/storagecopy	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 25
+gpu/intformat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 27
+gpu/limits	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 26
+gpu/temporal	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/taa	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
+gpu/depthpyramid	stale	b391fa58c79e	fcbdace7549d	2026-11-19	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/depthpyramid_nearest	stale	b391fa58c79e	fcbdace7549d	2026-11-19	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/ssao	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/ssaolit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssaolit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/ssaolit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssaolit_deferred_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssr	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 28
+gpu/ssrlit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssrlit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/ssrlit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssrlit_deferred_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssrlit_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/ssrlit_deferred_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/contactshadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/contactlit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/contactlit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
+gpu/contactlit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/contactlit_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/contactlit_deferred_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/contactlit_ao_ssr	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/motionvec	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
+gpu/reproject	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
+gpu/screenmsaa	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/mesh_flat	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/mesh_expand	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/datamesh	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/msaa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/msaaresolve	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/chainmsaa	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/chainmsaa_unmerged	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/mesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/mesh_flat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
+gpu/mesh_expand	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
+gpu/datamesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/msaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/msaaresolve	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/chainmsaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	구조에 안 붙은 시험
+gpu/chainmsaa_unmerged	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	구조에 안 붙은 시험
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/probesynth	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/probegi	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-gpu/probeconv	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
+gpu/stage	stale	d04c511eff21	c15453751d38+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 19
+gpu/probesynth	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
+gpu/probegi	stale	9bc4eb3c913d	75b996e8875b	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-unit/bigint	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/spriteanim	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/camera2d	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/nineslice	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/mask2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/hl_tiles	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-unit/gradient2d	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/tilemap	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/triangulate	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/bitflags	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/const_divisor	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/debugalert	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/depthload	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/framestats	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/inttex	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/raymask	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-unit/sharedptr	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/stage	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-unit/storagetex	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/tensor	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/containers	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/ownership	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/algorithm	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/function	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/time	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/bitscan	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/mutex	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/meta	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/log	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/shaderstrip	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/textconvert	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/path	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/textmirror	deferred	69a40862584c	30669ac1d064+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-unit/debugparam	deferred	490ec467fa70	d9be0aca796b+	2026-11-28	253c891439d2+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 253c891439d2+)
-gpu/lighting_cluster	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-tool/capture	ran	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	이 트리에서 돎
-tool/hot_reload	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-tool/cli_mcp	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-tool/journal	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
-tool/export	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+unit/bigint	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 NINE_SLICE ← src/scene/yr_nine_slice.cpp 외 4
+unit/camera2d	deferred	f5dc7fccded0	c4ca71330246+	2026-11-28	c1e9ed170a61+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 c1e9ed170a61+)
+unit/nineslice	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 NINE_SLICE ← src/scene/yr_nine_slice.cpp 외 5
+unit/mask2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+unit/gradient2d	stale	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 4
+unit/tilemap	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 4
+unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 19
+unit/bitflags	deferred	a072c10e68b1	427f03c210c7	2026-11-18	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 c1e9ed170a61+)
+unit/const_divisor	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/debugalert	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/depthload	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 CONTEXT ← src/core/yr_app.h 외 12
+unit/framestats	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	시험 자신의 파일 tests/unit/framestats/test_framestats.cpp
+unit/journal	stale	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 45
+unit/export	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+unit/inttex	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 CONTEXT ← src/core/yr_app.h 외 22
+unit/raymask	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 35
+unit/sharedptr	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/stage	stale	d04c511eff21	c15453751d38+	2026-11-28	-	지난 기록이 통과 아님
+unit/storagetex	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 23
+unit/tensor	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 CONTEXT ← src/core/yr_app.h 외 3
+unit/containers	deferred	e86fb5d96298	91584f80c388	2026-11-21	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake samples/lightlab/lightlab.cmake (유예 커밋 c1e9ed170a61+)
+unit/ownership	deferred	e86fb5d96298	91584f80c388	2026-11-21	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake samples/lightlab/lightlab.cmake (유예 커밋 c1e9ed170a61+)
+unit/algorithm	deferred	1bad7cac53b0	22178a584189+	2026-11-18	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 c1e9ed170a61+)
+unit/function	deferred	e86fb5d96298	91584f80c388	2026-11-21	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake samples/lightlab/lightlab.cmake (유예 커밋 c1e9ed170a61+)
+unit/time	deferred	1bad7cac53b0	22178a584189+	2026-11-18	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 c1e9ed170a61+)
+unit/bitscan	deferred	1bad7cac53b0	22178a584189+	2026-11-18	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 c1e9ed170a61+)
+unit/mutex	deferred	1bad7cac53b0	22178a584189+	2026-11-18	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 c1e9ed170a61+)
+unit/meta	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/log	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/shaderstrip	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 5
+unit/textconvert	stale	b039cbbe31ff	fb919e790ce7+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/path	stale	b039cbbe31ff	fb919e790ce7+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/textmirror	deferred	c384b36c14ac	6d3fd4d1939b+	2026-11-22	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake src/CMakeLists.txt (유예 커밋 c1e9ed170a61+)
+unit/debugparam	stale	3c76bb3494fe	f68cc62c8c30+	2026-11-21	-	자기 파일 바뀜(지문 다름) — tests/unit/debugparam/test_debugparam.cpp
+gpu/lighting_cluster	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	suite 줄 바뀜
+tool/capture	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+tool/hot_reload	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 45
+tool/cli_mcp	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/tool/cli_mcp.py
+tool/journal	stale	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 45
+tool/export	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
 tool/dynamic	excluded	-	-	-	-	기본 제외(manual)
-tool/lightlab	deferred	a4a74452d119	84a3b2c8ff52+	2026-11-29	690f5049d55a+	BUILD 변경 ← tests/gpu/sources.cmake (유예 커밋 690f5049d55a+)
+tool/lightlab	stale	f17df56ac0cb	416fdd52094a+	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 30
