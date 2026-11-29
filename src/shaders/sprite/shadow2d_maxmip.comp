@@ -1,0 +1,37 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 2D 높이장 그림자 비교 후보(spec-32 HLg, Shadow2DMode::MAX_MIP — 측정 후보)의 최댓값 밉 한 단계: 단계 ℓ 의 칸 (x, y) = 단계 ℓ − 1 의
+// 2 × 2 칸 (2x..2x+1, 2y..2y+1) 중 안에 있는 것의 최댓값. 단계 0 은 G 버퍼 높이 텍스처(z)를 그대로 읽고, 단계 1 부터는 저장 버퍼에 이어 붙입니다
+// (단계 ℓ 의 크기 = ceil(G 버퍼 크기 / 2^ℓ), 시작 = 단계 1..ℓ−1 넓이의 합 — shadow2d_maxmip.glsl 과 같은 배치). 디스패치 = 단계 하나, 사이는 memoryBarrier.
+#include "yr_shader.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer MaxMip {
+    float heights[];
+} mip;
+layout(set = 0, binding = 1) uniform texture2D heightTexture;   // G 버퍼 법선·높이(z)
+layout(set = 0, binding = 2) uniform sampler heightSampler;
+
+layout(push_constant) uniform Push {
+    vec4 level;   // 단계 ℓ, 앞 단계 시작, 이 단계 시작, 0
+    vec4 dims;    // 앞 단계 너비·높이, 이 단계 너비·높이
+} pc;
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dst = ivec2(pc.dims.zw + 0.5), src = ivec2(pc.dims.xy + 0.5);
+    if (id.x >= dst.x || id.y >= dst.y) { return; }
+    bool fromTexture = pc.level.x < 1.5;
+    int srcOffset = int(pc.level.y + 0.5);
+    float m = -65504.0;
+    for (int dy = 0; dy < 2; ++dy) {
+        for (int dx = 0; dx < 2; ++dx) {
+            ivec2 s = id * 2 + ivec2(dx, dy);
+            if (s.x >= src.x || s.y >= src.y) { continue; }
+            float v = fromTexture ? texelFetch(sampler2D(heightTexture, heightSampler), s, 0).z : mip.heights[srcOffset + s.y * src.x + s.x];
+            m = max(m, v);
+        }
+    }
+    mip.heights[int(pc.level.z + 0.5) + id.y * dst.x + id.x] = m;
+}

@@ -68,6 +68,9 @@ namespace yr {
         /// 주 경로(HLc·HLd): 점·스폿마다 극좌표 누적 최솟값(지평선), 방향광마다 회전 격자 누적 최댓값(HLf)을 만들고 화면은 읽기 넷으로
         /// 비교(머리말 "그림자"). 누적 길은 setHorizonPath.
         HORIZON,
+        /// 비교 후보(HLg, 측정 전용 — 채택 전): 높이장 최댓값 밉을 compute 로 짓고 픽셀마다 광원 가운데까지 텍셀 걸음을 밉으로 건너뜀(가림 0·1,
+        /// 반그림자 없음, shadow2d_maxmip.glsl). compute 가 있는 타일 판(저장 버퍼)만 — 없으면 setShadowMode 가 false.
+        MAX_MIP,
     };
 
     /// HORIZON 의 누적 길(spec-32 HLd, 머리말 "그림자").
@@ -199,7 +202,7 @@ namespace yr {
         void recordFragment(RenderPass& pass, uint32_t index);
         /// fragment 길 자원(타깃 두 장·노드 사슬·셰이더 세트)을 지금 예산·원본으로 맞춥니다.
         bool prepareFragment();
-        /// 지금 쓸 조각 셰이더 번호(0 NONE, 1 REFERENCE, 2 HORIZON compute, 3 HORIZON 텍스처).
+        /// 지금 쓸 조각 셰이더 번호(0 NONE, 1 REFERENCE, 2 HORIZON compute, 3 HORIZON 텍스처, 4 MAX_MIP).
         uint32_t shaderIndex() const noexcept;
         /// 타깃 노드의 선행을 지금 길의 사슬 끝으로 다시 겁니다.
         void wire();
@@ -212,6 +215,9 @@ namespace yr {
         void recordScan(ComputePass& pass);
         /// HORIZON 자원(아틀라스·누적 셰이더·세트)을 지금 예산·원본으로 맞춥니다.
         bool prepareHorizon();
+        /// MAX_MIP 자원(밉 버퍼·짓기 셰이더·세트)을 지금 G 버퍼 크기로 맞춥니다(HLg).
+        bool prepareMaxMip();
+        void recordMaxMip(ComputePass& pass);
         /// 보기 갱신 뒤: 빛을 모아 버퍼에 올리고 타깃 배치의 파이프라인을 준비합니다.
         void execute() override;
         /// 지금 모드의 조각 셰이더로 세트·파이프라인을 다시 잡습니다(모드를 바꿀 때).
@@ -226,7 +232,7 @@ namespace yr {
         detail::LightTiles2D tiles;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;        // 지금 모드의 것
-        ShaderModule fragmentShaders[4];    // NONE, REFERENCE, HORIZON(compute 아틀라스), HORIZON(텍스처 아틀라스)
+        ShaderModule fragmentShaders[5];    // NONE, REFERENCE, HORIZON(compute 아틀라스), HORIZON(텍스처 아틀라스), MAX_MIP
         UniformBuffer params;
         UniformBuffer lightBuffer;          // GLES 판
         StorageBuffer storage;              // 타일 판
@@ -245,6 +251,14 @@ namespace yr {
         ShaderResourceSet scanSet;          // 누적 세트 0
         ShaderResourceSet atlasSet;         // 조명 세트 2
         Texture scanSource;                 // scanSet 을 만든 높이 텍스처
+        // MAX_MIP(HLg, 측정 후보)
+        ShaderModule maxMipShader;
+        ComputePipeline maxMipPipeline;
+        StorageBuffer maxMipBuffer;         // 단계 1 부터 이어 붙인 최댓값(float)
+        uint32_t maxMipWidth = 0, maxMipHeight = 0;   // 버퍼를 만든 G 버퍼 크기
+        ShaderResourceSet maxMipBuildSet;   // 짓기 세트 0
+        ShaderResourceSet maxMipSet;        // 조명 세트 2
+        Texture maxMipSource;               // maxMipBuildSet 을 만든 높이 텍스처
         Array<ScanJob> jobs;
         // fragment 길(HLd)
         ShaderModule seedShader, stepShader;

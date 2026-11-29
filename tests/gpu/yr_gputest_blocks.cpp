@@ -18,6 +18,7 @@ namespace yr {
     GpuTestBlock* createHlLitBlock();
     GpuTestBlock* createHlShadowBlock();
     GpuTestBlock* createHlBudgetBlock();
+    GpuTestBlock* createHlPerfBlock();
     GpuTestBlock* createOs2dPerfBlock();
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
@@ -101,6 +102,7 @@ namespace yr {
         { "hl_lit", "HLa 2D height lighting without shadows: LIT variants of sprite (tilted normal map plain/rotated/flipped, height map with derived normals), 9-slice, tile map (flips rotate the normal atlas), SDF shape, polygon, polyline write a G-buffer with a 12.5% height margin; Lighting2D shades directional, point and spot lights with Lambert, GGX and ambient; checks every pixel against a CPU reference with the same quantization", createHlLitBlock },
         { "hl_shadow", "HLb height-field shadow reference (Lighting2D Shadow2DMode::REFERENCE: Vogel disk samples marched through the G-buffer heights): pillars, wall, slope and an off-screen pillar in the margin under point, spot and directional lights with source sizes; checks every 4th pixel against the same CPU reference and logs the R16F simulation of the main path (polar cumulative minimum, rotated sweep) in fp32 and fp16", createHlShadowBlock },
         { "hl_budget", "HLe shadow atlas budget allocation (detail::ShadowAtlas2D::allocate): twelve point lights under HORIZON with a budget that drops some lights (frame 1) and one that only lowers the common scale (frame 2); checks shadowScale and shadowDroppedCount against allocate on the same inputs and the frame 2 image against the CPU main path with the same allocation", createHlBudgetBlock },
+        { "hlperf", "HLg 2D height-lighting shadow measurement (no pass criterion): ground, 200 pillars and 40 walls under a directional light plus 1/16/256 point and spot lights; phases over time for HORIZON compute, HORIZON fragment, MAX_MIP candidate and REFERENCE (1/16 only, 1 sample) with per-node GPU ms (gbuffer2d, light2d.shadow, light2d.seed, light2d.step, light2d) and allocation scales", createHlPerfBlock },
         { "os2dperf", "OS1f 2D builtin measurement (no pass criterion): SDF mixed/sorted/split, polylines mixed joins vs miter, polygons, sprites, sprite anim group, nine-slice; phases over time with GPU scopes per phase, CPU upload/record times (YR_OS2DPERF_SCALE)", createOs2dPerfBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },

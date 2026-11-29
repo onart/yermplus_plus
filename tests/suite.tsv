@@ -36,7 +36,9 @@ gpu	hl_lit	-	-	1	0	0	-	-	-	2D 높이 라이팅 HLa(spec-32): LIT 판 G 버퍼 + 
 gpu	hl_shadow	-	2	1	0	64	-	-	-	2D 높이장 그림자 기준 판(spec-32 HLb) — 블록 자체 검사는 CPU 판과 3 까지·넘는 픽셀 0.5% 까지(표본 경계 뒤집힘), 기준 판이 무거워 프레임 2. allow 64: 기준 판은 표본마다 가림 0/1 이라 백엔드 부동소수로 반그림자 안 외딴 픽셀에서 16 표본 중 하나가 뒤집힘(d3d12 6 픽셀·차 2, 사용자 2026-11-28)
 gpu	hl_shadow_horizon	-	2	1	0	64	-	-	block=hl_shadow,env=YR_HL_SHADOW=horizon	2D 높이장 그림자 주 경로(spec-32 HLc, HORIZON — 방향광 회전 격자는 HLf) — 블록 자체 검사는 같은 식의 CPU 주 경로와 3 까지·넘는 픽셀 0.5% 까지, 기준 판 대비 오차는 로그. allow 64: hl_shadow 와 같은 까닭(표본·칸 경계의 백엔드 부동소수)
 gpu	hl_shadow_horizon_fragment	-	2	1	0	64	-	-	block=hl_shadow,env=YR_HL_SHADOW=horizon_fragment	2D 높이장 그림자 주 경로의 fragment 길(spec-32 HLd, 데스크톱 강제 — 방향광 HLf 포함) — 블록 자체 검사는 같은 식(기울기 반정밀도)의 CPU 주 경로와 3 까지·넘는 픽셀 0.5% 까지. allow 64: hl_shadow 와 같은 까닭
+gpu	hl_shadow_maxmip	-	2	1	0	64	-	-	block=hl_shadow,env=YR_HL_SHADOW=maxmip	2D 높이장 그림자 비교 후보 최댓값 밉(spec-32 HLg, Shadow2DMode::MAX_MIP — 측정 후보, compute 백엔드만) — 블록 자체 검사는 같은 판정의 CPU DDA 와 3 까지·넘는 픽셀 0.5% 까지, 기준 판 대비 오차는 로그. allow 64: hl_shadow 와 같은 까닭
 gpu	hl_budget	-	2	1	0	64	-	-	-	2D 그림자 예산 배분(spec-32 HLe): 빛 12·예산 두 단계 — 블록 자체 검사는 통계 = allocate, 그림 = 같은 배정의 CPU 주 경로 3 까지·넘는 픽셀 0.5%. allow 64: hl_shadow 와 같은 까닭
+gpu	hlperf	1920x1080	1651	0	0	0	-	-	perf,noref	측정(spec-32 HLg, Release + YERM_GPU_PROFILE=ON) — 그림은 마지막 단계라 대조하지 않음(noref), 단계마다 노드별 GPU ms 는 블록 로그
 gpu	glyph	-	-	8	0	0	-	-	-	fwidth 가 vulkan·gl3 와 d3d11·d3d12 에서 달라 SDF 경계 픽셀이 8 까지 움직임(비트맵 픽셀은 같음)
 gpu	fontreal	-	-	0	0	0	-	-	manual	YR_GPUTEST_FONT 가 있어야 함(없으면 건너뜀)
 gpu	ktx2	-	-	0	0	0	-	-	android_tol:10,skip=avd	-

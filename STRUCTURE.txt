@@ -489,7 +489,7 @@ node LIGHT2D
   what  2D 높이 라이팅(spec-32 HL): 타일 목록 LightTiles2D·조명 패스 Lighting2D — 광원 SceneLight2D·등록은 SCENE_2D, LIT 머티리얼 판은 SPRITE 것
   needs SCENE_2D SPRITE SCENE ALGORITHM CONTAINERS   # SCENE: 조명 패스 정점 셰이더(deferred_lighting.vert)를 같이 씀
   file  src/scene/yr_light2d.h src/scene/yr_light2d.cpp src/scene/yr_light2d_tiles.cpp src/shaders/sprite/lighting2d* src/shaders/sprite/shadow2d* tests/gpu/hl_shadow_cpu.h   # hl_shadow_cpu.h: 시험 전용 CPU 판(hl_shadow, HLc 기준)
-  test  gpu/hl_lit unit/hl_tiles gpu/hl_shadow gpu/hl_shadow_horizon gpu/hl_shadow_horizon_fragment gpu/hl_budget
+  test  gpu/hl_lit unit/hl_tiles gpu/hl_shadow gpu/hl_shadow_horizon gpu/hl_shadow_horizon_fragment gpu/hl_shadow_maxmip gpu/hl_budget gpu/hlperf
 
 node UNLIT
   what  Unlit 파이프라인·머티리얼

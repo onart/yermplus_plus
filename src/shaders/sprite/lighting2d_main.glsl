@@ -54,8 +54,11 @@ YrLight2D yrLight2D(uint i) {
 }
 #endif
 
-#ifdef YR_SHADOW_REFERENCE
+#if defined(YR_SHADOW_REFERENCE) || defined(YR_SHADOW_MAXMIP)
 #include "shadow2d_reference.glsl"
+#endif
+#ifdef YR_SHADOW_MAXMIP
+#include "shadow2d_maxmip.glsl"
 #endif
 #ifdef YR_SHADOW_HORIZON
 #include "shadow2d_horizon.glsl"
@@ -120,6 +123,9 @@ vec3 yrLightContribution2D(uint i, YrLight2D light, vec3 p, vec3 n, vec3 albedo,
 #endif
 #ifdef YR_SHADOW_HORIZON
     if (light.spot.z > 0.5 && (c.r > 0.0 || c.g > 0.0 || c.b > 0.0)) { c *= yrShadowHorizon(i, light, p); }
+#endif
+#ifdef YR_SHADOW_MAXMIP
+    if (light.spot.z > 0.5 && (c.r > 0.0 || c.g > 0.0 || c.b > 0.0)) { c *= yrShadowMaxMip(light, p, size); }
 #endif
     return c;
 }

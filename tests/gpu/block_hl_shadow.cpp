@@ -15,6 +15,8 @@
 // 프레임 1 은 예산을 700k 칸으로 줄여 배분이 배율을 낮추는지(shadowScale < 1, 끈 빛 0 — HLe) 보고 프레임 2 부터 기본 예산으로 되돌림.
 // 판 hl_shadow_horizon_fragment(YR_HL_SHADOW=horizon_fragment, spec-32 HLd): 같은 것을 Horizon2DPath::FRAGMENT(텍스처 ping-pong)로 —
 // CPU 주 경로도 후보 기울기를 반정밀도로 견줌.
+// 판 hl_shadow_maxmip(YR_HL_SHADOW=maxmip, spec-32 HLg): 비교 후보 Shadow2DMode::MAX_MIP — 같은 판정의 CPU DDA(hl_shadow_cpu.h maxMipVisibility)와
+// 대조, 기준 판 대비 오차는 로그(compute 가 없는 백엔드는 건너뜀).
 #include "yr_gputest.h"
 #include "hl_shadow_cpu.h"
 #include "../../src/core/yr_gfx.h"
@@ -59,6 +61,12 @@ namespace yr {
                 const char* modeEnv = std::getenv("YR_HL_SHADOW");
                 fragment = modeEnv && std::strcmp(modeEnv, "horizon_fragment") == 0;
                 horizon = fragment || (modeEnv && std::strcmp(modeEnv, "horizon") == 0);
+                maxmip = modeEnv && std::strcmp(modeEnv, "maxmip") == 0;
+                if (maxmip && !Graphics::supports(GfxFeature::COMPUTE)) {   // MAX_MIP 은 compute 가 있는 백엔드만
+                    GpuTest::skipped("COMPUTE");
+                    skipAll = true;
+                    return true;
+                }
                 if (!pipe.create()) { std::printf("[hl_shadow] pipeline\n"); return false; }
                 SamplerCreationOptions so;
                 so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
@@ -129,8 +137,8 @@ namespace yr {
                 ok = ok && scene.addLight(&dirL) && scene.addLight(&pointL) && scene.addLight(&spotL);
                 const ScenePass gk = pipe.gbuffer();
                 ok = ok && view.addScene(&scene) && view.addTarget(gbufferNode.get(), 0, &gk, 1) &&
-                     lighting.setShadowMode(horizon ? Shadow2DMode::HORIZON : Shadow2DMode::REFERENCE) && lighting.create() &&
-                     lighting.setReferenceQuality(SAMPLES, 1.0f) && lighting.getShadowMode() == (horizon ? Shadow2DMode::HORIZON : Shadow2DMode::REFERENCE) &&
+                     lighting.setShadowMode(wantMode()) && lighting.create() &&
+                     lighting.setReferenceQuality(SAMPLES, 1.0f) && lighting.getShadowMode() == wantMode() &&
                      lighting.setAmbient(vec3(0.1f, 0.1f, 0.1f)) && lighting.setSources(gp.colorTarget(0), gp.colorTarget(1), gp.colorTarget(2)) &&
                      lighting.setTarget(&node, 0);
                 lighting.setView(&view);
@@ -153,12 +161,12 @@ namespace yr {
                     hor[2].build(hf, fragment);
                     ok = ok && lighting.setShadowBudget(SMALL_BUDGET);   // 프레임 1: 스폿이 자리를 못 받음
                 }
-                std::printf("[hl_shadow] rejects %d, mode %s\n", int(rejects), fragment ? "horizon_fragment" : horizon ? "horizon" : "reference");
+                std::printf("[hl_shadow] rejects %d, mode %s\n", int(rejects), fragment ? "horizon_fragment" : horizon ? "horizon" : maxmip ? "maxmip" : "reference");
                 return ok && rejects;
             }
 
             void update(uint32_t frame) override {
-                if (!horizon) { return; }
+                if (!horizon || skipAll) { return; }
                 if (frame == 2) {   // 프레임 1 의 갱신 결과
                     droppedSmall = lighting.shadowDroppedCount();
                     scaleSmall = lighting.shadowScale();
@@ -167,6 +175,7 @@ namespace yr {
             }
 
             bool check(uint32_t frame, const ReadbackResult& img) override {
+                if (skipAll) { return true; }
                 if (img.format != TextureFormat::RGBA8_UNORM || img.width != W || img.height != H) { std::printf("[hl_shadow] unexpected image\n"); return false; }
                 const uint8_t* pix = static_cast<const uint8_t*>(img.data);
                 const Light* L = lights();
@@ -186,8 +195,8 @@ namespace yr {
                             vec3 s = shade(L[k], pp, n, albedo, rough, f0);
                             if (s.x > 0 || s.y > 0 || s.z > 0) {
                                 float v;
-                                if (horizon) {
-                                    v = hor[k].visibility(pp);
+                                if (horizon || maxmip) {
+                                    v = maxmip ? maxMipVisibility(hf, L[k], pp) : hor[k].visibility(pp);
                                     {   // 기준 판 대비 오차(로그)
                                         const float ref = referenceVisibility(hf, L[k], pp, SAMPLES, 1.0f);
                                         const float e = std::fabs(v - ref);
@@ -217,13 +226,15 @@ namespace yr {
                     }
                 }
                 bool pass = checked > 0 && float(over) <= ALLOW_RATIO * float(checked) && shadowed >= MIN_SHADOWED;
-                if (horizon) {
+                if (horizon || maxmip) {
                     const char* names[3] = { "directional", "point", "spot" };
                     for (int k = 0; k < 3; ++k) {
-                        std::printf("[hl_shadow] horizon vs reference %s: pixels %d, mean %.4f, max %.3f, flips %d (%.3f%%), penumbra px horizon %d / reference %d\n",
-                                    names[k], errCount[k], errSum[k] / float(yr::max(errCount[k], 1)), errMax[k], flips[k],
+                        std::printf("[hl_shadow] %s vs reference %s: pixels %d, mean %.4f, max %.3f, flips %d (%.3f%%), penumbra px %d / reference %d\n",
+                                    maxmip ? "maxmip" : "horizon", names[k], errCount[k], errSum[k] / float(yr::max(errCount[k], 1)), errMax[k], flips[k],
                                     100.0f * float(flips[k]) / float(yr::max(errCount[k], 1)), penHorizon[k], penReference[k]);
                     }
+                }
+                if (horizon) {
                     std::printf("[hl_shadow] budget: small scale %.3f (want < 1) dropped %d (want 0), now scale %.3f dropped %u (want 1, 0)\n", double(scaleSmall),
                                 droppedSmall, double(lighting.shadowScale()), lighting.shadowDroppedCount());
                     pass = pass && droppedSmall == 0 && scaleSmall < 1.0f && lighting.shadowDroppedCount() == 0 && lighting.shadowScale() == 1.0f;
@@ -234,7 +245,7 @@ namespace yr {
                 }
                 std::printf("[hl_shadow] f%u: checked %d, shadowed %d, over %d (%.3f%%, allow %.1f%%), max %d at (%d,%d)\n", frame, checked, shadowed, over,
                             100.0f * float(over) / float(yr::max(checked, 1)), 100.0f * ALLOW_RATIO, maxDiff, wx, wy);
-                if (!simulated && !horizon) { simulate(); simulated = true; }
+                if (!simulated && !horizon && !maxmip) { simulate(); simulated = true; }
                 return pass;
             }
 
@@ -336,6 +347,9 @@ namespace yr {
             HeightField hf;
             bool horizon = false;
             bool fragment = false;   // 판 hl_shadow_horizon_fragment(Horizon2DPath::FRAGMENT)
+            bool maxmip = false;     // 판 hl_shadow_maxmip(Shadow2DMode::MAX_MIP, HLg)
+            bool skipAll = false;    // maxmip 인데 compute 가 없음
+            Shadow2DMode wantMode() const { return horizon ? Shadow2DMode::HORIZON : maxmip ? Shadow2DMode::MAX_MIP : Shadow2DMode::REFERENCE; }
             Horizon hor[3];
             int droppedSmall = -1;
             float scaleSmall = 1.0f;
