@@ -4304,7 +4304,8 @@ namespace yr {
     void ComputePass::memoryBarrier() {
         auto d = static_cast<ComputeData*>(state);
         if(!d->recording) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
-        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        // 뒤 dispatchIndirect 가 같은 노드에서 쓴 인자를 읽음(spec-34 IBe): GL_COMMAND_BARRIER_BIT
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
     }
 
     void ComputeGraph::execute() {

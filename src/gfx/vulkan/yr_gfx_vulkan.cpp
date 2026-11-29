@@ -9009,14 +9009,15 @@ namespace yr {
         VkMemoryBarrier mb{};
         mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
         mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        // 뒤 dispatchIndirect 가 같은 노드에서 쓴 인자를 읽음(spec-34 IBe): DRAW_INDIRECT 단계·INDIRECT_COMMAND_READ 도 받는 쪽에
+        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
         VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         if(ctx->rq.enabled) {   // 빌드 → 빌드(BLAS → TLAS)·빌드 → 디스패치(ray query)·디스패치 → 빌드
             mb.srcAccessMask |= VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
             mb.dstAccessMask |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
             stages |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
         }
-        vkCmdPipelineBarrier(d->cmd, stages, stages, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        vkCmdPipelineBarrier(d->cmd, stages, stages | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
     }
 
     void ComputePass::copyMesh(const Mesh& mesh, const StorageBuffer& dst, uint64_t dstOffset) {

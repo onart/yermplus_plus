@@ -5,6 +5,8 @@
 //   노드 ② 표시  dispatchIndirect(args, 16) — dispatchindirect_mark.comp(8 × 8 묶음)가 칸 64 × 64 판에 묶음 번호 + 1 을 씀(돈 묶음 4 × 3 = 칸 32 × 24)
 //   찍는 패스    판 보이기(화면 전체 삼각형, 판은 세트로 읽음) + drawIndirect(nullptr, args, 32) — 흰 막대 넷(인스턴스 0~3)
 //   검사: 모든 픽셀이 CPU 가 만든 기대 그림과 바이트로 같음(판 왼쪽 위 128 × 96 픽셀만 색, 막대 x 400 + 48 i 부터 24 픽셀, 다섯째 자리는 검정).
+// 판 dispatchindirect_samenode(YR_DISPATCHINDIRECT_SAMENODE=1, spec-34 IBe): 노드 ① 이 인자를 쓴 뒤 memoryBarrier 를 치고 같은 노드에서
+// dispatchIndirect(노드 ② 는 비어 있음) — 같은 노드에서 쓴 인자를 읽는 계약(넓힘)을 보고 그림은 원래 판과 같아야 합니다.
 // 저장 버퍼가 없는 백엔드(GLES 3.0·WebGL2)는 간접 용도 저장 버퍼 만들기가 UNSUPPORTED 인지 적고 그리지 않은 채 통과합니다(축 4).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
@@ -16,6 +18,7 @@
 #include "dispatchindirect_bar_vert_yrsh.h"
 #include "drawindirect_frag_yrsh.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace yr {
@@ -99,6 +102,8 @@ namespace yr {
                 showSet = showPipe ? Graphics::createShaderResourceSet(ss) : ShaderResourceSet();
                 if (!showPipe || !barPipe || !showSet) { YR_LOG("[dispatchindirect] show (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
 
+                sameNode = std::getenv("YR_DISPATCHINDIRECT_SAMENODE") != nullptr;
+                if (sameNode) { YR_LOG("[dispatchindirect] same node: args, memoryBarrier, dispatchIndirect in node 1\n"); }
                 argsRecorder.block = this;
                 markRecorder.block = this;
                 argsNode.setRecorder(&argsRecorder);
@@ -160,11 +165,18 @@ namespace yr {
                     pass.bindSet(0, block->argsSet);
                     pass.push(push, sizeof(push));
                     pass.dispatch(1);
+                    if (block->sameNode) {   // 같은 노드에서 쓴 인자 → memoryBarrier → 간접 디스패치(spec-34 IBe)
+                        pass.memoryBarrier();
+                        pass.bindPipeline(block->markPipe);
+                        pass.bindSet(0, block->markSet);
+                        pass.dispatchIndirect(block->args, 16);
+                    }
                 }
             };
             struct MarkRecorder final : ComputeRecorder {
                 DispatchIndirectBlock* block = nullptr;
                 void record(ComputePass& pass) override {
+                    if (block->sameNode) { return; }   // 노드 ① 이 함
                     pass.bindPipeline(block->markPipe);
                     pass.bindSet(0, block->markSet);
                     pass.dispatchIndirect(block->args, 16);
@@ -173,6 +185,7 @@ namespace yr {
 
             PassGraph* node = nullptr;
             bool skipped = false;
+            bool sameNode = false;   // YR_DISPATCHINDIRECT_SAMENODE=1
             StorageBuffer args, marks;
             ShaderModule argsShader, markShader, fullVert, showFrag, barVert, barFrag;
             ComputePipeline argsPipe, markPipe;

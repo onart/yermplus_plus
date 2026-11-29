@@ -376,7 +376,7 @@ node INDIRECT
   what  간접 그리기·디스패치(spec-34 IBa: 인자 구조체·간접 용도 저장 버퍼·drawIndirect·dispatchIndirect) — 코드는 COMPUTE·백엔드 핵심 안에 섞임
   needs COMPUTE GFX_VULKAN GFX_D3D12 GFX_D3D11 GFX_GL GFX_GLES_COMMON GFX_WEBGPU
   sym   src/core/yr_gfx_resource.h DrawIndirectArgs DrawIndexedIndirectArgs DispatchIndirectArgs
-  test  gpu/drawindirect gpu/dispatchindirect gpu/indirectcull gpu/indirectcull_fallback unit/indirectargs
+  test  gpu/drawindirect gpu/dispatchindirect gpu/indirectcull gpu/indirectcull_fallback unit/indirectargs gpu/indirectperf gpu/dispatchindirect_samenode
 
 node TEXTURE_TABLE
   what  자원 표(spec-34 IBc: TextureTable·칸 바꿈·링 사본·지연 놓기, Vulkan·D3D12 만 — 그 밖은 빈 정의) — 백엔드 코드는 핵심 안에 섞임

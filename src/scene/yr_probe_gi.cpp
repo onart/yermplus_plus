@@ -41,6 +41,9 @@ namespace yr {
         constexpr uint32_t RAY_BYTES = 32;     // YrProbeRay·YrProbeHit
         constexpr uint32_t GROUP_MAX = 65535;  // 디스패치 축 한도(모든 백엔드의 최소)
         constexpr uint32_t YR_VOLUME_STATE = 4; // probe_tracer.glsl YR_PROBE_VOLUME_STATE
+        /// 고르기 버퍼·부피 단어 버퍼 끝의 간접 디스패치 인자 단어 수(spec-34 IBe 소급 ①): 표면 셋(광선·셰이딩·추적), 부피 넷(광선·셰이딩·적용·추적).
+        constexpr uint32_t SELECT_ARGS_WORDS = 9;
+        constexpr uint32_t VOLUME_ARGS_WORDS = 12;
 
         /// ProbeFrame(probe_tracer.glsl, std140).
         struct alignas(16) ProbeFrameData {
@@ -270,10 +273,10 @@ namespace yr {
             bytes += uint64_t(columns) * cell * uint64_t(rows) * cell * 8 * 2;         // 안쪽·읽는 쪽 아틀라스
         }
         if (rays) {
-            bytes += (uint64_t(SELECT_LIST) + slotCapacity) * 4;
+            bytes += (uint64_t(SELECT_LIST) + slotCapacity + SELECT_ARGS_WORDS) * 4;
             bytes += (uint64_t(slotCapacity) * rayCapacity + uint64_t(volumeCapacity) * volumeRayFit) * RAY_BYTES * 2;   // 광선·맞음
         }
-        if (volumeWords) { bytes += (uint64_t(YR_VOLUME_STATE) + cells + volumeCapacity) * 4 + uint64_t(volumeCapacity) * 48; }
+        if (volumeWords) { bytes += (uint64_t(YR_VOLUME_STATE) + cells + volumeCapacity + VOLUME_ARGS_WORDS) * 4 + uint64_t(volumeCapacity) * 48; }
         return bytes;
     }
 
@@ -396,8 +399,9 @@ namespace yr {
         if (capacity != slotCapacity || budget.raysPerProbe != rayCapacity || volumeCap != volumeCapacity || budget.volumeRaysPerCell != volumeRayFit
             || !rays) {
             StorageBufferCreationOptions so;
-            so.size = (SELECT_LIST + capacity) * 4;
+            so.size = (SELECT_LIST + capacity + SELECT_ARGS_WORDS) * 4;   // 끝 단어는 간접 디스패치 인자(spec-34 IBe)
             so.writable = true;
+            so.indirect = true;
             StorageBuffer madeSelect = Graphics::createStorageBuffer(so);
             StorageBufferCreationOptions ro;
             ro.size = (capacity * budget.raysPerProbe + volumeCap * budget.volumeRaysPerCell) * RAY_BYTES;
@@ -412,10 +416,11 @@ namespace yr {
             }
             StorageBuffer madeWords, madeStaging;
             if (volumeCap) {   // 칸 상태는 0(새로)으로 시작 — 값은 남고 고르기만 새로 시작
-                const Array<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap, 0u);
+                const Array<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap + VOLUME_ARGS_WORDS, 0u);   // 끝은 간접 인자(spec-34 IBe)
                 StorageBufferCreationOptions wo;
                 wo.size = uint32_t(zeros.size() * 4);
                 wo.writable = true;
+                wo.indirect = true;
                 wo.initialData = zeros.data();
                 madeWords = Graphics::createStorageBuffer(wo);
                 StorageBufferCreationOptions to;
@@ -823,8 +828,17 @@ namespace yr {
             pass.bindSet(2, stageSets[PLACE][1]);
             pass.dispatch(yr::min(columns, GROUP_MAX), yr::min(rows, GROUP_MAX));
             pass.memoryBarrier();
+            // 간접 디스패치(spec-34 IBe 소급 ①): 고르기가 고른 슬롯 수로 인자를 고르기 버퍼·부피 단어 버퍼 끝에 쓰고, 같은 노드의 뒤 디스패치가
+            // memoryBarrier 뒤 그 인자로 돕니다(최대 슬롯 수 디스패치 + 셰이더 이른 나감 대신). 추적의 열 수는 상한 기준 CPU 값(추적 셰이더의 줄 간격)
+            const uint32_t Rv = budget.volumeRaysPerCell;
+            const uint32_t total = frameSlots * R + volumeSlots * Rv;
+            const uint32_t groups = yr::max((total + 63) / 64, 1u);
+            const uint32_t columnsX = yr::min(groups, GROUP_MAX);
+            const uint32_t selectArgs = SELECT_LIST + slotCapacity;                 // 단어
+            const uint32_t cellSide = options.clipmapCells;
+            const uint32_t volumeArgs = YR_VOLUME_STATE + options.clipmapLevels * cellSide * cellSide * cellSide + volumeCapacity;   // 단어(부피가 있을 때)
             // 고르기 → 광선
-            uint32_t mode[4] = { 0, 0, 0, 0 };
+            uint32_t mode[4] = { 0, selectArgs, columnsX, 0 };
             pass.bindPipeline(pipelines[SELECT]);
             pass.bindSet(0, stageSets[SELECT][0]);
             pass.bindSet(1, computeView, viewDynamic, 1);
@@ -834,34 +848,31 @@ namespace yr {
             pass.memoryBarrier();
             mode[0] = 1;
             pass.push(mode, sizeof(mode));
-            pass.dispatch(yr::min((frameSlots * R + 255) / 256, GROUP_MAX));
+            pass.dispatchIndirect(selection, selectArgs * 4);
             pass.memoryBarrier();
             // 부피 고르기 → 광선(머리말 "부피")
-            const uint32_t Rv = budget.volumeRaysPerCell;
             if (volumeSlots) {
                 pass.bindPipeline(pipelines[VOLUME_SELECT]);
                 pass.bindSet(0, stageSets[VOLUME_SELECT][0]);
                 pass.bindSet(2, stageSets[VOLUME_SELECT][1]);
-                uint32_t volumeMode[4] = { 1, 0, 0, 0 };
+                uint32_t volumeMode[4] = { 1, volumeArgs, columnsX, 0 };
                 pass.push(volumeMode, sizeof(volumeMode));
                 pass.dispatch(1);
                 pass.memoryBarrier();
                 volumeMode[0] = 2;
                 pass.push(volumeMode, sizeof(volumeMode));
-                pass.dispatch(yr::min((volumeSlots * Rv + 255) / 256, GROUP_MAX));
+                pass.dispatchIndirect(volumeWords, volumeArgs * 4);
                 pass.memoryBarrier();
             }
-            // 추적(광선 칸 = 표면 + 부피, 묶음이 축 한도를 넘으면 행으로 접음)
+            // 추적(광선 칸 = 표면 + 부피, 묶음이 축 한도를 넘으면 행으로 접음 — 행 수는 고른 수에서)
             if (options.tracer == ProbeTracer::RAY_QUERY) {
-                const uint32_t total = frameSlots * R + volumeSlots * Rv;
-                const uint32_t groups = yr::max((total + 63) / 64, 1u);
-                const uint32_t columnsX = yr::min(groups, GROUP_MAX), rowsY = (groups + columnsX - 1) / columnsX;
                 const uint32_t count[4] = { total, columnsX * 64, 0, 0 };
                 pass.bindPipeline(pipelines[TRACE]);
                 pass.bindSet(0, stageSets[TRACE][0]);
                 pass.bindSet(2, stageSets[TRACE][1]);
                 pass.push(count, sizeof(count));
-                pass.dispatch(columnsX, yr::min(rowsY, GROUP_MAX));
+                if (volumeSlots) { pass.dispatchIndirect(volumeWords, (volumeArgs + 9) * 4); }
+                else { pass.dispatchIndirect(selection, (selectArgs + 6) * 4); }
             }
             else if (tracerRecorder) {
                 tracerRecorder->record(pass);
@@ -872,20 +883,20 @@ namespace yr {
             pass.bindSet(0, stageSets[SHADE][0]);
             pass.bindSet(1, computeView, viewDynamic, 1);
             pass.bindSet(2, stageSets[SHADE][1]);
-            pass.dispatch(yr::max(frameSlots, 1u));
+            pass.dispatchIndirect(selection, (selectArgs + 3) * 4);
             if (volumeSlots) {   // 부피 셰이딩(클립맵은 샘플로 읽고 staging 에 씀) → 적용(클립맵 저장)
                 pass.bindPipeline(pipelines[VOLUME_SHADE]);
                 pass.bindSet(0, stageSets[VOLUME_SHADE][0]);
                 pass.bindSet(1, computeView, viewDynamic, 1);
                 pass.bindSet(2, stageSets[VOLUME_SHADE][1]);
-                pass.dispatch(volumeSlots);
+                pass.dispatchIndirect(volumeWords, (volumeArgs + 3) * 4);
                 pass.memoryBarrier();
                 const uint32_t volumeMode[4] = { 3, 0, 0, 0 };
                 pass.bindPipeline(pipelines[VOLUME_SELECT]);
                 pass.bindSet(0, stageSets[VOLUME_SELECT][0]);
                 pass.bindSet(2, stageSets[VOLUME_SELECT][1]);
                 pass.push(volumeMode, sizeof(volumeMode));
-                pass.dispatch((volumeSlots + 255) / 256);
+                pass.dispatchIndirect(volumeWords, (volumeArgs + 6) * 4);
             }
             pass.memoryBarrier();
         }

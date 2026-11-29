@@ -20,7 +20,7 @@ layout(set = 0, binding = 0, std430) buffer Words { uint w[]; } outputs[2];
 layout(set = 2, binding = 1, std430) readonly buffer WorkRecords { YrProbeRecord records[]; } work;
 
 layout(push_constant) uniform Push {
-    uvec4 mode;   // 모드, 0, 0, 0
+    uvec4 mode;   // 모드, 간접 인자 첫 단어(모드 0, spec-34 IBe — 0 이면 쓰지 않음), 추적 열 수(모드 0), 0
 } push;
 
 shared uint scan[3][256];
@@ -133,5 +133,22 @@ void main() {
     if (lid == 0u) {
         SELECT_WORD(YR_PROBE_SELECT_COUNT) = count;
         SELECT_WORD(YR_PROBE_SELECT_CURSOR) = newCursor;
+        // 간접 디스패치 인자(spec-34 IBe 소급 ①, DispatchIndirectArgs 셋): 고른 슬롯 수만큼 — 광선(모드 1, 스레드 256) · 셰이딩(슬롯마다 묶음) ·
+        // 추적(64 스레드 묶음, 열 수는 CPU 의 상한 기준 값 — 추적 셰이더의 줄 간격과 같아야 함, 부피가 있으면 부피 고르기가 덮어씀)
+        uint a = push.mode.y;
+        if (a != 0u) {
+            uint rays = count * frame.counts.z;
+            SELECT_WORD(a + 0u) = min((rays + 255u) / 256u, 65535u);
+            SELECT_WORD(a + 1u) = 1u;
+            SELECT_WORD(a + 2u) = 1u;
+            SELECT_WORD(a + 3u) = count;
+            SELECT_WORD(a + 4u) = 1u;
+            SELECT_WORD(a + 5u) = 1u;
+            uint groups = (rays + 63u) / 64u, columns = max(push.mode.z, 1u);
+            uint rows = min((groups + columns - 1u) / columns, 65535u);
+            SELECT_WORD(a + 6u) = rows > 1u ? columns : groups;
+            SELECT_WORD(a + 7u) = rows;
+            SELECT_WORD(a + 8u) = 1u;
+        }
     }
 }

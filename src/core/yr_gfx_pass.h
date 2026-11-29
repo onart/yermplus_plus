@@ -480,10 +480,11 @@ namespace yr {
         void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
         /// 간접 디스패치(spec-34 IBa): 작업 묶음 수를 저장 버퍼 args(간접 용도)의 바이트 offset 에서 DispatchIndirectArgs 로 읽습니다.
         /// 세트·파이프라인 검사는 dispatch 와 같고, 인자 값은 엔진이 보지 않습니다(0 이면 아무것도 돌지 않음, 장치 한도를 넘는 값은 정해지지 않음).
-        /// offset 은 4 의 배수. args 는 앞 노드(또는 CPU)가 쓴 것이어야 합니다 — 이 노드 안에서 쓴 것은 memoryBarrier 를 쳐도 보장되지 않습니다(D3D12 상태 넘김이 노드 끝에만 있음).
+        /// offset 은 4 의 배수. args 는 앞 노드·CPU 가 쓴 것이거나, 이 노드 안 앞 디스패치가 쓴 것이면 그 사이에 memoryBarrier 를 칩니다
+        /// (spec-34 IBe — 사용자 2026-11-29 계약 넓힘: 고르기가 인자를 쓰고 같은 노드에서 간접 디스패치).
         void dispatchIndirect(const StorageBuffer& args, uint32_t offset = 0);
-        /// 앞 디스패치들의 저장 리소스 쓰기를 뒤 디스패치가 보게 합니다(위 위험 절). 가속 구조 빌드(build)도 같은 규칙입니다: 앞에서 빌드한
-        /// BLAS 를 뒤 TLAS 빌드가 읽거나, 빌드 결과를 뒤 디스패치가 읽으면 그 사이에 부릅니다.
+        /// 앞 디스패치들의 저장 리소스 쓰기를 뒤 디스패치가 보게 합니다(위 위험 절). 뒤 dispatchIndirect 의 인자 읽기도 봅니다(spec-34 IBe).
+        /// 가속 구조 빌드(build)도 같은 규칙입니다: 앞에서 빌드한 BLAS 를 뒤 TLAS 빌드가 읽거나, 빌드 결과를 뒤 디스패치가 읽으면 그 사이에 부릅니다.
         void memoryBarrier();
         /// 가속 구조를 빌드합니다(준고급 RAY_QUERY, yr_gfx_resource.h 의 가속 구조 절). BLAS 는 아직 빌드하지 않았을 때만, TLAS 는 인스턴스가
         /// 바뀐 뒤 처음일 때만 빌드하고 그 밖에는 아무것도 하지 않습니다. 빌드를 기록한 노드는 끝에서 결과를 뒤 노드의 셰이더 읽기에 넘깁니다.
