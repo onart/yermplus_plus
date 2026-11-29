@@ -1,0 +1,41 @@
+# testrec=1	test=gpu/indirectperf	platform=win	config=Debug
+# size=640x360	frames=521	tol=0	depth_tol=0
+# allow=0	suite=865b04453d28	own=2784440c9b26	tree=caf4c8568330f9558ae02466d3d43544e2afa7d8
+# commit=b452e6cc4e3e3f085b6ccc6cb6fd07c3c0989acb	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T12:05:29	build_s=msvc_vulkan:0,msvc_d3d11:2,msvc_d3d12:0,msvc_gl3:2,cov_vulkan:21,cov_d3d11:18,cov_d3d12:17,cov_gl3:16	mut=-	testrec_gpu=1
+backend	run	node	avg_ms	last_ms	samples	stats_reason	vs	fs	cs	clip_in	clip_out	reason	tiled
+vulkan	run1	compute	0.006567	0.006272	71	0	0	0	0	0	0	0	0
+vulkan	run1	pass	0.043335	0.041856	69	0	60000	173143	0	20000	20000	0	0
+vulkan	run1	pass/setswap_10k	0.061403	0.061440	28	60	0	0	0	0	0	0	0
+vulkan	run1	pass/table_10k	0.015909	0.015360	41	60	0	0	0	0	0	0	0
+vulkan	run2	compute	0.006563	0.006272	75	0	0	0	0	0	0	0	0
+vulkan	run2	pass	0.044010	0.042528	73	0	60000	173143	0	20000	20000	0	0
+vulkan	run2	pass/setswap_10k	0.061201	0.060416	30	60	0	0	0	0	0	0	0
+vulkan	run2	pass/table_10k	0.014761	0.014336	41	60	0	0	0	0	0	0	0
+d3d11	run1	compute	0.007315	0.004800	69	0	0	0	0	0	0	0	0
+d3d11	run1	pass	7.892722	0.006336	69	0	29565	85344	0	9855	9855	0	0
+d3d11	run1	pass/setswap_10k	15.991385	14.381056	34	60	0	0	0	0	0	0	0
+d3d11	run2	compute	0.008977	0.009344	76	0	0	0	0	0	0	0	0
+d3d11	run2	pass	6.869808	0.009792	76	0	54474	157151	0	18158	18158	0	0
+d3d11	run2	pass/noattr_100k	0.278869	0.278528	3	60	0	0	0	0	0	0	0
+d3d11	run2	pass/setswap_10k	13.340672	10.459136	39	60	0	0	0	0	0	0	0
+d3d12	run1	compute	0.005027	0.005056	75	0	0	0	0	0	0	0	0
+d3d12	run1	pass	0.044482	0.025600	75	0	60000	173198	0	20000	20000	0	0
+d3d12	run1	pass/setswap_10k	0.064452	0.064512	34	60	0	0	0	0	0	0	0
+d3d12	run1	pass/table_10k	0.013836	0.013312	41	60	0	0	0	0	0	0	0
+d3d12	run2	compute	0.004845	0.004512	75	0	0	0	0	0	0	0	0
+d3d12	run2	pass	0.043898	0.025600	75	0	60000	173198	0	20000	20000	0	0
+d3d12	run2	pass/setswap_10k	0.064452	0.064512	34	60	0	0	0	0	0	0	0
+d3d12	run2	pass/table_10k	0.013462	0.013312	41	60	0	0	0	0	0	0	0
+gl3	run1	compute	0.014816	0.014336	81	0	0	0	0	0	0	0	0
+gl3	run1	pass	10.734852	0.019456	79	0	213266	614912	0	71089	71089	0	0
+gl3	run1	pass/direct_100k	26.862873	28.561407	22	60	0	0	0	0	0	0	0
+gl3	run1	pass/multi_1k	0.010112	0.010240	8	60	0	0	0	0	0	0	0
+gl3	run1	pass/noattr_100k	0.077824	0.077824	2	60	0	0	0	0	0	0	0
+gl3	run1	pass/setswap_10k	6.392500	6.499328	40	60	0	0	0	0	0	0	0
+gl3	run2	compute	0.015351	0.015360	112	0	0	0	0	0	0	0	0
+gl3	run2	pass	7.715989	0.434176	110	0	153000	441141	0	51000	51000	0	0
+gl3	run2	pass/direct_100k	26.891125	27.085823	22	60	0	0	0	0	0	0	0
+gl3	run2	pass/multi_1k	0.010240	0.010240	5	60	0	0	0	0	0	0	0
+gl3	run2	pass/noattr_100k	0.077824	0.077824	2	60	0	0	0	0	0	0	0
+gl3	run2	pass/setswap_10k	6.369229	6.626304	40	60	0	0	0	0	0	0	0

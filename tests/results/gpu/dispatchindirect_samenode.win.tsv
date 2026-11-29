@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/dispatchindirect_samenode	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=b066c204e88b	own=778cd4049669	tree=caf4c8568330f9558ae02466d3d43544e2afa7d8
+# commit=b452e6cc4e3e3f085b6ccc6cb6fd07c3c0989acb	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T12:04:05	build_s=msvc_vulkan:0,msvc_d3d11:2,msvc_d3d12:0,msvc_gl3:2,cov_vulkan:21,cov_d3d11:18,cov_d3d12:17,cov_gl3:16	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	dispatchindirect_vulkan_f10	pass	0,0	91,83	0	same	0ae63f718650bc7e	ref	-	-	new	caf4c8568330	b452e6cc4e3e	2026-11-29
+d3d11	dispatchindirect_d3d11_f10	pass	0,0	80,78	0	same	0ae63f718650bc7e	same	0	0	new	caf4c8568330	b452e6cc4e3e	2026-11-29
+d3d12	dispatchindirect_d3d12_f10	pass	0,0	100,89	0	same	0ae63f718650bc7e	same	0	0	new	caf4c8568330	b452e6cc4e3e	2026-11-29
+gl3	dispatchindirect_opengl3_f10	pass	0,0	101,74	0	same	0ae63f718650bc7e	same	0	0	new	caf4c8568330	b452e6cc4e3e	2026-11-29

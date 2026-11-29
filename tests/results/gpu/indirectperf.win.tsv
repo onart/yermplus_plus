@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/indirectperf	platform=win	config=Debug
+# size=640x360	frames=521	tol=0	depth_tol=0
+# allow=0	suite=865b04453d28	own=2784440c9b26	tree=caf4c8568330f9558ae02466d3d43544e2afa7d8
+# commit=b452e6cc4e3e3f085b6ccc6cb6fd07c3c0989acb	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T12:05:29	build_s=msvc_vulkan:0,msvc_d3d11:2,msvc_d3d12:0,msvc_gl3:2,cov_vulkan:21,cov_d3d11:18,cov_d3d12:17,cov_gl3:16	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	indirectperf_vulkan_f521	pass	0,0	7037,7441	0	same	4e3d1a1097469868	ref	-	-	new	caf4c8568330	b452e6cc4e3e	2026-11-29
+d3d11	indirectperf_d3d11_f521	pass	0,0	16338,15531	0	same	b90a2266d925cb77	noref:DIFF	255	121815	new	caf4c8568330	b452e6cc4e3e	2026-11-29
+d3d12	indirectperf_d3d12_f521	pass	0,0	9555,9551	0	same	74f5c1c77f15781b	noref:DIFF	255	176235	new	caf4c8568330	b452e6cc4e3e	2026-11-29
+gl3	indirectperf_opengl3_f521	pass	0,0	1724,1717	0	same	b90a2266d925cb77	noref:DIFF	255	121815	new	caf4c8568330	b452e6cc4e3e	2026-11-29
