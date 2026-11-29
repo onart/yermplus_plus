@@ -1,16 +1,16 @@
 # testrec=1	test=gpu/rtmaskgi	platform=android	config=Debug
 # size=640x360	frames=10,20,30,40,50	tol=0.001	depth_tol=1e-06
-# allow=0	suite=d0ee0aecc1d9	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
-# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:38	build_s=msvc_vulkan:0,apk:3
+# allow=0	suite=4519f1a82dc1	own=03cb32dac69f	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:50:53	build_s=msvc_vulkan:0,apk:194	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rtmaskgi_vulkan_f10	pass	0,0	7131,7339	0	same	e405ef918af9c75d	noref:vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-vulkan	rtmaskgi_vulkan_f20	pass	0,0	7131,7339	0	same	c5dfc93b3c89053e	noref:vulkan:within	3.05175781e-05	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-vulkan	rtmaskgi_vulkan_f30	pass	0,0	7131,7339	0	same	7e06ad1b55e1064c	noref:vulkan:within	0.000122070312	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-vulkan	rtmaskgi_vulkan_f40	pass	0,0	7131,7339	0	same	b61fc76583b3d0ac	noref:vulkan:within	0.000122070312	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-vulkan	rtmaskgi_vulkan_f50	pass	0,0	7131,7339	0	same	dbc71fc02c89bc36	noref:vulkan:DIFF	0.260498047	2	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	rtmaskgi_opengles3_f10	pass	0,0	4013,3985	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	rtmaskgi_opengles3_f20	pass	0,0	4013,3985	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	rtmaskgi_opengles3_f30	pass	0,0	4013,3985	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	rtmaskgi_opengles3_f40	pass	0,0	4013,3985	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	rtmaskgi_opengles3_f50	pass	0,0	4013,3985	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	rtmaskgi_vulkan_f10	pass	0,0	7292,6961	0	same	e405ef918af9c75d	vulkan:same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+vulkan	rtmaskgi_vulkan_f20	pass	0,0	7292,6961	0	same	c5dfc93b3c89053e	vulkan:within	3.05175781e-05	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+vulkan	rtmaskgi_vulkan_f30	pass	0,0	7292,6961	0	same	7e06ad1b55e1064c	vulkan:within	0.000122070312	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+vulkan	rtmaskgi_vulkan_f40	pass	0,0	7292,6961	0	same	b61fc76583b3d0ac	vulkan:within	0.000122070312	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+vulkan	rtmaskgi_vulkan_f50	FAIL	0,0	7292,6961	0	same	dbc71fc02c89bc36	vulkan:DIFF	0.260498047	2	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	rtmaskgi_opengles3_f10	pass	0,0	3819,3878	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	rtmaskgi_opengles3_f20	pass	0,0	3819,3878	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	rtmaskgi_opengles3_f30	pass	0,0	3819,3878	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	rtmaskgi_opengles3_f40	pass	0,0	3819,3878	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	rtmaskgi_opengles3_f50	pass	0,0	3819,3878	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29

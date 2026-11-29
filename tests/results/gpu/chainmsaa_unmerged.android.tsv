@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/chainmsaa_unmerged	platform=android	config=Debug
+# size=256x144	frames=2	tol=1	depth_tol=1e-06
+# allow=0	suite=af52f645f412	own=035f6fa940ce	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:50:56	build_s=msvc_vulkan:0,apk:194	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	chainmsaa_vulkan_f2	pass	0,0	266,308	0	same	ef561cbdb358daee	vulkan:within	1	0	new	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	chainmsaa_opengles3_f2	nottested	0,0	95,90	0	same	9769c7edbce7431d	nottested:chain	255	36864	new	192a6d04b3a8	ccf55340feff	2026-11-29

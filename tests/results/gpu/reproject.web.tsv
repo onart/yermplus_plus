@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/reproject	platform=web	config=Debug
+# size=256x144	frames=6,8	tol=0.0005	depth_tol=1e-06
+# allow=0	suite=3d760c8d7445	own=32963a93e1ca	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T13:10:25	build_s=msvc_vulkan:0,web_webgl:43,web_webgpu:19	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	reproject_webgl_f6	pass	0,0	1381,1389	0	same	c37dfa6ba6cf2438	vulkan:within	0.00048828125	0	new	192a6d04b3a8	ccf55340feff	2026-11-29
+webgl	reproject_webgl_f8	pass	0,0	1381,1389	0	same	e2cb5afe35973e76	vulkan:same	0	0	new	192a6d04b3a8	ccf55340feff	2026-11-29
+webgpu	reproject_webgpu_f6	pass	0,0	1822,1834	0	same	350524b17983b6e1	vulkan:within	0.00048828125	0	new	192a6d04b3a8	ccf55340feff	2026-11-29
+webgpu	reproject_webgpu_f8	pass	0,0	1822,1834	0	same	e2cb5afe35973e76	vulkan:same	0	0	new	192a6d04b3a8	ccf55340feff	2026-11-29

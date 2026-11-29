@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/function	tree=e86fb5d9629849ff9ddc4f284ac712ebbf8e0fce	commit=91584f80c38824eb02a8b8c95b94c682c447de43
+# testrec_cov=1	test=unit/function	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
 # files=5
 path	kind	blob	hit	funcs
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-

@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/spriteanim	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0	commit=d9be0aca796bbfdd7613377478cc3423c73f2b84
+# testrec_cov=1	test=unit/spriteanim	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
 # files=53
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -10,9 +10,9 @@ src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_exec_graph.h	whole	31869138592e87bdce939e6dde5c39ec7496e4ac	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
-src/core/yr_gfx.h	whole	81edcec0929dc7d37ed52b5c72c0a69bfe3cdccf	-	-
-src/core/yr_gfx_pass.h	whole	abfd34a4a8c8714a314445b28e67aa103e0d1909	-	-
-src/core/yr_gfx_resource.h	whole	525bfedc2e184c1e08c068c7714a3fd515bca124	-	-
+src/core/yr_gfx.h	whole	1f04733abf639fca17e67f58a1c95d248ec02ae6	-	-
+src/core/yr_gfx_pass.h	whole	3ef9c6fe7d158340b1d6d51bc1baed74950362a0	-	-
+src/core/yr_gfx_resource.h	whole	9426fab65a5d6a996bfdb12275b1053e7b425b2f	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
 src/core/yr_hash_map.cpp	whole	a35742cbf0ccca40316ea8150acef3e4a4672365	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
@@ -51,6 +51,6 @@ src/scene/yr_sprite_anim.cpp	whole	b4c11679efe82c91bafb39341fc939b7cded217c	-	-
 src/scene/yr_sprite_anim.h	whole	5842d32058d36613d9a04b18091424f7e490f89c	-	-
 src/scene/yr_sprite_sheet.cpp	whole	18b57b11bdde03e2480be44281ca5b46ebe5fb86	-	-
 src/scene/yr_sprite_sheet.h	whole	ff13a4dde8bcd8c9cb4dde3f7444a6fc35a74b18	-	-
-src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-
+src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/spriteanim/build.bat	whole	9aafe712f881b030dbea48b1f9520e89d5142de4	-	-
 tests/unit/spriteanim/test_spriteanim.cpp	whole	e3fefe332adad3b5aa2cbf3a4538b2a80783bd2f	-	-

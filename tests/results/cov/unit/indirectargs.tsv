@@ -1,14 +1,14 @@
-# testrec_cov=1	test=unit/indirectargs	tree=56bdf87dc89d3692d1292507ed54ece670472f07	commit=9d1c8d10da8a462ea7840206d0b735ab6a2241e1
+# testrec_cov=1	test=unit/indirectargs	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
 # files=11
 path	kind	blob	hit	funcs
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
-src/core/yr_gfx_resource.h	whole	24184dc97a0a88349c670acce9923dc6acfc84f5	-	-
+src/core/yr_gfx_resource.h	whole	9426fab65a5d6a996bfdb12275b1053e7b425b2f	-	-
 src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
 src/core/yr_shared.h	whole	0acb76a65ce73d082b997a246ef060a81d731870	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
-src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-
+src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/indirectargs/build.bat	whole	68f309a9b440d02d2b4fa2f8ec2978af54bb3468	-	-
 tests/unit/indirectargs/test_indirectargs.cpp	whole	328b20091dc7efeb02af48e002bdda45cf8acf7d	-	-

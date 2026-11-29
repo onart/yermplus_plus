@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/camera2d	tree=f5dc7fccded031c8ebcc67b95a906d739a80b1c7	commit=c4ca71330246f62974ff353448e56b191dbd40b4
+# testrec_cov=1	test=unit/camera2d	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
 # files=23
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-

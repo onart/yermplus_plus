@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/tableshader	tree=c9d2a71b36b37039537e19aed2af2f610ffd7e43	commit=812542d60c204a50bb70696a375b312b96561384
+# testrec_cov=1	test=unit/tableshader	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f	commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1
 # files=16
 path	kind	blob	hit	funcs
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-

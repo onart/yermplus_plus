@@ -1,5 +1,5 @@
-# testrec_cov=1	test=gpu/dispatchindirect_samenode	backend=d3d12	tree=caf4c8568330f9558ae02466d3d43544e2afa7d8
-# commit=b452e6cc4e3e3f085b6ccc6cb6fd07c3c0989acb	functions=2204/28156	exit=0
+# testrec_cov=1	test=gpu/dispatchindirect_samenode	backend=d3d12	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	functions=2204/28156	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	79588f83c487616e4e9e037c87ad4d2e871d6152	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-

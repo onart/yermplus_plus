@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/lighting_tm	platform=android	config=Debug
 # size=640x360	frames=10	tol=3	depth_tol=1e-06
-# allow=0	suite=974c16621934	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
-# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+# allow=0	suite=c5f21d58255d	own=509f37c87ad4	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:50:52	build_s=msvc_vulkan:0,apk:194	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	lighting_tm_vulkan_f10	pass	0,0	2091,2142	0	same	77ca175dfbfe590c	vulkan:within	3	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	lighting_tm_opengles3_f10	pass	0,0	1028,1016	0	same	1b685b400d65b368	vulkan:within	3	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	lighting_tm_vulkan_f10	pass	0,0	2164,2178	0	same	77ca175dfbfe590c	vulkan:within	3	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	lighting_tm_opengles3_f10	pass	0,0	1215,1210	0	same	1b685b400d65b368	vulkan:within	3	0	same	192a6d04b3a8	ccf55340feff	2026-11-29

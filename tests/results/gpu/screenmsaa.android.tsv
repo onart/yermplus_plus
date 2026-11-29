@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/screenmsaa	platform=android	config=Debug
+# size=256x144	frames=5	tol=0.005	depth_tol=1e-06
+# allow=0	suite=2a4f73434d0b	own=1b8be8c60dd8	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:50:56	build_s=msvc_vulkan:0,apk:194	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	screenmsaa_vulkan_f5	FAIL	2,2	1921,1932	0	same	d5cc1d50bb2da5f7	vulkan:within	0.00439453125	0	new	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	screenmsaa_opengles3_f5	pass	0,0	136,139	0	same	e2cb5afe35973e76	skip:DEPTH_RESOLVE_MODES·COLOR_RESOLVE_SAMPLE_ZERO	1	36864	new	192a6d04b3a8	ccf55340feff	2026-11-29

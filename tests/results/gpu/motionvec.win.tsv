@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/motionvec	platform=win	config=Debug
 # size=256x144	frames=2,7	tol=0.002	depth_tol=0
-# allow=0	suite=3ed3372e27e8	own=f3cd372d221e	tree=490ec467fa707a7f9091fb1ff0e3bdd6a5a881b0
-# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-28T20:25:33	build_s=msvc_vulkan:0,msvc_d3d11:16,msvc_d3d12:16,msvc_gl3:17,cov_vulkan:40,cov_d3d11:22,cov_d3d12:23,cov_gl3:23	mut=-
+# allow=0	suite=3ed3372e27e8	own=f3cd372d221e	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-29T12:35:21	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	motionvec_vulkan_f2	pass	0,0	377,384	0	same	338c11586b86187b	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
-vulkan	motionvec_vulkan_f7	pass	0,0	377,384	0	same	612f06a7afe44824	ref	-	-	same	490ec467fa70	d9be0aca796b+	2026-11-28
-d3d11	motionvec_d3d11_f2	pass	0,0	373,386	0	same	fbbbb53e777333ca	within	0.001953125	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
-d3d11	motionvec_d3d11_f7	pass	0,0	373,386	0	same	d5b7b05d0088ccba	within	1.52587891e-05	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
-d3d12	motionvec_d3d12_f2	pass	0,0	390,396	0	same	cc226bce8cb12601	within	0.001953125	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
-d3d12	motionvec_d3d12_f7	pass	0,0	390,396	0	same	5f7cc3a679b6f5e7	within	3.81469727e-05	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
-gl3	motionvec_opengl3_f2	pass	0,0	374,369	0	same	fbbbb53e777333ca	within	0.001953125	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
-gl3	motionvec_opengl3_f7	pass	0,0	374,369	0	same	60339c32eb4f730b	within	1.52587891e-05	0	same	490ec467fa70	d9be0aca796b+	2026-11-28
+vulkan	motionvec_vulkan_f2	pass	0,0	390,372	0	same	338c11586b86187b	ref	-	-	same	192a6d04b3a8	ccf55340feff	2026-11-29
+vulkan	motionvec_vulkan_f7	pass	0,0	390,372	0	same	612f06a7afe44824	ref	-	-	same	192a6d04b3a8	ccf55340feff	2026-11-29
+d3d11	motionvec_d3d11_f2	pass	0,0	502,743	0	same	fbbbb53e777333ca	within	0.001953125	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+d3d11	motionvec_d3d11_f7	pass	0,0	502,743	0	same	d5b7b05d0088ccba	within	1.52587891e-05	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+d3d12	motionvec_d3d12_f2	pass	0,0	1343,1232	0	same	cc226bce8cb12601	within	0.001953125	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+d3d12	motionvec_d3d12_f7	pass	0,0	1343,1232	0	same	5f7cc3a679b6f5e7	within	3.81469727e-05	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gl3	motionvec_opengl3_f2	pass	0,0	1020,872	0	same	fbbbb53e777333ca	within	0.001953125	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gl3	motionvec_opengl3_f7	pass	0,0	1020,872	0	same	60339c32eb4f730b	within	1.52587891e-05	0	same	192a6d04b3a8	ccf55340feff	2026-11-29

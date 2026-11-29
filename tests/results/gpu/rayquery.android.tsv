@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/rayquery	platform=android	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=bdb3984fd5a1	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
-# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+# allow=0	suite=b785ac9dcb13	own=dc2daee2074f	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T13:50:53	build_s=msvc_vulkan:0,apk:194	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rayquery_vulkan_f10	pass	0,0	1578,1547	0	same	5abb780c2a75db70	noref:vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	rayquery_opengles3_f10	pass	0,0	495,493	0	same	293d11d972f6b3d4	noref:vulkan:DIFF	255	136007	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	rayquery_vulkan_f10	pass	0,0	1519,1491	0	same	5abb780c2a75db70	vulkan:same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+gles3	rayquery_opengles3_f10	pass	0,0	493,500	0	same	293d11d972f6b3d4	skip:RAY_QUERY	255	136007	same	192a6d04b3a8	ccf55340feff	2026-11-29

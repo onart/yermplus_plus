@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/proxybox	platform=web	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=1e9ba9e95f62	own=3cd26ffab08b	tree=c18680dc06c69e80af3d994f5e91008274ccb8ad
-# commit=a1e6f80060815fd3c4e6c489603541c2c728f522	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new	date=2026-11-21T11:39:26	build_s=msvc_vulkan:0,web_webgl:0,web_webgpu:0	mut=-
+# allow=0	suite=1e9ba9e95f62	own=3cd26ffab08b	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
+# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T13:00:23	build_s=msvc_vulkan:0,web_webgl:43,web_webgpu:19	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	proxybox_webgl_f10	pass	0,0	678,626	0	same	c7bea0f6144a4a15	vulkan:same	0	0	same	c18680dc06c6	a1e6f8006081+	2026-11-21
-webgpu	proxybox_webgpu_f10	pass	0,0	1845,1837	0	same	c7bea0f6144a4a15	vulkan:same	0	0	same	c18680dc06c6	a1e6f8006081+	2026-11-21
+webgl	proxybox_webgl_f10	pass	0,0	650,663	0	same	c7bea0f6144a4a15	vulkan:same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+webgpu	proxybox_webgpu_f10	pass	0,0	1270,1258	0	same	c7bea0f6144a4a15	vulkan:same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
