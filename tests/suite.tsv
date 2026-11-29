@@ -152,6 +152,7 @@ unit	function	-	-	-	-	-	-	-	-	바탕 FUNCTION 자기 시험(contract, spec-23 §
 unit	time	-	-	-	-	-	-	-	-	바탕 TIME 자기 시험(contract, spec-23 §2-7)
 unit	bitscan	-	-	-	-	-	-	-	-	바탕 BIT_SCAN 자기 시험(contract, spec-23 §2-7)
 unit	mutex	-	-	-	-	-	-	-	-	바탕 MUTEX 자기 시험(contract, spec-23 §2-7)
+unit	mpscqueue	-	-	-	-	-	-	-	-	MPSC_QUEUE 자기 시험(contract, spec-36 THb — release 판이 측정을 찍음)
 unit	meta	-	-	-	-	-	-	-	-	바탕 META 자기 시험(contract, spec-23 §2-7)
 unit	log	-	-	-	-	-	-	-	-	바탕 LOG 자기 시험(contract, spec-23 §2-7)
 unit	shaderstrip	-	-	-	-	-	-	tools/yr_shaderc,tools/yr_pack	-	셰이더 블롭 벗기기·팩 나누기·곁 팩 붙이기 짝(spec-26 — 두 도구 실행 파일을 씀)

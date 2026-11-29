@@ -100,6 +100,13 @@ node MUTEX
   test  unit/mutex
   contract unit/mutex
 
+node MPSC_QUEUE
+  what  여럿이 넣고 하나가 몽땅 꺼내는 큐(MpscQueue, Mutex + Array, spec-36 THb)
+  needs MUTEX CONTAINERS
+  file  src/core/yr_mpsc_queue.h
+  test  unit/mpscqueue
+  contract unit/mpscqueue
+
 node BIT_SCAN
   what  비트 찾기(countr_zero 등, yr_system.h)·잠(sleepFor·sleepUntil)
   needs TIME
