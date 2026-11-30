@@ -192,13 +192,13 @@ node BIGINT
 
 node TENSOR
   what  텐서(장부 A): 원소별·행렬곱·풀, AVX2 판
-  needs HARDWARE CONTEXT LOG CONTAINERS
+  needs HARDWARE CONTEXT LOG CONTAINERS MUTEX
   file  src/math/yr_tensor*.h src/math/yr_tensor*.cpp
   test  unit/tensor
 
 node THREAD_POOL
   what  작업 풀(애셋 읽기 등)
-  needs LOG CONTAINERS FUNCTION ALGORITHM
+  needs LOG CONTAINERS FUNCTION ALGORITHM MUTEX
   file  src/core/yr_thread_pool.h src/core/yr_thread_pool.cpp
 
 node EXEC_GRAPH
