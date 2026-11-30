@@ -135,6 +135,61 @@ namespace yr::tool {
                     }
                 }
             }
+            else if (key == "parts") {
+                // 부품 이름 → { period(0 이상 밀리초 정수 또는 "never")·priority(int32 정수)·reap(REAP_NAMES) }. 다른 칸은 UNKNOWN_FIELD
+                if (!v.isObject()) {
+                    *detail = "parts";
+                    return Result::BAD_FIELD;
+                }
+                for (size_t k = 0; k < v.size(); ++k) {
+                    const StringView partName = v.keyAt(k);
+                    const Json& pv = v.at(k);
+                    bool duplicate = false;
+                    for (const PartMeta& m : p.parts) { duplicate = duplicate || m.name == partName; }
+                    if (partName.empty() || duplicate || !pv.isObject()) {
+                        *detail = "parts." + String(partName);
+                        return Result::BAD_FIELD;
+                    }
+                    PartMeta meta;
+                    meta.name = partName;
+                    for (size_t n = 0; n < pv.size(); ++n) {
+                        const StringView mk = pv.keyAt(n);
+                        const Json& mv = pv.at(n);
+                        if (mk == "period") {
+                            if (mv.isString() && StringView(mv.asString()) == "never") { meta.periodMS = PERIOD_NEVER; }
+                            else if (mv.isInteger() && mv.asInt64() >= 0 && mv.asInt64() < int64_t(PERIOD_NEVER)) { meta.periodMS = uint32_t(mv.asInt64()); }
+                            else {
+                                *detail = "parts." + String(partName) + ".period";
+                                return Result::BAD_FIELD;
+                            }
+                        }
+                        else if (mk == "priority") {
+                            if (!mv.isInteger() || mv.asInt64() < INT32_MIN || mv.asInt64() > INT32_MAX) {
+                                *detail = "parts." + String(partName) + ".priority";
+                                return Result::BAD_FIELD;
+                            }
+                            meta.priority = int32_t(mv.asInt64());
+                        }
+                        else if (mk == "reap") {
+                            const StringView r = mv.isString() ? StringView(mv.asString()) : StringView();
+                            uint8_t found = 4;
+                            for (uint8_t at = 0; at < 4; ++at) {
+                                if (r == REAP_NAMES[at]) { found = at; }
+                            }
+                            if (found == 4) {
+                                *detail = "parts." + String(partName) + ".reap";
+                                return Result::BAD_FIELD;
+                            }
+                            meta.reap = found;
+                        }
+                        else {
+                            *detail = "parts." + String(partName) + "." + String(mk);
+                            return Result::UNKNOWN_FIELD;
+                        }
+                    }
+                    p.parts.pushBack(std::move(meta));
+                }
+            }
             else if (key == "build") {
                 const String s = v.isString() ? v.asString() : String();
                 if (s == "static") { p.build = Build::STATIC; }
@@ -181,6 +236,19 @@ namespace yr::tool {
                 e["packSteps"] = std::move(steps);
             }
             j["export"] = std::move(e);
+        }
+        // 부품 표는 있을 때만, 부품마다 기본과 다른 칸만
+        if (!parts.empty()) {
+            Json table = Json::object();
+            for (const PartMeta& m : parts) {
+                Json one = Json::object();
+                if (m.periodMS == PERIOD_NEVER) { one["period"] = "never"; }
+                else if (m.periodMS != 0) { one["period"] = int64_t(m.periodMS); }
+                if (m.priority != 0) { one["priority"] = int64_t(m.priority); }
+                if (m.reap != 1) { one["reap"] = REAP_NAMES[m.reap]; }
+                table[m.name.cStr()] = std::move(one);
+            }
+            j["parts"] = std::move(table);
         }
         return j.dump(2) + "\n";
     }

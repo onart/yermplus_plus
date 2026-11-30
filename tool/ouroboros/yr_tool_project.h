@@ -16,13 +16,19 @@
 //       "folder": "export",       산출 자리(폴더 기준). 그 아래 windows-<백엔드>/·symbols/windows-<백엔드>/
 //       "backend": "vulkan",      내보낼 백엔드(비면 툴의 백엔드 — 축 3)
 //       "packSteps": ["copy", "stripShaders"]   팩 단계 목록(순서대로, P4): copy(옮김)·stripShaders(백엔드 블롭만 — spec-26)·amalgamate·stripUnused(자리 — 고르면 내보내기 실패)
+//     },
+//     "parts": {                  (선택) 스크립트 부품(spec-37 JIa)의 갱신 성질 — 부품 이름마다, 빠진 칸·빠진 부품은 C++ 기본값
+//       "Spin": { "period": 0, "priority": 10, "reap": "MarkCompact" }
+//                                 period: 밀리초(0 이면 프레임마다) 또는 "never"(update 없음), priority: 정수, reap: SwapPop·MarkCompact·MarkOnly·Compact
 //     }
 //   }
+//   parts 는 생성기(tools/yr_scripting)가 빌드 때 읽어 Manager<T, period, priority, reap> 별칭을 만듭니다. 툴은 읽고 그대로 다시 씁니다.
 //
 // 빠진 칸은 기본 꼴(name 은 폴더 이름)이고, 모르는 칸·틀린 형식·빈 경로·모르는 build 값·JSON 이 깨진 파일은 열기 실패입니다(이유를 돌려줌).
 // 경로 글은 UTF-8 입니다. 파일 읽기·쓰기는 표준 라이브러리(std::filesystem)로 합니다. 예외는 쓰지 않습니다.
 
 #include <cstdint>
+#include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr::tool {
@@ -63,6 +69,20 @@ namespace yr::tool {
         String exportFolder = "export", exportBackend, packSteps = "copy,stripShaders";
         /// 팩 단계 이름(P4): copy·stripShaders(spec-26) 실구현, 나머지는 자리.
         static constexpr const char* PACK_STEPS[4] = { "copy", "stripShaders", "amalgamate", "stripUnused" };
+
+        /// 스크립트 부품 하나의 갱신 성질("parts" 의 한 줄). 기본값은 C++ registerPart 의 기본값과 같습니다.
+        struct PartMeta {
+            String name;
+            /// 밀리초. PERIOD_NEVER 면 update 없음(엔진 NEVER).
+            uint32_t periodMS = 0;
+            int32_t priority = 0;
+            /// REAP_NAMES 의 번호(엔진 Reap 의 차례와 같음). 기본 MarkCompact.
+            uint8_t reap = 1;
+        };
+        static constexpr uint32_t PERIOD_NEVER = ~0u;
+        static constexpr const char* REAP_NAMES[4] = { "SwapPop", "MarkCompact", "MarkOnly", "Compact" };
+        /// 파일에 적힌 차례 그대로. 이름은 겹치지 않습니다(겹치면 열기 실패).
+        Array<PartMeta> parts;
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
         static Result open(const String& path, Project* out, String* detail);

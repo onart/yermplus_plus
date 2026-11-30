@@ -1,0 +1,18 @@
+// unit/scripting 시험 원본(다른 파일이 쓰는 타입). 맨 위 using 은 단위 안 스크립트끼리 씀.
+namespace yrt;
+
+using Unit01 = float<slider(0, 1, 0.01)>;
+
+enum Shade : int16_t { DARK = -2, MID, LIGHT = 300 }
+
+struct Span {
+    @old("min") Unit01 lo = 0.25;
+    float hi = 0.75;
+    private Shade shade = MID;
+}
+
+struct Pair {
+    Span a;
+    @transient int32_t scratch = 9;
+    Entity who;
+}

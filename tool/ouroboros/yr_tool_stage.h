@@ -28,8 +28,10 @@
 #include "../../src/scene/yr_stage_scene.h"
 
 /// 게임의 부품 등록 함수(정적 꼴은 링크로, 동적 꼴 T5 는 같은 이름을 내보냄). 게임이 없는 툴은 빈 판(yr_tool_nogame.cpp).
+/// registerHardParts 는 굽는 스크립트 부품의 등록(spec-37 JIa — tools/yr_scripting 이 만듦, 스크립트가 없으면 빈 판). registerParts 뒤에 부릅니다.
 namespace yr::game {
     void registerParts(StageRegistry& registry);
+    void registerHardParts(StageRegistry& registry);
 }
 
 namespace yr::tool {

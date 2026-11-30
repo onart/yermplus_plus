@@ -50,6 +50,8 @@ namespace yr::tool {
             DeepCopyString build, engineSource, visualStudio;
             /// 팩 단계 이름(쉼표로 이음 — 스레드로 넘기는 깊은 사본).
             DeepCopyString packSteps;
+            /// 프로젝트 파일(절대 경로 — 굽는 스크립트의 "parts" 표, GameBuild::Plan::project).
+            DeepCopyString project;
         };
 
         ExportChain() = default;

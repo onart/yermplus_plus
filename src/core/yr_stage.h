@@ -211,6 +211,9 @@ namespace yr {
             /// typeId<T>().
             size_t typeId = 0;
             Array<StageFieldDesc> fields;
+            /// 스크립트 부품(spec-37 JIa)의 배치 해시(생성 struct 의 YRS_LAYOUT_HASH — 선언의 칸 이름·타입·순서에서 셈, 플랫폼과 무관).
+            /// C++ 로 손으로 등록한 부품은 0 입니다. 등록표는 적어 두기만 하고 비교하지 않습니다(단위 경계 검사는 JIb).
+            uint64_t layoutHash = 0;
             /// 등록한 쪽의 맥락(빌트인은 StageSceneContext). add·finish·칸의 assetLocal 에 건넵니다. 사용자 부품은 nullptr.
             void* context = nullptr;
             /// 엔티티에 붙이고(있으면 그것) 객체 주소를 돌려줌. 다음 dense 변경 전까지 유효합니다.
@@ -251,9 +254,23 @@ namespace yr {
         template<auto Set, auto Get, class H, class = decltype(H::KIND)> static StageFieldDesc enumProperty(const char* name, std::initializer_list<StageEnumName> names,
                                                                                  const H& hint, std::initializer_list<const char*> oldNames = {});
 
+        /// 중첩 멤버 칸 기술(spec-37 JIa — struct 칸을 끝 칸으로 펼침). 멤버 포인터 사슬 &Bob::pos, &Range::lo 의 끝 멤버가 칸이고,
+        /// 이름은 부르는 쪽이 정합니다(생성기는 "pos.lo"). 끝 멤버 타입은 field 와 같은 것들(애셋 칸 빼고, enum 은 nestedEnumField)입니다.
+        /// 힌트는 값으로 줍니다(nestedField<&Bob::pos, &Range::lo>("pos.lo", UiSlider{ 0, 10, 0.1f })).
+        template<auto M0, auto M1, auto... Ms> static StageFieldDesc nestedField(const char* name, std::initializer_list<const char*> oldNames = {});
+        template<auto M0, auto M1, auto... Ms, class H, class = decltype(H::KIND)>
+        static StageFieldDesc nestedField(const char* name, const H& hint, std::initializer_list<const char*> oldNames = {});
+        /// 중첩 enum 멤버 칸 기술.
+        template<auto M0, auto M1, auto... Ms> static StageFieldDesc nestedEnumField(const char* name, std::initializer_list<StageEnumName> names,
+                                                                                     std::initializer_list<const char*> oldNames = {});
+        template<auto M0, auto M1, auto... Ms, class H, class = decltype(H::KIND)>
+        static StageFieldDesc nestedEnumField(const char* name, std::initializer_list<StageEnumName> names, const H& hint,
+                                              std::initializer_list<const char*> oldNames = {});
+
         /// 부품을 등록합니다. 이름·타입이 이미 있거나 칸 이름(옛 이름 포함)이 겹치거나 "type"·"node" 면 알리고 false.
+        /// layoutHash 는 스크립트 부품의 배치 해시(Part::layoutHash)이고, 손 등록은 0 그대로 둡니다.
         template<class T, uint32_t periodMS = 0, int priority = 0, Reap reap = Reap::MarkCompact>
-        bool registerPart(const char* name, std::initializer_list<StageFieldDesc> fields);
+        bool registerPart(const char* name, std::initializer_list<StageFieldDesc> fields, uint64_t layoutHash = 0);
         /// 다 채운 기술로 등록합니다(빌트인·맥락이 있는 부품). 검사는 위와 같습니다. add·get 이 있어야 합니다.
         bool registerPart(Part&& part);
 
@@ -639,12 +656,64 @@ namespace yr {
         return d;
     }
 
+    template<auto M0, auto M1, auto... Ms> StageFieldDesc StageRegistry::nestedField(const char* name, std::initializer_list<const char*> oldNames) {
+        using C = typename detail::StageMemberOf<decltype(M0)>::Class;
+        using U = std::remove_reference_t<decltype(((static_cast<C*>(nullptr)->*M0 .* M1) .* ... .* Ms))>;
+        static_assert(!std::is_enum_v<U>, "enum 칸은 StageRegistry::nestedEnumField 로 등록합니다");
+        static_assert(detail::StageFieldTypeOf<U>::VALID,
+                      "중첩 칸 형식이 아닌 멤버 타입입니다(bool·int32·uint32·float·vec2~4·quat·string·enum·Entity)");
+        StageFieldDesc d;
+        d.name = name;
+        for (const char* o : oldNames) { d.oldNames.emplaceBack(o); }
+        d.type = detail::StageFieldTypeOf<U>::VALUE;
+        d.address = +[](void* part) -> void* { return &((static_cast<C*>(part)->*M0 .* M1) .* ... .* Ms); };
+        return d;
+    }
+
+    template<auto M0, auto M1, auto... Ms, class H, class>
+    StageFieldDesc StageRegistry::nestedField(const char* name, const H& hint, std::initializer_list<const char*> oldNames) {
+        using C = typename detail::StageMemberOf<decltype(M0)>::Class;
+        using U = std::remove_reference_t<decltype(((static_cast<C*>(nullptr)->*M0 .* M1) .* ... .* Ms))>;
+        static_assert(UiHintFits<H, U>::value, "UI 힌트 꼬리표가 칸 타입과 맞지 않습니다(yr_ui_hint.h 의 UiHintFits)");
+        StageFieldDesc d = nestedField<M0, M1, Ms...>(name, oldNames);
+        d.hint = uiHintOf(hint);
+        return d;
+    }
+
+    template<auto M0, auto M1, auto... Ms> StageFieldDesc StageRegistry::nestedEnumField(const char* name, std::initializer_list<StageEnumName> names,
+                                                                                         std::initializer_list<const char*> oldNames) {
+        using C = typename detail::StageMemberOf<decltype(M0)>::Class;
+        using U = std::remove_reference_t<decltype(((static_cast<C*>(nullptr)->*M0 .* M1) .* ... .* Ms))>;
+        static_assert(std::is_enum_v<U>, "nestedEnumField 는 enum 멤버에만 씁니다");
+        StageFieldDesc d;
+        d.name = name;
+        for (const char* o : oldNames) { d.oldNames.emplaceBack(o); }
+        d.type = StageFieldType::ENUM;
+        d.enumBytes = uint8_t(sizeof(U));
+        d.enumSigned = std::is_signed_v<std::underlying_type_t<U>>;
+        d.enumNames.assign(names.begin(), names.size());
+        d.address = +[](void* part) -> void* { return &((static_cast<C*>(part)->*M0 .* M1) .* ... .* Ms); };
+        return d;
+    }
+
+    template<auto M0, auto M1, auto... Ms, class H, class>
+    StageFieldDesc StageRegistry::nestedEnumField(const char* name, std::initializer_list<StageEnumName> names, const H& hint,
+                                                  std::initializer_list<const char*> oldNames) {
+        using C = typename detail::StageMemberOf<decltype(M0)>::Class;
+        using U = std::remove_reference_t<decltype(((static_cast<C*>(nullptr)->*M0 .* M1) .* ... .* Ms))>;
+        static_assert(UiHintFits<H, U>::value, "UI 힌트 꼬리표가 칸 타입과 맞지 않습니다(yr_ui_hint.h 의 UiHintFits)");
+        StageFieldDesc d = nestedEnumField<M0, M1, Ms...>(name, names, oldNames);
+        d.hint = uiHintOf(hint);
+        return d;
+    }
+
     template<class T, uint32_t periodMS, int priority, Reap reap>
-    bool StageRegistry::registerPart(const char* name, std::initializer_list<StageFieldDesc> fields) {
+    bool StageRegistry::registerPart(const char* name, std::initializer_list<StageFieldDesc> fields, uint64_t layoutHash) {
         Part p;
         p.name = name ? name : "";
         p.typeId = typeId<T>();
         p.fields.assign(fields.begin(), fields.size());
+        p.layoutHash = layoutHash;
         if (editing_) {
             // 편집 표식: update 를 돌리지 않고 준비 훅을 부르지 않음
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, NEVER, priority, reap>().operator->(); };

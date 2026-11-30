@@ -929,8 +929,9 @@ node STAGE
   what  초기화의 장(Stage·StageRegistry·부품 등록·프리팹·모델 펼치기·편집)
   needs STAGE_RECORD META UI_HINT LOG JSON FUNCTION
   file  src/core/yr_stage.h src/core/yr_stage.cpp
-  test  unit/stage gpu/stage
+  test  unit/stage gpu/stage unit/scripting
   work  J
+)
 
 # ================================================================== 묶음 5: 글꼴·UI
 # 글꼴(장부 H)·UI(장부 P). 글꼴 형식 헤더는 굽는 도구(tools/yr_fontbake)와 같이 씀.
@@ -1108,6 +1109,12 @@ node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)
   file  tools/yr_gpulock/**
   work  G8
+
+node SCRIPTING_TOOL
+  what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록, spec-37 JIa). 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
+  needs CONTAINERS JSON LOG
+  file  tools/yr_scripting/**
+  test  unit/scripting tool/cli_mcp tool/export   # 생성 코드를 짓고 쓰는 시험
 
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME

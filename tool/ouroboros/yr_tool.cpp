@@ -1835,7 +1835,8 @@ namespace yr::tool {
                 GameModule::sweepTemp();   // 끝난 툴·호스트가 남긴 게임 DLL 사본
                 const GameParts gameParts = nullptr;   // 동적 꼴: 프로젝트를 열고 게임 DLL 을 올린 뒤(gameSwap)
 #else
-                const GameParts gameParts = &yr::game::registerParts;   // 정적 꼴: 툴 exe 에 링크된 등록
+                // 정적 꼴: 툴 exe 에 링크된 등록(C++ 부품 뒤 굽는 스크립트 부품 — spec-37 JIa)
+                const GameParts gameParts = +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); };
 #endif
                 if (!doc->create(&view->scene(), assets.get(), gameParts)) { fail("stage registry"); return false; }
                 // 요청 바닥(T7): 파이프·배치·MCP 가 같은 처리기로
@@ -2772,6 +2773,7 @@ namespace yr::tool {
                             plan.config = "Debug";
 #endif
                             plan.visualStudio = settings.visualStudio;
+                            plan.project = String((std::filesystem::u8path(project.folder.cStr()) / Project::FILE_NAME).u8string().c_str());
                             if (gameBuild.start(plan)) {
                                 building = true;
                                 noticeText.clear();
@@ -2856,7 +2858,7 @@ namespace yr::tool {
 #if defined(YR_ENGINE_DLL)
                             const GameParts parts = game.parts();
 #else
-                            const GameParts parts = &yr::game::registerParts;
+                            const GameParts parts = +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); };
 #endif
                             String why;
                             if (!scratch.create(&view->scene(), assets.get(), parts)) { why = "stage registry"; }
@@ -2895,6 +2897,7 @@ namespace yr::tool {
                         plan.engineSource = GameBuild::engineSource();
                         plan.visualStudio = settings.visualStudio.clone();
                         plan.packSteps = project.packSteps.clone();
+                        plan.project = String((std::filesystem::u8path(project.folder.cStr()) / Project::FILE_NAME).u8string().c_str());
                         exporter.start(plan);
                         exporting = true;
                         exportShownStep = ExportChain::Step::DONE;

@@ -4,5 +4,8 @@
   "assets": "assets",
   "source": "source",
   "code": "code",
-  "build": "static"
+  "build": "static",
+  "parts": {
+    "Glow": { "period": "never", "priority": 5 }
+  }
 }

@@ -29,10 +29,11 @@ USAGE
 [[ "$TARGET" == linux-* || "$TARGET" == web-* || "$TARGET" == android-* ]] || TARGET="linux-$TARGET"
 [[ " $YR_TARGETS_ALL " == *" $TARGET "* ]] || { echo "[build] 알 수 없는 타겟입니다: $TARGET"; usage; }
 
-# 셰이더 도구(tools/yr_shaderc)·글꼴 굽는 도구(tools/yr_fontbake)·팩 도구(tools/yr_pack)·KTX2 도구(tools/ktx, KTX-Software 를 내려받아 빌드)·glTF 가져오기 도구(tools/yr_gltf)는
+# 셰이더 도구(tools/yr_shaderc)·글꼴 굽는 도구(tools/yr_fontbake)·팩 도구(tools/yr_pack)·KTX2 도구(tools/ktx, KTX-Software 를 내려받아 빌드)·glTF 가져오기 도구(tools/yr_gltf)·
+# 굽는 스크립트 생성기(tools/yr_scripting, spec-37)는
 # 호스트 실행 파일이라 엔진과 따로 빌드합니다.
 # 어느 타겟이든 굽기에 쓰므로 먼저 만듭니다(바뀐 게 없으면 금방 끝남).
-for tool in yr_shaderc yr_fontbake yr_pack ktx yr_gltf; do
+for tool in yr_shaderc yr_fontbake yr_pack ktx yr_gltf yr_scripting; do
     tool_build="$ROOT/build/tools/$tool"
     if [[ ! -f "$tool_build/CMakeCache.txt" ]]; then
         gen=()

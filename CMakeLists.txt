@@ -73,6 +73,7 @@ include(YrFonts)
 include(YrPacks)
 include(YrTextures)
 include(YrGltf)
+include(YrScripting)
 
 add_subdirectory(src)
 

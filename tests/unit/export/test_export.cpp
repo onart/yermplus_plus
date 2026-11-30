@@ -261,6 +261,46 @@ int main() {
         CHECK(fs::u8path(p.exportPath().cStr()) == fs::path("C:/p/export").lexically_normal());
     }
 
+    // ---- 프로젝트 파일의 "parts" 표(spec-37 JIa — 굽는 스크립트 부품의 주기·priority·reap)
+    {
+        Project p;
+        String why;
+        CHECK(Project::parse(StringView("{\"version\":1}"), StringView("g"), &p, &why) == Project::Result::OK && p.parts.empty());
+        CHECK(p.write().view().find(StringView("parts")) == String::NPOS);   // 없으면 쓰지 않음
+        const char* full = "{\"parts\":{\"Glow\":{\"period\":\"never\",\"priority\":5},\"Wave\":{\"period\":16,\"priority\":-2,\"reap\":\"SwapPop\"},\"Flat\":{}}}";
+        CHECK(Project::parse(StringView(full), StringView("g"), &p, &why) == Project::Result::OK && p.parts.size() == 3);
+        if (p.parts.size() == 3) {
+            CHECK(p.parts[0].name == String("Glow") && p.parts[0].periodMS == Project::PERIOD_NEVER && p.parts[0].priority == 5 && p.parts[0].reap == 1);
+            CHECK(p.parts[1].name == String("Wave") && p.parts[1].periodMS == 16 && p.parts[1].priority == -2 && p.parts[1].reap == 0);
+            CHECK(p.parts[2].name == String("Flat") && p.parts[2].periodMS == 0 && p.parts[2].priority == 0 && p.parts[2].reap == 1);
+        }
+        // 왕복: 차례 그대로, 기본과 다른 칸만
+        const String w = p.write();
+        CHECK(w.view().find(StringView("\"never\"")) != String::NPOS && w.view().find(StringView("\"SwapPop\"")) != String::NPOS);
+        CHECK(w.view().find(StringView("MarkCompact")) == String::NPOS);
+        Project back;
+        CHECK(Project::parse(w.view(), StringView("g"), &back, &why) == Project::Result::OK && back.parts.size() == 3);
+        if (back.parts.size() == 3) {
+            CHECK(back.parts[0].name == String("Glow") && back.parts[1].name == String("Wave") && back.parts[2].name == String("Flat"));
+            CHECK(back.parts[0].periodMS == Project::PERIOD_NEVER && back.parts[1].periodMS == 16 && back.parts[1].priority == -2 && back.parts[1].reap == 0);
+        }
+        for (uint8_t r = 0; r < 4; ++r) {
+            const String text = String("{\"parts\":{\"A\":{\"reap\":\"") + Project::REAP_NAMES[r] + "\"}}}";
+            CHECK(Project::parse(text.view(), StringView("g"), &p, &why) == Project::Result::OK && p.parts.size() == 1 && p.parts[0].reap == r);
+        }
+        // 틀린 값
+        CHECK(Project::parse(StringView("{\"parts\":[]}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("parts"));
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":1}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("parts.A"));
+        CHECK(Project::parse(StringView("{\"parts\":{\"\":{}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"period\":-1}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("parts.A.period"));
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"period\":1.5}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"period\":\"always\"}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"priority\":3000000000}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("parts.A.priority"));
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"priority\":-2147483648}}}"), StringView("g"), &p, &why) == Project::Result::OK && p.parts[0].priority == INT32_MIN);
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"reap\":\"Sweep\"}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("parts.A.reap"));
+        CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"speed\":1}}}"), StringView("g"), &p, &why) == Project::Result::UNKNOWN_FIELD && why == String("parts.A.speed"));
+    }
+
     fs::remove_all(dir, ec);
     std::printf("export: %d/%d\n", checks - failures, checks);
     return failures ? 1 : 0;

@@ -3,10 +3,12 @@
 //   Spin    노드의 Transform 을 축 둘레로 돌림(speed 슬라이더 0~10, axis 숫자 칸 셋).
 //   Follow  다른 노드를 따라감(target 노드 참조, distance).
 //   Bob     위아래로 흔들림(height·period, 켜기 체크, 꼴 드롭다운, 이름 글, 색).
+//   Glow    굽는 스크립트 부품(parts/glow.yrs, spec-37 JIa — 등록은 생성된 registerHardParts). Spin 이 strength 를 빠르기에 곱함.
 
 #include "core/yr_stage.h"          // 엔진 헤더는 <엔진 리포>/src 기준(yr_add_game_dll·yr_add_ouroboros 가 경로를 붙임)
 #include "scene/yr_stage_scene.h"
 #include "core/yr_string.h"
+#include "parts/glow.yrs.h"     // 굽는 스크립트 부품(생성 헤더 — HARD_SCRIPTS 가 include 경로를 붙임)
 
 #include <cmath>
 
@@ -21,7 +23,8 @@ namespace sample {
         void update(size_t dt, const Entity& e) {
             const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
             if (!t || !t->transform) { return; }
-            angle += speed * float(double(dt) * 1e-9);
+            const auto glow = e.getComponent<Glow>();   // 스크립트 부품(등록과 같은 저장소 — 생성 헤더의 Manager 고르기)
+            angle += speed * (glow ? glow->strength : 1.0f) * float(double(dt) * 1e-9);
             t->transform->setLocalRotation(quat::rotation(axis, angle));
         }
     };

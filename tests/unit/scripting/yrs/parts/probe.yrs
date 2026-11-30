@@ -1,0 +1,30 @@
+/* unit/scripting 시험 원본(모든 칸 꼴). 등록·장 왕복·Manager 고르기를 tests/unit/scripting/test_scripting.cpp 가 봄. */
+namespace yrt::inner;
+
+enum Mode : uint8_t { OFF, ON = 4, AUTO }
+
+part Probe {
+    using Speed = float<slider(-1, 10)>;
+    Speed speed = 1.5;
+    bool on = true;
+    int32_t count = -3;
+    uint32_t mask = 7;
+    vec2 v2 = { 1, 2 };
+    vec3 v3 = { 1, 2, 3 };
+    vec4<color> tint = { 1, 0.5, 0.25, 1 };
+    quat q = { 0, 0, 0, 1 };
+    String label = "a \"b\"";
+    String<text> note;
+    Mode<dropdown> mode = ON;
+    Mode plain;
+    float<input> typed = 2;
+    @old("r") Span range;
+    Pair pair;
+    Entity target;
+    @old("hidden", "h2") private int32_t secret = 11;
+    @transient float phase = 0.5;
+}
+
+part Plain {
+    float x = 4;
+}

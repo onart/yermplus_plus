@@ -5,9 +5,11 @@
 
 namespace yr::game {
     void registerParts(StageRegistry& registry);
+    /// 굽는 스크립트 부품(spec-37 JIa — tools/yr_scripting 이 만듦, 스크립트가 없으면 빈 판). C++ 부품 뒤에 등록합니다.
+    void registerHardParts(StageRegistry& registry);
 }
 
 extern "C" __declspec(dllexport) const yr::GameEntry* yrGameEntry() {
-    static const yr::GameEntry entry{ YR_ENGINE_ABI, &yr::game::registerParts };
+    static const yr::GameEntry entry{ YR_ENGINE_ABI, +[](yr::StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); } };
     return &entry;
 }

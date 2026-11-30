@@ -391,6 +391,7 @@ namespace yr::tool {
             b.visualStudio = plan.visualStudio.clone();
             b.exportCode = plan.code.clone();
             b.exportName = plan.exeName.clone();
+            b.project = plan.project.clone();
             if (plan.engineSource.empty() || !fs::is_regular_file(fs::u8path(plan.engineSource.cStr()) / "CMakeLists.txt", ec)) {
                 finish(Step::BUILD, Result::FAILED, "engine source not found: " + plan.engineSource);
                 return;

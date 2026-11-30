@@ -44,7 +44,8 @@
 
 #ifdef YR_EXPORT_GAME
 namespace yr::game {
-    void registerParts(StageRegistry& registry);   // 게임 소스(링크 — 내보낸 꼴)
+    void registerParts(StageRegistry& registry);       // 게임 소스(링크 — 내보낸 꼴)
+    void registerHardParts(StageRegistry& registry);   // 굽는 스크립트 부품(spec-37 JIa, tools/yr_scripting 이 만듦)
 }
 #endif
 
@@ -212,7 +213,10 @@ namespace yr::tool {
                 // 편집 표식 없이(게임이 돎)
                 doc = makeUnique<StageDoc>();
 #ifdef YR_EXPORT_GAME
-                if (!doc->create(&view->scene(), assets.get(), &yr::game::registerParts, false)) { LOGERROR("[host] stage registry"); return false; }
+                if (!doc->create(&view->scene(), assets.get(), +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); }, false)) {
+                    LOGERROR("[host] stage registry");
+                    return false;
+                }
                 doc->setAssetsDir(gArgs.assets);
 #else
                 if (!doc->create(&view->scene(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }

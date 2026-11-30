@@ -1,0 +1,64 @@
+@echo off
+setlocal
+rem Baked-script generator (spec-37 JIa, tools/yr_scripting) unit test. Calls MSVC directly, separate from the engine targets.
+rem   build.bat           NDEBUG build: the generator from SCRIPTING_SRC, the in-process front test (test_scripting_front),
+rem                       then the generator turns yrs\ into C++ and test_scripting builds it with the stage/ECS sources and runs
+rem   build.bat asan      same with /fsanitize=address
+rem   build.bat mut       like release; the mutation runner sets SCRIPTING_SRC to a mutated copy of tools\yr_scripting
+rem Engine dependency objs are built once into build\unit\scripting\MODE\deps (ECS, assets, log) and deps_tool (generator core);
+rem the stage sources are rebuilt every time (like unit\stage).
+
+set "ROOT=%~dp0..\..\.."
+for %%I in ("%ROOT%") do set "ROOT=%%~fI"
+set "MODE=%~1"
+if "%MODE%"=="" set "MODE=release"
+set "OUT=%ROOT%\build\unit\scripting\%MODE%"
+if "%SCRIPTING_SRC%"=="" set "SCRIPTING_SRC=%ROOT%\tools\yr_scripting"
+
+if defined VCToolsInstallDir goto :have_vc
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+for /f "usebackq tokens=*" %%i in (`call "%VSWHERE%" -latest -property installationPath`) do set "VS=%%i"
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
+:have_vc
+
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /D_CRT_SECURE_NO_WARNINGS /wd4324 /I%ROOT%\externals"
+set "CFLAGS=/nologo /W0 /DNDEBUG /DZSTD_DISABLE_ASM /DZSTD_LEGACY_SUPPORT=0 /I%ROOT%\externals"
+if "%MODE%"=="mut" set "MODE_FLAGS=release"
+if "%MODE%"=="release" set "MODE_FLAGS=release"
+if "%MODE_FLAGS%"=="release" (
+    set "FLAGS=%FLAGS% /O2 /MT"
+    set "CFLAGS=%CFLAGS% /O2 /MT"
+)
+if "%MODE%"=="asan" (
+    set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
+    set "CFLAGS=%CFLAGS% /O1 /MT /Zi /fsanitize=address"
+)
+
+if not exist "%OUT%\deps_tool\done.txt" (
+    if not exist "%OUT%\deps_tool\" mkdir "%OUT%\deps_tool"
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+    echo done> "%OUT%\deps_tool\done.txt"
+)
+if not exist "%OUT%\deps\done.txt" (
+    if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
+    cl %CFLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\externals\zstd\common\*.c" "%ROOT%\externals\zstd\decompress\*.c" "%ROOT%\externals\lz4\lz4.c" || exit /b 1
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_asset_manager.cpp" "%ROOT%\src\core\yr_thread_pool.cpp" "%ROOT%\src\core\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\platform\yr_file.cpp" "%ROOT%\src\platform\yr_file_std.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" || exit /b 1
+    echo done> "%OUT%\deps\done.txt"
+)
+
+rem 1) generator and the in-process front test (both from SCRIPTING_SRC)
+if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+if not exist "%OUT%\front\" mkdir "%OUT%\front"
+cl %FLAGS% /MP /Fe:"%OUT%\front\test_scripting_front.exe" /Fo:"%OUT%\front\\" /Fd:"%OUT%\front\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%~dp0test_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+set "FAILED=0"
+"%OUT%\front\test_scripting_front.exe" || set "FAILED=1"
+if "%FAILED%"=="1" if defined YR_STOP_FIRST exit /b 1
+
+rem 2) generate tests\unit\scripting\yrs into OUT\yrs, build the generated code with the stage sources and run
+if exist "%OUT%\yrs\" rmdir /s /q "%OUT%\yrs"
+"%OUT%\tool\yr_scripting.exe" --root "%~dp0yrs" --out "%OUT%\yrs" --stamp "%OUT%\yrs\yrs.stamp" --depfile "%OUT%\yrs\yrs.d" --project "%~dp0yrs\project.yrproject" parts/shapes.yrs parts/probe.yrs || exit /b 1
+if not exist "%OUT%\gen\" mkdir "%OUT%\gen"
+cl %FLAGS% /MP /Fe:"%OUT%\gen\test_scripting.exe" /Fo:"%OUT%\gen\\" /Fd:"%OUT%\gen\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%OUT%\yrs" "%~dp0test_scripting.cpp" "%OUT%\yrs\game.yrs.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
+"%OUT%\gen\test_scripting.exe" "%OUT%\tool\yr_scripting.exe" "%~dp0yrs" "%~dp0yrs\project.yrproject" "%OUT%\yrs" || set "FAILED=1"
+exit /b %FAILED%

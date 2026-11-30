@@ -419,6 +419,7 @@ namespace yr::tool {
             + q + String(cmake.u8string().c_str()) + q + " -S " + q + slash(plan.code.clone()) + q + " -B " + q + slash(plan.build.clone()) + q + " -G Ninja"
             + " " + q + "-DCMAKE_MAKE_PROGRAM=" + slash(String(ninja.u8string().c_str())) + q + " -DCMAKE_BUILD_TYPE=" + plan.config
             + extra + " -DYERM_BACKENDS=" + plan.backend
+            + (plan.project.empty() ? String() : " " + q + "-DYERM_PROJECT_FILE=" + slash(plan.project.clone()) + q)
             + " && " + q + String(cmake.u8string().c_str()) + q + " --build " + q + slash(plan.build.clone()) + q + (exporting ? " --target yerm_export_game" : "") + "\"";
         int code = 0;
         if (!runChild(command, plan.code, nullptr, &code)) {

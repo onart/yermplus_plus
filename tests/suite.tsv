@@ -151,6 +151,7 @@ unit	inttex	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함
 unit	raymask	-	-	-	-	-	-	-	-	-
 unit	sharedptr	-	-	-	-	-	-	-	-	-
 unit	stage	-	-	-	-	-	-	-	-	-
+unit	scripting	-	-	-	-	-	-	-	-	굽는 스크립트 생성기(spec-37 JIa): 시험이 생성기를 SCRIPTING_SRC 에서 직접 지어 씀, 생성 코드의 등록·장 왕복·Manager 고르기
 unit	storagetex	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함
 unit	indirectargs	-	-	-	-	-	-	-	-	-
 unit	tableslots	-	-	-	-	-	-	-	-	-

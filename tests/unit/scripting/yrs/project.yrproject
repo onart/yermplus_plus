@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "parts": {
+    "Probe": { "period": "never", "priority": 7, "reap": "SwapPop" },
+    "Plain": {}
+  }
+}

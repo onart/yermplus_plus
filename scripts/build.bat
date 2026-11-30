@@ -54,7 +54,8 @@ rem quick when nothing changed. The font tool (tools/yr_fontbake) is the same
 rem kind of host tool (cmake/YrFonts.cmake looks for it), and so is the asset
 rem pack tool (tools/yr_pack, cmake/YrPacks.cmake), and the KTX2 tool (tools/ktx:
 rem downloads KTX-Software once and builds its ktx tool, cmake/YrTextures.cmake),
-rem and the glTF import tool (tools/yr_gltf, calls ktx for textures).
+rem and the glTF import tool (tools/yr_gltf, calls ktx for textures), and the
+rem baked-script generator (tools/yr_scripting, cmake/YrScripting.cmake, spec-37).
 call :build_tool yr_shaderc
 if errorlevel 1 (set "RC=1" & goto :finish)
 call :build_tool yr_fontbake
@@ -64,6 +65,8 @@ if errorlevel 1 (set "RC=1" & goto :finish)
 call :build_tool ktx
 if errorlevel 1 (set "RC=1" & goto :finish)
 call :build_tool yr_gltf
+if errorlevel 1 (set "RC=1" & goto :finish)
+call :build_tool yr_scripting
 if errorlevel 1 (set "RC=1" & goto :finish)
 
 if /i "%TARGET:~0,4%"=="win-"     goto :build_win
