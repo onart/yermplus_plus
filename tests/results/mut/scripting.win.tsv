@@ -1,0 +1,32 @@
+# testrec_mut=1	test=unit/scripting	platform=win	total=28
+# killed=28	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=0bb37f152f3bf96b41ddf0dbaee469c4be23e5eb	commit=49c9c2944b9dd3fe206cecf194e72e68bb86a01c	date=2026-11-30T18:11:36
+file	line	op	result	killed_by	blob	tree	commit	date
+tools/yr_scripting/yr_scripting_front.cpp	575	slider fits vec	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	615	uint32 negative ok	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	642	enum next = same	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	698	collectNames keeps transient	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	687	reserved field name type	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	456	no duplicate decl check	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	664	no value cycle	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	542	part as field type	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	93	column count	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	336	private dropped	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	531	alias hint lost	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	645	uint8 range	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	525	double hint allowed	killed	unit/scripting	265e369e461bf2594fe718303c0d853736fa060f	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	33	float literal	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	162	registration keeps transient	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	213	single old name dropped	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	104	hash ignores names	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	420	no specialization	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	380	private label	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	264	file order ignores deps	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	235	never period lost	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	74	slider step default	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	48	entity init default	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	56	uint suffix	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting_emit.cpp	204	enum value = index	killed	unit/scripting	cb97ab9789f56a61daee44fdecd31167d57577d7	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting.cpp	50	always rewrite	killed	unit/scripting	4427404921d56148aeeb5b1eb735f03744f51db8	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting.cpp	119	reap ignored	killed	unit/scripting	4427404921d56148aeeb5b1eb735f03744f51db8	0bb37f152f3b	49c9c2944b9d+	2026-11-30
+tools/yr_scripting/yr_scripting.cpp	185	exit code on error	killed	unit/scripting	4427404921d56148aeeb5b1eb735f03744f51db8	0bb37f152f3b	49c9c2944b9d+	2026-11-30

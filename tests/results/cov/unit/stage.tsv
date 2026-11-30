@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/stage	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402	commit=e1788499d73edf6e4a93f2a711d1e72ff186830e
+# testrec_cov=1	test=unit/stage	tree=0bb37f152f3bf96b41ddf0dbaee469c4be23e5eb	commit=49c9c2944b9dd3fe206cecf194e72e68bb86a01c
 # files=66
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -24,7 +24,7 @@ src/core/yr_mesh_asset.h	whole	775ab6fba7ad067fd5028703d1a24e38c15e4320	-	-
 src/core/yr_mesh_format.h	whole	0b2f4797c8c96eb37896bfcb2400427a4e633d43	-	-
 src/core/yr_model_asset.h	whole	3323480f0cb8a151b5270946c73226560c5c9d8c	-	-
 src/core/yr_model_format.h	whole	753f6331af968c42d7a70a43aa777c87aa17429d	-	-
-src/core/yr_mutex.h	whole	65d81a8bef29b5b9cbac4e5dfae7997c11bba3c7	-	-
+src/core/yr_mutex.h	whole	3f764dde2c167661c1f51cb32489b8a9e136ad9f	-	-
 src/core/yr_pack_format.h	whole	6cb2bf5d0250b72b6897553112ea964f45a3947c	-	-
 src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
 src/core/yr_piecewise.h	whole	de8f66adefd78f78b0cef9d9f667712bdae61b6a	-	-
@@ -32,7 +32,7 @@ src/core/yr_ptrmap.h	whole	efc510df37e08fe602a2699c854195a9d986b260	-	-
 src/core/yr_shared.h	whole	0acb76a65ce73d082b997a246ef060a81d731870	-	-
 src/core/yr_shared_ptr.h	whole	e0baaf45b46d6a630311f71c9b5806e81607501c	-	-
 src/core/yr_stage.cpp	whole	a6f7c6231c66dfb56ca6941bbdcc6ea2b3e87193	-	-
-src/core/yr_stage.h	whole	abce8edf726c1ab2a5ce1ed19e62530070c1893e	-	-
+src/core/yr_stage.h	whole	43f176562d3b6d4c9296a772802e00496cb35fed	-	-
 src/core/yr_stage_record.cpp	whole	a0b0da4bbb9ded55c4c78cf6cf07304dfc86f60e	-	-
 src/core/yr_stage_record.h	whole	395e10e32c8577a6844fa519b8c87c37e99ce9aa	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
@@ -62,7 +62,7 @@ src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
 src/scene/yr_stage_scene.cpp	whole	75b17cb13db5b94bea5cd75b0073da94e11a32d4	-	-
 src/scene/yr_stage_scene.h	whole	96adb39e51a17480c1ff6a936470580660a6ff7f	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
-tests/unit/stage/build.bat	whole	294a9f85963929c4b805df0945d506812e4ed0c9	-	-
+tests/unit/stage/build.bat	whole	cac59dfd33e62f1ccbfdae4e739c83262be23888	-	-
 tests/unit/stage/fake_gfx.cpp	whole	1c87e511cc537613f27c7ea11ceefc33ac527212	-	-
 tests/unit/stage/test_stage.cpp	whole	15321ba63267443d037be694261eef3f2acc1927	-	-
 tests/unit/stage/test_stage_edit.cpp	whole	d2a24a732eb3be3d3a757a7d95dcd5754deccc0a	-	-
