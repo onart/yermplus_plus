@@ -57,7 +57,7 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
+#include "../../src/core/yr_mutex.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -134,10 +134,10 @@ namespace yr::tool {
                 pipe.reset();
                 watcher.stop();
                 {
-                    std::lock_guard<std::mutex> lock(local.mutex);
+                    LockGuard g(local.mutex);
                     local.closing = true;
                 }
-                local.cv.notify_all();
+                local.cv.notifyAll();
                 if (mcpThread.joinable()) {
                     if (mcpDone) { mcpThread.join(); }
                     else { mcpThread.detach(); }   // stdin 을 기다리는 중(프로세스가 끝남)
@@ -209,8 +209,8 @@ namespace yr::tool {
             std::thread mcpThread;
             std::atomic<bool> mcpDone{ false };
             struct LocalCalls {
-                std::mutex mutex;
-                std::condition_variable cv;
+                Mutex mutex;
+                ConditionVariable cv;
                 Map<uint64_t, String> replies;
                 uint64_t next = 1;
                 bool closing = false;
@@ -451,10 +451,10 @@ namespace yr::tool {
                             // 스스로 처리하는 MCP: 답을 기다리는 stdin 스레드에
                             requests->submit(std::move(item.line), CommandSource::MCP, item.arrived, [this, client](const Reply& r) {
                                 {
-                                    std::lock_guard<std::mutex> lock(local.mutex);
+                                    LockGuard g(local.mutex);
                                     local.replies[client] = r.toJson();
                                 }
-                                local.cv.notify_all();
+                                local.cv.notifyAll();
                             });
                             continue;
                         }
@@ -1900,13 +1900,13 @@ namespace yr::tool {
                         McpBridge bridge([this](const String& request, String* reply) {
                             uint64_t ticket = 0;
                             {
-                                std::lock_guard<std::mutex> lock(local.mutex);
+                                LockGuard g(local.mutex);
                                 if (local.closing) { return false; }
                                 ticket = LOCAL_CLIENT | local.next++;
                             }
                             queue.push(ticket, request.clone(), CommandSource::MCP);
-                            std::unique_lock<std::mutex> lock(local.mutex);
-                            local.cv.wait(lock, [&] { return local.closing || local.replies.contains(ticket); });
+                            LockGuard g(local.mutex);
+                            while (!local.closing && !local.replies.contains(ticket)) { local.cv.wait(g); }
                             auto it = local.replies.locate(ticket);
                             if (it == local.replies.end()) { return false; }
                             *reply = std::move(it->second);

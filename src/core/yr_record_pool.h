@@ -5,11 +5,10 @@
 // 일 하나가 병렬 기록 노드 하나이고, 기다리는 쪽(tick)도 같은 큐에서 일을 집어 돕니다.
 // 그래픽스 백엔드 안에서만 씁니다(엔진 내부). 크기는 GraphicsConfig::recordThreads 이고 0 이면 만들지 않습니다.
 
-#include <condition_variable>
 #include <cstdint>
-#include <mutex>
 #include <thread>
 #include "yr_array.h"
+#include "yr_mutex.h"
 #include "yr_deque.h"
 
 namespace yr {
@@ -40,9 +39,9 @@ namespace yr {
 
         Array<std::thread> workers;
         Deque<Task> tasks;
-        mutable std::mutex mutex;
-        std::condition_variable hasTask;   // 일이 들어옴 또는 멈춤
-        std::condition_variable allDone;   // 남은 일이 0 이 됨
+        mutable Mutex mutex;
+        ConditionVariable hasTask;   // 일이 들어옴 또는 멈춤
+        ConditionVariable allDone;   // 남은 일이 0 이 됨
         uint32_t outstanding = 0;          // 넣었지만 끝나지 않은 일(큐에 있는 것 + 도는 것)
         bool stopping = false;
     };

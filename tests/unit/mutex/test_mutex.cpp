@@ -8,6 +8,8 @@
 //          waitFor 시간 다 됨 → false(ms 이상 걸림), 신호 받음 → true, 깨어난 뒤 잠금을 쥐고 있음(다른 스레드 tryLock false).
 //   Debug 판(NDEBUG 없음, build.bat debug): 재진입 → 알림 하나·교착 없음·안쪽 unlock 뒤에도 바깥이 쥔 채, 남의 unlock → 알림·풀리지 않음,
 //          재진입 tryLock → 알림·false, wait·waitFor 를 거친 바른 쓰임에는 알림 없음, 기다린 뒤 주인 기록이 되살아남.
+//   UnlockGuard(2026-11-30): 범위 동안 다른 스레드가 잡을 수 있음, 범위가 끝나면 다시 쥠(다른 스레드 tryLock false), 경합 셈이 맞음.
+//   LockGuard(m, ADOPT_LOCK): tryLock 으로 잡은 것을 넘겨받아 범위 끝에서 한 번만 풂(대역으로 lock 0·unlock 1, 실제 Mutex 는 풀린 뒤 잡힘).
 
 #include "yr_mutex.h"
 #ifndef NDEBUG
@@ -36,6 +38,7 @@ static_assert(!std::is_move_constructible<Mutex>::value && !std::is_move_assigna
 static_assert(!std::is_copy_constructible<LockGuard<Mutex>>::value, "LockGuard 복사 없음");
 static_assert(!std::is_copy_constructible<RecursiveMutex>::value && !std::is_move_constructible<RecursiveMutex>::value, "RecursiveMutex 복사·이동 없음");
 static_assert(!std::is_copy_constructible<ConditionVariable>::value && !std::is_move_constructible<ConditionVariable>::value, "ConditionVariable 복사·이동 없음");
+static_assert(!std::is_copy_constructible<UnlockGuard<Mutex>>::value, "UnlockGuard 복사 없음");
 
 // ---------------------------------------------------------------- LockGuard 대역
 
@@ -409,6 +412,80 @@ static void testDebugChecks() {
 }
 #endif
 
+// ---------------------------------------------------------------- UnlockGuard · ADOPT_LOCK
+
+static void testUnlockGuard() {
+    Mutex m;
+    {
+        LockGuard g(m);
+        {
+            UnlockGuard u(g);
+            bool other = false;   // 풀린 동안 다른 스레드가 잡음
+            std::thread a([&] { other = m.tryLock(); if (other) { m.unlock(); } });
+            a.join();
+            CHECK(other);
+        }
+        bool other2 = true;       // 다시 쥠
+        std::thread b([&] { other2 = m.tryLock(); if (other2) { m.unlock(); } });
+        b.join();
+        CHECK(!other2);
+    }
+    CHECK(m.tryLock());
+    m.unlock();
+
+    // 일을 잠금 밖에서: 각 스레드가 잠근 채 셈을 올리고, 잠금 밖(UnlockGuard)에서 쉼 — 잠금 안 겹침 없음, 셈 정확
+    static const int THREADS = 4;
+    static const int ITERS = 20000;
+    int64_t counter = 0;
+    std::atomic<int> inside{ 0 };
+    std::atomic<int> overlap{ 0 };
+    std::atomic<int> outside{ 0 };
+    std::thread th[THREADS];
+    for (int t = 0; t < THREADS; ++t) {
+        th[t] = std::thread([&] {
+            LockGuard g(m);
+            for (int i = 0; i < ITERS; ++i) {
+                if (inside.fetch_add(1, std::memory_order_relaxed) != 0) { overlap.fetch_add(1, std::memory_order_relaxed); }
+                const int64_t v = counter;
+                counter = v + 1;
+                inside.fetch_sub(1, std::memory_order_relaxed);
+                if ((i & 63) == 0) {
+                    UnlockGuard u(g);
+                    outside.fetch_add(1, std::memory_order_relaxed);
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+    for (int t = 0; t < THREADS; ++t) { th[t].join(); }
+    CHECK(counter == int64_t(THREADS) * ITERS);
+    CHECK(overlap.load() == 0);
+    CHECK(outside.load() == THREADS * ((ITERS + 63) / 64));
+}
+
+static void testAdopt() {
+    FakeMutex f;
+    {
+        LockGuard<FakeMutex> g(f, ADOPT_LOCK);
+        CHECK(f.locks == 0 && f.unlocks == 0);
+    }
+    CHECK(f.locks == 0 && f.unlocks == 1);
+
+    Mutex m;
+    CHECK(m.tryLock());
+    {
+        LockGuard g(m, ADOPT_LOCK);
+        bool other = true;
+        std::thread a([&] { other = m.tryLock(); if (other) { m.unlock(); } });
+        a.join();
+        CHECK(!other);
+    }
+    bool other2 = false;   // 범위 끝에서 풀림
+    std::thread b([&] { other2 = m.tryLock(); if (other2) { m.unlock(); } });
+    b.join();
+    CHECK(other2);
+}
+
 int main() {
     testGuardFake();
     testContention();
@@ -418,6 +495,8 @@ int main() {
     testPingPong();
     testNotifyAll();
     testWaitFor();
+    testUnlockGuard();
+    testAdopt();
 #ifndef NDEBUG
     testDebugChecks();
     std::printf("(debug checks on) ");

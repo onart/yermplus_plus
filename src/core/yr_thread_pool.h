@@ -16,10 +16,9 @@
 // 작업 스레드가 0 이면 post 가 그 자리에서 work 를 돌리고, 콜백은 다른 경우와 같이 플러시 때 불립니다(web).
 // strand 는 1~255 이고 같은 번호의 work 는 동시에 돌지 않으며 넣은 순서대로 돕니다. 0 은 묶음 없음입니다.
 
-#include <condition_variable>
 #include <cstdint>
 #include "yr_function.h"
-#include <mutex>
+#include "yr_mutex.h"
 #include <thread>
 #include "yr_array.h"
 #include "yr_deque.h"
@@ -116,8 +115,8 @@ namespace yr {
         Array<Ticket> running;      // 도는 work 의 표
         bool strandRunning[256] = {};     // 그 strand 의 work 가 도는 중
         Ticket nextTicket = 1;
-        mutable std::mutex mutex;
-        std::condition_variable changed;  // 넣음·끝남·취소·멈춤
+        mutable Mutex mutex;
+        ConditionVariable changed;  // 넣음·끝남·취소·멈춤
         bool stopping = false;
     };
 }

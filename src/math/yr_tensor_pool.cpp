@@ -6,11 +6,10 @@
 
 #include <atomic>
 #include "../core/yr_time.h"
-#include <condition_variable>
-#include <mutex>
 #include <new>
 #include <thread>
 #include "../core/yr_array.h"
+#include "../core/yr_mutex.h"
 
 #if defined(_M_X64) || defined(__x86_64__) || defined(__i386__) || defined(_M_IX86)
 #   include <immintrin.h>
@@ -91,7 +90,7 @@ namespace yr {
                 if (n != 0) { YR_DEBUG_ALERT("tensor: no threads in this build; worker count stays 0", n); }
                 n = 0;
 #endif
-                std::lock_guard<std::mutex> submit(submit_);   // 연산 중이면 끝날 때까지 기다림
+                LockGuard submit(submit_);   // 연산 중이면 끝날 때까지 기다림
                 stopThreads();
                 workers_.store(n, std::memory_order_relaxed);
             }
@@ -100,8 +99,8 @@ namespace yr {
                 if (end <= begin) { return; }
                 const uint32_t w = workers();
                 if (t_inTensorTask || w == 0) { runInline(begin, end, fn, ctx); return; }
-                std::unique_lock<std::mutex> submit(submit_, std::try_to_lock);
-                if (!submit.owns_lock()) { runInline(begin, end, fn, ctx); return; }   // 다른 스레드가 쓰는 중
+                if (!submit_.tryLock()) { runInline(begin, end, fn, ctx); return; }   // 다른 스레드가 쓰는 중
+                LockGuard submit(submit_, ADOPT_LOCK);
                 if (threads_.empty()) { startThreads(w); }
 
                 // 조각 크기: align 의 배수, 조각 수는 대략 (작업 스레드 + 1) × PIECES_PER_THREAD.
@@ -120,8 +119,8 @@ namespace yr {
                 next_.store(0, std::memory_order_relaxed);
                 generation_.store(g + 2, std::memory_order_seq_cst);                 // 짝수: 준비됨
                 if (sleepers_.load(std::memory_order_seq_cst) > 0) {
-                    std::lock_guard<std::mutex> lock(m_);
-                    wake_.notify_all();
+                    LockGuard g(m_);
+                    wake_.notifyAll();
                 }
                 t_inTensorTask = true;
                 runPieces(job_);
@@ -174,9 +173,9 @@ namespace yr {
                     for (uint32_t i = 0; !hasNewJob(seen) && !stop_.load(std::memory_order_relaxed); ++i) {
                         spinPause();
                         if ((i & 255) == 255 && TimePoint::now() >= spinUntil) {
-                            std::unique_lock<std::mutex> lock(m_);
+                            LockGuard g(m_);
                             sleepers_.fetch_add(1, std::memory_order_seq_cst);
-                            wake_.wait(lock, [&] { return stop_.load(std::memory_order_relaxed) || hasNewJob(seen); });
+                            while (!stop_.load(std::memory_order_relaxed) && !hasNewJob(seen)) { wake_.wait(g); }
                             sleepers_.fetch_sub(1, std::memory_order_seq_cst);
                             break;
                         }
@@ -206,18 +205,18 @@ namespace yr {
             /// submit_ 를 쥔 채(또는 소멸 때) 부릅니다.
             void stopThreads() {
                 {
-                    std::lock_guard<std::mutex> lock(m_);
+                    LockGuard g(m_);
                     stop_.store(true, std::memory_order_relaxed);
                 }
-                wake_.notify_all();
+                wake_.notifyAll();
                 for (std::thread& th : threads_) { th.join(); }
                 threads_.clear();
             }
 
             std::atomic<uint32_t> workers_{ UNSET };
-            std::mutex submit_;   // 한 번에 일 하나
-            std::mutex m_;        // 잠들기·깨우기만
-            std::condition_variable wake_;
+            Mutex submit_;   // 한 번에 일 하나
+            Mutex m_;        // 잠들기·깨우기만
+            ConditionVariable wake_;
             Array<std::thread> threads_;
             Job job_;   // 세대가 홀수이고 active_ 가 0 일 때만 씀
             std::atomic<uint64_t> generation_{ 0 };

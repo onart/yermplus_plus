@@ -11,6 +11,8 @@
 //   ConditionVariable  Mutex 와 함께 기다리기. wait·waitFor 는 LockGuard<Mutex> 로 쥔 잠금을 기다리는 동안 놓았다가 돌아올 때 다시 쥡니다.
 //                      술어는 받지 않습니다 — 부르는 쪽이 조건 고리를 돌립니다(술어 없이 깨어날 수 있음).
 //   LockGuard<M>       범위 동안 잠금(M 은 lock·unlock 을 가진 것 — Mutex·RecursiveMutex 또는 아무것도 안 하는 대역). LockGuard g(m); 로 M 을 추론.
+//                      LockGuard g(m, ADOPT_LOCK); 는 이미 잡은(tryLock 이 true 였던) 잠금을 넘겨받아 범위 끝에서 풀기만 합니다.
+//   UnlockGuard<M>     범위 동안 LockGuard 의 잠금을 풀고 소멸자에서 다시 잡습니다(쥔 채 일을 잠금 밖에서 돌릴 때). UnlockGuard u(g);
 //
 // 생성자가 constexpr 가 아니므로 다른 정적 객체의 생성자에서 쓰는 전역 잠금은 두지 마십시오(정적 초기화 순서).
 
@@ -60,15 +62,32 @@ namespace yr {
         alignas(8) unsigned char storage_[80];
     };
 
+    /// LockGuard 가 이미 잡은 잠금을 넘겨받는다는 꼬리표.
+    struct AdoptLock {};
+    inline constexpr AdoptLock ADOPT_LOCK{};
+
     template<class M>
     class LockGuard {
     public:
         explicit LockGuard(M& m) noexcept : m_(m) { m_.lock(); }
+        /// 이미 잡은 잠금(같은 스레드가 tryLock 으로)을 넘겨받음 — 잡지 않고 범위 끝에서 풂.
+        LockGuard(M& m, AdoptLock) noexcept : m_(m) {}
         ~LockGuard() { m_.unlock(); }
         LockGuard(const LockGuard&) = delete;
         LockGuard& operator=(const LockGuard&) = delete;
         /// 쥔 잠금(ConditionVariable 이 기다리는 동안 놓을 때 씀).
         M& mutex() const noexcept { return m_; }
+    private:
+        M& m_;
+    };
+
+    template<class M>
+    class UnlockGuard {
+    public:
+        explicit UnlockGuard(LockGuard<M>& held) noexcept : m_(held.mutex()) { m_.unlock(); }
+        ~UnlockGuard() { m_.lock(); }
+        UnlockGuard(const UnlockGuard&) = delete;
+        UnlockGuard& operator=(const UnlockGuard&) = delete;
     private:
         M& m_;
     };

@@ -10,54 +10,56 @@ namespace yr {
     RecordPool::~RecordPool() {
         wait();
         {
-            std::lock_guard<std::mutex> lock(mutex);
+            LockGuard g(mutex);
             stopping = true;
         }
-        hasTask.notify_all();
+        hasTask.notifyAll();
         for(std::thread& t : workers) t.join();
     }
 
     void RecordPool::push(void (*fn)(void*), void* user) {
         {
-            std::lock_guard<std::mutex> lock(mutex);
+            LockGuard g(mutex);
             tasks.pushBack({ fn, user });
             ++outstanding;
         }
-        hasTask.notify_one();
+        hasTask.notifyOne();
     }
 
     void RecordPool::wait() {
-        std::unique_lock<std::mutex> lock(mutex);
+        LockGuard g(mutex);
         while(outstanding) {
             if(!tasks.empty()) {   // 남은 일을 이 스레드도 집음
                 const Task t = tasks.front();
                 tasks.popFront();
-                lock.unlock();
-                t.fn(t.user);
-                lock.lock();
-                if(--outstanding == 0) allDone.notify_all();
+                {
+                    UnlockGuard u(g);   // 일은 잠금 밖에서
+                    t.fn(t.user);
+                }
+                if(--outstanding == 0) allDone.notifyAll();
                 continue;
             }
-            allDone.wait(lock);   // 남은 것은 작업 스레드가 도는 중
+            allDone.wait(g);   // 남은 것은 작업 스레드가 도는 중
         }
     }
 
     bool RecordPool::busy() const {
-        std::lock_guard<std::mutex> lock(mutex);
+        LockGuard g(mutex);
         return outstanding != 0;
     }
 
     void RecordPool::workerMain() {
-        std::unique_lock<std::mutex> lock(mutex);
+        LockGuard g(mutex);
         for(;;) {
-            hasTask.wait(lock, [this] { return stopping || !tasks.empty(); });
+            while(!stopping && tasks.empty()) hasTask.wait(g);
             if(tasks.empty()) return;   // 멈춤이고 남은 일 없음
             const Task t = tasks.front();
             tasks.popFront();
-            lock.unlock();
-            t.fn(t.user);
-            lock.lock();
-            if(--outstanding == 0) allDone.notify_all();
+            {
+                UnlockGuard u(g);   // 일은 잠금 밖에서
+                t.fn(t.user);
+            }
+            if(--outstanding == 0) allDone.notifyAll();
         }
     }
 }
