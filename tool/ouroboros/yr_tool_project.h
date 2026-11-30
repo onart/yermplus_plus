@@ -22,7 +22,13 @@
 //                                 period: 밀리초(0 이면 프레임마다) 또는 "never"(update 없음), priority: 정수, reap: SwapPop·MarkCompact·MarkOnly·Compact
 //     }
 //   }
-//   parts 는 생성기(tools/yr_scripting)가 빌드 때 읽어 Manager<T, period, priority, reap> 별칭을 만듭니다. 툴은 읽고 그대로 다시 씁니다.
+//     "units": {                  (선택) 굽기 단위(spec-37 JIb — 유니티 asmdef 꼴): 단위 이름마다 폴더 하나
+//       "game": { "folder": "code/game", "mode": "hard", "refs": ["engine"] }
+//                                 folder: 폴더 기준 상대 경로(그 아래 .yrs = 스크립트, .h = 단위 C++ 공개 헤더), mode: hard(굽기 — 해석은 아직 없음),
+//                                 refs: 참조하는 단위 이름("engine" = 엔진 모듈). 모르는 이름·자기·순환은 열기 실패
+//     }
+//   parts 는 생성기(tools/yr_scripting)가 빌드 때 읽어 Manager<T, period, priority, reap> 별칭을 만듭니다. units 는 게임 CMake(cmake/YrScripting.cmake)가
+//   읽어 단위마다 생성기를 부릅니다. 툴은 둘 다 읽고 그대로 다시 씁니다.
 //
 // 빠진 칸은 기본 꼴(name 은 폴더 이름)이고, 모르는 칸·틀린 형식·빈 경로·모르는 build 값·JSON 이 깨진 파일은 열기 실패입니다(이유를 돌려줌).
 // 경로 글은 UTF-8 입니다. 파일 읽기·쓰기는 표준 라이브러리(std::filesystem)로 합니다. 예외는 쓰지 않습니다.
@@ -83,6 +89,18 @@ namespace yr::tool {
         static constexpr const char* REAP_NAMES[4] = { "SwapPop", "MarkCompact", "MarkOnly", "Compact" };
         /// 파일에 적힌 차례 그대로. 이름은 겹치지 않습니다(겹치면 열기 실패).
         Array<PartMeta> parts;
+
+        /// 굽기 단위 하나("units" 의 한 줄).
+        struct Unit {
+            String name;
+            /// 폴더 기준 상대 경로(빈 글 아님).
+            String folder;
+            /// 참조하는 단위 이름(파일 차례). ENGINE_UNIT 은 엔진.
+            Array<String> refs;
+        };
+        static constexpr const char* ENGINE_UNIT = "engine";
+        /// 파일에 적힌 차례 그대로. 이름은 겹치지 않고 "engine" 이 아니며, refs 는 있는 이름이고 순환이 없습니다(어기면 열기 실패).
+        Array<Unit> units;
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
         static Result open(const String& path, Project* out, String* detail);

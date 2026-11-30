@@ -1,0 +1,7 @@
+{
+  "//": "엔진 모듈 표(spec-37 축 5·JIb) — 모듈 이름 → 공개 헤더 목록(src 기준). 굽는 스크립트가 `use <모듈>;` 하면 생성기(tools/yr_scripting --stub)가 이 헤더들을 clang 으로 읽어 스텁을 만듭니다. 표에 없는 헤더(넣어진 헤더의 심볼 포함)는 스크립트에서 보이지 않습니다.",
+  "time": ["core/yr_time.h"],
+  "math": ["math/yr_math.h"],
+  "log": ["core/yr_log.h"],
+  "asset": ["core/yr_asset_manager.h", "core/yr_gfx_resource.h", "core/yr_mesh_asset.h", "core/yr_texture_asset.h", "core/yr_model_asset.h", "core/yr_material_asset.h"]
+}

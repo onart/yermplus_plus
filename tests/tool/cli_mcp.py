@@ -140,7 +140,7 @@ def main():
         check(os.path.exists(stage_file + ".journal") and "4.25" in open(stage_file + ".journal", encoding="utf-8").read(), "A saved journal has the value")
         check("[tool]" in err and "[tool]" not in "".join(json.dumps(o) for o in out), "A logs on stderr only")
 
-        # ---- A2: 굽는 스크립트 부품(spec-37 JIa — code/parts/glow.yrs, 생성된 registerHardParts). 툴 인스펙터와 같은 칸 기술을 node 질의로 봄:
+        # ---- A2: 굽는 스크립트 부품(spec-37 — 굽기 단위 game 의 code/game/parts/glow.yrs, 생성된 registerHardParts). 툴 인스펙터와 같은 칸 기술을 node 질의로 봄:
         #      펼친 struct 칸(range.lo·range.hi)·옛 이름(span.lo 로 넣음)·enum·색·노드 참조, 칸 아님(phase)은 없음, setField 가 반영되고 저장됨
         glow = "00000000000e0007"
         frag = {"stage": 1, "nodes": [{"key": "glowing", "id": glow, "parts": [
@@ -158,7 +158,7 @@ def main():
             check(len(parts) == 1, "A2 Glow part on the node")
             if parts:
                 names = [f["name"] for f in parts[0]["fields"]]
-                check(names == ["strength", "color", "mode", "range.lo", "range.hi", "source"], "A2 field names %s" % names)
+                check(names == ["strength", "color", "mode", "range.lo", "range.hi", "source", "halo"], "A2 field names %s" % names)   # curve·phase 는 칸 아님
                 vals = {f["name"]: f["value"] for f in parts[0]["fields"]}
                 check(abs(vals.get("strength", 0) - 2.5) < 1e-6 and vals.get("mode") == "FLICKER", "A2 values %s" % vals)
                 check(abs(vals.get("range.lo", 0) - 0.125) < 1e-6 and abs(vals.get("range.hi", 0) - 0.75) < 1e-6, "A2 nested struct field + old name %s" % vals)

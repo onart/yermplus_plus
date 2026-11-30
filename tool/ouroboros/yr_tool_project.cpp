@@ -190,6 +190,65 @@ namespace yr::tool {
                     p.parts.pushBack(std::move(meta));
                 }
             }
+            else if (key == "units") {
+                // 단위 이름 → { folder(빈 글 아닌 글)·mode("hard")·refs(이름 배열) }. 다른 칸은 UNKNOWN_FIELD, 참조 검사는 다 읽은 뒤
+                if (!v.isObject()) {
+                    *detail = "units";
+                    return Result::BAD_FIELD;
+                }
+                for (size_t k = 0; k < v.size(); ++k) {
+                    const StringView unitName = v.keyAt(k);
+                    const Json& uv = v.at(k);
+                    bool duplicate = false;
+                    for (const Unit& u : p.units) { duplicate = duplicate || u.name == unitName; }
+                    if (unitName.empty() || unitName == ENGINE_UNIT || duplicate || !uv.isObject()) {
+                        *detail = "units." + String(unitName);
+                        return Result::BAD_FIELD;
+                    }
+                    Unit unit;
+                    unit.name = unitName;
+                    for (size_t n = 0; n < uv.size(); ++n) {
+                        const StringView uk = uv.keyAt(n);
+                        const Json& field = uv.at(n);
+                        if (uk == "folder") {
+                            if (!field.isString() || field.asString()[0] == '\0') {
+                                *detail = "units." + String(unitName) + ".folder";
+                                return Result::BAD_FIELD;
+                            }
+                            unit.folder = field.asString();
+                        }
+                        else if (uk == "mode") {
+                            // 해석 단위(spec-37 축 8-1)는 아직 없음
+                            if (!field.isString() || StringView(field.asString()) != "hard") {
+                                *detail = "units." + String(unitName) + ".mode";
+                                return Result::BAD_FIELD;
+                            }
+                        }
+                        else if (uk == "refs") {
+                            if (!field.isArray()) {
+                                *detail = "units." + String(unitName) + ".refs";
+                                return Result::BAD_FIELD;
+                            }
+                            for (size_t at = 0; at < field.size(); ++at) {
+                                if (!field.at(at).isString() || field.at(at).asString()[0] == '\0') {
+                                    *detail = "units." + String(unitName) + ".refs";
+                                    return Result::BAD_FIELD;
+                                }
+                                unit.refs.pushBack(String(field.at(at).asString()));
+                            }
+                        }
+                        else {
+                            *detail = "units." + String(unitName) + "." + String(uk);
+                            return Result::UNKNOWN_FIELD;
+                        }
+                    }
+                    if (unit.folder.empty()) {
+                        *detail = "units." + String(unitName) + ".folder";
+                        return Result::BAD_FIELD;
+                    }
+                    p.units.pushBack(std::move(unit));
+                }
+            }
             else if (key == "build") {
                 const String s = v.isString() ? v.asString() : String();
                 if (s == "static") { p.build = Build::STATIC; }
@@ -202,6 +261,37 @@ namespace yr::tool {
             else {
                 *detail = key;
                 return Result::UNKNOWN_FIELD;
+            }
+        }
+        // 단위 참조: 있는 이름(또는 engine)·자기 아님·순환 없음. 순환은 참조를 단위 수만큼 따라가 자기로 돌아오는지로
+        for (const Unit& u : p.units) {
+            for (const String& ref : u.refs) {
+                bool known = ref == ENGINE_UNIT;
+                for (const Unit& o : p.units) { known = known || (o.name == ref.view() && &o != &u); }
+                if (!known) {
+                    *detail = "units." + u.name + ".refs " + ref;
+                    return Result::BAD_FIELD;
+                }
+            }
+        }
+        for (const Unit& start : p.units) {
+            Array<const Unit*> frontier;
+            frontier.pushBack(&start);
+            for (size_t step = 0; step < p.units.size() && !frontier.empty(); ++step) {
+                Array<const Unit*> next;
+                for (const Unit* u : frontier) {
+                    for (const String& ref : u->refs) {
+                        for (const Unit& o : p.units) {
+                            if (o.name != ref.view()) { continue; }
+                            if (&o == &start) {
+                                *detail = "units." + start.name + ".refs cycle";
+                                return Result::BAD_FIELD;
+                            }
+                            next.pushBack(&o);
+                        }
+                    }
+                }
+                frontier = std::move(next);
             }
         }
         p.folder = out->folder.clone();
@@ -249,6 +339,20 @@ namespace yr::tool {
                 table[m.name.cStr()] = std::move(one);
             }
             j["parts"] = std::move(table);
+        }
+        // 단위 표는 있을 때만(mode 는 늘 적음 — 해석 단위가 생길 자리)
+        if (!units.empty()) {
+            Json table = Json::object();
+            for (const Unit& u : units) {
+                Json one = Json::object();
+                one["folder"] = u.folder.cStr();
+                one["mode"] = "hard";
+                Json refs = Json::array();
+                for (const String& ref : u.refs) { refs.pushBack(ref.cStr()); }
+                one["refs"] = std::move(refs);
+                table[u.name.cStr()] = std::move(one);
+            }
+            j["units"] = std::move(table);
         }
         return j.dump(2) + "\n";
     }

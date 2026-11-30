@@ -1,4 +1,6 @@
-// 굽는 스크립트 생성기(tools/yr_scripting, spec-37 JIa) 프런트엔드·내기 시험 — 생성기 소스를 직접 링크해 글 → Unit 을 봅니다.
+// 굽는 스크립트 생성기(tools/yr_scripting, spec-37 JIa·JIb) 프런트엔드·내기 시험 — 생성기 소스를 직접 링크해 글 → Unit 을 봅니다.
+//   JIb: 굽기 단위 보임(자기·직접 참조만)·단위 사이 이름 겹침·use(엔진 참조 필요)·스텁 C++ 타입(불투명 — @transient)·yr::AssetRef 애셋 칸·
+//   다른 단위 struct 의 배치 해시 static_assert·HardPartsAccess 꼬리표 등록(스텁은 손으로 만든 표 — clang 은 test_scripting_units 가 씀).
 //   오류 꼴(문법·이름 겹침·모르는 타입·값 순환·파일 순환·힌트 짝·초깃값·칸 이름·예약어·옛 이름 겹침·부품 칸·using 두 힌트·enum 범위·부품 속성 자리),
 //   진단 글 꼴, 배치 해시(바뀌는 것·그대로인 것), 내기 글(Manager 고르기 특수화·friend·private·등록 줄).
 //   tests/unit/scripting/build.bat 이 SCRIPTING_SRC(기본 tools/yr_scripting — 돌연변이는 사본)로 짓습니다.
@@ -152,7 +154,7 @@ static void testEmit() {
     CHECK(!h0.view().contains("ManagerFor"));   // 표 없음 = 기본 Manager
     CHECK(h0.view().contains("namespace n::m {") && h0.view().contains("enum class E : uint8_t { X = 0, Y = 1 };"));
     CHECK(h0.view().contains("    private:\n        float p = 1.0f;\n    public:\n"));
-    CHECK(h0.view().contains("friend void ::yr::game::registerHardParts(::yr::StageRegistry& registry);"));
+    CHECK(h0.view().contains("template<class UnitTag> friend struct ::yr::game::HardPartsAccess;"));
     CHECK(h0.view().contains("using H = float;") && h0.view().contains("float h = 0.5f;") && h0.view().contains("::n::m::E e = ::n::m::E::Y;"));
     CHECK(h0.view().contains("float z{};") && h0.view().contains("uint32_t u = 7u;") && h0.view().contains("YRS_LAYOUT_HASH = 0x"));
     // 표: 기본과 다르면 특수화, 같으면 없음
@@ -166,7 +168,9 @@ static void testEmit() {
     CHECK(meta[0].matched);
     CHECK(h1.view().contains("template<> struct ManagerFor<::n::m::P, 0, 0, ::yr::Reap::MarkCompact, ::yr::Atomic::No>"));
     CHECK(h1.view().contains("::yr::Manager<::n::m::P, ::yr::NEVER, -3, ::yr::Reap::MarkOnly, ::yr::Atomic::No>"));
-    const String reg = yrs::emitRegistration(r.unit, meta);
+    const String reg = yrs::emitRegistration(r.unit, meta, "game", "registerHardParts", yrs::ALL_UNITS);
+    CHECK(reg.view().contains("template<> struct HardPartsAccess<HardPartsUnit_game>") && reg.view().contains("#include \"game.yrs.h\""));
+    CHECK(reg.view().contains("void registerHardParts(StageRegistry& registry) { HardPartsAccess<HardPartsUnit_game>::run(registry); }"));
     CHECK(reg.view().contains("registry.registerPart<::n::m::P, ::yr::NEVER, -3, Reap::MarkOnly>(\"P\", {"));
     CHECK(reg.view().contains("StageRegistry::field<&::n::m::P::h, UiSlider>(\"h\", UiSlider{ 0.0f, 2.0f, 0.0f }),"));
     CHECK(reg.view().contains("StageRegistry::nestedField<&::n::m::P::s, &::n::m::S::p>(\"s.p\", { \"t.p\" }),"));
@@ -178,13 +182,13 @@ static void testEmit() {
     CHECK(!yrs::emitFileHeader(r.unit, 0, &meta).view().contains("ManagerFor"));
     // 부품이 없으면 빈 등록
     Run e = run("struct S { float f; }");
-    CHECK(e.ok && yrs::emitRegistration(e.unit, meta).view().contains("void registerHardParts(StageRegistry&) {}"));
+    CHECK(e.ok && yrs::emitRegistration(e.unit, meta, "game", "registerHardParts", yrs::ALL_UNITS).view().contains("void registerHardParts(StageRegistry&) {}"));
     // 묶음 헤더는 기대는 파일이 먼저
     Run two = run("struct S2 { E1 e; } part P { S2 s; }", "enum E1 { A }", false);
     CHECK(two.ok);
     Array<uint32_t> order;
     CHECK(yrs::fileOrder(two.unit, &order, &two.diags) && order.size() == 2 && order[0] == 1 && order[1] == 0);
-    const String unitHeader = yrs::emitUnitHeader(two.unit, order);
+    const String unitHeader = yrs::emitUnitHeader(two.unit, order, "game", yrs::ALL_UNITS);
     CHECK(unitHeader.view().find("\"b.yrs.h\"") < unitHeader.view().find("\"a.yrs.h\""));
     CHECK(yrs::emitFileHeader(two.unit, 0, &meta).view().contains("#include \"b.yrs.h\""));
     // 같은 파일 안에서는 값으로 쓰는 struct 가 먼저
@@ -194,8 +198,118 @@ static void testEmit() {
     CHECK(ih.view().find("struct T {") < ih.view().find("struct S {") && ih.view().find("struct S {") < ih.view().find("struct P {"));
 }
 
+// ---------------------------------------------------------------- JIb: 굽기 단위·스텁
+
+/// 손으로 만든 스텁 타입 하나.
+static yrs::StubType stubType(const char* name, const char* kind, bool isTemplate, const char* header) {
+    yrs::StubType t;
+    t.name = name;
+    t.kind = kind;
+    t.isTemplate = isTemplate;
+    t.header = header;
+    return t;
+}
+
+/// 단위 셋(a: 엔진 참조, b: a 와 엔진 참조, c: 참조 없음), 스텁 둘(단위 a 의 C++ 와 엔진 모듈 asset). 파일 셋은 차례로 a·b·c 단위.
+static Run runUnits(const char* a, const char* b, const char* c) {
+    Run r;
+    yrs::BuildUnit ua, ub, uc;
+    ua.name = "a";
+    ua.engine = true;
+    ub.name = "b";
+    ub.engine = true;
+    ub.refs.pushBack(0);
+    uc.name = "c";
+    r.unit.buildUnits.pushBack(std::move(ua));
+    r.unit.buildUnits.pushBack(std::move(ub));
+    r.unit.buildUnits.pushBack(std::move(uc));
+    yrs::Stub cpp;
+    cpp.name = "a";
+    cpp.types.pushBack(stubType("lib::Tween", "struct", false, "C:/p/a/tween.h"));
+    cpp.types.pushBack(stubType("lib::Mode", "enum", false, "C:/p/a/tween.h"));
+    yrs::Stub asset;
+    asset.name = "asset";
+    asset.types.pushBack(stubType("yr::AssetRef", "alias", true, "core/yr_asset_manager.h"));
+    asset.types.pushBack(stubType("yr::MeshAsset", "class", false, "core/yr_mesh_asset.h"));
+    asset.types.pushBack(stubType("yr::AssetId", "struct", false, "core/yr_asset_manager.h"));
+    asset.types.pushBack(stubType("yr::Holder", "class", true, "core/yr_asset_manager.h"));
+    r.unit.stubs.pushBack(std::move(cpp));
+    r.unit.stubs.pushBack(std::move(asset));
+    bool ok = yrs::parseFile(StringView(a), "a.yrs", "a", &r.unit, &r.diags, 0);
+    ok = yrs::parseFile(StringView(b), "b.yrs", "b", &r.unit, &r.diags, 1) && ok;
+    ok = yrs::parseFile(StringView(c), "c.yrs", "c", &r.unit, &r.diags, 2) && ok;
+    ok = ok && yrs::resolve(&r.unit, &r.diags);
+    Array<uint32_t> files;
+    ok = ok && yrs::fileOrder(r.unit, &files, &r.diags);
+    r.ok = ok;
+    return r;
+}
+
+static void testUnits() {
+    // 보임: b 는 a 를 참조 → a 의 struct·enum·맨 위 using 이 보임, c 는 아무도 참조하지 않음
+    const char* a = "namespace na; using Speed = float<slider(0, 2)>; enum E { X, Y } struct S { float f = 1; private int32_t p = 2; } part A { Speed s; }";
+    Run ok = runUnits(a, "namespace nb; part B { S s; E e = Y; Speed v; }", "part C { float z; }");
+    CHECK(ok.ok);
+    CHECK(runUnits(a, "part B { float x; }", "part C { S s; }").says("참조하지 않아 보이지 않습니다"));
+    CHECK(runUnits(a, "part B { float x; }", "part C { Speed s; }").says("모르는 타입 'Speed'"));        // 맨 위 using 도 참조 단위만
+    CHECK(runUnits(a, "part B { float x; }", "part A { float y; }").says("겹칩니다(단위들 사이도"));      // 참조하지 않는 단위 사이도 겹침 금지
+    // use: 모듈 있음·엔진 참조
+    CHECK(runUnits("use asset; part A { yr::AssetRef<yr::MeshAsset> m; }", "part B { float x; }", "part C { float z; }").ok);
+    CHECK(runUnits("use nope; part A { float x; }", "part B { float x2; }", "part C { float z; }").says("모르는 엔진 모듈 'nope'"));
+    CHECK(runUnits("part A { float x; }", "part B { float x2; }", "use asset; part C { float z; }").says("\"engine\" 을 참조하지 않아"));
+    CHECK(runUnits("part A { float x; } use asset;", "part B { float x2; }", "part C { float z; }").says("use 는 namespace 다음"));
+    // C++ 타입: 단위 C++ 는 자기·참조 단위에서 보이고 불투명(@transient 만), 모듈은 use 한 파일에서만
+    CHECK(runUnits("part A { @transient lib::Tween t; @transient lib::Mode m; }", "part B { @transient lib::Tween t; }", "part C { float z; }").ok);
+    CHECK(runUnits("part A { lib::Tween t; }", "part B { float x; }", "part C { float z; }").says("@transient 를 붙이십시오"));
+    CHECK(runUnits("part A { float x; }", "part B { float y; }", "part C { @transient lib::Tween t; }").says("모르는 타입 'lib::Tween'"));
+    CHECK(runUnits("part A { @transient yr::AssetId id; }", "part B { float y; }", "part C { float z; }").says("모르는 타입 'yr::AssetId'"));   // use 없음
+    CHECK(runUnits("part A { @transient lib::Tween t = 1; }", "part B { float y; }", "part C { float z; }").says("초깃값을 적지 않습니다"));
+    CHECK(!runUnits("part A { @transient lib::Tween<slider(0, 1)> t; }", "part B { float y; }", "part C { float z; }").ok);   // C++ 이름 뒤 < > 는 템플릿 인자 자리
+    // 애셋 칸
+    CHECK(runUnits("use asset; struct S { yr::AssetRef<yr::MeshAsset> m; } part A { S s; }", "part B { float y; }", "part C { float z; }").says("부품 바로 아래에만"));
+    CHECK(runUnits("use asset; part A { yr::AssetRef<yr::AssetRef> m; }", "part B { float y; }", "part C { float z; }").says("class·struct 가 아닙니다"));
+    CHECK(runUnits("use asset; part A { yr::AssetRef<lib::Mode> m; }", "part B { float y; }", "part C { float z; }").says("class·struct 가 아닙니다"));
+    CHECK(runUnits("use asset; part A { yr::AssetRef m; }", "part B { float y; }", "part C { float z; }").says("yr::AssetRef<T> 만"));
+    CHECK(runUnits("use asset; part A { @transient yr::Holder<yr::MeshAsset> h; }", "part B { float y; }", "part C { float z; }").says("yr::AssetRef<T> 만"));
+    CHECK(runUnits("use asset; part A { @transient yr::AssetId<yr::MeshAsset> h; }", "part B { float y; }", "part C { float z; }").says("템플릿이 아닙니다"));
+    CHECK(runUnits("use asset; part A { yr::AssetRef<yr::MeshAsset, yr::AssetId> m; }", "part B { float y; }", "part C { float z; }").says("하나만"));
+
+    // 내기: 단위 b 의 파일 헤더 — 다른 단위 struct 의 배치 해시 static_assert, C++ 헤더·애셋 넣기, 등록은 b 의 부품만
+    Run u = runUnits("namespace na; use asset; struct S { float f; private int32_t p; } part A { yr::AssetRef<yr::MeshAsset> m; @transient lib::Tween t; }",
+                     "namespace nb; part B { S s; @transient lib::Tween t; }", "part C { float z; }");
+    CHECK(u.ok);
+    if (!u.ok) { return; }
+    Array<yrs::PartMeta> meta;
+    const String hb = yrs::emitFileHeader(u.unit, 1, &meta);
+    char expect[160];
+    uint32_t s = 0;
+    for (uint32_t i = 0; i < u.unit.decls.size(); ++i) {
+        if (u.unit.decls[i].name == StringView("S")) { s = i; }
+    }
+    std::snprintf(expect, sizeof(expect), "static_assert(::na::S::YRS_LAYOUT_HASH == 0x%016llxull", static_cast<unsigned long long>(yrs::layoutHash(u.unit, s)));
+    CHECK(hb.view().contains(expect) && hb.view().contains("굽기 단위 'a' 의 S 배치가"));
+    CHECK(hb.view().contains("#include \"a.yrs.h\"") && hb.view().contains("#include \"C:/p/a/tween.h\"") && hb.view().contains("::lib::Tween t{};"));
+    const String ha = yrs::emitFileHeader(u.unit, 0, &meta);
+    CHECK(!ha.view().contains("static_assert"));   // 자기 단위 struct 는 맞대지 않음
+    CHECK(ha.view().contains("#include \"core/yr_asset_manager.h\"") && ha.view().contains("#include \"core/yr_mesh_asset.h\""));
+    CHECK(ha.view().contains("::yr::AssetRef<::yr::MeshAsset> m{};"));
+    const String rb = yrs::emitRegistration(u.unit, meta, "b", "registerHardParts_b", 1);
+    CHECK(rb.view().contains("void registerHardParts_b(StageRegistry& registry) { HardPartsAccess<HardPartsUnit_b>::run(registry); }"));
+    CHECK(rb.view().contains("registerPart<::nb::B") && !rb.view().contains("registerPart<::na::A") && rb.view().contains("#include \"b.yrs.h\""));
+    CHECK(rb.view().contains("StageRegistry::nestedField<&::nb::B::s, &::na::S::p>(\"s.p\")"));   // 다른 단위 struct 의 private 칸(꼬리표 friend)
+    const String ra = yrs::emitRegistration(u.unit, meta, "a", "registerHardParts_a", 0);
+    CHECK(ra.view().contains("StageRegistry::field<&::na::A::m>(\"m\")") && !ra.view().contains("\"t\""));
+    Array<uint32_t> order;
+    CHECK(yrs::fileOrder(u.unit, &order, &u.diags));
+    const String hu = yrs::emitUnitHeader(u.unit, order, "b", 1);
+    CHECK(hu.view().contains("#include \"b.yrs.h\"") && !hu.view().contains("#include \"a.yrs.h\"") && hu.view().contains("YRS_UNIT_B_H_"));
+    // 배치 해시: C++ 타입·애셋 칸도 이름·차례로 셈
+    CHECK(yrs::layoutHash(u.unit, 0) != 0);
+}
+
 int main() {
     testErrors();
+    testUnits();
     testHash();
     testEmit();
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);

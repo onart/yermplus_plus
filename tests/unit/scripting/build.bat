@@ -5,6 +5,9 @@ rem   build.bat           NDEBUG build: the generator from SCRIPTING_SRC, the in
 rem                       then the generator turns yrs\ into C++ and test_scripting builds it with the stage/ECS sources and runs
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat mut       like release; the mutation runner sets SCRIPTING_SRC to a mutated copy of tools\yr_scripting
+rem Build units (JIb): stubs with the real clang-cl (YR_SCRIPTING_CLANG, else the Visual Studio LLVM component), the generator per unit
+rem (units\project.yrproject: core, play), test_scripting_units, and the boundary check (a stale play header must not compile against
+rem a core regenerated from units\variant).
 rem Engine dependency objs are built once into build\unit\scripting\MODE\deps (ECS, assets, log) and deps_tool (generator core);
 rem the stage sources are rebuilt every time (like unit\stage).
 
@@ -48,7 +51,7 @@ if not exist "%OUT%\deps\done.txt" (
 
 rem 1) generator and the in-process front test (both from SCRIPTING_SRC)
 if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 if not exist "%OUT%\front\" mkdir "%OUT%\front"
 cl %FLAGS% /MP /Fe:"%OUT%\front\test_scripting_front.exe" /Fo:"%OUT%\front\\" /Fd:"%OUT%\front\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%~dp0test_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 set "FAILED=0"
@@ -61,4 +64,40 @@ if exist "%OUT%\yrs\" rmdir /s /q "%OUT%\yrs"
 if not exist "%OUT%\gen\" mkdir "%OUT%\gen"
 cl %FLAGS% /MP /Fe:"%OUT%\gen\test_scripting.exe" /Fo:"%OUT%\gen\\" /Fd:"%OUT%\gen\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%OUT%\yrs" "%~dp0test_scripting.cpp" "%OUT%\yrs\game.yrs.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
 "%OUT%\gen\test_scripting.exe" "%OUT%\tool\yr_scripting.exe" "%~dp0yrs" "%~dp0yrs\project.yrproject" "%OUT%\yrs" || set "FAILED=1"
+if "%FAILED%"=="1" if defined YR_STOP_FIRST exit /b 1
+
+rem 3) build units: stubs (clang-cl) -> generator per unit -> test_scripting_units
+set "CLANG=%YR_SCRIPTING_CLANG%"
+if "%CLANG%"=="" set "CLANG=%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe"
+if not exist "%CLANG%" (
+    echo [scripting] no clang-cl: %CLANG%
+    exit /b 1
+)
+set "TOOL=%OUT%\tool\yr_scripting.exe"
+set "UNITS=%~dp0units"
+set "UOUT=%OUT%\units"
+if exist "%UOUT%\" rmdir /s /q "%UOUT%"
+"%TOOL%" --stub --clang "%CLANG%" --name core --out "%UOUT%\stubs\core.yrstub" -I "%ROOT%\src" -I "%ROOT%\src\core" -D YR_PLATFORM_WINDOWS --headers "%UNITS%\core\note.h" || exit /b 1
+"%TOOL%" --stub --clang "%CLANG%" --name asset --out "%UOUT%\stubs\asset.yrstub" --spell-root "%ROOT%\src" -I "%ROOT%\src" -I "%ROOT%\src\core" -D YR_PLATFORM_WINDOWS --headers "%ROOT%\src\core\yr_asset_manager.h" || exit /b 1
+for %%U in (core play) do (
+    "%TOOL%" --project "%UNITS%\project.yrproject" --unit %%U --out "%UOUT%\%%U" --stamp "%UOUT%\%%U\yrs.stamp" --stub "%UOUT%\stubs\core.yrstub" --stub "%UOUT%\stubs\asset.yrstub" || exit /b 1
+)
+if not exist "%OUT%\units_bin\" mkdir "%OUT%\units_bin"
+cl %FLAGS% /MP /Fe:"%OUT%\units_bin\test_scripting_units.exe" /Fo:"%OUT%\units_bin\\" /Fd:"%OUT%\units_bin\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPTING_SRC%" /I"%UOUT%\core" /I"%UOUT%\play" "%~dp0test_scripting_units.cpp" "%UOUT%\core\core.yrs.cpp" "%UOUT%\play\play.yrs.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
+"%OUT%\units_bin\test_scripting_units.exe" "%UOUT%\stubs" || set "FAILED=1"
+if "%FAILED%"=="1" if defined YR_STOP_FIRST exit /b 1
+
+rem 4) boundary: core regenerated from units\variant (Pad changed), play's header left as it was -> the layout static_assert stops the compile
+"%TOOL%" --project "%UNITS%\project_variant.yrproject" --unit core --out "%UOUT%\variant\core" --stamp "%UOUT%\variant\core\yrs.stamp" --stub "%UOUT%\stubs\core.yrstub" --stub "%UOUT%\stubs\asset.yrstub" || exit /b 1
+> "%UOUT%\variant\stale.cpp" echo #include "play.yrs.h"
+cl %FLAGS% /Zs /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%UOUT%\variant\core" /I"%UOUT%\play" "%UOUT%\variant\stale.cpp" > "%UOUT%\variant\stale.log" 2>&1
+if not errorlevel 1 (
+    echo FAIL boundary: a stale play header compiled against the changed core
+    set "FAILED=1"
+)
+findstr /c:"C2338" "%UOUT%\variant\stale.log" | findstr /c:"Pad" >nul || (
+    echo FAIL boundary: the compile error is not the layout static_assert
+    set "FAILED=1"
+)
+if "%FAILED%"=="0" echo OK: boundary static_assert stops the stale header
 exit /b %FAILED%

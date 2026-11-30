@@ -1,0 +1,12 @@
+// unit/scripting 단위 꼴 시험: 굽기 단위 play(core·엔진 참조) — 다른 단위 struct(private 칸 포함)·enum, 단위 C++ 타입, 애셋 칸.
+namespace yu::game;
+
+use asset;
+
+part Player {
+    Pad pad;
+    Kind kind = LARGE;
+    yr::AssetRef<yu::Note> note;
+    @transient yu::Tween tween;
+    float speed = 2;
+}

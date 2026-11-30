@@ -16,6 +16,11 @@
 
 using namespace yr;
 
+namespace yr::game {
+    /// 생성 등록(game.yrs.cpp — 단위 없는 꼴). 들머리 대신 시험이 부름.
+    void registerHardParts(StageRegistry& registry);
+}
+
 using yrt::Shade;
 using yrt::Span;
 using yrt::inner::Mode;

@@ -9,7 +9,7 @@ namespace yrs {
 
     namespace {
 
-        const char* const HEAD = "// 생성 파일(tools/yr_scripting, spec-37 JIa) - 손으로 고치지 마십시오.\n";
+        const char* const HEAD = "// 생성 파일(tools/yr_scripting, spec-37 JIa·JIb) - 손으로 고치지 마십시오.\n";
 
         /// 선언의 C++ 온 이름(::ns::Name).
         String qualified(const Unit& unit, const Decl& d) {
@@ -20,6 +20,8 @@ namespace yrs {
         /// 타입의 C++ 이름(힌트는 지움).
         String cppType(const Unit& unit, const TypeRef& t) {
             if (t.kind == TypeRef::Kind::ENUM || t.kind == TypeRef::Kind::STRUCT) { return qualified(unit, unit.decls[t.decl]); }
+            if (t.kind == TypeRef::Kind::CPP) { return String("::") + t.cpp.view(); }
+            if (t.kind == TypeRef::Kind::ASSET) { return String("::yr::AssetRef<::") + t.cpp.view() + ">"; }
             if (t.builtin == Builtin::BOOL || t.builtin == Builtin::INT32 || t.builtin == Builtin::UINT32 || t.builtin == Builtin::FLOAT) {
                 return String(builtinName(t.builtin));
             }
@@ -45,6 +47,7 @@ namespace yrs {
             const Init& in = m.init;
             const TypeRef& t = m.type;
             if (in.kind == Init::Kind::NONE) {
+                if (t.kind == TypeRef::Kind::CPP || t.kind == TypeRef::Kind::ASSET) { return String("{}"); }
                 if (t.kind == TypeRef::Kind::BUILTIN && t.builtin == Builtin::ENTITY) { return String("{ nullptr }"); }
                 return String("{}");
             }
@@ -92,6 +95,10 @@ namespace yrs {
                     *out += "{";
                     layoutText(unit, s, out);
                     *out += "}";
+                }
+                else if (t.kind == TypeRef::Kind::CPP || t.kind == TypeRef::Kind::ASSET) {
+                    *out += t.kind == TypeRef::Kind::CPP ? "cpp " : "asset ";
+                    *out += t.cpp.view();
                 }
                 else if (t.kind == TypeRef::Kind::ENUM) {
                     const Decl& e = unit.decls[t.decl];
@@ -295,10 +302,25 @@ namespace yrs {
         guard += "_H_";
 
         // 넣을 헤더: 쓰는 엔진 타입·Manager 특수화에 따라
-        bool usesMath = false, usesString = false, usesEntity = false, hasSpecial = false;
+        bool usesMath = false, usesString = false, usesEntity = false, hasSpecial = false, usesAsset = false;
+        Array<String> cppHeaders;   // C++ 타입을 정의한 헤더(스텁이 알려 준 넣는 꼴)
+        // 다른 굽기 단위의 struct 를 값으로 씀 → 그 배치 해시를 이 헤더를 만들 때 본 값과 맞대어 봄(낡은 헤더면 컴파일 오류 — JIb 경계 검사)
+        Array<uint32_t> foreign;
         for (const Decl& d : unit.decls) {
             if (d.pos.file != file) { continue; }
             auto look = [&](const TypeRef& t) {
+                if (t.kind == TypeRef::Kind::CPP || t.kind == TypeRef::Kind::ASSET) {
+                    usesAsset = usesAsset || t.kind == TypeRef::Kind::ASSET;
+                    bool seen = false;
+                    for (const String& h : cppHeaders) { seen = seen || h == t.header.view(); }
+                    if (!seen && !t.header.empty()) { cppHeaders.pushBack(t.header.clone()); }
+                    return;
+                }
+                if (t.kind == TypeRef::Kind::STRUCT && unit.files[unit.decls[t.decl].pos.file].unit != unit.files[file].unit) {
+                    bool seen = false;
+                    for (uint32_t x : foreign) { seen = seen || x == t.decl; }
+                    if (!seen) { foreign.pushBack(t.decl); }
+                }
                 if (t.kind != TypeRef::Kind::BUILTIN) { return; }
                 usesMath = usesMath || t.builtin == Builtin::VEC2 || t.builtin == Builtin::VEC3 || t.builtin == Builtin::VEC4 || t.builtin == Builtin::QUAT;
                 usesString = usesString || t.builtin == Builtin::STRING;
@@ -323,6 +345,12 @@ namespace yrs {
         if (usesEntity || hasSpecial) { s += "#include \"core/yr_generic_update.h\"\n"; }
         if (usesString) { s += "#include \"core/yr_string.h\"\n"; }
         if (usesMath) { s += "#include \"math/yr_math.h\"\n"; }
+        if (usesAsset) { s += "#include \"core/yr_asset_manager.h\"\n"; }
+        for (const String& h : cppHeaders) {
+            s += "#include \"";
+            s += h.view();
+            s += "\"\n";
+        }
         Array<uint32_t> deps;
         fileDeps(unit, file, &deps);
         for (uint32_t g : deps) {
@@ -330,7 +358,22 @@ namespace yrs {
             s += unit.files[g].rel.view();
             s += ".yrs.h\"\n";
         }
-        s += "\nnamespace yr {\n    class StageRegistry;\n}\nnamespace yr::game {\n    void registerHardParts(::yr::StageRegistry& registry);\n}\n\n";
+        // 등록 쪽 접근: 단위마다 HardPartsAccess<꼬리표> 특수화가 등록함(다른 단위의 struct 를 펼쳐도 private 칸에 닿게 — 꼬리표 템플릿 전체가 friend)
+        s += "\nnamespace yr::game {\n    template<class UnitTag> struct HardPartsAccess;\n}\n\n";
+        for (uint32_t i : foreign) {
+            char hash[32];
+            std::snprintf(hash, sizeof(hash), "0x%016llxull", static_cast<unsigned long long>(layoutHash(unit, i)));
+            s += "static_assert(";
+            s += qualified(unit, unit.decls[i]).view();
+            s += "::YRS_LAYOUT_HASH == ";
+            s += hash;
+            s += ", \"굽기 단위 '";
+            s += unit.buildUnits.empty() ? "" : unit.buildUnits[unit.files[unit.decls[i].pos.file].unit].name.view();
+            s += "' 의 ";
+            s += unit.decls[i].name.view();
+            s += " 배치가 이 헤더를 만든 뒤 바뀌었습니다 - 이 단위를 다시 생성하십시오\");\n";
+        }
+        if (!foreign.empty()) { s += "\n"; }
 
         const bool hasNs = !src.ns.empty();
         const char* in = hasNs ? "    " : "";
@@ -401,7 +444,7 @@ namespace yrs {
             s += hash;
             s += ";\n";
             s += in;
-            s += "    friend void ::yr::game::registerHardParts(::yr::StageRegistry& registry);\n";
+            s += "    template<class UnitTag> friend struct ::yr::game::HardPartsAccess;\n";
             s += in;
             s += "};\n\n";
         }
@@ -437,30 +480,54 @@ namespace yrs {
         return s;
     }
 
-    String emitUnitHeader(const Unit& unit, const Array<uint32_t>& order) {
+    String emitUnitHeader(const Unit& unit, const Array<uint32_t>& order, StringView unitName, uint32_t buildUnit) {
+        String guard = "YRS_UNIT_";
+        for (char c : unitName) { guard += c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c; }
+        guard += "_H_";
         String s = HEAD;
-        s += "// 굽기 단위의 스크립트 타입·부품 전부(파일 헤더를 기대는 순서대로).\n#ifndef YRS_GAME_H_\n#define YRS_GAME_H_\n\n";
+        s += "// 굽기 단위 ";
+        s += unitName;
+        s += " 의 스크립트 타입·부품 전부(파일 헤더를 기대는 순서대로).\n#ifndef ";
+        s += guard.view();
+        s += "\n#define ";
+        s += guard.view();
+        s += "\n\n";
         for (uint32_t f : order) {
+            if (buildUnit != ALL_UNITS && unit.files[f].unit != buildUnit) { continue; }
             s += "#include \"";
             s += unit.files[f].rel.view();
             s += ".yrs.h\"\n";
         }
-        s += "\n#endif // YRS_GAME_H_\n";
+        s += "\n#endif // ";
+        s += guard.view();
+        s += "\n";
         return s;
     }
 
-    String emitRegistration(const Unit& unit, const Array<PartMeta>& meta) {
+    String emitRegistration(const Unit& unit, const Array<PartMeta>& meta, StringView unitName, StringView function, uint32_t buildUnit) {
+        auto mine = [&](const Decl& d) { return buildUnit == ALL_UNITS || unit.files[d.pos.file].unit == buildUnit; };
         String s = HEAD;
-        s += "// 굽는 스크립트 부품 등록(들머리가 registerParts 뒤에 부름).\n#include \"core/yr_stage.h\"\n#include \"game.yrs.h\"\n\nnamespace yr::game {\n";
+        s += "// 굽는 스크립트 부품 등록(굽기 단위 ";
+        s += unitName;
+        s += ").\n#include \"core/yr_stage.h\"\n#include \"";
+        s += unitName;
+        s += ".yrs.h\"\n\nnamespace yr::game {\n";
         bool any = false;
-        for (const Decl& d : unit.decls) { any = any || d.kind == Decl::Kind::PART; }
+        for (const Decl& d : unit.decls) { any = any || (d.kind == Decl::Kind::PART && mine(d)); }
         if (!any) {
-            s += "    void registerHardParts(StageRegistry&) {}\n}\n";
+            s += "    void ";
+            s += function;
+            s += "(StageRegistry&) {}\n}\n";
             return s;
         }
-        s += "    void registerHardParts(StageRegistry& registry) {\n";
+        const String tag = String("HardPartsUnit_") + unitName;
+        s += "    struct ";
+        s += tag.view();
+        s += ";\n    template<> struct HardPartsAccess<";
+        s += tag.view();
+        s += "> {\n    static void run(StageRegistry& registry) {\n";
         for (const Decl& d : unit.decls) {
-            if (d.kind != Decl::Kind::PART) { continue; }
+            if (d.kind != Decl::Kind::PART || !mine(d)) { continue; }
             const PartMeta* pm = findMeta(meta, d.name);
             const String q = qualified(unit, d);
             s += "        registry.registerPart<";
@@ -482,7 +549,11 @@ namespace yrs {
             s += q.view();
             s += "::YRS_LAYOUT_HASH);\n";
         }
-        s += "    }\n}\n";
+        s += "    }\n    };\n\n    void ";
+        s += function;
+        s += "(StageRegistry& registry) { HardPartsAccess<";
+        s += tag.view();
+        s += ">::run(registry); }\n}\n";
         return s;
     }
 }

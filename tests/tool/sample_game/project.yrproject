@@ -7,5 +7,8 @@
   "build": "static",
   "parts": {
     "Glow": { "period": "never", "priority": 5 }
+  },
+  "units": {
+    "game": { "folder": "code/game", "mode": "hard", "refs": ["engine"] }
   }
 }

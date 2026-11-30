@@ -301,6 +301,40 @@ int main() {
         CHECK(Project::parse(StringView("{\"parts\":{\"A\":{\"speed\":1}}}"), StringView("g"), &p, &why) == Project::Result::UNKNOWN_FIELD && why == String("parts.A.speed"));
     }
 
+    // ---- 프로젝트 파일의 "units" 표(spec-37 JIb — 굽기 단위 = 폴더, 참조)
+    {
+        Project p;
+        String why;
+        CHECK(Project::parse(StringView("{\"version\":1}"), StringView("g"), &p, &why) == Project::Result::OK && p.units.empty());
+        CHECK(p.write().view().find(StringView("units")) == String::NPOS);
+        const char* full = "{\"units\":{\"game\":{\"folder\":\"code/game\",\"mode\":\"hard\",\"refs\":[\"engine\",\"lib\"]},\"lib\":{\"folder\":\"code/lib\"}}}";
+        CHECK(Project::parse(StringView(full), StringView("g"), &p, &why) == Project::Result::OK && p.units.size() == 2);
+        if (p.units.size() == 2) {
+            CHECK(p.units[0].name == String("game") && p.units[0].folder == String("code/game") && p.units[0].refs.size() == 2);
+            CHECK(p.units[0].refs.size() == 2 && p.units[0].refs[0] == String(Project::ENGINE_UNIT) && p.units[0].refs[1] == String("lib"));
+            CHECK(p.units[1].name == String("lib") && p.units[1].refs.empty());
+        }
+        // 왕복: 차례 그대로, mode 는 늘 적음
+        Project back;
+        CHECK(Project::parse(p.write().view(), StringView("g"), &back, &why) == Project::Result::OK && back.units.size() == 2);
+        if (back.units.size() == 2) {
+            CHECK(back.units[0].name == String("game") && back.units[0].refs.size() == 2 && back.units[1].folder == String("code/lib"));
+        }
+        CHECK(p.write().view().find(StringView("\"mode\": \"hard\"")) != String::NPOS);
+        // 틀린 값
+        CHECK(Project::parse(StringView("{\"units\":[]}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units"));
+        CHECK(Project::parse(StringView("{\"units\":{\"engine\":{\"folder\":\"x\"}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.engine"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.folder"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"\"}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.folder"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":\"soft\"}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.mode"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"refs\":\"b\"}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.refs"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"refs\":[\"b\"]}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.refs b"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"refs\":[\"a\"]}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.refs a"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"refs\":[\"b\"]},\"b\":{\"folder\":\"y\",\"refs\":[\"c\"]},\"c\":{\"folder\":\"z\",\"refs\":[\"a\"]}}}"),
+                             StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.refs cycle"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"zip\":1}}}"), StringView("g"), &p, &why) == Project::Result::UNKNOWN_FIELD && why == String("units.a.zip"));
+    }
+
     fs::remove_all(dir, ec);
     std::printf("export: %d/%d\n", checks - failures, checks);
     return failures ? 1 : 0;

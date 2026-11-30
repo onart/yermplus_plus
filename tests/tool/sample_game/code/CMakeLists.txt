@@ -4,4 +4,4 @@ cmake_minimum_required(VERSION 3.25)
 project(sample_game CXX)
 
 include("${YERM_ENGINE_DIR}/yerm_engine.cmake")
-yr_add_game_dll(sample SOURCES sample_parts.cpp HARD_SCRIPTS parts/glow.yrs)   # 굽는 스크립트(spec-37), "parts" 표는 툴이 넘기는 프로젝트 파일
+yr_add_game_dll(sample SOURCES sample_parts.cpp)   # 굽는 스크립트(spec-37)는 툴이 넘기는 프로젝트 파일의 "units"·"parts"

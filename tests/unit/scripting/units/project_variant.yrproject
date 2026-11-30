@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "units": {
+    "play": { "folder": "play", "mode": "hard", "refs": ["core", "engine"] },
+    "core": { "folder": "variant/core", "mode": "hard", "refs": ["engine"] }
+  }
+}

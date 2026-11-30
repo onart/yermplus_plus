@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "parts": { "Player": { "period": "never", "priority": 3 } },
+  "units": {
+    "play": { "folder": "play", "mode": "hard", "refs": ["core", "engine"] },
+    "core": { "folder": "core", "mode": "hard", "refs": ["engine"] }
+  }
+}

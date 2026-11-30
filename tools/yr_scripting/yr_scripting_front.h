@@ -22,10 +22,17 @@
 // 칸 타입: bool·int32_t·uint32_t·float·vec2·vec3·vec4·quat·String·Entity·스크립트 enum·struct(부품은 칸 타입이 아님).
 // UI 힌트(장 칸 꼬리표 여섯): slider(min, max[, step])(int32_t·uint32_t·float)·input(수·vec2~4)·check(bool)·dropdown(enum)·text(String)·
 // color(vec4). 힌트는 타입이 담고 굽기 때 지워집니다(C++ 멤버는 그냥 float).
+//
+// 굽기 단위(JIb): 단위마다 폴더, 단위 안은 저절로 공유, 단위 사이는 프로젝트 파일 refs 로만 보임(이어 보이지 않음 — 직접 참조만).
+//   use time;                                          엔진 모듈(src/yr_modules.json, 단위가 "engine" 을 참조해야 함). namespace 다음, 선언 앞
+//   @transient yr::Duration wait;                      C++ 타입(단위 C++ 헤더·참조 단위·use 한 모듈의 스텁)은 불투명 — 칸 아님(@transient)만
+//   yr::AssetRef<yr::MeshAsset> mesh;                  애셋 칸(부품 바로 아래만, T 는 스텁의 class·struct)
+// C++ 이름은 그대로 온 이름(yr::…)으로 적습니다. 스크립트 이름(부품·struct·enum·using)은 namespace 없이 단위들 사이에서 겹치지 않아야 합니다.
 
 #include <cstdint>
 #include "yr_array.h"
 #include "yr_string.h"
+#include "yr_scripting_stub.h"
 
 namespace yrs {
 
@@ -49,13 +56,18 @@ namespace yrs {
 
     /// 타입 자리. resolve 뒤 kind 가 정해집니다.
     struct TypeRef {
-        enum class Kind : uint8_t { UNRESOLVED, BUILTIN, ENUM, STRUCT };
+        /// CPP: 스텁의 C++ 타입(불투명), ASSET: yr::AssetRef<T>(cpp 가 T).
+        enum class Kind : uint8_t { UNRESOLVED, BUILTIN, ENUM, STRUCT, CPP, ASSET };
         Kind kind = Kind::UNRESOLVED;
         Builtin builtin = Builtin::BOOL;
         /// ENUM·STRUCT: Unit::decls 번호.
         uint32_t decl = 0;
-        /// 적힌 이름.
+        /// 적힌 이름(C++ 이면 a::b::C).
         String name;
+        /// 적힌 템플릿 인자(yr::AssetRef<yr::MeshAsset> 의 yr::MeshAsset — 하나만). 비면 없음.
+        String arg;
+        /// CPP·ASSET: C++ 온 이름(ASSET 은 T)과 그것을 정의한 헤더(넣는 꼴).
+        String cpp, header;
         Hint hint = Hint::NONE;
         /// SLIDER 의 min·max·step(적힌 글 그대로 — 생성기가 float 글로 옮김).
         String sliderMin, sliderMax, sliderStep;
@@ -112,6 +124,11 @@ namespace yrs {
     };
 
     struct SourceFile {
+        /// 굽기 단위(Unit::buildUnits 번호). 단위가 없는 실행(JIa 꼴)은 0.
+        uint32_t unit = 0;
+        /// use 한 엔진 모듈.
+        Array<String> uses;
+        Array<Pos> usePos;
         /// 진단에 쓰는 경로(받은 그대로).
         String path;
         /// 원본 기준 상대 경로('/' 로) — 출력 이름 <rel>.yrs.h.
@@ -122,8 +139,20 @@ namespace yrs {
         Array<Alias> aliases;
     };
 
-    /// 굽기 단위 하나(JIa 에서는 CMake 대상 하나의 HARD_SCRIPTS 전부).
+    /// 굽기 단위 하나(프로젝트 파일 "units").
+    struct BuildUnit {
+        String name;
+        /// 참조하는 단위(buildUnits 번호).
+        Array<uint32_t> refs;
+        /// "engine" 을 참조함(use 를 쓸 수 있음).
+        bool engine = false;
+    };
+
+    /// 한 번 읽는 원본 묶음. 단위가 없으면(buildUnits 비어 있음) 모두 한 단위처럼 서로 보입니다.
     struct Unit {
+        Array<BuildUnit> buildUnits;
+        /// 스텁(단위 C++ — 이름이 단위 이름, 그 밖은 엔진 모듈).
+        Array<Stub> stubs;
         Array<SourceFile> files;
         /// 파일 순, 파일 안 적힌 순. 각 선언이 어느 파일인지는 pos.file.
         Array<Decl> decls;
@@ -136,7 +165,8 @@ namespace yrs {
     };
 
     /// 글 하나를 읽어 unit 에 더합니다. 문법 오류는 diags 에 적고 false(그 파일의 선언은 더하지 않음).
-    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags);
+    /// buildUnit 은 이 파일의 굽기 단위(Unit::buildUnits 번호, 단위가 없으면 0).
+    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit = 0);
     /// 모든 파일을 읽은 뒤 이름을 풀고 검사합니다(이름 겹침·모르는 타입·값 순환·힌트 짝·초깃값·칸 이름). 하나라도 틀리면 false.
     bool resolve(Unit* unit, Array<Diag>* diags);
     /// "path(line,column): error YRS: message" — MSVC 꼴(VS 출력 창에서 눌러 감).

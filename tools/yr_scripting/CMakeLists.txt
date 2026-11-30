@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.21)
 #   cmake -S tools/yr_scripting -B build/tools/yr_scripting
 #   cmake --build build/tools/yr_scripting --config Release
 # 산출물: build/tools/yr_scripting/bin/yr_scripting(.exe). 엔진·게임 쪽은 YR_SCRIPTING_TOOL 로 찾습니다(cmake/YrScripting.cmake).
-# 외부 소스: nlohmann_json(엔진 yr_json 이 감쌈 — 프로젝트 파일의 "parts" 표를 읽음).
+# 외부 소스: nlohmann_json(엔진 yr_json 이 감쌈 — 프로젝트 파일의 "parts" 표를 읽음, 스텁은 clang AST 를 SAX 로 직접).
 
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
@@ -42,6 +42,8 @@ add_executable(yr_scripting
     yr_scripting_front.h
     yr_scripting_emit.cpp
     yr_scripting_emit.h
+    yr_scripting_stub.cpp
+    yr_scripting_stub.h
     ${YRSC_ENGINE_CORE}/yr_array.cpp
     ${YRSC_ENGINE_CORE}/yr_json.cpp
     ${YRSC_ENGINE_CORE}/yr_log.cpp
@@ -49,6 +51,7 @@ add_executable(yr_scripting
     ${YRSC_ENGINE_CORE}/yr_string.cpp
 )
 target_include_directories(yr_scripting PRIVATE ${YRSC_ENGINE_CORE})
+target_include_directories(yr_scripting SYSTEM PRIVATE ${YRSC_ENGINE_CORE}/../../externals)   # nlohmann_json/json.hpp(스텁의 SAX)
 if(MSVC)
     target_compile_options(yr_scripting PRIVATE /W4 /EHs-c- /external:anglebrackets /external:W0)
     target_compile_definitions(yr_scripting PRIVATE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)

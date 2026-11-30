@@ -1111,9 +1111,9 @@ node GPULOCK
   work  G8
 
 node SCRIPTING_TOOL
-  what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록, spec-37 JIa). 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
-  needs CONTAINERS JSON LOG
-  file  tools/yr_scripting/**
+  what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록 JIa, 굽기 단위·clang 스텁 JIb)와 엔진 모듈 표. 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
+  needs CONTAINERS JSON LOG NLOHMANN_JSON
+  file  tools/yr_scripting/** src/yr_modules.json
   test  unit/scripting tool/cli_mcp tool/export   # 생성 코드를 짓고 쓰는 시험
 
 # ---------------------------------------------------------------- 시험 틀(tests/)

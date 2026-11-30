@@ -6,8 +6,9 @@
 #   include("${YERM_ENGINE_DIR}/yerm_engine.cmake")     # 툴이 빌드 때 -DYERM_ENGINE_DIR=<툴 exe 폴더> 를 넘김
 #   yr_add_game_dll(my_game SOURCES parts.cpp …)
 #
-#   yr_add_game_dll(<이름> SOURCES <게임 소스…> [HARD_SCRIPTS <원본.yrs…>] [HARD_SCRIPT_ROOT <폴더>] [PROJECT <파일>])
-#       백엔드마다 <이름>_<백엔드>.dll(빌드 폴더 바로 아래). HARD_SCRIPTS 는 굽는 스크립트(spec-37 — cmake/YrScripting.cmake). 게임 소스는
+#   yr_add_game_dll(<이름> SOURCES <게임 소스…> [PROJECT <파일>])
+#       백엔드마다 <이름>_<백엔드>.dll(빌드 폴더 바로 아래). 굽는 스크립트는 프로젝트 파일 "units" 의 단위 폴더에서 저절로(spec-37 — cmake/YrScripting.cmake,
+#       PROJECT 기본 YERM_PROJECT_FILE — 툴이 넘김). 게임 소스는
 #       yr::game::registerParts(StageRegistry&) 를 정의합니다(정적 꼴의 yr_add_ouroboros 와 같은 함수). 툴이 GetProcAddress 로 찾는
 #       들머리 yrGameEntry(엔진 판 + 등록 함수)는 이 함수가 붙이는 tool/ouroboros/yr_game_entry.cpp 가 정의합니다.
 #       엔진 헤더는 <엔진 리포>/src 기준으로 넣을 수 있습니다(#include "core/yr_stage.h").
@@ -29,14 +30,14 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/YrScripting.cmake)
 
 function(yr_add_game_dll name)
-    cmake_parse_arguments(ARG "" "HARD_SCRIPT_ROOT;PROJECT" "SOURCES;HARD_SCRIPTS" ${ARGN})
+    cmake_parse_arguments(ARG "" "PROJECT" "SOURCES" ${ARGN})
     if(NOT ARG_SOURCES)
         message(FATAL_ERROR "yr_add_game_dll(${name}): SOURCES 가 필요합니다.")
     endif()
     if(NOT ARG_PROJECT)
         set(ARG_PROJECT "${YERM_PROJECT_FILE}")
     endif()
-    _yr_hard_scripts(${name} yrs_source yrs_include yrs_target ROOT "${ARG_HARD_SCRIPT_ROOT}" PROJECT "${ARG_PROJECT}" SCRIPTS ${ARG_HARD_SCRIPTS})
+    _yr_hard_scripts(${name} yrs_sources yrs_includes yrs_target PROJECT "${ARG_PROJECT}")
     if(YERM_BACKENDS)
         set(backends ${YERM_BACKENDS})
     else()
@@ -47,10 +48,10 @@ function(yr_add_game_dll name)
             message(FATAL_ERROR "yr_add_game_dll(${name}): 엔진에 백엔드 ${b} 가 없습니다(${YERM_ENGINE_BACKENDS}).")
         endif()
         set(t ${name}_${b})
-        add_library(${t} SHARED ${ARG_SOURCES} ${yrs_source} ${YERM_ROOT}/tool/ouroboros/yr_game_entry.cpp)
+        add_library(${t} SHARED ${ARG_SOURCES} ${yrs_sources} ${YERM_ROOT}/tool/ouroboros/yr_game_entry.cpp)
         target_link_libraries(${t} PRIVATE yerm::engine_${b})
         target_compile_features(${t} PRIVATE cxx_std_17)
-        target_include_directories(${t} PRIVATE ${YERM_ROOT}/src ${yrs_include})
+        target_include_directories(${t} PRIVATE ${YERM_ROOT}/src ${yrs_includes})
         if(yrs_target)
             add_dependencies(${t} ${yrs_target})
         endif()

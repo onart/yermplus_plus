@@ -1,0 +1,14 @@
+// unit/scripting 단위 꼴 시험: core 의 Pad 배치를 바꾼 판(경계 static_assert — 낡은 play 헤더가 컴파일 오류).
+namespace yu;
+
+enum Kind : uint8_t { SMALL, LARGE }
+
+struct Pad {
+    float a = 1;
+    private int32_t hidden = 2;
+    float extra = 0;
+}
+
+part Beacon {
+    float power = 3;
+}

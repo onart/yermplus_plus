@@ -3,12 +3,12 @@
 //   Spin    노드의 Transform 을 축 둘레로 돌림(speed 슬라이더 0~10, axis 숫자 칸 셋).
 //   Follow  다른 노드를 따라감(target 노드 참조, distance).
 //   Bob     위아래로 흔들림(height·period, 켜기 체크, 꼴 드롭다운, 이름 글, 색).
-//   Glow    굽는 스크립트 부품(parts/glow.yrs, spec-37 JIa — 등록은 생성된 registerHardParts). Spin 이 strength 를 빠르기에 곱함.
+//   Glow    굽는 스크립트 부품(game/parts/glow.yrs — 굽기 단위 game, spec-37 — 등록은 생성된 registerHardParts). Spin 이 strength 를 빠르기에 곱함.
 
 #include "core/yr_stage.h"          // 엔진 헤더는 <엔진 리포>/src 기준(yr_add_game_dll·yr_add_ouroboros 가 경로를 붙임)
 #include "scene/yr_stage_scene.h"
 #include "core/yr_string.h"
-#include "parts/glow.yrs.h"     // 굽는 스크립트 부품(생성 헤더 — HARD_SCRIPTS 가 include 경로를 붙임)
+#include "parts/glow.yrs.h"     // 굽는 스크립트 부품(굽기 단위 game 의 생성 헤더 — 단위 산출 폴더가 include 경로)
 
 #include <cmath>
 

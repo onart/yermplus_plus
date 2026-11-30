@@ -23,10 +23,13 @@ namespace yrs {
             "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr",
             "operator", "or", "private", "protected", "public", "register", "reinterpret_cast", "return", "short", "signed", "sizeof", "static",
             "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid",
-            "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "part",
+            "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "part", "use",
             // 생성 struct 가 쓰는 이름
             "YRS_LAYOUT_HASH",
         };
+
+        /// 기본 꼴 이름 표가 있는 C++ 이름(굽기 때 yr::AssetRef<T> 는 애셋 칸).
+        const char* const ASSET_REF = "yr::AssetRef";
 
         const char* const BUILTIN_NAMES[] = { "bool", "int32_t", "uint32_t", "float", "vec2", "vec3", "vec4", "quat", "String", "Entity" };
         const char* const INT_TYPE_NAMES[] = { "", "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t" };
@@ -56,6 +59,15 @@ namespace yrs {
                     if (!expectPunct(";")) { return false; }
                     src->ns = std::move(ns);
                 }
+                // use(엔진 모듈, 선언 앞)
+                while (isIdent("use")) {
+                    next();
+                    const Pos pos = cur().pos;
+                    String module;
+                    if (!expectIdent(&module, "모듈 이름") || !expectPunct(";")) { return false; }
+                    src->uses.pushBack(std::move(module));
+                    src->usePos.pushBack(pos);
+                }
                 while (cur().kind != Token::Kind::END) {
                     if (isIdent("using")) {
                         Alias a;
@@ -73,6 +85,7 @@ namespace yrs {
                         decls->pushBack(std::move(d));
                     }
                     else if (isIdent("namespace")) { return fail(cur().pos, "namespace 는 파일 맨 앞에 한 번만 씁니다"); }
+                    else if (isIdent("use")) { return fail(cur().pos, "use 는 namespace 다음, 선언 앞에 씁니다"); }
                     else { return fail(cur().pos, "using·enum·struct·part 선언이 와야 합니다"); }
                 }
                 return true;
@@ -222,12 +235,30 @@ namespace yrs {
             }
 
             // ---------------------------------------------------------------- 문법
-            /// 타입: 이름 [< 힌트 >]
+            /// 이름 또는 C++ 온 이름(a::b::C).
+            bool expectQualified(String* out, const char* what) {
+                if (!expectIdent(out, what)) { return false; }
+                while (isPunct("::")) {
+                    next();
+                    String part;
+                    if (!expectIdent(&part, what)) { return false; }
+                    *out += "::";
+                    *out += part.view();
+                }
+                return true;
+            }
+
+            /// 타입: 이름 [< 힌트 >] | C++ 이름 [< C++ 이름 >](템플릿 인자 하나 — yr::AssetRef<yr::MeshAsset>)
             bool parseType(TypeRef* t) {
                 t->pos = cur().pos;
-                if (!expectIdent(&t->name, "타입 이름")) { return false; }
+                if (!expectQualified(&t->name, "타입 이름")) { return false; }
                 if (!isPunct("<")) { return true; }
                 next();
+                if (t->name.view().contains("::")) {
+                    if (!expectQualified(&t->arg, "템플릿 인자(C++ 타입 이름)")) { return false; }
+                    if (isPunct(",")) { return fail(cur().pos, "템플릿 인자는 하나만 받습니다"); }
+                    return expectPunct(">");
+                }
                 const Pos hintPos = cur().pos;
                 String hint;
                 if (!expectIdent(&hint, "UI 힌트(slider·input·check·dropdown·text·color)")) { return false; }
@@ -406,6 +437,7 @@ namespace yrs {
 
             bool run() {
                 checkNames();
+                checkUses();
                 // 맨 위 using 을 먼저 풀고(서로를 가리킬 수 있음), 선언마다 안쪽 using·멤버
                 for (SourceFile& f : unit_->files) {
                     for (Alias& a : f.aliases) { resolveAliasType(&a, nullptr, 0); }
@@ -421,6 +453,12 @@ namespace yrs {
                         resolveType(&m.type, &d, 0);
                         checkHint(m.type);
                         checkInit(m);
+                        if (m.type.kind == TypeRef::Kind::CPP && !m.transient) {
+                            error(m.pos, String("C++ 타입 '") + m.type.cpp.view() + "' 은 불투명이라 칸이 될 수 없습니다(@transient 를 붙이십시오)");
+                        }
+                        if (m.type.kind == TypeRef::Kind::ASSET && d.kind != Decl::Kind::PART) {
+                            error(m.pos, "애셋 칸(yr::AssetRef)은 부품 바로 아래에만 둡니다");
+                        }
                     }
                 }
                 checkCycles();
@@ -454,7 +492,7 @@ namespace yrs {
                     }
                     for (size_t k = 0; k < names.size(); ++k) {
                         if (*names[k] == name.view()) {
-                            error(pos, String("이름 '") + name.view() + "' 가 단위 안에서 겹칩니다(먼저 나온 곳 " + posText(positions[k]) + ")");
+                            error(pos, String("이름 '") + name.view() + "' 가 겹칩니다(단위들 사이도 — 먼저 나온 곳 " + posText(positions[k]) + ")");
                             return;
                         }
                     }
@@ -482,6 +520,59 @@ namespace yrs {
                 }
             }
 
+            /// 파일 from 에서 단위 u 의 것이 보이는지(자기 단위 또는 직접 참조, 단위가 없으면 늘).
+            bool visible(uint32_t from, uint32_t u) const {
+                if (unit_->buildUnits.empty()) { return true; }
+                const uint32_t mine = unit_->files[from].unit;
+                if (mine == u) { return true; }
+                for (uint32_t ref : unit_->buildUnits[mine].refs) {
+                    if (ref == u) { return true; }
+                }
+                return false;
+            }
+
+            /// 스텁 s 가 단위 스텁이면 그 단위 번호, 모듈이면 -1.
+            int32_t stubUnit(const Stub& s) const {
+                for (uint32_t u = 0; u < unit_->buildUnits.size(); ++u) {
+                    if (unit_->buildUnits[u].name == s.name.view()) { return int32_t(u); }
+                }
+                return -1;
+            }
+
+            /// 파일 from 에서 C++ 온 이름 name 의 스텁 타입(보이는 것만). 없으면 nullptr.
+            const StubType* findCpp(uint32_t from, const String& name) const {
+                for (const Stub& s : unit_->stubs) {
+                    const int32_t u = stubUnit(s);
+                    if (u >= 0 && !visible(from, uint32_t(u))) { continue; }
+                    if (u < 0) {
+                        bool used = false;
+                        for (const String& m : unit_->files[from].uses) { used = used || m == s.name.view(); }
+                        if (!used) { continue; }
+                    }
+                    for (const StubType& t : s.types) {
+                        if (t.name == name.view()) { return &t; }
+                    }
+                }
+                return nullptr;
+            }
+
+            /// use: 있는 모듈, 단위가 engine 을 참조.
+            void checkUses() {
+                for (uint32_t f = 0; f < unit_->files.size(); ++f) {
+                    const SourceFile& src = unit_->files[f];
+                    for (size_t k = 0; k < src.uses.size(); ++k) {
+                        bool known = false;
+                        for (const Stub& s : unit_->stubs) { known = known || (stubUnit(s) < 0 && s.name == src.uses[k].view()); }
+                        if (!known) {
+                            error(src.usePos[k], String("모르는 엔진 모듈 '") + src.uses[k].view() + "'(src/yr_modules.json)");
+                        }
+                        else if (!unit_->buildUnits.empty() && !unit_->buildUnits[src.unit].engine) {
+                            error(src.usePos[k], String("단위 '") + unit_->buildUnits[src.unit].name.view() + "' 가 \"engine\" 을 참조하지 않아 use 를 쓸 수 없습니다");
+                        }
+                    }
+                }
+            }
+
             String posText(const Pos& pos) const {
                 return unit_->files[pos.file].path + "(" + String::number(pos.line) + "," + String::number(pos.column) + ")";
             }
@@ -502,6 +593,7 @@ namespace yrs {
                 }
                 if (!alias) {
                     for (const SourceFile& f : unit_->files) {
+                        if (!visible(t->pos.file, f.unit)) { continue; }
                         for (const Alias& a : f.aliases) {
                             if (a.name == t->name.view()) { alias = &a; }
                         }
@@ -514,6 +606,9 @@ namespace yrs {
                     target.builtin = alias->type.builtin;
                     target.decl = alias->type.decl;
                     target.name = alias->type.name.clone();
+                    target.arg = alias->type.arg.clone();
+                    target.cpp = alias->type.cpp.clone();
+                    target.header = alias->type.header.clone();
                     target.pos = alias->type.pos;
                     target.hint = alias->type.hint;
                     target.sliderMin = alias->type.sliderMin.clone();
@@ -528,6 +623,8 @@ namespace yrs {
                     t->kind = target.kind;
                     t->builtin = target.builtin;
                     t->decl = target.decl;
+                    t->cpp = std::move(target.cpp);
+                    t->header = std::move(target.header);
                     if (t->hint == Hint::NONE) {
                         t->hint = target.hint;
                         t->sliderMin = std::move(target.sliderMin);
@@ -539,6 +636,13 @@ namespace yrs {
                 for (uint32_t i = 0; i < unit_->decls.size(); ++i) {
                     const Decl& d = unit_->decls[i];
                     if (d.name != t->name.view()) { continue; }
+                    const uint32_t declUnit = unit_->files[d.pos.file].unit;
+                    if (!visible(t->pos.file, declUnit)) {
+                        error(t->pos, String("'") + t->name.view() + "' 는 단위 '" + unit_->buildUnits[declUnit].name.view() +
+                                      "' 의 것인데 이 단위가 참조하지 않아 보이지 않습니다(프로젝트 파일 refs)");
+                        t->kind = TypeRef::Kind::BUILTIN;
+                        return;
+                    }
                     if (d.kind == Decl::Kind::PART) {
                         error(t->pos, String("부품 '") + d.name.view() + "' 는 칸 타입이 될 수 없습니다(노드를 가리키려면 Entity)");
                         t->kind = TypeRef::Kind::BUILTIN;
@@ -554,6 +658,35 @@ namespace yrs {
                         t->builtin = Builtin(b);
                         return;
                     }
+                }
+                // C++ 타입(스텁 — 보이는 단위 C++·use 한 모듈)
+                if (const StubType* c = findCpp(t->pos.file, t->name)) {
+                    if (c->isTemplate) {
+                        if (t->name != StringView(ASSET_REF) || t->arg.empty()) {
+                            error(t->pos, String("C++ 템플릿은 yr::AssetRef<T> 만 씁니다('") + t->name.view() + "')");
+                            t->kind = TypeRef::Kind::BUILTIN;
+                            return;
+                        }
+                        const StubType* a = findCpp(t->pos.file, t->arg);
+                        if (!a || a->isTemplate || (a->kind != StringView("class") && a->kind != StringView("struct"))) {
+                            error(t->pos, String("yr::AssetRef 의 인자 '") + t->arg.view() + "' 가 보이는 C++ class·struct 가 아닙니다(use asset; 또는 단위 C++)");
+                            t->kind = TypeRef::Kind::BUILTIN;
+                            return;
+                        }
+                        t->kind = TypeRef::Kind::ASSET;
+                        t->cpp = a->name.clone();
+                        t->header = a->header.clone();
+                        return;
+                    }
+                    if (!t->arg.empty()) {
+                        error(t->pos, String("'") + t->name.view() + "' 는 템플릿이 아닙니다");
+                        t->kind = TypeRef::Kind::BUILTIN;
+                        return;
+                    }
+                    t->kind = TypeRef::Kind::CPP;
+                    t->cpp = c->name.clone();
+                    t->header = c->header.clone();
+                    return;
                 }
                 error(t->pos, String("모르는 타입 '") + t->name.view() + "'(칸 타입: bool·int32_t·uint32_t·float·vec2·vec3·vec4·quat·String·Entity·스크립트 enum·struct)");
                 t->kind = TypeRef::Kind::BUILTIN;
@@ -597,6 +730,10 @@ namespace yrs {
                 };
                 if (t.kind == TypeRef::Kind::STRUCT) {
                     error(in.pos, "struct 칸에는 초깃값을 적지 않습니다(struct 의 멤버 초깃값을 씁니다)");
+                    return;
+                }
+                if (t.kind == TypeRef::Kind::CPP || t.kind == TypeRef::Kind::ASSET) {
+                    error(in.pos, "C++ 타입·애셋 칸에는 초깃값을 적지 않습니다(기본 생성)");
                     return;
                 }
                 if (t.kind == TypeRef::Kind::ENUM) {
@@ -725,8 +862,9 @@ namespace yrs {
         };
     }
 
-    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags) {
+    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit) {
         SourceFile src;
+        src.unit = buildUnit;
         src.path = String(path);
         src.rel = String(rel);
         const uint32_t file = uint32_t(unit->files.size());

@@ -1,0 +1,13 @@
+// unit/scripting 단위 꼴 시험: 굽기 단위 core(엔진 참조). play 가 참조함.
+namespace yu;
+
+enum Kind : uint8_t { SMALL, LARGE }
+
+struct Pad {
+    float a = 1;
+    private int32_t hidden = 2;
+}
+
+part Beacon {
+    float power = 3;
+}
