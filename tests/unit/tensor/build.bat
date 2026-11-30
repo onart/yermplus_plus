@@ -37,7 +37,7 @@ if "%MODE%"=="parbench" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
 if not exist "%OUT%\avx2\" mkdir "%OUT%\avx2"
 rem The AVX2 stage files alone get /arch:AVX2; everything else stays at the x86-64 baseline.
 cl %FLAGS% /arch:AVX2 /MP /c /Fo:"%OUT%\avx2\\" /Fd:"%OUT%\avx2\\" "%TENSOR_SRC%\yr_tensor_avx2.cpp" "%TENSOR_SRC%\yr_tensor_matmul_avx2.cpp" "%~dp0peak_avx2.cpp" || exit /b 1
-cl %FLAGS% /MP /Fe:"%OUT%\test_tensor.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\avx2\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test_tensor.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\avx2\*.obj" || exit /b 1
 
 if "%MODE%"=="mut" exit /b 0
 if "%MODE%"=="mmbench" (
@@ -60,6 +60,6 @@ exit /b %ERRORLEVEL%
 :ndk
 if not exist "%OUT%\" mkdir "%OUT%"
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -static-libstdc++ -DYR_INTERNAL -DYR_NO_LOG -I"%ROOT%\src\math" -o "%OUT%\test_tensor" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -static-libstdc++ -DYR_INTERNAL -DYR_NO_LOG -I"%ROOT%\src\math" -o "%OUT%\test_tensor" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" || exit /b 1
 echo ndk build OK: %OUT%\test_tensor
 exit /b 0
