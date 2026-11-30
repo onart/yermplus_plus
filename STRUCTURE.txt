@@ -955,7 +955,7 @@ node TOOL_AUTOMATION
 
 node TOOL_EXPORT
   what  게임 내보내기(사슬·팩 단계·오래됨 알림·자리 대상 감지, T8 — 정적 Release 게임 exe 는 TOOL_HOST 의 내보낸 꼴)
-  needs TOOL_PROJECT PACK_FORMAT JSON MUTEX
+  needs TOOL_PROJECT PACK_FORMAT JSON MPSC_QUEUE
   file  tool/ouroboros/yr_tool_export.*
   test  tool/export unit/export
 

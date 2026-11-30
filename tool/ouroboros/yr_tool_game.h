@@ -21,7 +21,6 @@
 #include <atomic>
 #include <cstdint>
 #include <thread>
-#include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_mpsc_queue.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
@@ -161,8 +160,9 @@ namespace yr::tool {
         std::thread thread_;
         std::atomic<bool> stopping_{ false };
         std::atomic<Result> result_{ Result::NONE };
-        Mutex mutex_;
-        Array<String> lines_;
+        MpscQueue<String> lines_;   // 작업 스레드가 넣고 poll 이 꺼냄
+        // pending* 은 잠금 없음: 작업 스레드가 끝에 쓰고 나서 result_ 를 적고, poll 은 끝난 result_ 를 본 뒤 thread_ 를 join 하고서야 읽음.
+        // start 는 앞 스레드를 join 한 뒤 비움. 원자 result_ 와 join 이 쓰기·읽기 차례를 정함.
         String detail_, pendingDetail_, symbols_, pendingSymbols_;
         ChildProcess child_;
     };

@@ -279,9 +279,10 @@ namespace yr::tool {
         if (thread_.joinable()) { thread_.join(); }
         cancel_ = false;
         {
-            LockGuard<Mutex> lock(mutex_);
-            lines_.clear();
-            events_.clear();
+            Array<String> droppedLines;   // 앞 사슬이 남긴 것(작업 스레드는 위에서 거둠)
+            Array<Event> droppedEvents;
+            lines_.drain(&droppedLines);
+            events_.drain(&droppedEvents);
         }
         step_ = Step::PACK;
         result_ = Result::RUNNING;
@@ -290,12 +291,9 @@ namespace yr::tool {
     }
 
     ExportChain::Result ExportChain::poll(Array<String>* lines, Array<Event>* events) {
-        const Result r = result_;
-        LockGuard<Mutex> lock(mutex_);
-        for (String& l : lines_) { lines->pushBack(std::move(l)); }
-        lines_.clear();
-        for (Event& e : events_) { events->pushBack(std::move(e)); }
-        events_.clear();
+        const Result r = result_;   // 먼저 읽음 — 끝났으면 그 앞에 넣은 것이 아래에서 다 나옴
+        lines_.drain(lines);
+        events_.drain(events);
         if (r != Result::RUNNING && thread_.joinable()) { thread_.join(); }
         return r;
     }
@@ -307,14 +305,8 @@ namespace yr::tool {
     }
 
     void ExportChain::run(Plan plan) {
-        auto say = [this](String line) {
-            LockGuard<Mutex> lock(mutex_);
-            lines_.pushBack(std::move(line));
-        };
-        auto event = [this](Step s, Result r, String detail) {
-            LockGuard<Mutex> lock(mutex_);
-            events_.pushBack(Event{ s, r, std::move(detail) });
-        };
+        auto say = [this](String line) { lines_.push(std::move(line)); };
+        auto event = [this](Step s, Result r, String detail) { events_.push(Event{ s, r, std::move(detail) }); };
         std::error_code ec;
         const fs::path exportDir = fs::u8path(plan.exportDir.cStr());
         const String target = "windows-" + plan.backend;

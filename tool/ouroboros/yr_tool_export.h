@@ -26,7 +26,7 @@
 #include <thread>
 #include "yr_tool_game.h"
 #include "../../src/core/yr_array.h"
-#include "../../src/core/yr_mutex.h"
+#include "../../src/core/yr_mpsc_queue.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr::tool {
@@ -91,9 +91,10 @@ namespace yr::tool {
         std::atomic<bool> cancel_{ false };
         std::atomic<Result> result_{ Result::NONE };
         std::atomic<Step> step_{ Step::PACK };
-        Mutex mutex_;
-        Array<String> lines_;
-        Array<Event> events_;
+        // 작업 스레드가 넣고 poll(툴 메인 스레드)이 꺼냄. 작업 스레드는 줄·결과 사건을 다 넣은 뒤 result_ 를 적고,
+        // poll 은 result_ 를 먼저 읽고 꺼내므로 끝난 것을 본 poll 이 마지막 줄까지 받음(두 큐 사이 순서에는 기대지 않음).
+        MpscQueue<String> lines_;
+        MpscQueue<Event> events_;
         GameBuild build_;
     };
 

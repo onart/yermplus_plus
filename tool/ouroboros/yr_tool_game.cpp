@@ -285,11 +285,11 @@ namespace yr::tool {
         if (thread_.joinable()) { thread_.join(); }
         stopping_ = false;
         {
-            LockGuard<Mutex> lock(mutex_);
-            lines_.clear();
-            pendingDetail_.clear();
-            pendingSymbols_.clear();
+            Array<String> dropped;   // 앞 빌드가 남긴 줄(작업 스레드는 위에서 거둠)
+            lines_.drain(&dropped);
         }
+        pendingDetail_.clear();
+        pendingSymbols_.clear();
         detail_.clear();
         symbols_.clear();
         result_ = Result::RUNNING;
@@ -298,10 +298,8 @@ namespace yr::tool {
     }
 
     GameBuild::Result GameBuild::poll(Array<String>* out) {
-        const Result r = result_;
-        LockGuard<Mutex> lock(mutex_);
-        for (String& l : lines_) { out->pushBack(std::move(l)); }
-        lines_.clear();
+        const Result r = result_;   // 먼저 읽음 — 끝났으면 그 앞에 넣은 줄이 아래에서 다 나옴
+        lines_.drain(out);
         if (r != Result::RUNNING) {
             if (thread_.joinable()) { thread_.join(); }
             detail_ = pendingDetail_.clone();
@@ -316,16 +314,10 @@ namespace yr::tool {
     }
 
     void GameBuild::run(Plan plan) {
-        auto say = [this](String line) {
-            LockGuard<Mutex> lock(mutex_);
-            lines_.pushBack(std::move(line));
-        };
+        auto say = [this](String line) { lines_.push(std::move(line)); };
         auto finish = [this](Result r, String detail, String symbols = String()) {
-            {
-                LockGuard<Mutex> lock(mutex_);
-                pendingDetail_ = std::move(detail);
-                pendingSymbols_ = std::move(symbols);
-            }
+            pendingDetail_ = std::move(detail);   // result_ 보다 먼저(poll 은 끝난 result_ 를 본 뒤 join 하고 읽음)
+            pendingSymbols_ = std::move(symbols);
             result_ = r;
         };
         // 자식 하나를 끝까지 돌리며 줄을 넘김. 멈추면 false.
