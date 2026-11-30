@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/ktx2	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=f6ec90ea9324	own=27e6a2080dbb	tree=c01163098a0a6bfb85e100583de7ef1dc167664c
-# commit=5e304e932e0f707e22644ecd78f26dbf7ceca4c6	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-30T16:56:07	build_s=msvc_vulkan:0,msvc_d3d11:14,msvc_d3d12:13,msvc_gl3:13,cov_vulkan:39,cov_d3d11:18,cov_d3d12:18,cov_gl3:19	mut=-
+# allow=0	suite=f6ec90ea9324	own=27e6a2080dbb	tree=c835404ab2465396d7aff98cf7acb321fb3ebdb0
+# commit=c5a59b990c82734ffe0c52f864208426cce43c4a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-30T17:58:32	build_s=msvc_vulkan:0,msvc_d3d11:4,msvc_d3d12:5,msvc_gl3:4,cov_vulkan:8,cov_d3d11:5,cov_d3d12:6,cov_gl3:5	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ktx2_vulkan_f10	pass	0,0	247,239	0	same	19c48ef56586a135	ref	-	-	same	c01163098a0a	5e304e932e0f	2026-11-30
-d3d11	ktx2_d3d11_f10	pass	0,0	230,229	0	same	19c48ef56586a135	same	0	0	same	c01163098a0a	5e304e932e0f	2026-11-30
-d3d12	ktx2_d3d12_f10	pass	0,0	247,246	0	same	19c48ef56586a135	same	0	0	same	c01163098a0a	5e304e932e0f	2026-11-30
-gl3	ktx2_opengl3_f10	pass	0,0	230,230	0	same	19c48ef56586a135	same	0	0	same	c01163098a0a	5e304e932e0f	2026-11-30
+vulkan	ktx2_vulkan_f10	pass	0,0	245,281	0	same	19c48ef56586a135	ref	-	-	same	c835404ab246	c5a59b990c82	2026-11-30
+d3d11	ktx2_d3d11_f10	pass	0,0	244,229	0	same	19c48ef56586a135	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30
+d3d12	ktx2_d3d12_f10	pass	0,0	264,250	0	same	19c48ef56586a135	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30
+gl3	ktx2_opengl3_f10	pass	0,0	249,230	0	same	19c48ef56586a135	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30

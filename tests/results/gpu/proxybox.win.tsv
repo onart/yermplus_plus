@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/proxybox	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=1e9ba9e95f62	own=3cd26ffab08b	tree=c01163098a0a6bfb85e100583de7ef1dc167664c
-# commit=5e304e932e0f707e22644ecd78f26dbf7ceca4c6	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-30T16:59:14	build_s=msvc_vulkan:0,msvc_d3d11:14,msvc_d3d12:13,msvc_gl3:13,cov_vulkan:39,cov_d3d11:18,cov_d3d12:18,cov_gl3:19	mut=-
+# allow=0	suite=1e9ba9e95f62	own=3cd26ffab08b	tree=c835404ab2465396d7aff98cf7acb321fb3ebdb0
+# commit=c5a59b990c82734ffe0c52f864208426cce43c4a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-30T18:02:35	build_s=msvc_vulkan:0,msvc_d3d11:4,msvc_d3d12:5,msvc_gl3:4,cov_vulkan:8,cov_d3d11:5,cov_d3d12:6,cov_gl3:5	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	proxybox_vulkan_f10	pass	0,0	144,145	0	same	c7bea0f6144a4a15	ref	-	-	same	c01163098a0a	5e304e932e0f	2026-11-30
-d3d11	proxybox_d3d11_f10	pass	0,0	137,137	0	same	c7bea0f6144a4a15	same	0	0	same	c01163098a0a	5e304e932e0f	2026-11-30
-d3d12	proxybox_d3d12_f10	pass	0,0	150,149	0	same	c7bea0f6144a4a15	same	0	0	same	c01163098a0a	5e304e932e0f	2026-11-30
-gl3	proxybox_opengl3_f10	pass	0,0	138,139	0	same	c7bea0f6144a4a15	same	0	0	same	c01163098a0a	5e304e932e0f	2026-11-30
+vulkan	proxybox_vulkan_f10	pass	0,0	157,158	0	same	c7bea0f6144a4a15	ref	-	-	same	c835404ab246	c5a59b990c82	2026-11-30
+d3d11	proxybox_d3d11_f10	pass	0,0	177,140	0	same	c7bea0f6144a4a15	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30
+d3d12	proxybox_d3d12_f10	pass	0,0	153,160	0	same	c7bea0f6144a4a15	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30
+gl3	proxybox_opengl3_f10	pass	0,0	138,139	0	same	c7bea0f6144a4a15	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30
