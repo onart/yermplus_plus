@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/stage	tree=a5f0f1657a5fb60548443c5bcb2a57a20d9bec76	commit=e955808522181a9c0f258d2105a9ea802c73ed89
+# testrec_cov=1	test=unit/stage	tree=c01163098a0a6bfb85e100583de7ef1dc167664c	commit=5e304e932e0f707e22644ecd78f26dbf7ceca4c6
 # files=66
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -11,9 +11,9 @@ src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_exec_graph.h	whole	31869138592e87bdce939e6dde5c39ec7496e4ac	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
 src/core/yr_generic_update.h	whole	50f62d31bdc1a8d254ae5a2913bc17c0bca8a95c	-	-
-src/core/yr_gfx.h	whole	81edcec0929dc7d37ed52b5c72c0a69bfe3cdccf	-	-
-src/core/yr_gfx_pass.h	whole	abfd34a4a8c8714a314445b28e67aa103e0d1909	-	-
-src/core/yr_gfx_resource.h	whole	525bfedc2e184c1e08c068c7714a3fd515bca124	-	-
+src/core/yr_gfx.h	whole	1f04733abf639fca17e67f58a1c95d248ec02ae6	-	-
+src/core/yr_gfx_pass.h	whole	3ef9c6fe7d158340b1d6d51bc1baed74950362a0	-	-
+src/core/yr_gfx_resource.h	whole	9426fab65a5d6a996bfdb12275b1053e7b425b2f	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
 src/core/yr_json.cpp	whole	a6b2fba5ed20bb8fc00f6f9e6bbe7bc631eeb74b	-	-
@@ -58,10 +58,10 @@ src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
 src/platform/yr_file.h	whole	9c6e063435a901c22f9ca200823e63d9a2c7ff57	-	-
 src/scene/yr_material.h	whole	e52d61830cb7f6c8f76f1c79665d87cd052c5f73	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
-src/scene/yr_scene.h	whole	306e7136c3bdd27770266f0a883cfa746e1a0bc6	-	-
+src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
 src/scene/yr_stage_scene.cpp	whole	75b17cb13db5b94bea5cd75b0073da94e11a32d4	-	-
 src/scene/yr_stage_scene.h	whole	96adb39e51a17480c1ff6a936470580660a6ff7f	-	-
-src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-
+src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/stage/build.bat	whole	cac59dfd33e62f1ccbfdae4e739c83262be23888	-	-
 tests/unit/stage/fake_gfx.cpp	whole	1c87e511cc537613f27c7ea11ceefc33ac527212	-	-
 tests/unit/stage/test_stage.cpp	whole	15321ba63267443d037be694261eef3f2acc1927	-	-

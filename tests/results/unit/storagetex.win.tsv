@@ -1,5 +1,5 @@
 # testrec=1	test=unit/storagetex	platform=win	suite=675bf1b213ce
-# own=23acf3f1b035	tree=a5f0f1657a5fb60548443c5bcb2a57a20d9bec76	commit=e955808522181a9c0f258d2105a9ea802c73ed89	dirty=0
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-29T16:04:35	mut=-
+# own=fbb0d7fff603	tree=c01163098a0a6bfb85e100583de7ef1dc167664c	commit=5e304e932e0f707e22644ecd78f26dbf7ceca4c6	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-30T17:14:50	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	1972	a5f0f1657a5f	e95580852218	2026-11-29
+pass	0	1912	c01163098a0a	5e304e932e0f	2026-11-30

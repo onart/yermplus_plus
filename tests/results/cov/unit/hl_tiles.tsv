@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/hl_tiles	tree=7bf5ffb02495d6a60015002043e12859d1f66c6c	commit=d71ca2d7d208fe83c06f294707e3925dd400b9ce
+# testrec_cov=1	test=unit/hl_tiles	tree=c01163098a0a6bfb85e100583de7ef1dc167664c	commit=5e304e932e0f707e22644ecd78f26dbf7ceca4c6
 # files=39
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -9,9 +9,9 @@ src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_exec_graph.h	whole	31869138592e87bdce939e6dde5c39ec7496e4ac	-	-
-src/core/yr_gfx.h	whole	81edcec0929dc7d37ed52b5c72c0a69bfe3cdccf	-	-
-src/core/yr_gfx_pass.h	whole	abfd34a4a8c8714a314445b28e67aa103e0d1909	-	-
-src/core/yr_gfx_resource.h	whole	525bfedc2e184c1e08c068c7714a3fd515bca124	-	-
+src/core/yr_gfx.h	whole	1f04733abf639fca17e67f58a1c95d248ec02ae6	-	-
+src/core/yr_gfx_pass.h	whole	3ef9c6fe7d158340b1d6d51bc1baed74950362a0	-	-
+src/core/yr_gfx_resource.h	whole	9426fab65a5d6a996bfdb12275b1053e7b425b2f	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
 src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
@@ -37,6 +37,6 @@ src/scene/yr_light2d.h	whole	bce767a9a86e2b171cd94a69ed683bf924ce6eee	-	-
 src/scene/yr_light2d_tiles.cpp	whole	b1454db696f7bc0a9747bc1f5c333d4742f28dc0	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
 src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
-src/shaders/yr_shader_format.h	whole	a19aec2f5fe30c93f89d0cda3a13f80f1eb64927	-	-
+src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/hl_tiles/build.bat	whole	75efa9f2ea8e271096f4cbf06372d5fbe757d3a3	-	-
 tests/unit/hl_tiles/test_hl_tiles.cpp	whole	54a376c2bb7b4a4d102e510d7dcf2c7faef2b532	-	-
