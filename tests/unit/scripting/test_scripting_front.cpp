@@ -234,7 +234,24 @@ static Run runUnits(const char* a, const char* b, const char* c) {
     asset.types.pushBack(stubType("yr::AssetId", "struct", false, "core/yr_asset_manager.h"));
     asset.types.pushBack(stubType("yr::Holder", "class", true, "core/yr_asset_manager.h"));
     r.unit.stubs.pushBack(std::move(cpp));
+    // 엔진 모듈 함수(JIc 시그니처 맞대기): 읽을 수 있는 것·못 읽는 것, 단위 C++ 함수(그대로 넘김), 빌트인 부품(scene)
+    yrs::StubFunction twice;
+    twice.name = "yr::twice";
+    twice.type = "float (float)";
+    asset.functions.pushBack(std::move(twice));
+    yrs::StubFunction raw;
+    raw.name = "yr::raw";
+    raw.type = "void (int *)";
+    asset.functions.pushBack(std::move(raw));
+    yrs::StubFunction poke;
+    poke.name = "lib::poke";
+    poke.type = "int (lib::Tween &, float)";
+    r.unit.stubs[0].functions.pushBack(std::move(poke));
     r.unit.stubs.pushBack(std::move(asset));
+    yrs::Stub scene;
+    scene.name = "scene";
+    scene.types.pushBack(stubType("yr::StageTransform", "struct", false, "scene/yr_stage_scene.h"));
+    r.unit.stubs.pushBack(std::move(scene));
     bool ok = yrs::parseFile(StringView(a), "a.yrs", "a", &r.unit, &r.diags, 0);
     ok = yrs::parseFile(StringView(b), "b.yrs", "b", &r.unit, &r.diags, 1) && ok;
     ok = yrs::parseFile(StringView(c), "c.yrs", "c", &r.unit, &r.diags, 2) && ok;
@@ -307,9 +324,103 @@ static void testUnits() {
     CHECK(yrs::layoutHash(u.unit, 0) != 0);
 }
 
+// ---------------------------------------------------------------- JIc: 몸
+static void testBodies() {
+    // 문법
+    CHECK(run("part A { void f() { switch (1) { } } }").says("switch"));
+    CHECK(run("part A { void f() { auto x; } }").says("auto 지역 변수에는 초깃값"));
+    CHECK(run("part A { @transient void f() { } }").says("꼬리표"));
+    CHECK(run("part A { void f() { auto g = [&]() { }; } }").says("참조 잡기"));
+    CHECK(run("part A { void f() { auto g = [this]() { }; } }").says("this"));
+    CHECK(run("int32_t x = 1;").says("파일 맨 위"));
+    // 값 의미
+    CHECK(run("part A { void f() { String a = \"x\"; String b = a; String c = a; } }").says("옮긴 뒤"));
+    CHECK(run("part A { void f() { String a = \"x\"; String b = a; a = \"y\"; String c = a; } }").ok);   // 다시 대입하면 됨
+    CHECK(run("part A { void f() { String a = \"x\"; if (true) { String b = a; } String c = a; } }").ok);   // 갈래 안 옮김은 밖에서 안 따짐
+    CHECK(run("part A { String s; void f() { String b = s; } }").says("clone(s)"));
+    CHECK(run("part A { String s; void f() { String b = clone(s); } }").ok);
+    CHECK(run("part A { void f(String p) { String b = p; } }").says("clone(p)"));
+    CHECK(run("part A { float x; void f() { float y = x; y = x; } }").ok);   // 싼 타입은 복사
+    CHECK(run("struct S { float a; String t; } part A { S s; void f() { S c = s; } }").says("clone(s)"));   // String 든 struct 는 비쌈
+    CHECK(run("struct S { float a; } part A { S s; void f() { S c = s; } }").ok);   // 싼 struct
+    CHECK(run("part A { void f() { String a = \"x\"; auto g = [a]() { }; String b = a; } }").says("옮긴 뒤"));   // 이름 잡기도 옮김
+    CHECK(run("part A { void f() { String a = \"x\"; auto g = [t = clone(a)]() { }; String b = a; } }").ok);
+    // 빌림·const
+    CHECK(run("part A { float x; void f() const { x = 1; } }").says("const 메서드 안에서 칸"));
+    CHECK(run("part A { float g() { return 1; } float f() const { return g(); } }").says("const 메서드 안에서 const 가 아닌"));
+    CHECK(run("part A { float g() const { return 1; } float f() const { return g(); } }").ok);
+    CHECK(run("part A { void f(float a) { a = 1; } }").says("읽기 빌림"));
+    CHECK(run("part A { void f(float& a) { a = 1; } void g() { float b = 0; f(b); } }").ok);
+    CHECK(run("part A { void f(float& a) { a = 1; } void g() { f(1); } }").says("대입할 수 있는"));
+    CHECK(run("struct S { float a; void bump() { a += 1; } } part A { void f(S s) { s.bump(); } }").says("읽기 전용 값"));
+    CHECK(run("part A { void f() { auto g = [k = 1](float x) -> float { k = 2; return x; }; } }").says("잡은 값"));
+    CHECK(run("part A { float x; void f() { auto g = [](float y) -> float { return x; }; } }").says("람다 안에서는 칸"));
+    // 타입
+    CHECK(run("part A { void f() { int32_t i = 1; float x = i; } }").says("넣을 수 없습니다"));
+    CHECK(run("part A { void f() { int32_t i = 1; float x = float(i); float y = 2; } }").ok);
+    CHECK(run("part A { void f() { uint32_t u = -1; } }").says("음수"));
+    CHECK(run("part A { void f() { float x = 1 + 2.5; int32_t y = 3 * 4; } }").ok);
+    CHECK(run("part A { void f() { int32_t i = 1; float x = i * 2.5; } }").says("쓸 수 없습니다"));
+    CHECK(run("part A { float f() { return true; } }").says("돌려줄 수 없습니다"));
+    CHECK(run("part A { void f() { return 1; } }").says("void 함수"));
+    CHECK(run("part A { float f() { return; } }").says("돌려줘야"));
+    CHECK(run("part A { void f() { break; } }").says("반복 안에서만"));
+    CHECK(run("part A { void f() { if (1) { } } }").says("조건은 bool"));
+    CHECK(run("part A { void f(float a) { float a2 = 0; float a = 1; } }").says("가립니다"));
+    CHECK(run("part A { void f() { nope(); } }").says("모르는 이름 'nope'"));
+    CHECK(run("float lerp(float a, float b, float t) { return a + (b - a) * t; } part A { float f() { return lerp(0, 1, 0.5); } }").ok);
+    CHECK(run("float lerp(float a, float b) { return a; } part A { float f() { return lerp(0, 1, 0.5); } }").says("인자 수"));
+    CHECK(run("enum E { X, Y } part A { E e = X; void f() { e = Y; if (e == E::X) { e = E::Y; } } }").ok);   // 맨 이름 enum 은 타입이 정해진 자리
+    CHECK(run("enum E { X, Y } part A { void f() { auto v = Y; } }").says("모르는 이름 'Y'"));
+    CHECK(run("part A { void f() { vec3 v = vec3(1, 2, 3); float l = v.length() + 1; } }").says("타입을 밝히십시오"));   // 모르는 C++ 값
+    CHECK(run("part A { void f() { vec3 v = vec3(1, 2, 3); float l = float(v.length()) + 1; v.x = l; } }").ok);
+    CHECK(run("part A { float x; float x2() { return 1; } float x() { return 2; } }").says("칸과 겹칩니다"));
+    CHECK(run("part A { void g() { } void g() { } }").says("메서드 'g' 가 겹칩니다"));
+    CHECK(run("void h() { } void h() { }").says("함수 'h' 가 겹칩니다"));
+    // 수명 훅
+    CHECK(run("part A { void update(float dt, Entity self) { } void onReady(Entity e) { } void onDestroy(Entity e) { } }").ok);
+    CHECK(run("part A { void update(float dt) { } }").says("void update(float dt, Entity self)"));
+    CHECK(run("part A { void onReady(Entity& e) { } }").says("void onReady(Entity self)"));
+    CHECK(run("struct S { void update(float dt) { } }").ok);   // struct 의 update 는 훅이 아님
+    CHECK(run("part A { void update(float dt, Entity self) { } void f(Entity e) { update(1, e); } }").says("수명 훅은 엔진이 부릅니다"));
+    // 부품 꺼내기
+    CHECK(run("part B { float v; } part A { void f(Entity e) { auto b = e.getComponent<B>(); if (b) { b.v = 1; } auto c = e.addComponent<B>(); e.removeComponent<B>(); bool alive = e.isAlive(); } }").ok);
+    CHECK(run("part A { void f(Entity e) { auto b = e.getComponent<Nope>(); } }").says("보이는 스크립트 부품"));
+    CHECK(run("part A { void f(Entity e) { auto b = e.getComponent(); } }").says("<T>"));
+    CHECK(run("part A { void f(Entity e) { e.jump(); } }").says("Entity 에 'jump'"));
+    CHECK(run("part B { private float v; } part A { void f(Entity e) { auto b = e.getComponent<B>(); b.v = 1; } }").says("private"));
+    CHECK(run("part B { } part A { void f(B b) { } }").says("값 타입이 아닙니다"));
+    // 엔진 모듈(손 스텁): 시그니처 맞대기, 못 읽는 것·단위 C++ 는 그대로, 빌트인 부품
+    CHECK(runUnits("use asset; part A { float f() { return yr::twice(2); } }", "part B { float y; }", "part C { float z; }").ok);
+    CHECK(runUnits("use asset; part A { float f() { return yr::twice(true); } }", "part B { float y; }", "part C { float z; }").says("시그니처"));
+    CHECK(runUnits("use asset; part A { void f() { yr::raw(1, 2, 3); } }", "part B { float y; }", "part C { float z; }").ok);   // 못 읽는 시그니처: 그대로
+    CHECK(runUnits("part A { void f() { yr::twice(1); } }", "part B { float y; }", "part C { float z; }").says("모르는 이름 'yr::twice'"));   // use 없음
+    CHECK(runUnits("part A { @transient lib::Tween t; void f() { lib::poke(true, \"x\"); } }", "part B { float y; }", "part C { float z; }").ok);   // 단위 C++: 그대로
+    CHECK(runUnits("use scene; part A { void update(float dt, Entity self) { auto t = self.getComponent<yr::StageTransform>(); if (t) { t.transform.spin(dt); } } }",
+                   "part B { float y; }", "part C { float z; }").ok);   // 빌트인 부품 + 데이터 멤버·메서드는 그대로
+    CHECK(runUnits("part A { void f(Entity self) { auto t = self.getComponent<yr::StageTransform>(); } }", "part B { float y; }", "part C { float z; }").says("빌트인 부품"));
+
+    // 내기: 헤더는 선언만, 몸 파일은 #line·옮김·clone·deref·훅 감싸기
+    Run b = run("namespace n; part P { String s; float k = 1; float g(float a) const { return a * k; } "
+                "void update(float dt, Entity self) { String t = \"x\"; String u = t; s = clone(u); auto h = self.getComponent<P>(); if (h) { h.k = g(dt); } } }");
+    CHECK(b.ok);
+    if (!b.ok) { return; }
+    Array<yrs::PartMeta> meta;
+    const String header = yrs::emitFileHeader(b.unit, 0, &meta);
+    CHECK(header.view().contains("float g(float a) const;") && header.view().contains("void update(size_t yrs_dt, const ::yr::Entity& self);"));
+    CHECK(header.view().contains("#include <cstddef>") && !header.view().contains("return"));
+    const String body = yrs::emitBody(b.unit, 0);
+    CHECK(body.view().contains("#line 1 \"a.yrs\"") && body.view().contains("float ::n::P::g(float a) const {"));
+    CHECK(body.view().contains("void ::n::P::update(size_t yrs_dt, const ::yr::Entity& self) {") && body.view().contains("const float dt = float(double(yrs_dt) * 1e-9);"));
+    CHECK(body.view().contains("::yr::String u = std::move(t);") && body.view().contains("s = ::yr::detail::cloneOf(u);"));
+    CHECK(body.view().contains("auto h = self.getComponent<::n::P>();") && body.view().contains("::yr::scripting::deref(h).k = g(dt);"));
+    CHECK(body.view().contains("#include \"a.yrs.h\"") && body.view().contains("#include \"core/yr_scripting.h\""));
+}
+
 int main() {
     testErrors();
     testUnits();
+    testBodies();
     testHash();
     testEmit();
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);

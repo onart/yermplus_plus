@@ -3,5 +3,6 @@
   "time": ["core/yr_time.h"],
   "math": ["math/yr_math.h"],
   "log": ["core/yr_log.h"],
+  "scene": ["scene/yr_stage_scene.h", "core/yr_transform.h", "scene/yr_scene.h"],
   "asset": ["core/yr_asset_manager.h", "core/yr_gfx_resource.h", "core/yr_mesh_asset.h", "core/yr_texture_asset.h", "core/yr_model_asset.h", "core/yr_material_asset.h"]
 }

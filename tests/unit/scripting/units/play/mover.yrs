@@ -1,0 +1,50 @@
+// unit/scripting 단위 꼴 시험(spec-37 JIc): 몸 — 자유 함수·const 메서드·쓰기 빌림·수명 훅·지역(옮김·clone)·람다·다른 부품 꺼내기·
+// enum·제어문·엔진 math 값의 C++ 메서드(그대로 넘김). 시험(test_scripting_units.cpp)이 훅을 불러 값을 봄.
+namespace yu::game;
+
+use math;
+
+float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+part Mover {
+    float speed = 2;
+    float travelled = 0;
+    int32_t ticks = 0;
+    String note;
+    Kind kind = SMALL;
+    vec3 axis = { 3, 4, 0 };
+    @transient float axisLength = 0;
+    @transient int32_t readies = 0;
+    @transient int32_t destroys = 0;
+
+    float scaled(float k) const { return speed * k; }
+
+    void bump(Pad& p) { p.a += 1; }
+
+    void update(float dt, Entity self) {
+        travelled += scaled(dt);
+        ticks++;
+        String a = "u";
+        String b = a;
+        note = clone(b);
+        note += b;
+        auto twice = [k = speed](float x) -> float { return x * k; };
+        travelled = lerp(travelled, twice(1), 0.5);
+        auto other = self.getComponent<Player>();
+        if (other) {
+            other.speed = other.speed + 1;
+            bump(other.pad);
+        }
+        for (int32_t i = 0; i < 4; ++i) {
+            if (i == 1) { continue; }
+            if (i == 3) { break; }
+            ticks += 10;
+        }
+        if (kind == Kind::SMALL) { kind = LARGE; } else { kind = SMALL; }
+        axisLength = float(axis.length());
+    }
+
+    void onReady(Entity self) { readies += 1; }
+
+    void onDestroy(Entity self) { destroys = destroys + 1; }
+}

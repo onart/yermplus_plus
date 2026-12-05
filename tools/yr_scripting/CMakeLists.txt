@@ -40,6 +40,8 @@ add_executable(yr_scripting
     yr_scripting.cpp
     yr_scripting_front.cpp
     yr_scripting_front.h
+    yr_scripting_body.h
+    yr_scripting_check.cpp
     yr_scripting_emit.cpp
     yr_scripting_emit.h
     yr_scripting_stub.cpp

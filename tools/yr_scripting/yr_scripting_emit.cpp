@@ -9,7 +9,7 @@ namespace yrs {
 
     namespace {
 
-        const char* const HEAD = "// 생성 파일(tools/yr_scripting, spec-37 JIa·JIb) - 손으로 고치지 마십시오.\n";
+        const char* const HEAD = "// 생성 파일(tools/yr_scripting, spec-37 JIa~JIc) - 손으로 고치지 마십시오.\n";
 
         /// 선언의 C++ 온 이름(::ns::Name).
         String qualified(const Unit& unit, const Decl& d) {
@@ -240,6 +240,334 @@ namespace yrs {
         }
 
         String periodText(uint32_t ms) { return ms == PERIOD_NEVER ? String("::yr::NEVER") : String::number(ms) + "u"; }
+
+        // ================================================================ 몸체(JIc)
+        bool tyCheap(const Unit& unit, const Ty& t) {
+            switch (t.kind) {
+                case Ty::Kind::INT_LITERAL:
+                case Ty::Kind::ENUM:
+                case Ty::Kind::HANDLE:
+                case Ty::Kind::VOID: return true;
+                case Ty::Kind::BUILTIN: return t.builtin != uint8_t(Builtin::STRING);
+                case Ty::Kind::STRUCT: {
+                    for (const Member& m : unit.decls[t.ref].members) {
+                        if (m.type.kind == TypeRef::Kind::BUILTIN && m.type.builtin == Builtin::STRING) { return false; }
+                        if (m.type.kind == TypeRef::Kind::CPP || m.type.kind == TypeRef::Kind::ASSET) { return false; }
+                        if (m.type.kind == TypeRef::Kind::STRUCT) {
+                            Ty inner;
+                            inner.kind = Ty::Kind::STRUCT;
+                            inner.ref = m.type.decl;
+                            if (!tyCheap(unit, inner)) { return false; }
+                        }
+                    }
+                    return true;
+                }
+                default: return false;
+            }
+        }
+
+        String tyCpp(const Unit& unit, const Ty& t) {
+            switch (t.kind) {
+                case Ty::Kind::VOID: return String("void");
+                case Ty::Kind::INT_LITERAL: return String("int32_t");
+                case Ty::Kind::BUILTIN: {
+                    const Builtin b = Builtin(t.builtin);
+                    if (b == Builtin::BOOL || b == Builtin::INT32 || b == Builtin::UINT32 || b == Builtin::FLOAT) { return String(builtinName(b)); }
+                    return String("::yr::") + builtinName(b);
+                }
+                case Ty::Kind::ENUM:
+                case Ty::Kind::STRUCT:
+                case Ty::Kind::PART: return qualified(unit, unit.decls[t.ref]);
+                case Ty::Kind::CPP: return String("::") + t.cpp.view();
+                case Ty::Kind::ASSET: return String("::yr::AssetRef<::") + t.cpp.view() + ">";
+                default: return String("auto");
+            }
+        }
+
+        /// 인자: 싼 타입은 값, 읽기 빌림은 const T&, 쓰기 빌림은 T&.
+        String paramCpp(const Unit& unit, const Param& p) {
+            const String type = tyCpp(unit, p.type);
+            if (p.mutableRef) { return type + "& " + p.name.view(); }
+            if (tyCheap(unit, p.type)) { return type + " " + p.name.view(); }
+            return String("const ") + type.view() + "& " + p.name.view();
+        }
+
+        /// 함수 머리(선언은 이름만, 정의는 Owner::이름). 수명 훅은 엔진 꼴(update 는 size_t 나노초 — 몸 앞에서 float 초로).
+        String signature(const Unit& unit, const Function& f, bool definition) {
+            String s;
+            const String owner = f.owner != NONE && definition ? qualified(unit, unit.decls[f.owner]) + "::" : String();
+            if (f.hook != Function::Hook::NONE) {
+                s = "void ";
+                s += owner.view();
+                s += f.name.view();
+                s += "(";
+                if (f.hook == Function::Hook::UPDATE) { s += "size_t yrs_dt, "; }
+                s += "const ::yr::Entity& ";
+                s += f.params[f.hook == Function::Hook::UPDATE ? 1 : 0].name.view();
+                s += ")";
+                return s;
+            }
+            s = tyCpp(unit, f.returnType) + " ";
+            s += owner.view();
+            if (f.owner == NONE && definition) {
+                const String& ns = unit.files[f.file].ns;
+                s += ns.empty() ? String("::") : String("::") + ns.view() + "::";
+            }
+            s += f.name.view();
+            s += "(";
+            for (size_t k = 0; k < f.params.size(); ++k) {
+                if (k) { s += ", "; }
+                s += paramCpp(unit, f.params[k]).view();
+            }
+            s += ")";
+            if (f.isConst) { s += " const"; }
+            return s;
+        }
+
+        /// 스텁의 C++ 타입을 정의한 헤더(넣는 꼴, 없으면 빈 글).
+        String stubHeader(const Unit& unit, StringView cpp) {
+            for (const Stub& st : unit.stubs) {
+                for (const StubType& t : st.types) {
+                    if (t.name == cpp) { return t.header.clone(); }
+                }
+            }
+            return String();
+        }
+
+        /// <원본>.yrs.cpp 몸 굽기.
+        class BodyEmitter {
+        public:
+            BodyEmitter(const Unit& unit, uint32_t file) : u_(unit), file_(file) {
+                for (char c : unit.files[file].path) {
+                    if (c == '\\') { path_ += '/'; }
+                    else if (c == '"') { path_ += "\\\""; }
+                    else { path_ += c; }
+                }
+            }
+
+            void function(const Function& f, String* out) {
+                lineOf(f.line, out);
+                *out += signature(u_, f, true).view();
+                *out += " {\n";
+                if (f.hook == Function::Hook::UPDATE) {
+                    *out += "    const float ";
+                    *out += f.params[0].name.view();
+                    *out += " = float(double(yrs_dt) * 1e-9);\n";
+                }
+                const Stmt& body = u_.stmts[f.body];
+                for (uint32_t c : body.list) { stmt(c, 1, out); }
+                *out += "}\n\n";
+            }
+
+        private:
+            void lineOf(uint32_t line, String* out) {
+                *out += "#line ";
+                *out += String::number(line).view();
+                *out += " \"";
+                *out += path_.view();
+                *out += "\"\n";
+            }
+            static void indent(int depth, String* out) {
+                for (int k = 0; k < depth; ++k) { *out += "    "; }
+            }
+
+            /// 문 하나(#line 을 앞에).
+            void stmt(uint32_t index, int depth, String* out) {
+                const Stmt& s = u_.stmts[index];
+                if (s.kind != Stmt::Kind::BLOCK) { lineOf(s.line, out); }
+                indent(depth, out);
+                switch (s.kind) {
+                    case Stmt::Kind::BLOCK:
+                        *out += "{\n";
+                        for (uint32_t c : s.list) { stmt(c, depth + 1, out); }
+                        indent(depth, out);
+                        *out += "}\n";
+                        return;
+                    case Stmt::Kind::LOCAL:
+                        *out += local(s).view();
+                        *out += ";\n";
+                        return;
+                    case Stmt::Kind::EXPR:
+                        *out += expr(s.expr).view();
+                        *out += ";\n";
+                        return;
+                    case Stmt::Kind::IF:
+                        *out += "if (";
+                        *out += expr(s.expr).view();
+                        *out += ") ";
+                        body(s.body, depth, out);
+                        if (s.elseBody != NONE) {
+                            indent(depth, out);
+                            *out += "else ";
+                            body(s.elseBody, depth, out);
+                        }
+                        return;
+                    case Stmt::Kind::WHILE:
+                        *out += "while (";
+                        *out += expr(s.expr).view();
+                        *out += ") ";
+                        body(s.body, depth, out);
+                        return;
+                    case Stmt::Kind::FOR:
+                        *out += "for (";
+                        if (s.init != NONE) {
+                            const Stmt& init = u_.stmts[s.init];
+                            *out += init.kind == Stmt::Kind::LOCAL ? local(init).view() : expr(init.expr).view();
+                        }
+                        *out += "; ";
+                        if (s.expr != NONE) { *out += expr(s.expr).view(); }
+                        *out += "; ";
+                        if (s.step != NONE) { *out += expr(s.step).view(); }
+                        *out += ") ";
+                        body(s.body, depth, out);
+                        return;
+                    case Stmt::Kind::RETURN:
+                        *out += "return";
+                        if (s.expr != NONE) {
+                            *out += " ";
+                            *out += expr(s.expr).view();
+                        }
+                        *out += ";\n";
+                        return;
+                    case Stmt::Kind::BREAK: *out += "break;\n"; return;
+                    case Stmt::Kind::CONTINUE: *out += "continue;\n"; return;
+                }
+            }
+
+            /// if·while·for 몸: 늘 중괄호로.
+            void body(uint32_t index, int depth, String* out) {
+                const Stmt& s = u_.stmts[index];
+                *out += "{\n";
+                if (s.kind == Stmt::Kind::BLOCK) {
+                    for (uint32_t c : s.list) { stmt(c, depth + 1, out); }
+                }
+                else { stmt(index, depth + 1, out); }
+                indent(depth, out);
+                *out += "}\n";
+            }
+
+            String local(const Stmt& s) {
+                String o = s.typeName == StringView("auto") ? String("auto") : tyCpp(u_, s.type);
+                o += " ";
+                o += s.name.view();
+                if (s.expr != NONE) {
+                    o += " = ";
+                    o += expr(s.expr).view();
+                }
+                else if (s.type.kind == Ty::Kind::BUILTIN && s.type.builtin == uint8_t(Builtin::ENTITY)) { o += "{ nullptr }"; }
+                else { o += "{}"; }
+                return o;
+            }
+
+            String expr(uint32_t index) {
+                const Expr& x = u_.exprs[index];
+                switch (x.kind) {
+                    case Expr::Kind::NUMBER: {
+                        if (x.asFloat) { return floatText(x.text); }
+                        if (x.type.kind == Ty::Kind::BUILTIN && x.type.builtin == uint8_t(Builtin::UINT32)) { return x.text + "u"; }
+                        return x.text.clone();
+                    }
+                    case Expr::Kind::BOOL: return x.text.clone();
+                    case Expr::Kind::STRING: return String("\"") + x.text.view() + "\"";
+                    case Expr::Kind::NAME: return name(x);
+                    case Expr::Kind::MEMBER:
+                        if (x.deref) { return String("::yr::scripting::deref(") + expr(x.a).view() + ")." + x.text.view(); }
+                        return expr(x.a) + "." + x.text.view();
+                    case Expr::Kind::CALL: return call(x);
+                    case Expr::Kind::UNARY: return String("(") + x.text.view() + expr(x.a).view() + ")";
+                    case Expr::Kind::POSTFIX: return String("(") + expr(x.a).view() + x.text.view() + ")";
+                    case Expr::Kind::BINARY: return String("(") + expr(x.a).view() + " " + x.text.view() + " " + expr(x.b).view() + ")";
+                    case Expr::Kind::ASSIGN: return expr(x.a) + " " + x.text.view() + " " + expr(x.b).view();
+                    case Expr::Kind::TERNARY: return String("(") + expr(x.a).view() + " ? " + expr(x.b).view() + " : " + expr(x.c).view() + ")";
+                    case Expr::Kind::LAMBDA: return lambda(u_.lambdas[x.a]);
+                }
+                return String();
+            }
+
+            String name(const Expr& x) {
+                switch (x.ref) {
+                    case Expr::Ref::LOCAL:
+                    case Expr::Ref::PARAM:
+                    case Expr::Ref::CAPTURE:
+                    case Expr::Ref::FIELD:
+                        return x.move ? String("std::move(") + x.text.view() + ")" : x.text.clone();
+                    case Expr::Ref::ENUM_VALUE: {
+                        const StringView t = x.text.view();
+                        const size_t sep = t.rfind(StringView("::"));
+                        return qualified(u_, u_.decls[x.a]) + "::" + (sep == StringView::NPOS ? t : t.substr(sep + 2));
+                    }
+                    case Expr::Ref::FUNCTION: {
+                        // 자유 함수: 그 파일의 namespace
+                        for (const Function& f : u_.functions) {
+                            if (f.owner == NONE && f.name == x.text.view()) {
+                                const String& ns = u_.files[f.file].ns;
+                                return ns.empty() ? String("::") + x.text.view() : String("::") + ns.view() + "::" + x.text.view();
+                            }
+                        }
+                        return x.text.clone();
+                    }
+                    case Expr::Ref::CPP_FUNCTION: return String("::") + x.text.view();
+                    default: return x.text.clone();
+                }
+            }
+
+            String call(const Expr& x) {
+                const Expr& callee = u_.exprs[x.a];
+                String args;
+                for (size_t k = 0; k < x.args.size(); ++k) {
+                    if (k) { args += ", "; }
+                    args += expr(x.args[k]).view();
+                }
+                if (callee.kind == Expr::Kind::NAME && callee.ref == Expr::Ref::BUILTIN_TYPE) {
+                    const Builtin b = Builtin(callee.type.builtin);
+                    if (b == Builtin::BOOL || b == Builtin::INT32 || b == Builtin::UINT32 || b == Builtin::FLOAT) {
+                        return String("static_cast<") + builtinName(b) + ">(" + args.view() + ")";
+                    }
+                    return String("::yr::") + builtinName(b) + "(" + args.view() + ")";
+                }
+                if (callee.kind == Expr::Kind::NAME && callee.ref == Expr::Ref::CLONE) { return String("::yr::detail::cloneOf(") + args.view() + ")"; }
+                if (!x.typeArg.empty()) {
+                    // e.getComponent<T>(): 스크립트 부품은 생성 struct, 빌트인은 C++ 이름
+                    String part;
+                    if (x.type.kind == Ty::Kind::HANDLE && x.type.ref != NONE) { part = qualified(u_, u_.decls[x.type.ref]); }
+                    else {
+                        part = String("::") + x.typeArg.view();
+                        for (uint32_t i = 0; i < u_.decls.size(); ++i) {
+                            if (u_.decls[i].kind == Decl::Kind::PART && u_.decls[i].name == x.typeArg.view()) { part = qualified(u_, u_.decls[i]); }
+                        }
+                    }
+                    return expr(callee.a) + "." + callee.text.view() + "<" + part.view() + ">()";
+                }
+                return expr(x.a) + "(" + args.view() + ")";
+            }
+
+            String lambda(const Lambda& l) {
+                String s = "[";
+                for (size_t k = 0; k < l.captures.size(); ++k) {
+                    const Capture& c = l.captures[k];
+                    if (k) { s += ", "; }
+                    s += c.name.view();
+                    s += " = ";
+                    s += expr(c.init).view();
+                }
+                s += "](";
+                for (size_t k = 0; k < l.params.size(); ++k) {
+                    if (k) { s += ", "; }
+                    s += paramCpp(u_, l.params[k]).view();
+                }
+                s += ") -> ";
+                s += tyCpp(u_, l.returnType).view();
+                s += " {\n";
+                const Stmt& body = u_.stmts[l.body];
+                for (uint32_t c : body.list) { stmt(c, 2, &s); }
+                s += "    }";
+                return s;
+            }
+
+            const Unit& u_;
+            uint32_t file_;
+            String path_;
+        };
     }
 
     bool fileOrder(const Unit& unit, Array<uint32_t>* order, Array<Diag>* diags) {
@@ -302,7 +630,7 @@ namespace yrs {
         guard += "_H_";
 
         // 넣을 헤더: 쓰는 엔진 타입·Manager 특수화에 따라
-        bool usesMath = false, usesString = false, usesEntity = false, hasSpecial = false, usesAsset = false;
+        bool usesMath = false, usesString = false, usesEntity = false, hasSpecial = false, usesAsset = false, usesHook = false;
         Array<String> cppHeaders;   // C++ 타입을 정의한 헤더(스텁이 알려 준 넣는 꼴)
         // 다른 굽기 단위의 struct 를 값으로 씀 → 그 배치 해시를 이 헤더를 만들 때 본 값과 맞대어 봄(낡은 헤더면 컴파일 오류 — JIb 경계 검사)
         Array<uint32_t> foreign;
@@ -328,10 +656,32 @@ namespace yrs {
             };
             for (const Member& m : d.members) { look(m.type); }
             for (const Alias& a : d.aliases) { look(a.type); }
+            for (uint32_t f : d.methods) { usesHook = usesHook || unit.functions[f].hook != Function::Hook::NONE; }
             if (d.kind == Decl::Kind::PART) {
                 const PartMeta* pm = findMeta(*meta, d.name);
                 if (pm && (pm->periodMS != 0 || pm->priority != 0 || pm->reap != 1)) { hasSpecial = true; }
             }
+        }
+
+        // 함수 머리(인자·반환)가 쓰는 타입의 헤더(JIc)
+        for (const Function& f : unit.functions) {
+            if (f.file != file) { continue; }
+            auto lookTy = [&](const Ty& t) {
+                if (t.kind == Ty::Kind::CPP || t.kind == Ty::Kind::ASSET) {
+                    usesAsset = usesAsset || t.kind == Ty::Kind::ASSET;
+                    const String h = stubHeader(unit, t.cpp.view());
+                    bool seen = false;
+                    for (const String& x : cppHeaders) { seen = seen || x == h.view(); }
+                    if (!seen && !h.empty()) { cppHeaders.pushBack(h.clone()); }
+                }
+                if (t.kind != Ty::Kind::BUILTIN) { return; }
+                const Builtin b = Builtin(t.builtin);
+                usesMath = usesMath || b == Builtin::VEC2 || b == Builtin::VEC3 || b == Builtin::VEC4 || b == Builtin::QUAT;
+                usesString = usesString || b == Builtin::STRING;
+                usesEntity = usesEntity || b == Builtin::ENTITY;
+            };
+            lookTy(f.returnType);
+            for (const Param& p : f.params) { lookTy(p.type); }
         }
 
         String s = HEAD;
@@ -342,6 +692,7 @@ namespace yrs {
         s += "\n#define ";
         s += guard.view();
         s += "\n\n#include <cstdint>\n";
+        if (usesHook) { s += "#include <cstddef>\n"; }
         if (usesEntity || hasSpecial) { s += "#include \"core/yr_generic_update.h\"\n"; }
         if (usesString) { s += "#include \"core/yr_string.h\"\n"; }
         if (usesMath) { s += "#include \"math/yr_math.h\"\n"; }
@@ -433,6 +784,19 @@ namespace yrs {
                 s += init.view();
                 s += ";\n";
             }
+            // 메서드·수명 훅 선언(몸은 <원본>.yrs.cpp — 몸만 바뀌면 이 헤더는 그대로)
+            for (uint32_t f : d.methods) {
+                const Function& fn = unit.functions[f];
+                if (fn.isPrivate != isPrivate) {
+                    s += in;
+                    s += fn.isPrivate ? "private:\n" : "public:\n";
+                    isPrivate = fn.isPrivate;
+                }
+                s += in;
+                s += "    ";
+                s += signature(unit, fn, false).view();
+                s += ";\n";
+            }
             if (isPrivate) {
                 s += in;
                 s += "public:\n";
@@ -447,6 +811,13 @@ namespace yrs {
             s += "    template<class UnitTag> friend struct ::yr::game::HardPartsAccess;\n";
             s += in;
             s += "};\n\n";
+        }
+        // 파일 맨 위 자유 함수 선언
+        for (const Function& fn : unit.functions) {
+            if (fn.file != file || fn.owner != NONE) { continue; }
+            s += in;
+            s += signature(unit, fn, false).view();
+            s += ";\n";
         }
         if (hasNs) { s += "}\n\n"; }
 
@@ -477,6 +848,66 @@ namespace yrs {
         s += "#endif // ";
         s += guard.view();
         s += "\n";
+        return s;
+    }
+
+    bool hasBody(const Unit& unit, uint32_t file) {
+        for (const Function& f : unit.functions) {
+            if (f.file == file) { return true; }
+        }
+        return false;
+    }
+
+    String emitBody(const Unit& unit, uint32_t file) {
+        const SourceFile& src = unit.files[file];
+        String s = HEAD;
+        s += "// 몸: ";
+        s += src.rel.view();
+        s += ".yrs(#line 으로 스크립트 줄 — VS 중단점·단계 실행)\n#include \"";
+        s += src.rel.view();
+        s += ".yrs.h\"\n#include \"core/yr_scripting.h\"\n#include \"core/yr_tmp.h\"\n";
+        // 몸은 보이는 모든 원본(자기 단위·참조 단위)의 타입·함수를 쓸 수 있음 — 그 헤더를 다 넣음
+        for (uint32_t g = 0; g < unit.files.size(); ++g) {
+            if (g == file) { continue; }
+            bool visible = unit.buildUnits.empty() || unit.files[g].unit == src.unit;
+            if (!unit.buildUnits.empty()) {
+                for (uint32_t r : unit.buildUnits[src.unit].refs) { visible = visible || r == unit.files[g].unit; }
+            }
+            if (!visible) { continue; }
+            s += "#include \"";
+            s += unit.files[g].rel.view();
+            s += ".yrs.h\"\n";
+        }
+        // 이 파일이 보는 스텁의 헤더(엔진 모듈은 use 한 것, 단위 C++ 는 자기·참조 단위 — 함수·메서드를 부를 수 있게)
+        Array<String> headers;
+        for (const Stub& st : unit.stubs) {
+            bool visible = false, isUnit = false;
+            for (uint32_t b = 0; b < unit.buildUnits.size(); ++b) {
+                if (unit.buildUnits[b].name != st.name.view()) { continue; }
+                isUnit = true;
+                visible = b == src.unit;
+                for (uint32_t r : unit.buildUnits[src.unit].refs) { visible = visible || r == b; }
+            }
+            if (!isUnit) {
+                for (const String& m : src.uses) { visible = visible || m == st.name.view(); }
+            }
+            if (!visible) { continue; }
+            for (const StubType& t : st.types) {
+                bool seen = t.header.empty();
+                for (const String& h : headers) { seen = seen || h == t.header.view(); }
+                if (!seen) { headers.pushBack(t.header.clone()); }
+            }
+        }
+        for (const String& h : headers) {
+            s += "#include \"";
+            s += h.view();
+            s += "\"\n";
+        }
+        s += "\n#include <utility>\n\n";
+        BodyEmitter body(unit, file);
+        for (const Function& f : unit.functions) {
+            if (f.file == file) { body.function(f, &s); }
+        }
         return s;
     }
 

@@ -47,7 +47,7 @@
       "key": "pillarR",
       "id": "0000000000000a06",
       "embed": "stages/prefabs/pillar.yrstage",
-      "parts": [ { "type": "Transform", "position": [ 2.5, 0, -1 ] } ]
+      "parts": [ { "type": "Transform", "position": [ 2.5, 0, -1 ] }, { "type": "Orbit", "speed": 0.5 } ]
     },
     {
       "key": "watcher",

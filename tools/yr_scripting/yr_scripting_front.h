@@ -32,6 +32,7 @@
 #include <cstdint>
 #include "yr_array.h"
 #include "yr_string.h"
+#include "yr_scripting_body.h"
 #include "yr_scripting_stub.h"
 
 namespace yrs {
@@ -121,6 +122,8 @@ namespace yrs {
         Array<Member> members;
         /// 안쪽 using(STRUCT·PART).
         Array<Alias> aliases;
+        /// 메서드·수명 훅(Unit::functions 번호, JIc).
+        Array<uint32_t> methods;
     };
 
     struct SourceFile {
@@ -156,6 +159,11 @@ namespace yrs {
         Array<SourceFile> files;
         /// 파일 순, 파일 안 적힌 순. 각 선언이 어느 파일인지는 pos.file.
         Array<Decl> decls;
+        /// 몸체 마디(JIc, yr_scripting_body.h). functions 는 메서드(owner = decls 번호)와 자유 함수(owner = NONE).
+        Array<Function> functions;
+        Array<Lambda> lambdas;
+        Array<Stmt> stmts;
+        Array<Expr> exprs;
     };
 
     /// 오류 하나.
@@ -167,8 +175,12 @@ namespace yrs {
     /// 글 하나를 읽어 unit 에 더합니다. 문법 오류는 diags 에 적고 false(그 파일의 선언은 더하지 않음).
     /// buildUnit 은 이 파일의 굽기 단위(Unit::buildUnits 번호, 단위가 없으면 0).
     bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit = 0);
-    /// 모든 파일을 읽은 뒤 이름을 풀고 검사합니다(이름 겹침·모르는 타입·값 순환·힌트 짝·초깃값·칸 이름). 하나라도 틀리면 false.
+    /// 모든 파일을 읽은 뒤 이름을 풀고 검사합니다(이름 겹침·모르는 타입·값 순환·힌트 짝·초깃값·칸 이름, 그 뒤 몸체 — checkBodies). 하나라도 틀리면 false.
     bool resolve(Unit* unit, Array<Diag>* diags);
+    /// 몸체 검사(yr_scripting_check.cpp, JIc): 식 타입·값 의미(이동·clone·이동 뒤 읽기)·const·수명 훅 꼴·엔진 모듈 시그니처. resolve 가 부릅니다.
+    bool checkBodies(Unit* unit, Array<Diag>* diags);
+    /// 타입 이름 하나를 풉니다(t->name·arg·pos — scopeDecl 은 안쪽 using 을 찾을 선언, 없으면 NONE). 틀리면 diags 에 적고 false.
+    bool resolveTypeName(Unit* unit, TypeRef* t, uint32_t scopeDecl, Array<Diag>* diags);
     /// "path(line,column): error YRS: message" — MSVC 꼴(VS 출력 창에서 눌러 감).
     String formatDiag(const Unit& unit, const Diag& d);
 

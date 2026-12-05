@@ -2,10 +2,10 @@
 //
 //   yr_scripting --project <project.yrproject> --unit <단위> --out <출력 폴더> --stamp <표지> [--depfile <d>] [--stub <x.yrstub>]...
 //       굽기 단위 꼴(JIb): 프로젝트 파일 "units" 의 모든 단위 폴더의 .yrs 를 읽고(보이는 것은 자기·참조 단위만, 이름 겹침은 모든 단위 사이),
-//       그 단위 것만 냅니다 — <원본>.yrs.h(단위 폴더 기준 경로)·<단위>.yrs.h·<단위>.yrs.cpp(yr::game::registerHardParts_<단위>).
+//       그 단위 것만 냅니다 — <원본>.yrs.h(단위 폴더 기준 경로)·<단위>.yrs.h·<단위>.yrs.reg.cpp(yr::game::registerHardParts_<단위>)·<원본>.yrs.cpp(몸체).
 //       --stub 은 단위 C++ 스텁(이름 = 단위)·엔진 모듈 스텁(그 밖 — use 로 씀).
 //   yr_scripting --root <원본 폴더> --out <출력 폴더> --stamp <표지 파일> [--depfile <d>] [--project <project.yrproject>] [--stub <x>]... <원본 상대 경로>...
-//       단위 없는 꼴(JIa): 받은 원본 전부가 한 단위 — game.yrs.h·game.yrs.cpp(yr::game::registerHardParts)
+//       단위 없는 꼴(JIa): 받은 원본 전부가 한 단위 — game.yrs.h·game.yrs.reg.cpp(yr::game::registerHardParts)
 //   yr_scripting --stub --clang <clang-cl> --name <단위·모듈> --out <x.yrstub> [--depfile <d>] [-I <폴더>]... [-D <정의>]... --headers <헤더>...
 //       스텁(spec-37 JIb, yr_scripting_stub.h)
 //
@@ -382,10 +382,13 @@ int main(int argc, char** argv) {
         if (target != yrs::ALL_UNITS && unit.files[f].unit != target) { continue; }
         paths.pushBack(a.out + "/" + unit.files[f].rel.view() + ".yrs.h");
         texts.pushBack(yrs::emitFileHeader(unit, f, &meta));
+        // 몸(JIc): 함수가 없어도 늘 냄(빌드 시스템이 구성 때 산출을 알게)
+        paths.pushBack(a.out + "/" + unit.files[f].rel.view() + ".yrs.cpp");
+        texts.pushBack(yrs::emitBody(unit, f));
     }
     paths.pushBack(a.out + "/" + unitName.view() + ".yrs.h");
     texts.pushBack(yrs::emitUnitHeader(unit, order, unitName.view(), target));
-    paths.pushBack(a.out + "/" + unitName.view() + ".yrs.cpp");
+    paths.pushBack(a.out + "/" + unitName.view() + ".yrs.reg.cpp");
     texts.pushBack(yrs::emitRegistration(unit, meta, unitName.view(), unitMode ? (String("registerHardParts_") + unitName.view()).view() : StringView("registerHardParts"), target));
     // 표의 부품 이름이 어느 단위의 부품도 아니면 알림(다른 단위의 부품은 그 단위 실행이 씀)
     for (const yrs::PartMeta& m : meta) {

@@ -1,0 +1,20 @@
+// 견본 굽는 스크립트 부품(spec-37 JIc — 몸): update 에서 빌트인 부품 Transform 을 꺼내(엔진 scene 모듈) 축 둘레로 돌림. 엔진 math 의 quat 을 부름.
+// 견본 장(stages/demo.yrstage)의 pillarR 에 붙어 있습니다(툴 안에서는 편집 표식이라 update 가 돌지 않음 — 내보낸 게임·호스트에서 돎).
+namespace sample;
+
+use scene;
+use math;
+
+part Orbit {
+    float<slider(0, 5, 0.1)> speed = 1;
+    vec3 axis = { 0, 1, 0 };
+    @transient float angle = 0;
+
+    void update(float dt, Entity self) {
+        angle += speed * dt;
+        auto t = self.getComponent<yr::StageTransform>();
+        if (t) {
+            t.transform.setLocalRotation(yr::quat::rotation(axis, angle));
+        }
+    }
+}

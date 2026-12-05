@@ -7,7 +7,7 @@
 # 단위마다(산출은 <빌드>/yrs/<대상 이름>/<단위>/, 그 폴더가 대상의 include 경로):
 #   스텁   단위 폴더의 .h(있으면) → stubs/<단위>.yrstub, 단위가 "engine" 을 참조하면 엔진 모듈 표(src/yr_modules.json)마다 stubs/<모듈>.yrstub
 #          (yr_scripting --stub, clang 은 YR_SCRIPTING_CLANG — 비면 vswhere 로 찾은 Visual Studio 의 LLVM clang-cl). 다시 만들기는 clang depfile.
-#   생성   yr_scripting --project --unit → <원본>.yrs.h·<단위>.yrs.h·<단위>.yrs.cpp(registerHardParts_<단위>). 모든 단위의 .yrs 를 읽음(이름 겹침 검사).
+#   생성   yr_scripting --project --unit → <원본>.yrs.h·<단위>.yrs.h·<단위>.yrs.reg.cpp(registerHardParts_<단위>), 원본마다 몸체 <원본>.yrs.cpp. 모든 단위의 .yrs 를 읽음(이름 겹침 검사).
 # 대상마다 yrs/<대상>/hard_parts.cpp 가 yr::game::registerHardParts 하나로 단위 등록을 참조 차례(참조되는 단위 먼저)대로 부릅니다(들머리가 부름).
 #
 # 산출은 내용이 바뀔 때만 다시 써서, 몸체만 바뀐 스크립트는 그것을 쓰는 C++ 를 다시 짓지 않습니다(OUTPUT 은 표지 파일, 산출은 BYPRODUCTS).
@@ -42,7 +42,7 @@ function(_yr_scripting_clang out)
 endfunction()
 
 # 세 길이 쓰는 안쪽 함수. <name> 은 부른 쪽의 대상 이름(같은 폴더의 다른 부름과 산출 자리를 나눔).
-# <out_sources> 에 넣을 소스(hard_parts.cpp + 단위마다 <단위>.yrs.cpp), <out_includes> 에 include 폴더들, <out_target> 에 생성 대상(없으면 빈 글).
+# <out_sources> 에 넣을 소스(hard_parts.cpp + 단위마다 <단위>.yrs.reg.cpp·몸체 <원본>.yrs.cpp), <out_includes> 에 include 폴더들, <out_target> 에 생성 대상(없으면 빈 글).
 #   _yr_hard_scripts(<name> <out_sources> <out_includes> <out_target> PROJECT <파일>)
 function(_yr_hard_scripts name out_sources out_includes out_target)
     cmake_parse_arguments(A "" "PROJECT" "" ${ARGN})
@@ -125,7 +125,7 @@ namespace yr::game {
     set(stubs "")
     set(stub_includes -I "${_yr_scripting_src}" -I "${_yr_scripting_src}/core")
     if(WIN32)
-        set(stub_defines -D YR_PLATFORM_WINDOWS)
+        set(stub_defines -D YR_PLATFORM_WINDOWS -D YR_USE_VULKAN)   # 이름만 읽으므로 백엔드는 아무것이나 하나(yr_config.h 가 정확히 하나를 요구)
     endif()
     foreach(u ${units})
         if(unit_headers_${u})
@@ -185,11 +185,13 @@ namespace yr::game {
     set(stamps "")
     foreach(u ${units})
         set(dir "${out}/${u}")
-        set(byproducts "${dir}/${u}.yrs.h" "${dir}/${u}.yrs.cpp")
+        set(byproducts "${dir}/${u}.yrs.h" "${dir}/${u}.yrs.reg.cpp")
+        set(body_sources "")
         foreach(script ${unit_scripts_${u}})
             file(RELATIVE_PATH rel "${unit_folder_${u}}" "${script}")
             string(REGEX REPLACE "\\.yrs$" "" stem "${rel}")
-            list(APPEND byproducts "${dir}/${stem}.yrs.h")
+            list(APPEND byproducts "${dir}/${stem}.yrs.h" "${dir}/${stem}.yrs.cpp")
+            list(APPEND body_sources "${dir}/${stem}.yrs.cpp")
         endforeach()
         set(stamp "${dir}/yrs.stamp")
         add_custom_command(
@@ -200,8 +202,9 @@ namespace yr::game {
             DEPFILE "${dir}/yrs.d"
             COMMENT "굽는 스크립트 단위 ${u}"
             VERBATIM)
-        set_source_files_properties("${dir}/${u}.yrs.cpp" PROPERTIES GENERATED TRUE)
-        list(APPEND sources "${dir}/${u}.yrs.cpp")
+        set_source_files_properties("${dir}/${u}.yrs.reg.cpp" PROPERTIES GENERATED TRUE)
+        list(APPEND sources "${dir}/${u}.yrs.reg.cpp" ${body_sources})
+        set_source_files_properties(${body_sources} PROPERTIES GENERATED TRUE)
         list(APPEND includes "${dir}")
         list(APPEND stamps "${stamp}")
     endforeach()

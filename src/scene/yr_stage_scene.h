@@ -303,4 +303,24 @@ namespace yr {
     }
 }
 
+// 빌트인 부품의 Manager 고르기(spec-37 JIc): 다섯은 NEVER·0·MarkCompact 로 붙으므로, 인자 없는 e.getComponent<StageTransform>() 도 같은 저장소로
+// (굽는 스크립트가 빌트인 부품을 꺼낼 때 — 스크립트 부품의 생성 헤더와 같은 꼴).
+namespace yr::detail {
+    template<> struct ManagerFor<StageTransform, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageTransform, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageRenderItem, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageRenderItem, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageLight, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageLight, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageOccluder, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageOccluder, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageCamera, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageCamera, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+}
+
 #endif // YR_STAGE_SCENE_H_

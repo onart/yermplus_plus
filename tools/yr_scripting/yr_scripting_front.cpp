@@ -40,7 +40,7 @@ namespace yrs {
         /// 글 하나를 토큰으로 자르고 문법대로 읽는 것. 실패하면 첫 오류 하나만 적습니다.
         class Parser {
         public:
-            Parser(StringView text, uint32_t file, Array<Diag>* diags) : text_(text), file_(file), diags_(diags) {}
+            Parser(StringView text, uint32_t file, Unit* unit, Array<Diag>* diags) : text_(text), file_(file), unit_(unit), diags_(diags) {}
 
             bool run(SourceFile* src, Array<Decl>* decls) {
                 if (!lex()) { return false; }
@@ -85,6 +85,20 @@ namespace yrs {
                         decls->pushBack(std::move(d));
                     }
                     else if (isIdent("namespace")) { return fail(cur().pos, "namespace 는 파일 맨 앞에 한 번만 씁니다"); }
+                    else if (cur().kind == Token::Kind::IDENT && !isIdent("use")) {
+                        // 파일 맨 위 자유 함수: 반환 타입 이름 (인자) 몸
+                        Function f;
+                        TypeRef ret;
+                        f.line = cur().pos.line;
+                        f.column = cur().pos.column;
+                        f.file = file_;
+                        if (!parseType(&ret) || !expectName(&f.name, "함수 이름")) { return false; }
+                        if (!isPunct("(")) { return fail(cur().pos, "파일 맨 위에는 using·enum·struct·part 선언이나 함수가 옵니다"); }
+                        if (ret.hint != Hint::NONE) { return fail(ret.pos, "반환 타입에는 UI 힌트를 붙이지 않습니다"); }
+                        f.returnName = typeText(ret);
+                        if (!parseFunctionRest(&f)) { return false; }
+                        unit_->functions.pushBack(std::move(f));
+                    }
                     else if (isIdent("use")) { return fail(cur().pos, "use 는 namespace 다음, 선언 앞에 씁니다"); }
                     else { return fail(cur().pos, "using·enum·struct·part 선언이 와야 합니다"); }
                 }
@@ -167,17 +181,21 @@ namespace yrs {
                         t.text = String(text_.data() + start, i - start);
                         advance(1);
                     }
-                    else if (c == ':' && i + 1 < n && text_[i + 1] == ':') {
+                    else {
+                        // 연산자: 긴 것부터(몸체 JIc). 선언 문법이 쓰는 < > 는 한 글자 그대로
+                        static const char* const MULTI[] = { "<<=", ">>=", "::", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=",
+                                                             "%=", "&=", "|=", "^=", "<<", ">>", "->" };
+                        size_t len = 0;
+                        for (const char* m : MULTI) {
+                            const size_t ml = std::strlen(m);
+                            if (len == 0 && i + ml <= n && std::strncmp(text_.data() + i, m, ml) == 0) { len = ml; }
+                        }
+                        if (len == 0 && std::strchr("{}()<>[];,=:@-+*/%!~?.&|^", c) != nullptr) { len = 1; }
+                        if (len == 0) { return fail(t.pos, "모르는 글자"); }
                         t.kind = Token::Kind::PUNCT;
-                        t.text = "::";
-                        advance(2);
+                        t.text = String(text_.data() + i, len);
+                        advance(len);
                     }
-                    else if (std::strchr("{}()<>[];,=:@-", c) != nullptr) {
-                        t.kind = Token::Kind::PUNCT;
-                        t.text = String(1, c);
-                        advance(1);
-                    }
-                    else { return fail(t.pos, "모르는 글자"); }
                     tokens_.pushBack(std::move(t));
                 }
                 Token end;
@@ -368,6 +386,22 @@ namespace yrs {
                         next();
                     }
                     if (!parseType(&m.type) || !expectName(&m.name, "멤버 이름")) { return false; }
+                    if (isPunct("(")) {
+                        // 메서드·수명 훅(JIc)
+                        if (m.transient || !m.oldNames.empty()) { return fail(m.pos, "꼬리표(@transient·@old)는 칸에만 붙습니다"); }
+                        if (m.type.hint != Hint::NONE) { return fail(m.type.pos, "반환 타입에는 UI 힌트를 붙이지 않습니다"); }
+                        Function f;
+                        f.name = std::move(m.name);
+                        f.returnName = typeText(m.type);
+                        f.isPrivate = m.isPrivate;
+                        f.line = m.pos.line;
+                        f.column = m.pos.column;
+                        f.file = file_;
+                        if (!parseFunctionRest(&f)) { return false; }
+                        d->methods.pushBack(uint32_t(unit_->functions.size()));
+                        unit_->functions.pushBack(std::move(f));
+                        continue;
+                    }
                     if (isPunct("=")) {
                         next();
                         if (!parseInit(&m.init)) { return false; }
@@ -423,8 +457,431 @@ namespace yrs {
                 return fail(cur().pos, "초깃값(수·true·false·글·enum 값·{ 수, ... })이 와야 합니다");
             }
 
+            // ================================================================ 몸체(JIc)
+            /// 타입 자리의 글(a::b::C 또는 a::b::C<d::E>).
+            static String typeText(const TypeRef& t) { return t.arg.empty() ? t.name.clone() : t.name + "<" + t.arg.view() + ">"; }
+
+            uint32_t newExpr(Expr::Kind kind, const Pos& pos) {
+                Expr e;
+                e.kind = kind;
+                e.line = pos.line;
+                e.column = pos.column;
+                e.file = file_;
+                unit_->exprs.pushBack(std::move(e));
+                return uint32_t(unit_->exprs.size() - 1);
+            }
+            uint32_t newStmt(Stmt::Kind kind, const Pos& pos) {
+                Stmt s;
+                s.kind = kind;
+                s.line = pos.line;
+                s.column = pos.column;
+                s.file = file_;
+                unit_->stmts.pushBack(std::move(s));
+                return uint32_t(unit_->stmts.size() - 1);
+            }
+
+            /// (인자) [const] { 몸 }
+            bool parseFunctionRest(Function* f) {
+                if (!parseParams(&f->params)) { return false; }
+                if (isIdent("const")) {
+                    f->isConst = true;
+                    next();
+                }
+                return parseBlock(&f->body);
+            }
+
+            /// ( [T [&] 이름 (, …)] )
+            bool parseParams(Array<Param>* params) {
+                if (!expectPunct("(")) { return false; }
+                while (!isPunct(")")) {
+                    Param p;
+                    p.line = cur().pos.line;
+                    p.column = cur().pos.column;
+                    TypeRef t;
+                    if (!parseType(&t)) { return false; }
+                    if (t.hint != Hint::NONE) { return fail(t.pos, "인자 타입에는 UI 힌트를 붙이지 않습니다"); }
+                    p.typeName = typeText(t);
+                    if (isPunct("&")) {
+                        p.mutableRef = true;
+                        next();
+                    }
+                    if (!expectName(&p.name, "인자 이름")) { return false; }
+                    params->pushBack(std::move(p));
+                    if (isPunct(",")) { next(); }
+                    else if (!isPunct(")")) { return fail(cur().pos, "',' 나 ')' 가 와야 합니다"); }
+                }
+                next();
+                return true;
+            }
+
+            bool parseBlock(uint32_t* out) {
+                const Pos pos = cur().pos;
+                if (!expectPunct("{")) { return false; }
+                Array<uint32_t> list;
+                while (!isPunct("}")) {
+                    if (cur().kind == Token::Kind::END) { return fail(pos, "닫히지 않은 몸 '{'"); }
+                    uint32_t s = NONE;
+                    if (!parseStmt(&s)) { return false; }
+                    list.pushBack(s);
+                }
+                next();
+                *out = newStmt(Stmt::Kind::BLOCK, pos);
+                unit_->stmts[*out].list = std::move(list);
+                return true;
+            }
+
+            /// 문 머리가 지역 선언인지: auto, 또는 (이름 (:: 이름)* [< 이름 (:: 이름)* >]) 뒤에 이름.
+            bool isDeclStart() const {
+                if (isIdent("auto")) { return true; }
+                if (cur().kind != Token::Kind::IDENT) { return false; }
+                static const char* const KEYWORDS[] = { "if", "else", "while", "for", "return", "break", "continue", "true", "false" };
+                for (const char* k : KEYWORDS) {
+                    if (cur().text == StringView(k)) { return false; }
+                }
+                size_t k = at_ + 1;
+                auto is = [&](size_t i, const char* p) { return i < tokens_.size() && tokens_[i].kind == Token::Kind::PUNCT && tokens_[i].text == StringView(p); };
+                auto ident = [&](size_t i) { return i < tokens_.size() && tokens_[i].kind == Token::Kind::IDENT; };
+                while (is(k, "::") && ident(k + 1)) { k += 2; }
+                if (is(k, "<")) {
+                    ++k;
+                    if (!ident(k)) { return false; }
+                    ++k;
+                    while (is(k, "::") && ident(k + 1)) { k += 2; }
+                    if (!is(k, ">")) { return false; }
+                    ++k;
+                }
+                return ident(k);
+            }
+
+            bool parseLocal(uint32_t* out) {
+                const Pos pos = cur().pos;
+                *out = newStmt(Stmt::Kind::LOCAL, pos);
+                String typeName;
+                if (isIdent("auto")) {
+                    typeName = "auto";
+                    next();
+                }
+                else {
+                    TypeRef t;
+                    if (!parseType(&t)) { return false; }
+                    if (t.hint != Hint::NONE) { return fail(t.pos, "지역 변수에는 UI 힌트를 붙이지 않습니다"); }
+                    typeName = typeText(t);
+                }
+                String name;
+                if (!expectName(&name, "지역 변수 이름")) { return false; }
+                uint32_t init = NONE;
+                if (isPunct("=")) {
+                    next();
+                    if (!parseExpr(&init)) { return false; }
+                }
+                else if (typeName == StringView("auto")) { return fail(cur().pos, "auto 지역 변수에는 초깃값이 있어야 합니다"); }
+                Stmt& s = unit_->stmts[*out];
+                s.typeName = std::move(typeName);
+                s.name = std::move(name);
+                s.expr = init;
+                return true;
+            }
+
+            bool parseStmt(uint32_t* out) {
+                const Pos pos = cur().pos;
+                if (isPunct("{")) { return parseBlock(out); }
+                if (isIdent("if")) {
+                    next();
+                    uint32_t cond = NONE, body = NONE, other = NONE;
+                    if (!expectPunct("(") || !parseExpr(&cond) || !expectPunct(")") || !parseStmt(&body)) { return false; }
+                    if (isIdent("else")) {
+                        next();
+                        if (!parseStmt(&other)) { return false; }
+                    }
+                    *out = newStmt(Stmt::Kind::IF, pos);
+                    unit_->stmts[*out].expr = cond;
+                    unit_->stmts[*out].body = body;
+                    unit_->stmts[*out].elseBody = other;
+                    return true;
+                }
+                if (isIdent("while")) {
+                    next();
+                    uint32_t cond = NONE, body = NONE;
+                    if (!expectPunct("(") || !parseExpr(&cond) || !expectPunct(")") || !parseStmt(&body)) { return false; }
+                    *out = newStmt(Stmt::Kind::WHILE, pos);
+                    unit_->stmts[*out].expr = cond;
+                    unit_->stmts[*out].body = body;
+                    return true;
+                }
+                if (isIdent("for")) {
+                    next();
+                    uint32_t init = NONE, cond = NONE, step = NONE, body = NONE;
+                    if (!expectPunct("(")) { return false; }
+                    if (!isPunct(";")) {
+                        if (isDeclStart()) {
+                            if (!parseLocal(&init)) { return false; }
+                        }
+                        else {
+                            const Pos ip = cur().pos;
+                            uint32_t e = NONE;
+                            if (!parseExpr(&e)) { return false; }
+                            init = newStmt(Stmt::Kind::EXPR, ip);
+                            unit_->stmts[init].expr = e;
+                        }
+                    }
+                    if (!expectPunct(";")) { return false; }
+                    if (!isPunct(";") && !parseExpr(&cond)) { return false; }
+                    if (!expectPunct(";")) { return false; }
+                    if (!isPunct(")") && !parseExpr(&step)) { return false; }
+                    if (!expectPunct(")") || !parseStmt(&body)) { return false; }
+                    *out = newStmt(Stmt::Kind::FOR, pos);
+                    Stmt& s = unit_->stmts[*out];
+                    s.init = init;
+                    s.expr = cond;
+                    s.step = step;
+                    s.body = body;
+                    return true;
+                }
+                if (isIdent("return")) {
+                    next();
+                    uint32_t e = NONE;
+                    if (!isPunct(";") && !parseExpr(&e)) { return false; }
+                    if (!expectPunct(";")) { return false; }
+                    *out = newStmt(Stmt::Kind::RETURN, pos);
+                    unit_->stmts[*out].expr = e;
+                    return true;
+                }
+                if (isIdent("break") || isIdent("continue")) {
+                    const bool isBreak = isIdent("break");
+                    next();
+                    if (!expectPunct(";")) { return false; }
+                    *out = newStmt(isBreak ? Stmt::Kind::BREAK : Stmt::Kind::CONTINUE, pos);
+                    return true;
+                }
+                if (isIdent("switch")) { return fail(pos, "switch 는 아직 없습니다(if·else 를 쓰십시오)"); }
+                if (isDeclStart()) {
+                    if (!parseLocal(out)) { return false; }
+                    return expectPunct(";");
+                }
+                uint32_t e = NONE;
+                if (!parseExpr(&e) || !expectPunct(";")) { return false; }
+                *out = newStmt(Stmt::Kind::EXPR, pos);
+                unit_->stmts[*out].expr = e;
+                return true;
+            }
+
+            // ---------------------------------------------------------------- 식(C 우선순위)
+            bool parseExpr(uint32_t* out) { return parseAssign(out); }
+
+            bool parseAssign(uint32_t* out) {
+                if (!parseTernary(out)) { return false; }
+                static const char* const OPS[] = { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+                for (const char* op : OPS) {
+                    if (!isPunct(op)) { continue; }
+                    const Pos pos = cur().pos;
+                    next();
+                    uint32_t rhs = NONE;
+                    if (!parseAssign(&rhs)) { return false; }
+                    const uint32_t e = newExpr(Expr::Kind::ASSIGN, pos);
+                    unit_->exprs[e].text = op;
+                    unit_->exprs[e].a = *out;
+                    unit_->exprs[e].b = rhs;
+                    *out = e;
+                    return true;
+                }
+                return true;
+            }
+
+            bool parseTernary(uint32_t* out) {
+                if (!parseBinary(1, out)) { return false; }
+                if (!isPunct("?")) { return true; }
+                const Pos pos = cur().pos;
+                next();
+                uint32_t yes = NONE, no = NONE;
+                if (!parseAssign(&yes) || !expectPunct(":") || !parseTernary(&no)) { return false; }
+                const uint32_t e = newExpr(Expr::Kind::TERNARY, pos);
+                unit_->exprs[e].a = *out;
+                unit_->exprs[e].b = yes;
+                unit_->exprs[e].c = no;
+                *out = e;
+                return true;
+            }
+
+            /// 이항 연산자 우선순위(클수록 먼저). 0 이면 이항 연산자 아님.
+            int precedence() const {
+                if (cur().kind != Token::Kind::PUNCT) { return 0; }
+                struct Op { const char* text; int level; };
+                static const Op OPS[] = { { "||", 1 }, { "&&", 2 }, { "|", 3 }, { "^", 4 }, { "&", 5 }, { "==", 6 }, { "!=", 6 }, { "<", 7 }, { ">", 7 },
+                                          { "<=", 7 }, { ">=", 7 }, { "<<", 8 }, { ">>", 8 }, { "+", 9 }, { "-", 9 }, { "*", 10 }, { "/", 10 }, { "%", 10 } };
+                for (const Op& o : OPS) {
+                    if (cur().text == StringView(o.text)) { return o.level; }
+                }
+                return 0;
+            }
+
+            bool parseBinary(int minLevel, uint32_t* out) {
+                if (!parseUnary(out)) { return false; }
+                for (;;) {
+                    const int level = precedence();
+                    if (level == 0 || level < minLevel) { return true; }
+                    const Pos pos = cur().pos;
+                    String op = cur().text.clone();
+                    next();
+                    uint32_t rhs = NONE;
+                    if (!parseBinary(level + 1, &rhs)) { return false; }
+                    const uint32_t e = newExpr(Expr::Kind::BINARY, pos);
+                    unit_->exprs[e].text = std::move(op);
+                    unit_->exprs[e].a = *out;
+                    unit_->exprs[e].b = rhs;
+                    *out = e;
+                }
+            }
+
+            bool parseUnary(uint32_t* out) {
+                static const char* const OPS[] = { "-", "!", "~", "++", "--" };
+                for (const char* op : OPS) {
+                    if (!isPunct(op)) { continue; }
+                    const Pos pos = cur().pos;
+                    next();
+                    uint32_t operand = NONE;
+                    if (!parseUnary(&operand)) { return false; }
+                    const uint32_t e = newExpr(Expr::Kind::UNARY, pos);
+                    unit_->exprs[e].text = op;
+                    unit_->exprs[e].a = operand;
+                    *out = e;
+                    return true;
+                }
+                return parsePostfix(out);
+            }
+
+            bool parsePostfix(uint32_t* out) {
+                if (!parsePrimary(out)) { return false; }
+                for (;;) {
+                    const Pos pos = cur().pos;
+                    if (isPunct("(")) {
+                        next();
+                        Array<uint32_t> args;
+                        while (!isPunct(")")) {
+                            uint32_t arg = NONE;
+                            if (!parseAssign(&arg)) { return false; }
+                            args.pushBack(arg);
+                            if (isPunct(",")) { next(); }
+                            else if (!isPunct(")")) { return fail(cur().pos, "',' 나 ')' 가 와야 합니다"); }
+                        }
+                        next();
+                        const uint32_t e = newExpr(Expr::Kind::CALL, pos);
+                        unit_->exprs[e].a = *out;
+                        unit_->exprs[e].args = std::move(args);
+                        *out = e;
+                        continue;
+                    }
+                    if (isPunct(".")) {
+                        next();
+                        String name;
+                        if (!expectIdent(&name, "멤버 이름")) { return false; }
+                        const uint32_t e = newExpr(Expr::Kind::MEMBER, pos);
+                        unit_->exprs[e].a = *out;
+                        // 부품 꺼내기 템플릿 인자: .getComponent<T>( · .addComponent<T>( · .removeComponent<T>(
+                        const bool templ = name == StringView("getComponent") || name == StringView("addComponent") || name == StringView("removeComponent");
+                        unit_->exprs[e].text = std::move(name);
+                        *out = e;
+                        if (templ && isPunct("<")) {
+                            next();
+                            String arg;
+                            if (!expectQualified(&arg, "부품 타입 이름") || !expectPunct(">")) { return false; }
+                            if (!isPunct("(")) { return fail(cur().pos, "'(' 가 와야 합니다"); }
+                            next();
+                            if (!expectPunct(")")) { return false; }
+                            const uint32_t call = newExpr(Expr::Kind::CALL, pos);
+                            unit_->exprs[call].a = *out;
+                            unit_->exprs[call].typeArg = std::move(arg);
+                            *out = call;
+                        }
+                        continue;
+                    }
+                    if (isPunct("++") || isPunct("--")) {
+                        const uint32_t e = newExpr(Expr::Kind::POSTFIX, pos);
+                        unit_->exprs[e].text = cur().text.clone();
+                        unit_->exprs[e].a = *out;
+                        next();
+                        *out = e;
+                        continue;
+                    }
+                    return true;
+                }
+            }
+
+            bool parsePrimary(uint32_t* out) {
+                const Pos pos = cur().pos;
+                if (cur().kind == Token::Kind::NUMBER) {
+                    *out = newExpr(Expr::Kind::NUMBER, pos);
+                    unit_->exprs[*out].text = cur().text.clone();
+                    next();
+                    return true;
+                }
+                if (cur().kind == Token::Kind::STRING) {
+                    *out = newExpr(Expr::Kind::STRING, pos);
+                    unit_->exprs[*out].text = cur().text.clone();
+                    next();
+                    return true;
+                }
+                if (isIdent("true") || isIdent("false")) {
+                    *out = newExpr(Expr::Kind::BOOL, pos);
+                    unit_->exprs[*out].text = cur().text.clone();
+                    next();
+                    return true;
+                }
+                if (cur().kind == Token::Kind::IDENT) {
+                    String name;
+                    if (!expectQualified(&name, "이름")) { return false; }
+                    *out = newExpr(Expr::Kind::NAME, pos);
+                    unit_->exprs[*out].text = std::move(name);
+                    return true;
+                }
+                if (isPunct("(")) {
+                    next();
+                    return parseExpr(out) && expectPunct(")");
+                }
+                if (isPunct("[")) { return parseLambda(out); }
+                return fail(pos, "식이 와야 합니다");
+            }
+
+            /// [잡기] (인자) [-> T] { 몸 }
+            bool parseLambda(uint32_t* out) {
+                const Pos pos = cur().pos;
+                next();
+                Lambda l;
+                l.line = pos.line;
+                l.column = pos.column;
+                l.file = file_;
+                while (!isPunct("]")) {
+                    if (isPunct("&") || isPunct("=")) { return fail(cur().pos, "참조 잡기·몽땅 잡기는 없습니다 — 잡을 이름을 하나씩 적으십시오([x, y = clone(z)])"); }
+                    if (isIdent("this")) { return fail(cur().pos, "this 는 잡지 않습니다 — 칸은 값으로 꺼내 잡으십시오([s = speed])"); }
+                    Capture c;
+                    c.line = cur().pos.line;
+                    c.column = cur().pos.column;
+                    if (!expectName(&c.name, "잡을 이름")) { return false; }
+                    if (isPunct("=")) {
+                        next();
+                        if (!parseAssign(&c.init)) { return false; }
+                    }
+                    l.captures.pushBack(std::move(c));
+                    if (isPunct(",")) { next(); }
+                    else if (!isPunct("]")) { return fail(cur().pos, "',' 나 ']' 가 와야 합니다"); }
+                }
+                next();
+                if (!parseParams(&l.params)) { return false; }
+                if (isPunct("->")) {
+                    next();
+                    TypeRef t;
+                    if (!parseType(&t)) { return false; }
+                    l.returnName = typeText(t);
+                }
+                if (!parseBlock(&l.body)) { return false; }
+                *out = newExpr(Expr::Kind::LAMBDA, pos);
+                unit_->exprs[*out].a = uint32_t(unit_->lambdas.size());
+                unit_->lambdas.pushBack(std::move(l));
+                return true;
+            }
+
             StringView text_;
             uint32_t file_;
+            Unit* unit_;
             Array<Diag>* diags_;
             Array<Token> tokens_;
             size_t at_ = 0;
@@ -434,6 +891,12 @@ namespace yrs {
         class Resolver {
         public:
             Resolver(Unit* unit, Array<Diag>* diags) : unit_(unit), diags_(diags) {}
+
+            /// 몸체 검사가 쓰는 이름 풀기(지역·인자·반환 타입 — 선언과 같은 규칙: 안쪽 using·맨 위 using·보이는 선언·기본·스텁 C++).
+            bool resolveOne(TypeRef* t, uint32_t scopeDecl) {
+                resolveType(t, scopeDecl == NONE ? nullptr : &unit_->decls[scopeDecl], 0);
+                return ok_;
+            }
 
             bool run() {
                 checkNames();
@@ -869,18 +1332,44 @@ namespace yrs {
         src.rel = String(rel);
         const uint32_t file = uint32_t(unit->files.size());
         Array<Decl> decls;
-        Parser p(text, file, diags);
+        // 실패하면 이 파일이 만든 몸체 마디를 되돌림
+        const size_t functions = unit->functions.size(), lambdas = unit->lambdas.size(), stmts = unit->stmts.size(), exprs = unit->exprs.size();
+        Parser p(text, file, unit, diags);
         const bool ok = p.run(&src, &decls);
         // 진단이 경로를 찾게 실패해도 파일은 넣음(선언은 넣지 않음)
         unit->files.pushBack(std::move(src));
-        if (!ok) { return false; }
-        for (Decl& d : decls) { unit->decls.pushBack(std::move(d)); }
+        if (!ok) {
+            while (unit->functions.size() > functions) { unit->functions.popBack(); }
+            while (unit->lambdas.size() > lambdas) { unit->lambdas.popBack(); }
+            while (unit->stmts.size() > stmts) { unit->stmts.popBack(); }
+            while (unit->exprs.size() > exprs) { unit->exprs.popBack(); }
+            return false;
+        }
+        for (Decl& d : decls) {
+            const uint32_t index = uint32_t(unit->decls.size());
+            for (uint32_t f : d.methods) {
+                Function& fn = unit->functions[f];
+                fn.owner = index;
+                // 부품의 수명 훅(꼴은 검사가 봄)
+                if (d.kind == Decl::Kind::PART) {
+                    if (fn.name == StringView("update")) { fn.hook = Function::Hook::UPDATE; }
+                    else if (fn.name == StringView("onReady")) { fn.hook = Function::Hook::ON_READY; }
+                    else if (fn.name == StringView("onDestroy")) { fn.hook = Function::Hook::ON_DESTROY; }
+                }
+            }
+            unit->decls.pushBack(std::move(d));
+        }
         return true;
     }
 
     bool resolve(Unit* unit, Array<Diag>* diags) {
         Resolver r(unit, diags);
-        return r.run();
+        return r.run() && checkBodies(unit, diags);
+    }
+
+    bool resolveTypeName(Unit* unit, TypeRef* t, uint32_t scopeDecl, Array<Diag>* diags) {
+        Resolver r(unit, diags);
+        return r.resolveOne(t, scopeDecl);
     }
 
     String formatDiag(const Unit& unit, const Diag& d) {
