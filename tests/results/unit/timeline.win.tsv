@@ -1,0 +1,5 @@
+# testrec=1	test=unit/timeline	platform=win	suite=36a17887f186
+# own=d204e974c8d8	tree=933d1cd2ea6ed730bb88bda169c93ac3ef5c7484	commit=f82f94757b58f634c815a3f55ef6687d29de077e	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T17:28:04	mut=20/20
+result	exit	time_ms	tree	commit	date
+pass	0	2086	933d1cd2ea6e	f82f94757b58+	2026-12-05

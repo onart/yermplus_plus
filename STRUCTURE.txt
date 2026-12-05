@@ -518,6 +518,12 @@ node CAMERA_RIG2D
   file  src/scene/yr_camera_rig2d.h src/scene/yr_camera_rig2d.cpp
   test  gpu/camera2d unit/camera2d
 
+node TIMELINE
+  what  타임라인(spec-41 TL): 정의 Timeline·빌더 TimelineBuilder·재생기 TimelinePlayer — 사건·클립·값 트랙·하위 타임라인, hits 폴링
+  needs LOG CONTAINERS
+  file  src/scene/yr_timeline.h src/scene/yr_timeline.cpp
+  test  unit/timeline
+
 node NINE_SLICE
   what  2D 9-slice(NineSlice·NineSliceBatch·NineSliceMaterial, 윗단 컴포넌트 NineSliceRenderer, spec-31 OS1d) — 정점 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것, 여백은 시트 "slice" 칸(SPRITE_ANIM)
   needs SPRITE ALGORITHM

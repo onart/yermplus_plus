@@ -1,0 +1,24 @@
+# testrec_mut=1	test=unit/timeline	platform=win	total=20
+# killed=20	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=933d1cd2ea6ed730bb88bda169c93ac3ef5c7484	commit=f82f94757b58f634c815a3f55ef6687d29de077e	date=2026-12-05T17:30:25
+file	line	op	result	killed_by	blob	tree	commit	date
+src/scene/yr_timeline.cpp	384	fwd 사건 시작 넣음	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	395	bwd 사건 시작 넣음	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	488	REPEAT 이음 늘 넣음	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	352	접기 k	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	407	before 앞 끝 포함	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	415	visited fwd 끝	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	441	통과 EXIT 순서	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	202	호스트 들어옴 순서	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	202	호스트 나감 순서	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	491	PINGPONG 0 남음에 뒤집음	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	30	REPEAT 거꾸로 L 쪽	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	334	나머지 버림	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	456	ONCE 하위 머묾	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	573	에르미트 h10	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	232	정렬 안정	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	481	ONCE 끝남	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	114	같은 시각 넣은 순서	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	287	play 닫기	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	377	closeAll	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05
+src/scene/yr_timeline.cpp	459	하위 before 방향	killed	-	ac9ffb877746fe843fcc58f4c8a39ef1f3c38f60	933d1cd2ea6e	f82f94757b58+	2026-12-05

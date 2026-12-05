@@ -22,6 +22,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite_sheet.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_triangulate.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tile_map.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_timeline.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tile_map_data.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_temporal.cpp
