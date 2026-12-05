@@ -1,0 +1,5 @@
+# testrec=1	test=tool/lsp	platform=win	suite=ec9a2a32dfd7
+# own=f3e2c0231a70	tree=d606461b79f5a2719b9d96435f87bbfd676ce673	commit=1550183a1c3145db84731332bebcda70d421826a	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-12-05T19:57:26	mut=16/16
+result	exit	time_ms	tree	commit	date
+pass	0	24483	d606461b79f5	1550183a1c31	2026-12-05

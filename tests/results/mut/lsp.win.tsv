@@ -1,0 +1,20 @@
+# testrec_mut=1	test=tool/lsp	platform=win	total=16
+# killed=16	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=d606461b79f5a2719b9d96435f87bbfd676ce673	commit=1550183a1c3145db84731332bebcda70d421826a	date=2026-12-05T19:58:45
+file	line	op	result	killed_by	blob	tree	commit	date
+tools/yr_scripting/yr_scripting_lsp.cpp	230	no : trigger	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	162	unknown method code	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	497	stub older than header kept	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	505	unreadable stub kept	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	490	stub-dir ignored	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	892	operators offered	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	1262	duplicate labels	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	1366	template call colored property	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	1381	qualified type colored namespace	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	1391	static method colored function	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	769	local visible before declaration	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	929	parameters visible after function	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	897	static method definition line	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	584	diagnostics not published	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	421	loose document without recovery	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
+tools/yr_scripting/yr_scripting_lsp.cpp	408	project file without recovery	killed	tool/lsp	8c65181441688a6b18a8048022c38b1c1479c0c4	d606461b79f5	1550183a1c31	2026-12-05
