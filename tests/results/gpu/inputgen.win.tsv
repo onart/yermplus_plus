@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/inputgen	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=1f33ef3cb8e8	own=5a0a5be44b12	tree=2a0b1604e5f2efdb69ef139d1f770a537de1f620
+# commit=b5940e466a06587d467cbcbf25e0cd5cbcb3fff9	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T18:00:28	build_s=msvc_vulkan:19,msvc_d3d11:0,msvc_d3d12:20,msvc_gl3:19,cov_vulkan:54,cov_d3d11:27,cov_d3d12:29,cov_gl3:26	mut=16/16
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	inputgen_vulkan_f10	pass	0,0	81,80	0	same	b90a2266d925cb77	ref	-	-	new	2a0b1604e5f2	b5940e466a06+	2026-12-05
+d3d11	inputgen_d3d11_f10	pass	0,0	71,71	0	same	b90a2266d925cb77	same	0	0	new	2a0b1604e5f2	b5940e466a06+	2026-12-05
+d3d12	inputgen_d3d12_f10	pass	0,0	89,75	0	same	b90a2266d925cb77	same	0	0	new	2a0b1604e5f2	b5940e466a06+	2026-12-05
+gl3	inputgen_opengl3_f10	pass	0,0	82,72	0	same	b90a2266d925cb77	same	0	0	new	2a0b1604e5f2	b5940e466a06+	2026-12-05

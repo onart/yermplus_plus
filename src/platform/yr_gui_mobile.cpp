@@ -607,6 +607,10 @@ namespace yr {
             detail::inputKey(*gui.input, Key::ENTER, false);
         }
 
+        // 합성 입력(spec-42 IG-0). 실제 입력 뒤, 클립보드 읽기 전.
+        detail::applyInjected(*gui.input);
+        if(!gui.input) return true;   // 콜백이 창을 부순 경우
+
         // 클립보드 요청. ClipboardManager 를 JNI 로 부릅니다(android 10 부터 초점이 있는 앱만 읽을 수 있음 — 못 읽으면 빈 글).
         if(!gui.input->clipboardRequests.empty()){
             String text;
@@ -778,7 +782,7 @@ namespace yr {
             GameActivity_setTextInputState(gui.app->activity, &ns);
             gui.textMirror.reset();
             gui.imeUnits.clear();
-            detail::inputComposition(*gui.input, nullptr, 0, 0);
+            detail::clearComposition(*gui.input);
         }
         GameActivity_showSoftInput(gui.app->activity, 0);
     }
@@ -793,7 +797,7 @@ namespace yr {
     void Window::cancelComposition(){
         if(!isValid()) return;
         if(gui.input->composing.empty()) return;
-        detail::inputComposition(*gui.input, nullptr, 0, 0);
+        detail::clearComposition(*gui.input);
         const Array<char16_t>& u = gui.imeUnits;
         String text;   // 수정 UTF-8(단위마다 — 서로게이트도 3 바이트씩)
         for(char16_t c : u){

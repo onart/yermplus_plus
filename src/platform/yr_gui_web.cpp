@@ -499,6 +499,9 @@ namespace yr {
             if(n > 0) EM_ASM({ for (var i = 0; i < $1; i++) HEAPU32[($0 >> 2) + i] = Module.yrComp[i]; }, comp.data(), n);
             detail::inputComposition(*gui.input, comp.data(), comp.size(), uint32_t(comp.size()));
         }
+        // 합성 입력(spec-42 IG-0). 실제 입력 뒤, 클립보드 읽기 전.
+        detail::applyInjected(*gui.input);
+        if(!gui.input) return true;   // 콜백이 창을 부순 경우
         // 클립보드 읽기는 비동기입니다. 요청이 있으면 한 번 시작하고, 끝난 뒤의 pollEvents 에서 그동안 쌓인 요청을 모두 채웁니다.
         if(gui.clipboardReading){
             const int len = EM_ASM_INT({
@@ -548,7 +551,7 @@ namespace yr {
 
     void Window::cancelComposition(){
         if(!isValid()) return;
-        detail::inputComposition(*gui.input, nullptr, 0, 0);
+        detail::clearComposition(*gui.input);
         // 브라우저의 조합은 입력칸에서 포커스를 빼야 끝납니다. 끝나며 오는 compositionend 의 글은 버리고, 포커스는 되돌립니다.
         EM_ASM({
             var t = Module.yrTextArea;

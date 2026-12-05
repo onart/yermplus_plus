@@ -1,0 +1,27 @@
+# testrec_cov=1	test=unit/inputgen	tree=2a0b1604e5f2efdb69ef139d1f770a537de1f620	commit=b5940e466a06587d467cbcbf25e0cd5cbcb3fff9
+# files=24
+path	kind	blob	hit	funcs
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
+src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_piecewise.h	whole	de8f66adefd78f78b0cef9d9f667712bdae61b6a	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_system.h	whole	48be9cb1bd9e67e3e17d28e412119d36756347f4	-	-
+src/core/yr_ticket_vector.h	whole	d18397a3acedf89f72512760264bb9c282fb9bb6	-	-
+src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
+src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
+src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
+src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
+src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
+src/platform/yr_gui.h	whole	b2efdab1fe011d771e6608aad550ed1ff37d9225	-	-
+src/platform/yr_gui_internal.h	whole	c759d4d682e17e00c10dc4cdd346f63c473da483	-	-
+src/platform/yr_input.cpp	whole	ba7f2812f5b00f18d58c89131563329801e1b1ef	-	-
+tests/unit/inputgen/build.bat	whole	2f7dadda1959cafc48b6adc45198ba3760c20346	-	-
+tests/unit/inputgen/test_inputgen.cpp	whole	56129c32e596a7133b76573cd8d52854cd9108cf	-	-

@@ -124,6 +124,28 @@ namespace yr::detail {
         // ---- 파일 놓기(PC) ----
         /// 끌어다 놓인 파일 경로(UTF-8). takeDroppedFiles 가 꺼냅니다.
         Array<String> droppedFiles;
+
+        // ---- 합성 입력(spec-42 IG-0) ----
+        /// 줄의 한 칸. EVENT 는 event, COMPOSITION 은 injectedChars 의 [textStart, textStart + textSize) 와 cursor.
+        struct Injected {
+            enum class Type : uint8_t { EVENT, COMPOSITION, FRAME_BREAK };
+            Type type = Type::EVENT;
+            InputEvent event;
+            uint32_t textStart = 0, textSize = 0, cursor = 0;
+        };
+        /// 넣은 순서대로. injectedHead 앞은 이미 넣은 것(줄을 다 비우면 둘 다 비움).
+        Array<Injected> injected;
+        size_t injectedHead = 0;
+        Array<char32_t> injectedChars;
+        /// injectClipboard 의 글(hasInjectedClipboard 일 때만 뜻이 있음).
+        String injectedClipboard;
+        bool hasInjectedClipboard = false;
+        /// blockRealInput. 켜져 있으면 input* 함수가 injecting 이 아닐 때 들어온 것을 버립니다.
+        bool realInputBlocked = false;
+        /// applyInjected 가 넣는 동안만 true(막혀 있어도 통과).
+        bool injecting = false;
+        /// 막기가 켜진 뒤 첫 applyInjected 에서 모두 떼고 조합을 비움.
+        bool releasePending = false;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };
@@ -152,6 +174,12 @@ namespace yr::detail {
     void inputText(InputState& s, char32_t codepoint);
     /// 쌓인 클립보드 요청을 모두 이 글로 부르고 비웁니다. 콜백 안에서 다시 요청한 것은 다음 번으로 남습니다.
     void deliverClipboard(InputState& s, const char* textu8, size_t length);
+    /// 조합 중 글을 비웁니다. 응용이 부른 cancelComposition·소프트 키보드용이라 실제 입력 막기와 무관합니다
+    /// (inputComposition 은 실제 입력이라 막힘).
+    void clearComposition(InputState& s);
+    /// 합성 입력 줄을 넣습니다(spec-42 IG-0). pollEvents 가 OS 이벤트를 다 처리한 뒤, 클립보드 읽기 전에 창마다 한 번 부릅니다.
+    /// 첫 프레임 나눔까지 넣고, 그동안 콜백이 넣은 것은 다음 번으로 남깁니다. 주입한 클립보드 글이 있고 요청이 있으면 여기서 답합니다.
+    void applyInjected(InputState& s);
 }
 
 #endif // YR_GUI_INTERNAL_H_

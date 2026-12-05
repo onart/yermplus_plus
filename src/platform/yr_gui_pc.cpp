@@ -374,6 +374,7 @@ namespace yr {
             case WindowEvent::Type::KEY:{
                 const int action = e.payload.key.action, glfwKey = e.payload.key.key, mods = e.payload.key.modifiers;
                 const Key key = mapKey(glfwKey);
+                if(v->input.realInputBlocked) break;   // 실제 입력 막기(spec-42 IG-0) — 손조합기·한/영 상태도 건드리지 않음
                 if(v->handComposition && action != GLFW_RELEASE){
                     // 손조합(spec-08a P6). 한/영 키는 GLFW 가 키로 주지 않아 스캔코드로 봅니다(Windows LANG1 0xF2 계열 — 드라이버에 따라
                     // 오른쪽 Alt 로 오기도 함, linux X11 은 키코드 130).
@@ -639,6 +640,8 @@ namespace yr {
         detail::beginInputFrame();
         for(const WindowEvent& e : eventsC) dispatch(e);
         eventsC.clear();
+        // 합성 입력(spec-42 IG-0). OS 이벤트 뒤, 클립보드 읽기 전. 콜백이 창을 파괴할 수 있어 번호로 돕니다.
+        for(size_t i = 0; i < openWindows.size(); ++i) detail::applyInjected(openWindows[i]->input);
         // 클립보드 요청. GLFW 의 클립보드는 GLFW 스레드에서만 부릅니다(windows 는 이벤트 스레드). 글은 요청이 있을 때 한 번만 읽습니다.
         // 콜백이 창을 파괴할 수 있어 번호로 돕니다(그때 밀려 건너뛴 창은 다음 pollEvents 에서 채움).
         for(size_t i = 0; i < openWindows.size(); ++i){
@@ -679,7 +682,7 @@ namespace yr {
     void Window::cancelComposition(){
         if(!p) return;
         WV->hand.composer.reset();
-        detail::inputComposition(WV->input, nullptr, 0, 0);
+        detail::clearComposition(WV->input);
     }
 
     // 손조합은 후보 창이 없고, OS IME 창의 자리 잡기(IMM32)는 하지 않습니다(spec-08a Q5-1).

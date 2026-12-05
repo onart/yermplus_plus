@@ -53,6 +53,7 @@ gpu	deferredperf	-	1000	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마�
 gpu	ui	-	-	8	0	0	-	-	-	glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
 gpu	uiperf	-	121	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	debugparam	-	-	2	0	0	-	-	-	Debug Parameter UI 미러링(spec-11 M3) — 블록 안 CPU 검사 + 손으로 센 픽셀
+gpu	inputgen	-	-	0	0	0	-	-	-	합성 입력(spec-42 IG-0) → 실제 pollEvents → ui::Input → 입력칸, 실제 입력 막음 — 블록 자기 검사가 판정, 그림은 지움 색뿐
 gpu	litreset	-	-	0	0	0	-	-	noref	LitPipeline::reset 의 종류 다시 씀(spec-27) — 블록 자기 검사가 판정, 그림은 방출 사각형 하나(백엔드 사이 대조는 안 봄)
 unit	gpuprofile	-	-	-	-	-	-	-	-	GPU 측정 모듈 공통(spec-29 GT ①): 가짜 백엔드·시계로 링·늦게 읽기·이름 묶기·1 초 창·구간·켬/끔
 gpu	gpuprofile	-	-	0	0	0	-	-	noref,skip=avd	GPU 측정(spec-29 GT ①·②a·②b·②c) — 블록 자기 검사가 판정(win 넷·android 둘·web 둘 시간, 노드 통계(GLES·웹은 없음)·구간 SCOPE_STATS(웹은 구간 없음)·타일 표시), 그림은 빈 바탕. avd 는 아직 안 봄
@@ -169,6 +170,7 @@ unit	shaderstrip	-	-	-	-	-	-	tools/yr_shaderc,tools/yr_pack	-	셰이더 블롭 �
 unit	textconvert	-	-	-	-	-	-	-	-	바탕 TEXT_CONVERT 자기 시험(contract, spec-11 M0)
 unit	path	-	-	-	-	-	-	-	-	바탕 PATH 자기 시험(contract, spec-11 M0)
 unit	textmirror	-	-	-	-	-	-	-	-	IME 버퍼 거울(TEXT_INPUT — android 입력칸 지우기 R2·조합 R4)
+unit	inputgen	-	-	-	-	-	-	-	-	합성 입력 자리(spec-42 IG-0): 질의·KeyInput 차례·콜백·터치·조합·클립보드·프레임 나눔·실제 입력 막기, 실제 길과 같은 상태(창 없음)
 unit	debugparam	-	-	-	-	-	-	-	-	Debug Parameter 표(spec-11 M1 — 켠 판·끈 판은 build.bat off 로 따로)
 gpu	lighting_cluster	-	-	0.002	0	0	-	-	block=lighting,env=YR_LIGHT_CLUSTERS=1,android_tol:0.01	forward+ 판(lighting 블록 + YR_LIGHT_CLUSTERS=1), 허용 차는 lighting 과 같음
 tool	capture	-	-	-	-	-	-	-	-	툴 캡처(T1~T3): 레이아웃 × 툴 백엔드 셋 두 번·vulkan 대조, stage·stagepick

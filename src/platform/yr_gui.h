@@ -83,6 +83,28 @@ namespace yr {
         bool isUpNow() const;
     };
 
+    /// 합성 입력 사건 하나(spec-42 IG). Window::injectInput 으로 넣으면 다음 pollEvents 안에서 OS 이벤트와 같은 길로 들어가,
+    /// 질의(isKeyDown 등)·frameKeyInputs·touches·frameTextInputs·콜백·UI 가 실제 입력과 구별하지 못합니다.
+    /// 칸은 kind 가 쓰는 것만 읽습니다(나머지는 무시).
+    struct InputEvent {
+        enum class Kind : uint8_t {
+            KEY_DOWN, KEY_UP,
+            KEY_REPEAT,             // 길게 눌러 생긴 반복 하나(frameKeyInputs 에만 — KeyInput::repeat)
+            MOUSE_DOWN, MOUSE_UP,
+            CURSOR,                 // 커서를 pos 로(창 왼쪽 위 0,0, 픽셀)
+            SCROLL,                 // pos 만큼 휠(눈금, y 위 +, x 오른쪽 +)
+            TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP,
+            TEXT,                   // 확정 문자 하나(TextCallback 과 같은 거름)
+        };
+        Kind kind = Kind::KEY_DOWN;
+        Key key = Key::A;                       // KEY_*
+        MouseButton button = MouseButton::LEFT; // MOUSE_*
+        /// TOUCH_*: 같은 터치 동안 같은 번호(0 이상 2^62 미만). 실제 터치의 플랫폼 번호와는 따로 셉니다.
+        int64_t touchId = 0;
+        vec2 pos = vec2(0.0f, 0.0f);            // CURSOR·SCROLL·TOUCH_*
+        char32_t codepoint = 0;                 // TEXT
+    };
+
     /// 키 콜백. 등록한 키가 눌리거나(down = true) 떼일 때 불립니다. 길게 눌러 생기는 반복은 오지 않습니다.
     using KeyCallback = Function<void(Key key, bool down)>;
     /// 창(프레임버퍼) 크기 콜백. 최소화 등으로 0 이 될 수 있습니다.
@@ -290,6 +312,25 @@ namespace yr {
             UniqueTicket addResizeCallback(ResizeCallback callback);
             /// 확정 문자가 들어올 때.
             UniqueTicket addTextCallback(TextCallback callback);
+        public:
+            // ---- 합성 입력(spec-42 IG-0). 플랫폼·포커스·숨김과 무관하게 이 창에 들어갑니다. 빌드 옵션 없이 늘 있습니다 ----
+            // 넣은 것은 창마다 줄에 쌓이고, 다음 pollEvents 가 OS 이벤트를 처리한 **뒤에** 넣은 순서대로 같은 길(질의·KeyInput·콜백)로
+            // 들어갑니다. injectFrameBreak 를 만나면 거기서 멈추고 나머지는 그다음 pollEvents 로 넘깁니다(여러 프레임 각본).
+            // PC 손조합은 거치지 않습니다 — 한글은 injectComposition(조합 중 글)·TEXT(확정 문자)로 직접 넣습니다.
+            // 합성 입력의 콜백 안에서 이 창을 파괴하면 안 됩니다(남은 줄을 이어 처리하므로).
+            /// 사건 하나를 줄에 넣습니다. 모르는 kind·범위 밖 touchId 는 넣지 않습니다(YR_DEBUG_ALERT).
+            void injectInput(const InputEvent& event);
+            /// 조합 중 글(composingText·composingCursor)을 바꾸는 것을 줄에 넣습니다. size 가 0 이면 조합 없음. cursor 는 0~size 로 자릅니다.
+            void injectComposition(const char32_t* text, size_t size, uint32_t cursor);
+            /// 다음 클립보드 읽기(requestClipboardText)에 OS 클립보드 대신 이 글로 답합니다(한 번 — 줄 순서와 무관하게, 요청이 있는
+            /// 첫 pollEvents 에서). 다시 부르면 앞의 것을 바꿉니다.
+            void injectClipboard(const char* textu8, size_t length);
+            /// 줄의 이 자리에서 프레임을 나눕니다(앞은 이번 pollEvents, 뒤는 그다음 pollEvents).
+            void injectFrameBreak();
+            /// true 면 실제 입력(키·문자·조합·마우스·휠·터치, 초점을 잃을 때의 일괄 떼기)을 버립니다. 창 사건(닫기·크기·최소화·초점 값)은 그대로.
+            /// 꺼짐 → 켜짐이면 다음 pollEvents 에서 눌린 키·버튼·터치를 모두 떼고 조합 글을 비운 뒤 합성 입력을 넣습니다(콜백은 그 안에서).
+            void blockRealInput(bool block);
+            bool isRealInputBlocked() const;
 #if defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
         public:
             // GL 계열 전용. 다른 백엔드 빌드에는 선언 자체가 없습니다(설계 03 §3.2).

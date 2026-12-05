@@ -299,7 +299,8 @@ node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
   needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
-  work  CORE Y SA
+  test  unit/inputgen
+  work  CORE Y SA IG
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio)
@@ -1005,7 +1006,7 @@ node UI_TEXT_INPUT
   file  src/ui/yr_ui_input.h src/ui/yr_ui_input.cpp
   sym   src/ui/yr_ui_components.h TextField Input
   sym   src/ui/yr_ui_components.cpp TextField::*
-  test  # 손 확인만(win 손조합·한/영 키·android 입력칸 — P 남은 것)
+  test  gpu/inputgen   # 합성 입력(spec-42 IG-0)으로 입력칸이 받는 쪽 — 손조합기·한/영 키·android 입력칸은 손 확인으로 남음(P 남은 것)
   work  P
 
 node UI_RENDERER

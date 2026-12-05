@@ -1,0 +1,20 @@
+# testrec_mut=1	test=unit/inputgen	platform=win	total=16
+# killed=16	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=7c3b2bfe49be2a1a88643a06b7f3c1ff3abbdb85	commit=b5940e466a06587d467cbcbf25e0cd5cbcb3fff9	date=2026-12-05T17:53:41
+file	line	op	result	killed_by	blob	tree	commit	date
+src/platform/yr_input.cpp	58	blocked guard lets real key through	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	159	text guard removed	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	87	composition guard removed	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	195	frame break ignored	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	192	callback injections run same frame	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	186	no release when block turns on	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	224	injected clipboard without request	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	211	synthetic touch id not offset	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	204	KEY_UP presses	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	331	composition text start 0	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	356	release on every block call	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	357	unblock keeps pending release	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	315	touch id upper bound off by one	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	218	queue never cleared	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	177	clearComposition keeps text	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
+src/platform/yr_input.cpp	311	unknown kind accepted	killed	unit/inputgen	ba7f2812f5b00f18d58c89131563329801e1b1ef	7c3b2bfe49be	b5940e466a06+	2026-12-05
