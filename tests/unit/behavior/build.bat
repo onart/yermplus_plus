@@ -1,13 +1,13 @@
 @echo off
 setlocal
-rem Behavior tree (spec-40 W1, src/core/yr_behavior.cpp) CPU unit test, no GPU. Calls MSVC directly, separate from the engine targets.
+rem Behavior tree (spec-40 W1/W2a, src/core/yr_behavior.cpp) CPU unit test, no GPU. Calls MSVC directly, separate from the engine targets.
 rem   build.bat           check build: /O2, NDEBUG off (alerts log and go on), logs off; then run
 rem   build.bat asan      same as check with /fsanitize=address
 rem   build.bat clang     clang-cl from the VS install, then run
 rem   build.bat mut       like check without running; used by the mutation runner with BW_SRC set
 rem   build.bat bench     /O2 /DNDEBUG, then run "test_behavior bench" (tick and transition cost, 10k and 100k entities)
 rem Set BW_SRC to take yr_behavior.cpp from another directory (mutation copies), BW_OUT for the output folder.
-rem Engine core objects (generic_update and its dependencies) are built once per mode into deps\.
+rem Engine core objects (generic_update and its dependencies, math yr_random for Rng) are built once per mode into deps\.
 
 set "ROOT=%~dp0..\..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
@@ -38,9 +38,9 @@ if "%MODE%"=="clang" (
     set "FLAGS=%FLAGS% /O2 /MT"
 )
 
-if exist "%DEPS%\yr_generic_update.obj" goto :have_deps
+if exist "%DEPS%\yr_random.obj" goto :have_deps
 if not exist "%DEPS%\" mkdir "%DEPS%"
-"%CC%" %FLAGS% /MP /c /Fo:"%DEPS%\\" /Fd:"%DEPS%\\" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_deque.cpp" || exit /b 1
+"%CC%" %FLAGS% /MP /c /Fo:"%DEPS%\\" /Fd:"%DEPS%\\" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\math\yr_random.cpp" || exit /b 1
 :have_deps
 
 "%CC%" %FLAGS% /Fe:"%OUT%\test_behavior.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_behavior.cpp" "%BW_SRC%\yr_behavior.cpp" "%DEPS%\*.obj" || exit /b 1

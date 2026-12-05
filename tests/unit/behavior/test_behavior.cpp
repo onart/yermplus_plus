@@ -1,7 +1,9 @@
-// 행동 트리(spec-40 W1, src/core/yr_behavior.cpp) CPU 단위 시험과 측정. GPU 없음, Updator::update 로 몲.
+// 행동 트리(spec-40 W1·W2a, src/core/yr_behavior.cpp) CPU 단위 시험과 측정. GPU 없음, Updator::update 로 몲.
 //   test_behavior          순차·선택·조건의 SUCCESS·FAILURE·RUNNING 전파, 빈 합성, 진입 즉시·tick 은 다음 프레임, 같은 잎 타입 다시 들어가기,
 //                          감시 중단 두 꼴(지키는 조건·우선 가지)과 onExit(ABORTED), 감시 안 하는 칸·같은 값 쓰기, stop·start 다시,
 //                          BehaviorAgent 떼기·엔티티 사망 중 정리, 고정 스텝 잎, 블랙보드 네 타입, 경로 질의, 빌더 거절, 같은 dt 열 같은 전이 열
+//                          W2a: 뒤집기·결과 고정, 반복·재시도 횟수와 잎 없이 끝난 회를 다음 패스로 미룸, 무작위 순차·선택(같은 Rng 같은 순서·가중치 빈도),
+//                          제한 시간(만료 ABORTED·FAILURE, 제때 끝나면 안 발동, 겹친 것은 바깥), 재사용 대기(막힘·풀림·중단 뒤 대기), 빌더 거절, 결정성
 //   test_behavior bench    엔티티 1만·10만 × 잎 타입 4 의 tick·전이 비용, 엔티티마다 가상 호출 잎(이 파일 안의 기준)과 비교
 // 알림(YR_DEBUG_ALERT)은 디버그 빌드에서 창이 없으면 로그만 남기고 계속하므로 debugAlertCount 로 셉니다.
 
@@ -24,6 +26,7 @@ using yr::BlackboardSlot;
 using yr::Duration;
 using yr::Entity;
 using yr::Pointer;
+using yr::Rng;
 using yr::Updator;
 
 static long g_checks = 0;
@@ -62,6 +65,12 @@ using OkB = Fixed<'b', BehaviorStatus::SUCCESS, 1>;
 using FailC = Fixed<'c', BehaviorStatus::FAILURE, 1>;
 using LoopD = Fixed<'d', BehaviorStatus::RUNNING, 0>;
 using LoopE = Fixed<'e', BehaviorStatus::RUNNING, 0>;
+using OkP = Fixed<'p', BehaviorStatus::SUCCESS, 1>;
+using OkQ = Fixed<'q', BehaviorStatus::SUCCESS, 1>;
+using OkR = Fixed<'r', BehaviorStatus::SUCCESS, 1>;
+using OkS = Fixed<'s', BehaviorStatus::SUCCESS, 1>;
+using FailF = Fixed<'f', BehaviorStatus::FAILURE, 1>;
+using SlowW = Fixed<'w', BehaviorStatus::SUCCESS, 2>;
 
 /// 시험 최소 잎(spec-40 축 7): N ns 기다리기. 기다릴 시간은 블랙보드 칸 g_waitSlot 에서 진입 때 읽음.
 static BlackboardSlot<int32_t> g_waitSlot;
@@ -569,6 +578,449 @@ static void testDeterminism() {
     std::printf("determinism hash 0x%016llx, log %zu\n", (unsigned long long)h1, log1.size());
 }
 
+// ---------------------------------------------------------------- W2a 장식자·무작위·시간
+
+static void testDecorators() {
+    BehaviorTreeBuilder b;
+    b.sequence();
+      b.invert(); b.leaf<FailC>();      // F → S
+      b.succeed(); b.leaf<FailC>();     // F → S
+      b.fail(); b.leaf<OkA>();          // S → F → 순차 실패
+      b.leaf<OkB>();
+    b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    CHECK(t.nodeCount() == 8);
+    CHECK(t.kind(1) == BehaviorTree::Kind::INVERT && t.parent(2) == 1 && t.parent(3) == 0 && t.parent(7) == 0);
+    g_log.clear();
+    Entity e;
+    Pointer<BehaviorAgent> a = startOn(e, &t);
+    frame(); frame(); frame(); frame();
+    CHECK(g_log == "+ctc-cF+ctc-cF+ata-aS");
+    CHECK(a->result() == BehaviorStatus::FAILURE);
+    CHECK(a->transitionCount() == 4);
+
+    // 겹친 장식자, 조건을 감싼 장식자
+    b.sequence();
+      b.invert(); b.invert(); b.leaf<OkA>();
+      b.invert(); b.condition(&alwaysFalse, "no");
+      b.leaf<OkB>();
+    b.end();
+    BehaviorTree t2;
+    CHECK(b.build(&t2));
+    CHECK(t2.parent(3) == 2 && t2.parent(2) == 1 && t2.parent(1) == 0 && t2.parent(4) == 0 && t2.parent(6) == 0);
+    g_log.clear();
+    a->start(e, &t2);
+    frame(); frame(); frame();
+    CHECK(g_log == "+ata-aS+btb-bS");
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+
+    // 뒤집기 하나: 성공 → 실패(선택이 다음 가지로)
+    b.selector(); b.invert(); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+    BehaviorTree t3;
+    CHECK(b.build(&t3));
+    g_log.clear();
+    a->start(e, &t3);
+    frame(); frame();
+    CHECK(g_log == "+ata-aS+btb-bS");
+    CHECK(a->result() == BehaviorStatus::SUCCESS && a->lastTransition().from == 3);
+    e.destroy();
+    frame();
+}
+
+static void testRepeatRetry() {
+    BehaviorTreeBuilder b;
+    BehaviorTree rep3, rep0fail, retry3, retryOk, repForever;
+    b.repeat(3); b.leaf<OkA>();
+    CHECK(b.build(&rep3));
+    b.repeat(0); b.leaf<FailC>();
+    CHECK(b.build(&rep0fail));
+    b.retry(3); b.leaf<FailC>();
+    CHECK(b.build(&retry3));
+    b.retry(0); b.leaf<OkA>();
+    CHECK(b.build(&retryOk));
+    b.repeat(0); b.leaf<OkA>();
+    CHECK(b.build(&repForever));
+    Entity e;
+    g_log.clear();
+    Pointer<BehaviorAgent> a = startOn(e, &rep3);
+    frame(); frame();
+    CHECK(a->result() == BehaviorStatus::RUNNING);
+    frame();
+    CHECK(g_log == "+ata-aS+ata-aS+ata-aS");     // 잎이 끝나면 같은 패스에서 바로 다음 회
+    CHECK(a->result() == BehaviorStatus::SUCCESS && a->transitionCount() == 4);
+    frame();
+    CHECK(g_log == "+ata-aS+ata-aS+ata-aS");
+    g_log.clear();
+    a->start(e, &rep0fail);
+    frame();
+    CHECK(g_log == "+ctc-cF" && a->result() == BehaviorStatus::FAILURE);
+    g_log.clear();
+    a->start(e, &retry3);
+    frame(); frame(); frame();
+    CHECK(g_log == "+ctc-cF+ctc-cF+ctc-cF" && a->result() == BehaviorStatus::FAILURE);
+    g_log.clear();
+    a->start(e, &retryOk);
+    frame();
+    CHECK(g_log == "+ata-aS" && a->result() == BehaviorStatus::SUCCESS);
+    g_log.clear();
+    const uint32_t before = a->transitionCount();  // 전이 수는 start 를 넘어 쌓임
+    a->start(e, &repForever);
+    for (int i = 0; i < 10; ++i) { frame(); }
+    CHECK(a->result() == BehaviorStatus::RUNNING && a->transitionCount() - before == 11);
+    a->stop();
+    CHECK(g_log.size() == 11 * 2 + 10 * 5 + 3);   // +a 열한 번, ta-aS 열 번, 마지막 -aA
+
+    // 잎 없이 그 자리에서 끝나는 회는 패스마다 한 번
+    b.sequence();
+      b.repeat(3); b.condition(&alwaysTrue, "yes");
+      b.leaf<OkB>();
+    b.end();
+    BehaviorTree sync;
+    CHECK(b.build(&sync));
+    g_log.clear();
+    const uint32_t beforeSync = a->transitionCount();
+    a->start(e, &sync);                           // 첫 회는 start 에서, 둘째 회는 미룸
+    CHECK(a->activeLeaf() == NONE && a->result() == BehaviorStatus::RUNNING && a->transitionCount() == beforeSync);
+    frame();                                      // 둘째 회, 셋째 회는 미룸
+    CHECK(a->activeLeaf() == NONE && g_log.empty());
+    frame();                                      // 셋째 회 → 끝 → 잎 b
+    CHECK(g_log == "+b" && a->activeLeaf() == 3);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+
+    b.retry(2); b.condition(&alwaysFalse, "no");
+    BehaviorTree syncRetry;
+    CHECK(b.build(&syncRetry));
+    a->start(e, &syncRetry);
+    CHECK(a->result() == BehaviorStatus::RUNNING);
+    frame();
+    CHECK(a->result() == BehaviorStatus::FAILURE);
+
+    b.repeat(0); b.condition(&alwaysTrue, "yes");
+    BehaviorTree spin;
+    CHECK(b.build(&spin));
+    a->start(e, &spin);
+    for (int i = 0; i < 5; ++i) { frame(); }     // 끝없이 돌지만 패스마다 한 번
+    CHECK(a->result() == BehaviorStatus::RUNNING && a->activeLeaf() == NONE);
+    a->stop();                                    // 미뤄 둔 회는 버림
+    CHECK(a->result() == BehaviorStatus::ABORTED);
+    frame();
+    CHECK(a->result() == BehaviorStatus::ABORTED);
+    a->start(e, &spin);
+    frame();
+    e.destroy();                                  // 미뤄 둔 채 사망
+    frame(); frame();
+}
+
+static std::string orderOf(const BehaviorTree* t, uint64_t seed) {
+    g_log.clear();
+    Entity e;
+    Pointer<BehaviorAgent> a = e.addComponent<BehaviorAgent>();
+    a->start(e, t, Rng(seed));
+    for (int i = 0; i < 5; ++i) { frame(); }
+    std::string o;
+    for (size_t i = 0; i + 1 < g_log.size(); ++i) { if (g_log[i] == '+') { o += g_log[i + 1]; } }
+    e.destroy();
+    frame();
+    return o;
+}
+
+static void testRandom() {
+    BehaviorTreeBuilder b;
+    b.randomSequence("rs");
+    b.leaf<OkP>(); b.leaf<OkQ>(); b.leaf<OkR>(); b.leaf<OkS>();
+    b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    CHECK(t.kind(0) == BehaviorTree::Kind::RANDOM_SEQUENCE && t.weight(1) == 1);
+    int distinct = 0;
+    std::string seen[8];
+    for (uint64_t seed = 0; seed < 8; ++seed) {
+        const std::string o = orderOf(&t, seed);
+        CHECK(o.size() == 4 && o.find('p') != std::string::npos && o.find('q') != std::string::npos
+              && o.find('r') != std::string::npos && o.find('s') != std::string::npos);
+        CHECK(o == orderOf(&t, seed));            // 같은 Rng 같은 순서
+        bool fresh = true;
+        for (int k = 0; k < distinct; ++k) { if (seen[k] == o) { fresh = false; } }
+        if (fresh) { seen[distinct++] = o; }
+    }
+    CHECK(distinct >= 3);                          // 시드가 다르면 순서도 다름
+
+    // 무작위 선택: 첫 성공에서 멈춤 / 모두 실패면 모두 들름. 빈 것.
+    b.randomSelector(); b.leaf<OkP>(); b.leaf<OkQ>(); b.leaf<OkR>(); b.end();
+    BehaviorTree sel;
+    CHECK(b.build(&sel));
+    CHECK(orderOf(&sel, 5).size() == 1);
+    b.randomSelector(); b.leaf<FailC>(); b.leaf<FailF>(); b.end();
+    BehaviorTree selFail;
+    CHECK(b.build(&selFail));
+    const std::string of = orderOf(&selFail, 9);
+    CHECK(of == "cf" || of == "fc");
+    b.randomSequence(); b.end();
+    BehaviorTree emptySeq;
+    CHECK(b.build(&emptySeq));
+    b.randomSelector(); b.end();
+    BehaviorTree emptySel;
+    CHECK(b.build(&emptySel));
+    Entity e;
+    Pointer<BehaviorAgent> a = startOn(e, &emptySeq);
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+    a->start(e, &emptySel);
+    CHECK(a->result() == BehaviorStatus::FAILURE);
+    e.destroy();
+    frame();
+
+    // 가중치 빈도: 첫 자리로 뽑히는 비율. 400 엔티티, 상위 Rng 를 split.
+    b.randomSelector(); b.weight(1); b.leaf<LoopD>(); b.weight(3); b.leaf<LoopE>(); b.end();
+    BehaviorTree weighted;
+    CHECK(b.build(&weighted));
+    CHECK(weighted.weight(1) == 1 && weighted.weight(2) == 3);
+    b.randomSelector(); b.leaf<LoopD>(); b.leaf<LoopE>(); b.end();
+    BehaviorTree even;
+    CHECK(b.build(&even));
+    const Rng root(1234);
+    Entity es[400];
+    int heavy = 0, second = 0;
+    for (int i = 0; i < 400; ++i) {
+        Pointer<BehaviorAgent> ai = es[i].addComponent<BehaviorAgent>();
+        ai->start(es[i], &weighted, root.split(uint64_t(i)));
+        if (ai->activeLeaf() == 2) { ++heavy; }
+        ai->start(es[i], &even, root.split(uint64_t(i) + 1000));
+        if (ai->activeLeaf() == 2) { ++second; }
+    }
+    std::printf("random weighted 3:1 -> %d / 400, even -> %d / 400\n", heavy, second);
+    CHECK(heavy >= 260 && heavy <= 340);           // 기대 300, 약 ±4.6σ
+    CHECK(second >= 160 && second <= 240);         // 기대 200
+    for (int i = 0; i < 400; ++i) { es[i].destroy(); }
+    frame();
+}
+
+static void testTimeout() {
+    BehaviorTreeBuilder b;
+    b.selector();
+      b.timeout(50000000ull, "50ms"); b.leaf<LoopD>();
+      b.leaf<OkB>();
+    b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    g_log.clear();
+    Entity e;
+    Pointer<BehaviorAgent> a = startOn(e, &t);
+    frame(); frame(); frame();                     // 48ms
+    CHECK(g_log == "+dtdtdtd");
+    frame();                                       // 64ms ≥ 50 → 잎 ABORTED, 제한 시간 FAILURE → 다음 가지
+    CHECK(g_log == "+dtdtdtdtd-dA+b");
+    CHECK(a->lastTransition().from == 2 && a->lastTransition().to == 3 && a->lastTransition().status == BehaviorStatus::ABORTED);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+
+    // 제때 끝나면 안 발동(늦은 마감은 버림)
+    b.sequence();
+      b.timeout(50000000ull); b.leaf<OkA>();
+      b.leaf<LoopE>();
+    b.end();
+    BehaviorTree inTime;
+    CHECK(b.build(&inTime));
+    g_log.clear();
+    a->start(e, &inTime);
+    for (int i = 0; i < 6; ++i) { frame(); }
+    CHECK(g_log == "+ata-aS+etetetetete");
+    CHECK(a->activeLeaf() == 3);
+
+    // 겹친 제한 시간이 같은 프레임에 만료 → 바깥 것(안쪽 선택의 다음 가지로 가지 않음)
+    b.selector();
+      b.timeout(40000000ull);
+        b.selector();
+          b.timeout(40000000ull); b.leaf<LoopD>();
+          b.leaf<LoopE>();
+        b.end();
+      b.leaf<OkB>();
+    b.end();
+    BehaviorTree nested;
+    CHECK(b.build(&nested));
+    a->stop();                                     // 앞 트리의 잎(e)을 기록 전에 뗌
+    g_log.clear();
+    a->start(e, &nested);
+    frame(); frame(); frame();                     // 48ms ≥ 40
+    CHECK(g_log == "+dtdtdtd-dA+b");
+
+    // 안쪽이 먼저 만료 → 안쪽 선택의 다음 가지, 바깥은 그대로 이어 감
+    b.timeout(100000000ull);
+      b.selector();
+        b.timeout(20000000ull); b.leaf<LoopD>();
+        b.leaf<OkB>();
+      b.end();
+    BehaviorTree inner;
+    CHECK(b.build(&inner));
+    a->stop();
+    g_log.clear();
+    a->start(e, &inner);
+    frame(); frame();                              // 32ms ≥ 20
+    CHECK(g_log == "+dtdtd-dA+b");
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+
+    // 다시 들어갈 때마다 새 마감: 회마다 32ms(잎 두 tick)로 30ms 보다 길지만 끝나는 프레임이 마감 프레임과 같으면 끝이 먼저
+    b.repeat(3); b.timeout(30000000ull); b.leaf<SlowW>();
+    BehaviorTree again;
+    CHECK(b.build(&again));
+    g_log.clear();
+    a->start(e, &again);
+    for (int i = 0; i < 6; ++i) { frame(); }
+    CHECK(g_log == "+wtwtw-wS+wtwtw-wS+wtwtw-wS");
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+    e.destroy();
+    frame();
+}
+
+static void testCooldown() {
+    BehaviorTreeBuilder b;
+    b.repeat(0);
+      b.selector();
+        b.cooldown(40000000ull, "40ms"); b.leaf<OkA>();
+        b.leaf<OkB>();
+      b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    g_log.clear();
+    Entity e;
+    Pointer<BehaviorAgent> a = startOn(e, &t);
+    frame();                                       // 16: a 끝 → 56 까지 대기 → b
+    CHECK(g_log == "+ata-aS+b");
+    frame(); frame();                              // 32, 48: 아직
+    CHECK(g_log == "+ata-aS+btb-bS+btb-bS+b");
+    frame();                                       // 64 ≥ 56 → a
+    CHECK(g_log == "+ata-aS+btb-bS+btb-bS+btb-bS+a");
+    a->stop();
+
+    // 감시 중단으로 떼여도 그때부터 대기
+    BehaviorTreeBuilder b2;
+    BlackboardSlot<bool> seen = b2.slot<bool>("seen");
+    g_seen = seen;
+    b2.selector();
+      b2.sequence();
+        b2.condition(&isSeen, "seen", seen);
+        b2.cooldown(40000000ull); b2.leaf<LoopD>();
+      b2.end();
+      b2.leaf<LoopE>();
+    b2.end();
+    BehaviorTree w;
+    CHECK(b2.build(&w));
+    g_log.clear();
+    a->start(e, &w);
+    CHECK(g_log == "+e");
+    a->blackboard().set(seen, true);
+    frame();                                       // 우선 가지
+    CHECK(g_log == "+ete-eA+d");
+    a->blackboard().set(seen, false);
+    frame();                                       // 지키는 조건 → d 중단, 대기 시작(clock c2)
+    CHECK(g_log == "+ete-eA+dtd-dA+e");
+    a->blackboard().set(seen, true);
+    frame();                                       // c2+16: 대기 중이라 가지 실패 → e 다시
+    CHECK(g_log == "+ete-eA+dtd-dA+ete-eA+e");
+    a->blackboard().set(seen, false);
+    frame();                                       // c2+32
+    a->blackboard().set(seen, true);
+    frame();                                       // c2+48 ≥ c2+40 → d
+    CHECK(g_log == "+ete-eA+dtd-dA+ete-eA+etete-eA+d");
+    e.destroy();
+    frame();
+}
+
+static void testBuilderRejectsW2a() {
+    BehaviorTree t;
+    BehaviorTreeBuilder b;
+    b.invert();
+    CHECK(!b.build(&t));                           // 자식 없는 장식자
+    b.sequence(); b.invert(); b.end();
+    CHECK(!b.build(&t));                           // 장식자를 end 로 닫음
+    b.invert(); b.end();
+    CHECK(!b.build(&t));                           // 뿌리 장식자를 end 로 닫음(자식 없는 장식자가 지어지면 안 됨)
+    b.sequence(); b.weight(2); b.leaf<OkA>(); b.end();
+    CHECK(!b.build(&t));                           // 무작위 부모 밖 weight
+    b.randomSequence(); b.weight(0); b.leaf<OkA>(); b.end();
+    CHECK(!b.build(&t));                           // weight 0
+    b.randomSequence(); b.weight(2); b.end();
+    CHECK(!b.build(&t));                           // 받을 자식 없는 weight
+    b.randomSequence(); b.weight(2); b.weight(3); b.leaf<OkA>(); b.end();
+    CHECK(!b.build(&t));                           // weight 두 번
+    b.randomSelector(); b.weight(0xFFFFFFFFu); b.leaf<OkA>(); b.weight(2); b.leaf<OkB>(); b.end();
+    CHECK(!b.build(&t));                           // 가중치 합이 32 비트를 넘음
+    b.invert(); b.leaf<OkA>(); b.leaf<OkB>();
+    CHECK(!b.build(&t));                           // 뿌리 장식자가 닫힌 뒤 뿌리 둘
+    b.repeat(2); b.timeout(5); b.invert(); b.leaf<OkA>();
+    CHECK(b.build(&t));                            // 장식자 겹쳐 뿌리
+    CHECK(t.nodeCount() == 4 && t.parent(3) == 2 && t.parent(2) == 1 && t.parent(1) == 0);
+    b.randomSelector(); b.weight(7); b.invert(); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+    CHECK(b.build(&t));                            // weight 는 장식자에도
+    CHECK(t.weight(1) == 7 && t.weight(3) == 1 && t.parent(3) == 0);
+}
+
+static uint64_t runDeterminismW2a(uint64_t seed) {
+    BehaviorTreeBuilder b;
+    g_waitSlot = b.slot<int32_t>("wait-ms");
+    BlackboardSlot<bool> seen = b.slot<bool>("seen");
+    g_seen = seen;
+    b.repeat(0);
+      b.selector();
+        b.sequence();
+          b.condition(&isSeen, "seen", seen);
+          b.timeout(40000000ull); b.leaf<Wait>();
+        b.end();
+        b.randomSelector();
+          b.weight(2); b.cooldown(30000000ull); b.leaf<FailC>();
+          b.retry(2); b.leaf<FailF>();
+          b.randomSequence(); b.leaf<OkA>(); b.leaf<OkB>(); b.leaf<Wait>(); b.end();
+          b.invert(); b.leaf<OkP>();
+        b.end();
+      b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    static const int dts[] = { 16, 17, 33, 1, 16, 50, 16, 16, 8, 16 };
+    Entity es[64];
+    uint32_t seenCount[64] = {};
+    const Rng root(seed);
+    for (int i = 0; i < 64; ++i) {
+        Pointer<BehaviorAgent> a = es[i].addComponent<BehaviorAgent>();
+        a->start(es[i], &t, root.split(uint64_t(i)));
+    }
+    Hash h;
+    for (int f = 0; f < 120; ++f) {
+        for (int i = 0; i < 64; ++i) {
+            Pointer<BehaviorAgent> a = es[i].getComponent<BehaviorAgent>();
+            if ((f * 7 + i * 3) % 11 == 0) { a->blackboard().set(seen, ((f + i) & 1) != 0); }
+            if ((f + i) % 13 == 0) { a->blackboard().set(g_waitSlot, (f * 5 + i) % 60); }
+        }
+        frame(dts[f % 10]);
+        for (int i = 0; i < 64; ++i) {
+            Pointer<BehaviorAgent> a = es[i].getComponent<BehaviorAgent>();
+            if (a->transitionCount() != seenCount[i]) {
+                seenCount[i] = a->transitionCount();
+                h.add(uint64_t(i) | (uint64_t(a->lastTransition().from) << 8) | (uint64_t(a->lastTransition().to) << 24) | (uint64_t(a->lastTransition().status) << 40));
+            }
+        }
+    }
+    for (int i = 0; i < 64; ++i) { es[i].destroy(); }
+    frame();
+    return h.h;
+}
+
+static void testDeterminismW2a() {
+    g_log.clear();
+    const uint64_t h1 = runDeterminismW2a(77);
+    const std::string log1 = g_log;
+    g_log.clear();
+    const uint64_t h2 = runDeterminismW2a(77);
+    CHECK(h1 == h2);
+    CHECK(log1 == g_log);
+    CHECK(log1.size() > 1000);
+    g_log.clear();
+    const uint64_t h3 = runDeterminismW2a(78);
+    CHECK(h3 != h1);                               // 시드가 다르면 다른 열
+    std::printf("determinism W2a hash 0x%016llx, log %zu\n", (unsigned long long)h1, log1.size());
+}
+
 // ---------------------------------------------------------------- 측정
 
 static volatile uint64_t g_sink = 0;
@@ -712,6 +1164,13 @@ int main(int argc, char** argv) {
     testStepBlackboardWait();
     testBuilderRejects();
     testDeterminism();
+    testDecorators();
+    testRepeatRetry();
+    testRandom();
+    testTimeout();
+    testCooldown();
+    testBuilderRejectsW2a();
+    testDeterminismW2a();
     yr::ManagerManager::finalize();
     Updator::finalize();
     std::printf("%s: %ld checks, %ld failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);

@@ -1,7 +1,7 @@
 #ifndef YR_BEHAVIOR_H_
 #define YR_BEHAVIOR_H_
 
-// 행동 트리(spec-40 W1). 잎(상태)이 컴포넌트 타입이고, 트리는 잎 사이의 전이 규칙입니다.
+// 행동 트리(spec-40 W1·W2a). 잎(상태)이 컴포넌트 타입이고, 트리는 잎 사이의 전이 규칙입니다.
 //
 //   BehaviorTreeBuilder b;
 //   BlackboardSlot<bool> seen = b.slot<bool>("seen");      // 칸: bool·int32_t·float·Entity
@@ -13,9 +13,22 @@
 //     b.leaf<Patrol>("patrol");
 //   b.end();
 //   BehaviorTree tree;
-//   if (!b.build(&tree)) { ... }                          // 짝이 안 맞음·빈 트리·뿌리 둘·깊이 초과·빈 조건 함수·없는 감시 칸. 빌더는 빈 것이 됨
+//   if (!b.build(&tree)) { ... }                          // 짝이 안 맞음·빈 트리·뿌리 둘·깊이 초과·빈 조건 함수·없는 감시 칸·자식 없는 장식자·잘못된 weight. 빌더는 빈 것이 됨
 //   e.addComponent<BehaviorAgent>()->start(e, &tree);     // 첫 잎까지 바로 걷고 그 잎의 onEnter 를 부름
 //   e.getComponent<BehaviorAgent>()->blackboard().set(seen, true);
+//
+// 장식자(W2a): 바로 뒤 노드 하나를 감쌉니다(end 없음 — 그 노드가 끝나면 저절로 닫힘). 장식자를 겹쳐도 됨.
+//   b.invert();  b.succeed();  b.fail();                  // 결과 뒤집기(ABORTED 는 그대로)·SUCCESS 고정·FAILURE 고정
+//   b.repeat(3); b.retry(3);                              // 자식을 최대 N 번(0 = 끝없이). repeat 는 SUCCESS 면 다시·FAILURE 면 바로 FAILURE,
+//                                                         //   retry 는 FAILURE 면 다시·SUCCESS 면 바로 SUCCESS. N 번 다 하면 마지막 결과
+//   b.timeout(ns); b.cooldown(ns);                        // 제한 시간: 들어간 뒤 ns 안에 자식이 안 끝나면 지금 잎을 ABORTED 로 떼고 FAILURE.
+//                                                         // 재사용 대기: 자식이 끝난(중단 포함) 뒤 ns 동안 들어오면 바로 FAILURE
+//   b.randomSequence(); b.randomSelector(); ... b.end();  // 들어올 때마다 자식 순서를 에이전트의 Rng 로 섞어 그 순서로 순차·선택
+//     b.weight(5); b.leaf<A>();                           //   weight: 바로 뒤 자식의 가중치(기본 1). 가중치 비례로 앞자리부터 뽑음(비복원)
+//   e.getComponent<BehaviorAgent>()->start(e, &tree, rootRng.split(id));   // 무작위 노드용 Rng(없으면 Rng() — 모두 같은 열)
+// 시계: BT 패스가 받은 dt(ns)를 더한 정수 시계(프레임 해상도). 같은 dt 열·같은 Rng·같은 블랙보드 쓰기면 같은 전이 열.
+// 반복의 자식이 잎 없이(조건만으로) 그 자리에서 끝나면 다음 회는 다음 BT 패스로 미룹니다(한 패스에서 끝없이 돌지 않게). 그동안 activeLeaf 는 NONE.
+// 감시 중단은 보통 순차·선택만 봅니다(무작위 순차·선택·장식자 아래의 조건은 감시 중단에 걸리지 않음).
 //
 // 잎: struct Chase { BehaviorStatus tick(uint64_t dtNs, const Entity&); void onEnter(const Entity&); void onExit(const Entity&, BehaviorStatus); }
 //     tick 은 필수, onEnter·onExit 는 있으면 부름. 기본 생성될 수 있어야 함(Manager 의 칸). 자료(타이머·대상)를 멤버로 가져도 됨.
@@ -46,6 +59,7 @@
 
 #include "yr_array.h"
 #include "yr_generic_update.h"
+#include "../math/yr_random.h"
 
 namespace yr {
 
@@ -90,7 +104,11 @@ namespace yr {
         friend class Blackboard;
         friend struct BehaviorPassAccess;
     public:
-        enum class Kind : uint8_t { SEQUENCE, SELECTOR, CONDITION, LEAF };
+        enum class Kind : uint8_t {
+            SEQUENCE, SELECTOR, CONDITION, LEAF,
+            RANDOM_SEQUENCE, RANDOM_SELECTOR,                               // W2a: 섞인 순서의 순차·선택
+            INVERT, SUCCEED, FAIL, REPEAT, RETRY, TIMEOUT, COOLDOWN,        // W2a: 장식자(자식 하나)
+        };
         static constexpr uint32_t NONE = UINT32_MAX;
         /// 노드를 몇 겹까지(뿌리 1). 감시 중단이 경로를 고정 칸에 담습니다.
         static constexpr uint32_t MAX_DEPTH = 64;
@@ -103,6 +121,8 @@ namespace yr {
         const char* name(uint32_t node) const noexcept { return nodes[node].name; }
         uint32_t wordSlotCount() const noexcept { return uint32_t(wordNames.size()); }
         uint32_t entitySlotCount() const noexcept { return uint32_t(entityNames.size()); }
+        /// 무작위 순차·선택 자식의 가중치(기본 1).
+        uint32_t weight(uint32_t node) const noexcept { return nodes[node].weight; }
 
     private:
         struct Node {
@@ -113,8 +133,12 @@ namespace yr {
             const detail::BehaviorLeafOps* leaf;
             detail::BehaviorCondition condition;
             const char* name;
+            uint64_t param;                     // 반복·재시도 횟수, 제한 시간·재사용 대기 ns
+            uint32_t weight;                    // 무작위 부모 아래에서의 가중치
+            uint32_t state;                     // 에이전트 노드 상태 칸의 첫 번호(없으면 NONE)
         };
         Array<Node> nodes;
+        uint32_t stateCount = 0;                // 에이전트마다의 노드 상태 칸 수(uint64_t)
         Array<uint32_t> watchKeys;
         Array<const char*> wordNames, entityNames;
         Array<uint8_t> wordWatched, entityWatched;   // 칸마다 감시하는 조건이 있는가
@@ -177,7 +201,8 @@ namespace yr {
         BehaviorAgent& operator=(BehaviorAgent&& o) noexcept;
 
         /// 블랙보드를 0·빈 핸들로 새로 잡고 뿌리부터 걷습니다(첫 잎의 onEnter 까지 바로). 돌던 잎은 ABORTED 로 뗍니다.
-        void start(const Entity& self, const BehaviorTree* tree);
+        /// rng: 무작위 순차·선택이 씀(보통 상위 Rng 의 split). 무작위 노드가 없으면 안 줘도 됨.
+        void start(const Entity& self, const BehaviorTree* tree, const Rng& rng = Rng());
         /// 돌던 잎을 ABORTED 로 떼고 멈춥니다. result() 는 ABORTED.
         void stop();
 
@@ -202,6 +227,12 @@ namespace yr {
         BehaviorStatus done = BehaviorStatus::RUNNING;   // 끝난 잎의 결과(BT 패스가 처리 전)
         BehaviorTransition last;
         uint32_t transitions = 0;
+        Array<uint64_t> nodeState;                       // 노드 상태 칸(BehaviorTree::Node::state) — start 때 0
+        Rng rng;
+        uint32_t parked = BehaviorTree::NONE;            // 다음 패스로 미룬 반복 노드
+        uint32_t expired = BehaviorTree::NONE;           // 만료된 제한 시간 노드(BT 패스가 처리 전)
+        uint64_t expiredGen = 0;
+        bool parkQueued = false;                         // BT 패스의 다음 패스 목록에 있음
     };
 
     /// 잎 래퍼 컴포넌트. 사용자 타입 T 의 tick 을 정적으로 부르고, 끝나면 BT 패스에 올립니다.
@@ -267,7 +298,20 @@ namespace yr {
         }
         void sequence(const char* name = nullptr) { open(BehaviorTree::Kind::SEQUENCE, name); }
         void selector(const char* name = nullptr) { open(BehaviorTree::Kind::SELECTOR, name); }
-        /// 연 순차·선택을 닫습니다.
+        void randomSequence(const char* name = nullptr) { open(BehaviorTree::Kind::RANDOM_SEQUENCE, name); }
+        void randomSelector(const char* name = nullptr) { open(BehaviorTree::Kind::RANDOM_SELECTOR, name); }
+        /// 장식자: 바로 뒤 노드 하나를 감쌈(end 없음).
+        void invert(const char* name = nullptr) { open(BehaviorTree::Kind::INVERT, name); }
+        void succeed(const char* name = nullptr) { open(BehaviorTree::Kind::SUCCEED, name); }
+        void fail(const char* name = nullptr) { open(BehaviorTree::Kind::FAIL, name); }
+        /// count: 최대 횟수(0 = 끝없이).
+        void repeat(uint32_t count, const char* name = nullptr) { open(BehaviorTree::Kind::REPEAT, name, count); }
+        void retry(uint32_t count, const char* name = nullptr) { open(BehaviorTree::Kind::RETRY, name, count); }
+        void timeout(uint64_t ns, const char* name = nullptr) { open(BehaviorTree::Kind::TIMEOUT, name, ns); }
+        void cooldown(uint64_t ns, const char* name = nullptr) { open(BehaviorTree::Kind::COOLDOWN, name, ns); }
+        /// 바로 뒤 자식의 가중치(1 이상). 그 자식의 부모가 무작위 순차·선택이어야 함.
+        void weight(uint32_t w);
+        /// 연 순차·선택(무작위 포함)을 닫습니다.
         void end();
         /// 조건. 감시 칸(BlackboardSlot 들)을 주면 감시 중단에 걸립니다.
         template<class... S> void condition(detail::BehaviorCondition fn, const char* name, S... watched) {
@@ -284,12 +328,13 @@ namespace yr {
         template<class T> static uint32_t keyOf(BlackboardSlot<T> s) {
             return detail::BlackboardKind<T>::ENTITY ? (s.index | detail::BEHAVIOR_ENTITY_KEY) : s.index;
         }
-        void open(BehaviorTree::Kind kind, const char* name);
+        void open(BehaviorTree::Kind kind, const char* name, uint64_t param = 0);
         void addCondition(detail::BehaviorCondition fn, const char* name, const uint32_t* keys, uint32_t count);
         void addLeaf(const detail::BehaviorLeafOps* ops, const char* name);
 
         BehaviorTree out;
-        Array<uint32_t> openStack;   // 열린 순차·선택
+        Array<uint32_t> openStack;   // 열린 순차·선택·장식자(장식자는 자식이 끝나면 저절로 닫힘)
+        uint32_t pendingWeight = 0;  // weight() 로 받아 다음 노드에 줄 가중치(0 = 없음)
         bool failed = false;
     };
 }
