@@ -1,0 +1,32 @@
+// 견본 굽는 스크립트 부품(spec-37 JIe — C++ 부품 Bob 을 옮김): update 에서 노드를 위아래로 흔듦. 칸은 툴 인스펙터에 뜨고 장 파일에 저장됩니다
+// (장 stages/demo.yrstage 의 satellite 에 붙어 있음 — C++ 판 때 저장한 값이 그대로 읽힘). 툴 안에서는 편집 표식이라 update 가 돌지 않습니다.
+namespace sample;
+
+use scene;
+use math;
+
+enum BobShape : uint8_t { SINE, TRIANGLE, SQUARE }
+
+part Bob {
+    float height = 0.25;
+    float<slider(0.5, 8, 0.5)> period = 2;
+    bool<check> enabled = true;
+    BobShape<dropdown> shape = SINE;
+    String<text> label;
+    vec4<color> tint = { 1, 1, 1, 1 };
+    @transient float time = 0;
+
+    void update(float dt, Entity self) {
+        if (!enabled || !(period > 0)) {
+            return;
+        }
+        auto t = self.getComponent<yr::StageTransform>();
+        if (!t) {
+            return;
+        }
+        time += dt;
+        auto p = t.transform.getLocalPosition();
+        p.y = height * yr::sin(time * 6.2831853 / period);
+        t.transform.setLocalPosition(p);
+    }
+}

@@ -1,0 +1,21 @@
+// unit/scripting_perf(spec-37 JIe 성능 시험): 구운 스크립트 부품. test_scripting_perf.cpp 의 C++ 부품 CppWave 와 같은 일을 합니다
+// (칸 읽고 쓰기·vec3 셈·엔진 math 의 yr::sin) — 둘의 update 시간이 잡음 안이어야 함(생성 코드의 쓸데없는 복사·감싸기 검사).
+namespace perf;
+
+use math;
+
+part ScriptWave {
+    vec3 base = { 0, 0, 0 };
+    vec3 velocity = { 1, 0.5, 0.25 };
+    float amplitude = 0.5;
+    float period = 2;
+    @transient float time = 0;
+    @transient vec3 pos = { 0, 0, 0 };
+
+    void update(float dt, Entity self) {
+        time += dt;
+        auto p = base + velocity * time;
+        p.y = p.y + amplitude * yr::sin(time * 6.2831853 / period);
+        pos = p;
+    }
+}

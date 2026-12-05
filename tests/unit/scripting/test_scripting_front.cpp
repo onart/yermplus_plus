@@ -92,6 +92,11 @@ static void testErrors() {
     CHECK(run("part A { float x; int32_t x; }").says("안에서 이름 'x' 가 겹칩니다"));
     // 타입
     CHECK(run("part A { Missing m; }").says("모르는 타입 'Missing'"));
+    {
+        // 안 풀린 타입에는 힌트·초깃값 검사를 하지 않음(자리 메움 bool 로 "초깃값이 'bool' 에 맞지 않습니다" 가 따라붙던 것)
+        const Run r = run("part A { int<slider(0, 9, 1)> n = 4; }");
+        CHECK(!r.ok && r.diags.size() == 1 && r.says("모르는 타입 'int'"));
+    }
     CHECK(run("part B { } part A { B b; }").says("칸 타입이 될 수 없습니다"));
     CHECK(run("struct S { T t; } struct T { S s; } part A { S s; }").says("자기 자신을 품습니다"));
     CHECK(run("struct S { S s; }").says("자기 자신을 품습니다"));

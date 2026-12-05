@@ -23,6 +23,7 @@ namespace yr {
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
     GpuTestBlock* createStageBlock();
+    GpuTestBlock* createScriptBlock();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
     GpuTestBlock* createSubpassBlock();
@@ -173,6 +174,7 @@ namespace yr {
         { "chainmsaa", "G9c chain MSAA: a 4-sample chain (HDR triangle subpass -> per-sample ToneMapper subpass reading the input per sample, resolved at the chain end) compared with a shader-resolve reference (4-sample pass of pre-tonemapped colors, average resolve) within 1/255, per-sample edge values present, rejections (plain input shader in a multisampled chain, multisample shader in a 1-sample chain, SAMPLE_ZERO result, keepSamples, depth result); CHAIN_MULTISAMPLE false -> 4-sample chain refused (notImplemented/skipped); YR_CHAIN_UNMERGED=1 for the unmerged Vulkan path; size 256x144, frames 2", createChainMsaaBlock },
         { "msaaperf", "G9a MSAA frame time and target memory per sample count 1/2/4/8 (measurement; --frames 200, YR_MSAAPERF_TRIS, YR_VK_NO_LAZY=1)", createMsaaPerfBlock },
         { "stage", "J2 stage file (built-in parts, yr:plane/yr:box shapes, material assets from an embedded pack) vs the same scene placed by code, forward Lit TONEMAPPED, halves byte-identical", createStageBlock },
+        { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },
         { "probegi", "RT3b surface probe GI with the HW ray query tracer: floor under a lit ceiling with a shadowing blocker and uniform sky vs a CPU hemisphere integral, geometry pool bytes vs the meshes (copyMesh), focus request paths", createProbeGIBlock },
         { "probeconv", "RT3d probe GI convergence: tile-1 reference vs default knobs, volume priority split, camera pan reprojection, light-on frames with/without focus request, clipmap invalidation dump, EXTERNAL tracer (judged at the end, --frames 1752)", createProbeConvBlock },

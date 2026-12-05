@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "units": {
+    "gputest": { "folder": "gputest", "mode": "hard", "refs": ["engine"] }
+  }
+}

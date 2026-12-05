@@ -68,6 +68,22 @@ namespace yr {
         inline bool nearEqual(float a, float b) { return std::fabs(a - b) <= VEC_EPSILON; }
     }
 
+    // ================================================================ 스칼라(float)
+    // 굽는 스크립트(spec-37 JIe)가 엔진 모듈 math 로 부르는 스칼라 함수 — std:: 의 float 판을 감쌉니다(라디안).
+    inline float sin(float x) { return std::sin(x); }
+    inline float cos(float x) { return std::cos(x); }
+    inline float tan(float x) { return std::tan(x); }
+    inline float asin(float x) { return std::asin(x); }
+    inline float acos(float x) { return std::acos(x); }
+    /// y/x 의 각(−π ~ π, 사분면은 부호로).
+    inline float atan2(float y, float x) { return std::atan2(y, x); }
+    inline float sqrt(float x) { return std::sqrt(x); }
+    inline float pow(float base, float exponent) { return std::pow(base, exponent); }
+    inline float floor(float x) { return std::floor(x); }
+    inline float ceil(float x) { return std::ceil(x); }
+    /// x − trunc(x / y)·y(부호는 x 를 따름).
+    inline float fmod(float x, float y) { return std::fmod(x, y); }
+
     // ================================================================ vec2
     struct vec2 {
         union {

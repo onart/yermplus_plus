@@ -903,7 +903,10 @@ namespace yrs {
                     }
                     for (Alias& a : d.aliases) { resolveAliasType(&a, &d, 0); }
                     for (Member& m : d.members) {
+                        // 타입이 안 풀리면 자리 메움 타입(bool)이라 힌트·초깃값 검사는 엉뚱한 오류만 더함 — 건너뜀
+                        const size_t before = diags_->size();
                         resolveType(&m.type, &d, 0);
+                        if (diags_->size() != before) { continue; }
                         checkHint(m.type);
                         checkInit(m);
                         if (m.type.kind == TypeRef::Kind::CPP && !m.transient) {

@@ -1,0 +1,21 @@
+{ "stage": 1, "nodes": [
+  { "key": "floor", "parts": [
+      { "type": "Transform", "position": [0, -0.6, 10] },
+      { "type": "RenderItem", "mesh": "yr:plane 10 15", "material": "stages/mats/floor", "motion": "STATIC",
+        "boundsMin": [-10, -0.01, -15], "boundsMax": [10, 0.01, 15] } ] },
+  { "key": "turner", "parts": [
+      { "type": "Transform", "position": [-1.1, 0, 6.5] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/red", "motion": "DYNAMIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] },
+      { "type": "Turn", "axis": [0, 1, 0], "step": 0.2, "turns": 3 } ] },
+  { "key": "still", "parts": [
+      { "type": "Transform", "position": [1.1, 0, 6.5] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/gold", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "sun", "parts": [
+      { "type": "Transform", "rotation": [0.35, 0.1, 0.05, 0.92963434] },
+      { "type": "Light", "kind": "DIRECTIONAL", "intensity": 1.2, "color": [1, 0.95, 0.85] } ] },
+  { "key": "cam", "parts": [
+      { "type": "Transform", "position": [0, 2, -1], "rotation": [0.14943813, 0, 0, 0.98877108] },
+      { "type": "Camera", "fovY": 0.9, "near": 0.1, "far": 100 } ] }
+] }

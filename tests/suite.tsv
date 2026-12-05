@@ -124,6 +124,7 @@ gpu	chainmsaa	256x144	2	1	0	0	-	-	-	사슬 MSAA(G9c): 블록이 표본마다 톤
 gpu	chainmsaa_unmerged	256x144	2	1	0	0	-	-	block=chainmsaa,env=YR_CHAIN_UNMERGED=1	사슬 MSAA 엮지 않은 판(Vulkan YR_CHAIN_UNMERGED — 서브패스마다 렌더 패스)
 gpu	msaaperf	-	200	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	stage	-	-	1	0	0	-	-	-	d3d12·gl3 가 8비트 1 차, 2·4 px(J3 부터 YR_GPUTEST_TOL=1 로 돌림, 2026-11-15 suite 로 옮김)
+gpu	script	-	-	0	0	0	-	tests/gpu/scripts/**	android_tol:1	굽는 스크립트 부품 Turn(spec-37 JIe) — PC 네 백엔드·웹 둘 그림 해시가 같음, S23(vulkan·gles3 같은 해시)은 Lit 톤 매핑에서 8비트 1 차 214 px(stage 와 같은 꼴, 2026-12-05)
 gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	-	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
 gpu	probeconv	-	1752	0	0	0	-	-	slow	끝에서 판정, d3d11·gl3 는 UNSUPPORTED 길
@@ -152,6 +153,7 @@ unit	raymask	-	-	-	-	-	-	-	-	-
 unit	sharedptr	-	-	-	-	-	-	-	-	-
 unit	stage	-	-	-	-	-	-	-	-	-
 unit	scripting	-	-	-	-	-	-	-	-	굽는 스크립트 생성기(spec-37 JIa): 시험이 생성기를 SCRIPTING_SRC 에서 직접 지어 씀, 생성 코드의 등록·장 왕복·Manager 고르기
+unit	scripting_perf	-	-	-	-	-	-	-	perf	굽는 스크립트 성능(spec-37 JIe): 같은 일 C++ 부품 vs 구운 스크립트 부품 update 시간(엔티티 2 만, 판 일곱 중앙값 비 1.10 이하), Release
 unit	storagetex	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함
 unit	indirectargs	-	-	-	-	-	-	-	-	-
 unit	tableslots	-	-	-	-	-	-	-	-	-

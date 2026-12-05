@@ -124,8 +124,16 @@ namespace yr::game {
     # 스텁: 단위 C++(헤더가 있으면)·엔진 모듈(엔진을 참조하는 단위가 있으면)
     set(stubs "")
     set(stub_includes -I "${_yr_scripting_src}" -I "${_yr_scripting_src}/core")
-    if(WIN32)
-        set(stub_defines -D YR_PLATFORM_WINDOWS -D YR_USE_VULKAN)   # 이름만 읽으므로 백엔드는 아무것이나 하나(yr_config.h 가 정확히 하나를 요구)
+    # 플랫폼은 대상의 것(스텁은 호스트 clang 이 읽지만 WINDOWS_ONLY·ANDROID_ONLY 등은 대상 기준), 백엔드는 이름만 읽으므로 아무것이나 하나
+    # (yr_config.h 가 정확히 하나를 요구).
+    if(ANDROID)
+        set(stub_defines -D YR_PLATFORM_ANDROID -D YR_USE_VULKAN)
+    elseif(EMSCRIPTEN)
+        set(stub_defines -D YR_PLATFORM_WEB -D YR_USE_WEBGPU)
+    elseif(WIN32)
+        set(stub_defines -D YR_PLATFORM_WINDOWS -D YR_USE_VULKAN)
+    else()
+        set(stub_defines -D YR_PLATFORM_LINUX -D YR_USE_VULKAN)
     endif()
     foreach(u ${units})
         if(unit_headers_${u})

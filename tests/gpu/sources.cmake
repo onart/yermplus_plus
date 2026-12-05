@@ -74,6 +74,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_hl_budget.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_hlperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_os2dperf.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_script.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_stage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_subpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp

@@ -1032,7 +1032,7 @@ node UI_RENDERER
 # ================================================================== 묶음 6: 도구·툴·시험·빌드·외부
 # 규칙(도구가 따름):
 #   - 시험 자신의 파일은 노드가 아니라 그 시험 것입니다: tests/gpu/block_<이름>.cpp(등록 표가 가리키는 파일)와 그 블록이 부르는 셰이더·자료,
-#     (자료 폴더: tests/gpu 의 shaders·models·stages·textures·sprites — sprites 는 spec-31 OS1c 시트·애니 JSON)
+#     (자료 폴더: tests/gpu 의 shaders·models·stages·scripts·textures·sprites — sprites 는 spec-31 OS1c 시트·애니 JSON, scripts 는 spec-37 JIe 굽는 스크립트)
 #     tests/unit/<이름>/, tests/tool/ 의 그 시험 스크립트·자료. 바뀌면 그 시험만 돕니다.
 #   - 셰이더 파일을 가진 노드는 SHADERC 에 기댑니다(도구가 확장자로 이음). 팩·글꼴·모델·KTX2 굽는 도구(PACK_TOOL·FONTBAKE·GLTF_TOOL·KTX_TOOL)는
 #     구운 결과를 실제로 읽는 시험을 그 도구 노드에 test 로 붙입니다(처음엔 'GPU 시험 틀 전체가 기댐'이었으나 select 시범에서 너무 넓어 고침).
@@ -1114,7 +1114,7 @@ node SCRIPTING_TOOL
   what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록 JIa, 굽기 단위·clang 스텁 JIb, 몸체 JIc, 언어 서버 --lsp·VS Code 확장 vscode/ JId)와 엔진 모듈 표. 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
   needs CONTAINERS JSON LOG NLOHMANN_JSON
   file  tools/yr_scripting/** src/yr_modules.json src/core/yr_scripting.h
-  test  unit/scripting tool/cli_mcp tool/export tool/lsp   # 생성 코드를 짓고 쓰는 시험, 언어 서버
+  test  unit/scripting unit/scripting_perf gpu/script tool/cli_mcp tool/export tool/lsp   # 생성 코드를 짓고 쓰는 시험, 성능, 전 대상 굽기(시험 앱), 언어 서버
 
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
@@ -1124,10 +1124,10 @@ node GPU_TEST_FRAME
   work  G8 GT
 
 node GPU_TEST_STAGE
-  what  장 블록 도우미(yr_gputest_stage_material.h: 시험 머티리얼을 장에서 부름) — shadow·lighting·deferred 블록만 씀
+  what  장 블록 도우미(yr_gputest_stage_material.h: 시험 머티리얼을 장에서 부름) — shadow·lighting·deferred·script 블록만 씀
   needs GPU_TEST_FRAME STAGE_SCENE LIT_ASSET
   file  tests/gpu/yr_gputest_stage_material.h
-  test  gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm
+  test  gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm gpu/script
   work  J
 
 node GPUTEST_SCRIPTS

@@ -1,0 +1,26 @@
+// gpu/script 블록(spec-37 JIe)의 굽는 스크립트 부품: 시험 앱(yerm_gputest_<b>, PC·웹·android)에 구워 들어가 장 파일(stages/script.yrstage)의
+// 상자를 돌립니다. 그림이 프레임 시간에 매이지 않도록 dt 대신 update 횟수를 세어 turns 번까지만 step 씩 돌고 멈춤
+// (찍는 프레임에는 늘 step * turns 만큼 돈 자리 — 블록이 C++ 로 같은 값을 셈해 견줌).
+namespace gputest;
+
+use scene;
+use math;
+
+part Turn {
+    vec3 axis = { 0, 1, 0 };
+    float step = 0.1;
+    int32_t turns = 4;
+    @transient int32_t ticks = 0;
+
+    void update(float dt, Entity self) {
+        if (ticks >= turns) {
+            return;
+        }
+        auto t = self.getComponent<yr::StageTransform>();
+        if (!t) {
+            return;
+        }
+        ticks += 1;
+        t.transform.setLocalRotation(yr::quat::rotation(axis, step * float(ticks)));
+    }
+}

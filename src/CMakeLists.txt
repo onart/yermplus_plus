@@ -305,6 +305,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none STAGE stages/lighting.yrstage lighting.yrstage"
             "stages none STAGE stages/deferred.yrstage deferred.yrstage"
             "stages none STAGE stages/shadow.yrstage shadow.yrstage"
+            "stages none STAGE stages/script.yrstage script.yrstage"
             "stages none STAGE stages/mesh_f_flat.yrstage mesh_f_flat.yrstage"
             "stages none STAGE stages/mesh_f_expand.yrstage mesh_f_expand.yrstage"
             "stages none STAGE stages/mesh_q_flat.yrstage mesh_q_flat.yrstage"
@@ -318,14 +319,20 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none MATERIAL stages/mats/glass mats/glass.txt"
             "stages none MATERIAL stages/mats/gray mats/gray.txt"
     )
+    # script 블록(spec-37 JIe): 굽기 단위 gputest(tests/gpu/scripts) — 앱마다 같은 산출을 함께 씀(대상 이름 yerm_gputest)
+    _yr_hard_scripts(yerm_gputest _gputest_yrs_sources _gputest_yrs_includes _gputest_yrs_target PROJECT ${_gputest_dir}/scripts/project.yrproject)
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})
         if(YR_PLATFORM STREQUAL "android")
-            add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers})
+            add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers} ${_gputest_yrs_sources})
             # yr_add_backend 와 같은 까닭(GameActivity JNI 진입점을 끌어옴)
             target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
         else()
-            add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers})
+            add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers} ${_gputest_yrs_sources})
+        endif()
+        target_include_directories(${app} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${_gputest_yrs_includes})   # 생성 코드는 "core/..." 꼴(src 기준)
+        if(_gputest_yrs_target)
+            add_dependencies(${app} ${_gputest_yrs_target})
         endif()
         get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
         get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
