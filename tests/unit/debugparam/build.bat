@@ -30,6 +30,6 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_debugparam.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_debugparam.cpp" "%ROOT%\src\core\yr_debug_param.cpp" "%ROOT%\src\core\yr_path.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_debugparam.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_debugparam.cpp" "%ROOT%\src\core\yr_debug_param.cpp" "%ROOT%\src\core\yr_path.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" || exit /b 1
 "%OUT%\test_debugparam.exe"
 exit /b %ERRORLEVEL%

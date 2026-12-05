@@ -163,7 +163,7 @@ add_executable(yr_shaderc
     ${YRSC_ENGINE_SHADERS}/yr_shader_blob.cpp
     ${YRSC_ENGINE_SHADERS}/yr_shader_strip.cpp
     ${YRSC_ENGINE_CORE}/yr_array.cpp
-    ${YRSC_ENGINE_CORE}/yr_log.cpp
+    ${YRSC_ENGINE_CORE}/yr_log.cpp ${YRSC_ENGINE_CORE}/yr_published.cpp
     ${YRSC_ENGINE_CORE}/yr_string.cpp
 )
 target_include_directories(yr_shaderc PRIVATE ${YRSC_ENGINE_SHADERS} ${YRSC_ENGINE_CORE})

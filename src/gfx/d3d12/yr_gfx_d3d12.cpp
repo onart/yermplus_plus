@@ -3,6 +3,7 @@
 #include "../../core/yr_log.h"
 #include "../../core/yr_frame_stats.h"
 #include "../../core/yr_gpu_profile.h"
+#include "../../core/yr_published.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -3552,14 +3553,13 @@ namespace yr {
             Array<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS SRV, 테이블 끝)
             Array<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
             Array<StorageUse> storageUses;                // 쓸 수 있는 저장 리소스마다(쓰는 버퍼·저장 텍스처, 샘플링 자리의 저장 텍스처 포함)
-            /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
-            /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
+            /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 게시하고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
+            /// Published 가 들고 있다가 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
                 Array<Variant> items;
-                UniquePtr<VariantList> older;
             };
             Array<const BufferObject*> updatable;         // 갱신 가능 정적 UBO·저장 버퍼(변형 열쇠의 순서)
-            std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
+            Published<VariantList> variants;      // 지금 판. 읽기는 잠그지 않음, 게시는 variantMutex 아래(기록 풀이 있을 때)
             UniquePtr<TableState> table;                        // 자원 표(TextureTable, spec-34 IBc)면 있음 — 변형 대신 표의 지금 사본
 
             ~SetObject() override { releaseGpu(); }
@@ -3571,11 +3571,13 @@ namespace yr {
                 }
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 변형을 만들 수 있음
                 if(ctx->pool) lock.lock();
-                VariantList* list = variants.exchange(nullptr, std::memory_order_relaxed);
-                if(list) {
-                    for(Variant& v : list->items) ctx->cbvSrvGpu.free(&v.range);
+                if(const VariantList* list = variants.load()) {
+                    for(const Variant& v : list->items) {
+                        auto range = v.range;   // 판은 읽기 전용(Published) — 곧 reset 으로 지우므로 칸 값만 복사해 돌려줌
+                        ctx->cbvSrvGpu.free(&range);
+                    }
                 }
-                delete list;
+                variants.reset();
             }
 
             /// 지금 사본 조합의 변형(값). 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
@@ -3588,7 +3590,7 @@ namespace yr {
                 }
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
-                const VariantList* list = variants.load(std::memory_order_acquire);
+                const VariantList* list = variants.load();
                 if(list) {
                     for(const Variant& v : list->items) {
                         if(v.key == key) {
@@ -3600,7 +3602,7 @@ namespace yr {
 
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
                 if(ctx->pool) lock.lock();
-                VariantList* head = variants.load(std::memory_order_relaxed);   // 잠그는 동안 다른 스레드가 같은 변형을 만들었을 수 있음
+                const VariantList* head = variants.load();   // 잠그는 동안 다른 스레드가 같은 변형을 만들었을 수 있음
                 if(head != list) {
                     for(const Variant& v : head->items) {
                         if(v.key == key) {
@@ -3675,8 +3677,7 @@ namespace yr {
                 auto next = makeUnique<VariantList>();
                 if(head) next->items = head->items.clone();
                 next->items.pushBack(v);
-                next->older.reset(head);
-                variants.store(next.release(), std::memory_order_release);
+                variants.publish(std::move(next));
                 *out = v;
                 return S_OK;
             }

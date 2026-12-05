@@ -24,6 +24,6 @@ set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
 
-cl %FLAGS% /Fe:"%OUT%\test_hl_tiles.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_hl_tiles.cpp" "%ROOT%\src\scene\yr_light2d_tiles.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+cl %FLAGS% /Fe:"%OUT%\test_hl_tiles.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_hl_tiles.cpp" "%ROOT%\src\scene\yr_light2d_tiles.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
 "%OUT%\test_hl_tiles.exe"
 exit /b %ERRORLEVEL%

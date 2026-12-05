@@ -27,6 +27,6 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_camera2d.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_camera2d.cpp" "%ROOT%\src\scene\yr_camera_rig2d.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_camera2d.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_camera2d.cpp" "%ROOT%\src\scene\yr_camera_rig2d.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
 "%OUT%\test_camera2d.exe"
 exit /b %ERRORLEVEL%

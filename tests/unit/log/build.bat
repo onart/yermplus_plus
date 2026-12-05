@@ -34,6 +34,6 @@ if "%MODE%"=="clang" (
     set "FLAGS=%FLAGS% /O2 /MT"
     set "MP="
 )
-"%CC%" %FLAGS% %MP% /Fe:"%OUT%\test_log.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_log.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+"%CC%" %FLAGS% %MP% /Fe:"%OUT%\test_log.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_log.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
 "%OUT%\test_log.exe"
 exit /b %ERRORLEVEL%

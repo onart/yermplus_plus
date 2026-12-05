@@ -1,10 +1,13 @@
 #include "yr_log.h"
+#include "yr_published.h"
+#include "yr_unique_ptr.h"
 
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <ostream>
 #include <sstream>
@@ -64,8 +67,19 @@ namespace yr {
         // ---------------------------------------------------------------- 받는 쪽·알림 상태
         // 동적 꼴(spec-17 T5)도 이 파일이 엔진 DLL 에 들어가 한 벌입니다. 다른 모듈은 아래 함수(DLL 이 내보냄)로만 닿습니다.
         namespace {
-            std::atomic<LogSink> logSink{ nullptr };
-            std::atomic<void*> logSinkUser{ nullptr };
+            /// 받는 쪽 한 쌍(함수와 그 user 를 한 판으로 — 따로 바꾸면 새 함수에 옛 user 가 섞여 읽힐 수 있음).
+            struct SinkPair {
+                LogSink sink;
+                void* user;
+            };
+            /// 받는 쪽 판들. 첫 쓰임에 만들고 놓지 않습니다(정적 소멸 중에도 다른 스레드가 로그를 쓸 수 있어 판을 끝까지 둠 —
+            /// 판 수는 setLogSink 를 부른 횟수). engine_dll 의 table() 과 같은 꼴.
+            Published<SinkPair>& sinkVersions() {
+                static Published<SinkPair>* const p = new Published<SinkPair>;
+                return *p;
+            }
+            /// setLogSink 끼리의 차례(Published 의 게시는 부르는 쪽 잠금). yr::Mutex 는 Debug 에서 이 로그를 부르므로 std::mutex.
+            std::mutex sinkWrite;
             /// 걸린 알림 창(기본 없음 = 로그만 남기고 계속). 앱 들머리가 시험이 아닐 때 겁니다(yr_app_main.cpp).
             std::atomic<DebugAlertDialog> debugAlertDialog{ nullptr };
             /// 지금까지 난 알림 수(시험이 셈).
@@ -81,9 +95,8 @@ namespace yr {
             // 웹(emscripten)도 stdout 이 브라우저 콘솔로 갑니다.
             std::fputs(line, stdout);
 #endif
-            if (const LogSink sink = logSink.load(std::memory_order_acquire)) {
-                sink(level, line, std::strlen(line), logSinkUser.load(std::memory_order_acquire));
-            }
+            const SinkPair* s = sinkVersions().load();
+            if (s && s->sink) { s->sink(level, line, std::strlen(line), s->user); }
         }
 
         bool debuggerPresent() noexcept {
@@ -132,9 +145,13 @@ namespace yr {
     } // namespace detail
 
     LogSink setLogSink(LogSink sink, void* user, void** previousUser) noexcept {
-        void* const oldUser = detail::logSinkUser.exchange(user, std::memory_order_acq_rel);
-        if (previousUser) { *previousUser = oldUser; }
-        return detail::logSink.exchange(sink, std::memory_order_acq_rel);
+        std::lock_guard<std::mutex> lock(detail::sinkWrite);
+        Published<detail::SinkPair>& versions = detail::sinkVersions();
+        const detail::SinkPair* old = versions.load();
+        if (previousUser) { *previousUser = old ? old->user : nullptr; }
+        const LogSink oldSink = old ? old->sink : nullptr;
+        versions.publish(makeUnique<detail::SinkPair>(detail::SinkPair{ sink, user }));
+        return oldSink;
     }
 
     DebugAlertDialog setDebugAlertDialog(DebugAlertDialog dialog) noexcept {

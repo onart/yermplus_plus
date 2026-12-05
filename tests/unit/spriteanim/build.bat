@@ -27,6 +27,6 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_spriteanim.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_spriteanim.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\scene\yr_sprite_anim.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_spriteanim.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_spriteanim.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\scene\yr_sprite_anim.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" || exit /b 1
 "%OUT%\test_spriteanim.exe"
 exit /b %ERRORLEVEL%

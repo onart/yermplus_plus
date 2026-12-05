@@ -3,6 +3,7 @@
 #include "../../core/yr_log.h"
 #include "../../core/yr_frame_stats.h"
 #include "../../core/yr_gpu_profile.h"
+#include "../../core/yr_published.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -4780,18 +4781,15 @@ namespace yr {
             Array<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS)
             Array<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
             bool inputDepth = false;                            // inputAttachments 의 마지막이 깊이 첨부(레이아웃 DEPTH_STENCIL_READ_ONLY)
-            /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
-            /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
+            /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 게시하고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
+            /// Published 가 들고 있다가 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
                 Array<Variant> items;
-                UniquePtr<VariantList> older;
             };
             bool writesStorage = false;                         // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
             Array<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
-            std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
+            Published<VariantList> variants;      // 지금 판. 읽기는 잠그지 않음, 게시는 variantMutex 아래(기록 풀이 있을 때)
             UniquePtr<TableState> table;                        // 자원 표(TextureTable, spec-34 IBc)면 있음 — 변형 대신 표의 지금 사본
-
-            ~SetObject() { delete variants.load(std::memory_order_relaxed); }
 
             /// 지금 사본 조합의 세트. 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
             /// 병렬 기록 노드의 작업 스레드도 부릅니다. 찾기는 내보낸 판을 잠금 없이 읽고(그리기마다 불려 잠그면 스레드끼리 다툼 —
@@ -4803,7 +4801,7 @@ namespace yr {
                 }
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
-                const VariantList* list = variants.load(std::memory_order_acquire);
+                const VariantList* list = variants.load();
                 if(list) {
                     for(const Variant& v : list->items) {
                         if(v.key == key) {
@@ -4815,7 +4813,7 @@ namespace yr {
 
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
                 if(ctx->pool) lock.lock();
-                VariantList* head = variants.load(std::memory_order_relaxed);   // 잠그는 동안 다른 스레드가 같은 변형을 만들었을 수 있음
+                const VariantList* head = variants.load();   // 잠그는 동안 다른 스레드가 같은 변형을 만들었을 수 있음
                 if(head != list) {
                     for(const Variant& v : head->items) {
                         if(v.key == key) {
@@ -4907,8 +4905,7 @@ namespace yr {
                 auto next = makeUnique<VariantList>();
                 if(head) next->items = head->items.clone();
                 next->items.pushBack(v);
-                next->older.reset(head);
-                variants.store(next.release(), std::memory_order_release);
+                variants.publish(std::move(next));
                 *out = v.set;
                 return VK_SUCCESS;
             }
@@ -4924,7 +4921,7 @@ namespace yr {
             if(vma) {
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 풀에서 변형을 만들 수 있음
                 if(ctx->pool) lock.lock();
-                if(const SetObject::VariantList* list = s->variants.load(std::memory_order_relaxed)) {
+                if(const SetObject::VariantList* list = s->variants.load()) {
                     for(const SetObject::Variant& v : list->items) ctx->descriptorPools.free(ctx->device, *v.block, *s->layout, v.set);
                 }
             }
@@ -4940,7 +4937,7 @@ namespace yr {
                 s->table->copyCount = 0;
                 return;
             }
-            delete s->variants.exchange(nullptr, std::memory_order_relaxed);   // 풀이 곧 통째로 놓임
+            s->variants.reset();   // 풀이 곧 통째로 놓임
         }
 
         /// 자원 표 사본 하나에 바뀐 칸(slotVersion > 사본의 판)만 씁니다(spec-34 IBc).
@@ -10274,7 +10271,7 @@ namespace yr {
             for(uint32_t i = 0; i < a->copyCount; ++i) nameVk(n, GpuDebugObjectType::BUFFER, a->copies[i].buffer);
         }
         else if(v->destroy == destroySet) {
-            const SetObject::VariantList* list = static_cast<SetObject*>(v)->variants.load(std::memory_order_acquire);
+            const SetObject::VariantList* list = static_cast<SetObject*>(v)->variants.load();
             if(list) for(const SetObject::Variant& x : list->items) nameVk(n, GpuDebugObjectType::SET, x.set);
         }
         else if(v->destroy == destroyRenderPassObject) {

@@ -109,7 +109,7 @@ add_executable(yr_fontbake
     yr_fontbake.cpp
     ${YRFB_ENGINE_FONT}/yr_font_format.h
     ${YRFB_ENGINE_CORE}/yr_array.cpp
-    ${YRFB_ENGINE_CORE}/yr_log.cpp
+    ${YRFB_ENGINE_CORE}/yr_log.cpp ${YRFB_ENGINE_CORE}/yr_published.cpp
     ${YRFB_ENGINE_CORE}/yr_map.cpp
     ${YRFB_ENGINE_CORE}/yr_string.cpp
     ${YRFB_ENGINE_CORE}/yr_time.cpp

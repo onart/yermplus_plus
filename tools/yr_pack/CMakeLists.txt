@@ -67,7 +67,7 @@ add_executable(yr_pack
     yr_pack.cpp
     ${YRPK_ENGINE_CORE}/yr_pack_format.h
     ${YRPK_ENGINE_CORE}/yr_array.cpp
-    ${YRPK_ENGINE_CORE}/yr_log.cpp
+    ${YRPK_ENGINE_CORE}/yr_log.cpp ${YRPK_ENGINE_CORE}/yr_published.cpp
     ${YRPK_ENGINE_CORE}/yr_map.cpp
     ${YRPK_ENGINE_CORE}/yr_string.cpp
     # 나누기(--split, spec-26)의 셰이더 벗기기

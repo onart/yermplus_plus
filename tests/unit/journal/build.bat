@@ -30,7 +30,7 @@ set "FLAGS=%BASE% /W4 /WX /I"%JOURNAL_SRC%" /I"%ROOT%\tool\ouroboros""
 rem Engine string/json objects build once per mode (deps); the journal and the test build every time.
 if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
 if not exist "%OUT%\deps\yr_json.obj" (
-    cl %BASE% /W3 /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
+    cl %BASE% /W3 /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" || exit /b 1
 )
 cl %FLAGS% /Fe:"%OUT%\test_journal.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_journal.cpp" "%JOURNAL_SRC%\yr_tool_journal.cpp" "%OUT%\deps\*.obj" || exit /b 1
 if "%MODE%"=="mut" exit /b 0

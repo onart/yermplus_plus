@@ -27,6 +27,6 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_textmirror.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_textmirror.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_textmirror.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_textmirror.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" || exit /b 1
 "%OUT%\test_textmirror.exe"
 exit /b %ERRORLEVEL%

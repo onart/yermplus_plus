@@ -18,7 +18,7 @@ for MODE in $MODES; do
     if [ "$MODE" = "release" ]; then
         FLAGS="$FLAGS -DNDEBUG"
     else
-        SRCS="$SRCS $ROOT/src/core/yr_log.cpp $ROOT/src/core/yr_array.cpp $ROOT/src/core/yr_map.cpp $ROOT/src/core/yr_string.cpp"
+        SRCS="$SRCS $ROOT/src/core/yr_log.cpp $ROOT/src/core/yr_published.cpp $ROOT/src/core/yr_array.cpp $ROOT/src/core/yr_map.cpp $ROOT/src/core/yr_string.cpp"
     fi
     echo "== tsan $MODE ($CXX)"
     $CXX $FLAGS -o "$OUT/test_mutex" $SRCS

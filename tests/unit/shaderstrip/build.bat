@@ -84,6 +84,6 @@ if "%MODE%"=="asan" (
 )
 mkdir "%OUT%\obj" "%OUT%\obj_c"
 cl %CFLAGS% /MP /c /Fo:"%OUT%\obj_c\\" /Fd:"%OUT%\obj_c\\" "%ROOT%\externals\zstd\common\*.c" "%ROOT%\externals\zstd\decompress\*.c" "%ROOT%\externals\lz4\lz4.c" || exit /b 1
-cl %FLAGS% /MP /Fe:"%OUT%\test_shaderstrip.exe" /Fo:"%OUT%\obj\\" /Fd:"%OUT%\obj\\" "%~dp0test_shaderstrip.cpp" "%ROOT%\src\shaders\yr_shader_strip.cpp" "%ROOT%\src\shaders\yr_shader_blob.cpp" "%ROOT%\src\platform\yr_file.cpp" "%ROOT%\src\platform\yr_file_std.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%OUT%\obj_c\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test_shaderstrip.exe" /Fo:"%OUT%\obj\\" /Fd:"%OUT%\obj\\" "%~dp0test_shaderstrip.cpp" "%ROOT%\src\shaders\yr_shader_strip.cpp" "%ROOT%\src\shaders\yr_shader_blob.cpp" "%ROOT%\src\platform\yr_file.cpp" "%ROOT%\src\platform\yr_file_std.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%OUT%\obj_c\*.obj" || exit /b 1
 "%OUT%\test_shaderstrip.exe" "%OUT%" 4 %REFUSED%
 exit /b %ERRORLEVEL%

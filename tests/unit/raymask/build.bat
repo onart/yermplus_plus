@@ -38,13 +38,13 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_raymask.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%RAYMASK_SRC%\test_raymask.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_raymask.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%RAYMASK_SRC%\test_raymask.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" || exit /b 1
 if "%MODE%"=="mut" exit /b 0
 "%OUT%\test_raymask.exe"
 exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -I"%RAYMASK_SRC%" -I"%~dp0." -o "%OUT%\test_raymask" "%RAYMASK_SRC%\test_raymask.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" -llog || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -I"%RAYMASK_SRC%" -I"%~dp0." -o "%OUT%\test_raymask" "%RAYMASK_SRC%\test_raymask.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" -llog || exit /b 1
 echo ndk build OK: %OUT%\test_raymask
 exit /b 0

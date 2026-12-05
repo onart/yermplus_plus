@@ -28,7 +28,7 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS /DYR_PLATFORM_WINDOWS /Od /MTd /Zi /I"%ROOT%\src\core""
-cl %FLAGS% /MP /Fe:"%OUT%\test_debugalert.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_debugalert.cpp" "%ROOT%\src\platform\yr_debug_alert_pc.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" user32.lib || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test_debugalert.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_debugalert.cpp" "%ROOT%\src\platform\yr_debug_alert_pc.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" user32.lib || exit /b 1
 if "%MODE%"=="dialog" (
     "%OUT%\test_debugalert.exe" dialog
     exit /b !ERRORLEVEL!
@@ -38,12 +38,12 @@ exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O0 -g -Wall -Wextra -Werror -static-libstdc++ -DYR_PLATFORM_ANDROID -I"%ROOT%\src\core" -o "%OUT%\test_debugalert" "%~dp0test_debugalert.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" -llog || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O0 -g -Wall -Wextra -Werror -static-libstdc++ -DYR_PLATFORM_ANDROID -I"%ROOT%\src\core" -o "%OUT%\test_debugalert" "%~dp0test_debugalert.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" -llog || exit /b 1
 echo [debugalert] built %OUT%\test_debugalert
 exit /b 0
 
 :web
 rem Needs em++ on PATH (run emsdk_env first) and node; stdout is the browser console path.
-call em++ -std=c++17 -O0 -Wall -Wextra -Werror -fno-exceptions -DYR_PLATFORM_WEB -pthread -sPROXY_TO_PTHREAD -sPTHREAD_POOL_SIZE=10 -sEXIT_RUNTIME -I"%ROOT%\src\core" -o "%OUT%\test_debugalert.js" "%~dp0test_debugalert.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+call em++ -std=c++17 -O0 -Wall -Wextra -Werror -fno-exceptions -DYR_PLATFORM_WEB -pthread -sPROXY_TO_PTHREAD -sPTHREAD_POOL_SIZE=10 -sEXIT_RUNTIME -I"%ROOT%\src\core" -o "%OUT%\test_debugalert.js" "%~dp0test_debugalert.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
 node "%OUT%\test_debugalert.js"
 exit /b %ERRORLEVEL%

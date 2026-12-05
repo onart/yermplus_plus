@@ -35,7 +35,7 @@ set "PAR=/MP"
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
 if "%MODE%"=="debug" (
     set "FLAGS=%FLAGS% /Od /MTd /Zi /DYR_PLATFORM_WINDOWS"
-    set "EXTRA="%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp""
+    set "EXTRA="%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp""
 )
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address /DNDEBUG"
 if "%MODE%"=="clang" (

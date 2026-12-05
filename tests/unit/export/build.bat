@@ -30,7 +30,7 @@ set "FLAGS=%BASE% /W4 /WX /I"%EXPORT_SRC%" /I"%ROOT%\tool\ouroboros""
 rem Engine string/json objects and the game build (GameBuild, linked by ExportChain) build once per mode (deps); the export code and the test every time.
 if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
 if not exist "%OUT%\deps\yr_tool_game.obj" (
-    cl %BASE% /W3 /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\tool\ouroboros\yr_tool_game.cpp" || exit /b 1
+    cl %BASE% /W3 /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\tool\ouroboros\yr_tool_game.cpp" || exit /b 1
 )
 cl %FLAGS% /Fe:"%OUT%\test_export.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_export.cpp" "%EXPORT_SRC%\yr_tool_export.cpp" "%EXPORT_SRC%\yr_tool_project.cpp" "%OUT%\deps\*.obj" || exit /b 1
 if "%MODE%"=="mut" exit /b 0

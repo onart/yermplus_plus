@@ -35,7 +35,7 @@ if "%MODE%"=="clang" (
 )
 
 set "TESTS="%~dp0test_containers.cpp" "%~dp0test_array.cpp" "%~dp0test_string.cpp" "%~dp0test_hash_map.cpp" "%~dp0test_map.cpp" "%~dp0test_deque.cpp" "%~dp0test_misc.cpp""
-set "CORE="%SRC%\yr_array.cpp" "%SRC%\yr_string.cpp" "%SRC%\yr_hash_map.cpp" "%SRC%\yr_map.cpp" "%SRC%\yr_deque.cpp" "%SRC%\yr_ticket_vector.cpp" "%SRC%\yr_log.cpp""
+set "CORE="%SRC%\yr_array.cpp" "%SRC%\yr_string.cpp" "%SRC%\yr_hash_map.cpp" "%SRC%\yr_map.cpp" "%SRC%\yr_deque.cpp" "%SRC%\yr_ticket_vector.cpp" "%SRC%\yr_log.cpp" "%SRC%\yr_published.cpp""
 "%CC%" %FLAGS% %MP% /Fe:"%OUT%\test_containers.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" %TESTS% %CORE% || exit /b 1
 "%OUT%\test_containers.exe"
 exit /b %ERRORLEVEL%

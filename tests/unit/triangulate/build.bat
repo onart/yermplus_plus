@@ -27,6 +27,6 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_triangulate.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_triangulate.cpp" "%ROOT%\src\scene\yr_triangulate.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_triangulate.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_triangulate.cpp" "%ROOT%\src\scene\yr_triangulate.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
 "%OUT%\test_triangulate.exe"
 exit /b %ERRORLEVEL%
