@@ -1111,6 +1111,13 @@ node IMGCMP
   file  tools/yr_imgcmp/**
   work  G8
 
+node VECTRACE
+  what  벡터 트레이스 도구(yr_vectrace, spec-43 VT): 비트맵 → 채움 윤곽(직선·베지어) → SVG / 다시 래스터, 핵심은 core/(android 2단도 씀)
+  needs CONTAINERS LOG TIME PUBLISHED STB
+  file  tools/yr_vectrace/**
+  test  unit/vectrace
+  work  VT
+
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)
   file  tools/yr_gpulock/**
@@ -1246,8 +1253,8 @@ node STB_VORBIS
   sym   externals/stb/stb_vorbis.c *
   work  CORE
 node STB
-  what  stb_image_write·stb_rect_pack·stb_truetype
-  file  externals/stb/stb_image_write.h externals/stb/stb_rect_pack.h externals/stb/stb_truetype.h externals/stb/LICENSE
+  what  stb_image·stb_image_write·stb_rect_pack·stb_truetype
+  file  externals/stb/stb_image.h externals/stb/stb_image_write.h externals/stb/stb_rect_pack.h externals/stb/stb_truetype.h externals/stb/LICENSE
   work  G8
 node BASISU
   file  externals/basisu/**

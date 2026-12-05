@@ -1,0 +1,23 @@
+# testrec_cov=1	test=unit/vectrace	tree=d82101d7e0bb499e29bb1bc380a4bf14d9e51467	commit=81e71de2e5840bbe2139b9d9d893afa848f053c3
+# files=20
+path	kind	blob	hit	funcs
+src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	c1e6e81d7292236c3228b9e1191342570fba6c16	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_published.cpp	whole	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	-	-
+src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_time.cpp	whole	eebddf74275e79063ca09f6b0fb5b6936c748966	-	-
+src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
+tests/unit/vectrace/build.bat	whole	4442a679136e693a6d5f8e0d32b412b2951a5bc7	-	-
+tests/unit/vectrace/test_vectrace.cpp	whole	d78016731858c6fb9884a4f9c812e3e886c39a9f	-	-
+tools/yr_vectrace/core/yr_vectrace.cpp	whole	a3276fd045db21e9bef9af8b2107e80360c5efd9	-	-
+tools/yr_vectrace/core/yr_vectrace.h	whole	551f127a0df687672951122ca6ad20070cf49ecf	-	-
