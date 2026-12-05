@@ -304,6 +304,7 @@ namespace yr {
                 // ---------------------------------------------------- 모서리
                 // 점마다 앞뒤로 호 길이 window 이상 떨어진 점(반 바퀴까지)을 보고 꺾이는 각을 잽니다.
                 angle_.resize(n);
+                tmp_.resize(n);   // 가까운 각(봉우리 자리 고르기용, 다듬기 전까지 빌려 씀)
                 for(size_t i = 0; i < n; ++i) {
                     const double px = pts_[i * 2];
                     const double py = pts_[i * 2 + 1];
@@ -330,7 +331,52 @@ namespace yr {
                     const double cx = pts_[f * 2] - px;
                     const double cy = pts_[f * 2 + 1] - py;
                     const double turn = std::atan2(ax * cy - ay * cx, ax * cx + ay * cy);
-                    angle_[i] = (turn < 0 ? -turn : turn) * (180.0 / 3.14159265358979323846);
+                    double deg = (turn < 0 ? -turn : turn) * (180.0 / 3.14159265358979323846);
+                    tmp_[i] = deg;
+
+                    // 먼 각: 꼭짓점 둘레(window 안)를 건너뛰고 앞뒤 window ~ 3 × window 의 두 현이 이루는 각에서, 그 바깥
+                    // 3 × window ~ 5 × window 현과 견준 변의 휨을 뺀 것. 두 값 래스터가 모서리 끝을 1 픽셀 안팎 깎아도 곧은 변 모서리는
+                    // 제 각이 나오고, 원은(휨이 고르니) 0. 변이 짧아 옆 모서리가 끼면 휨이 커져 작아지므로 위의 각이 남습니다.
+                    size_t far[2][3] = { { b, b, b }, { f, f, f } };   // [뒤·앞][window · 3 × window · 5 × window 자리]
+                    bool farOk = true;
+                    for(int side = 0; side < 2 && farOk; ++side) {
+                        size_t j = far[side][0];
+                        double arc = 0;
+                        for(int lv = 1; lv < 3 && farOk; ++lv) {
+                            const double goal = (2.0 * lv) * window;   // 처음 window 에서 2 × window, 4 × window 더
+                            size_t step = 0;
+                            while(arc < goal && step < n / 2) {
+                                const size_t nj = side == 0 ? (j == 0 ? n - 1 : j - 1) : (j + 1 == n ? 0 : j + 1);
+                                const double ddx = pts_[nj * 2] - pts_[j * 2];
+                                const double ddy = pts_[nj * 2 + 1] - pts_[j * 2 + 1];
+                                arc += std::sqrt(ddx * ddx + ddy * ddy);
+                                j = nj;
+                                ++step;
+                            }
+                            if(arc < goal || j == i) { farOk = false; }
+                            far[side][lv] = j;
+                        }
+                    }
+                    if(farOk) {
+                        // 현: 뒤 바깥(B3 → B2), 뒤 안(B2 → B1), 앞 안(F1 → F2), 앞 바깥(F2 → F3).
+                        double chx[4];
+                        double chy[4];
+                        const size_t from[4] = { far[0][2], far[0][1], far[1][0], far[1][1] };
+                        const size_t to[4] = { far[0][1], far[0][0], far[1][1], far[1][2] };
+                        for(int k = 0; k < 4; ++k) {
+                            chx[k] = pts_[to[k] * 2] - pts_[from[k] * 2];
+                            chy[k] = pts_[to[k] * 2 + 1] - pts_[from[k] * 2 + 1];
+                        }
+                        const double farTurn = std::atan2(chx[1] * chy[2] - chy[1] * chx[2], chx[1] * chx[2] + chy[1] * chy[2]);
+                        const double bendB = std::atan2(chx[0] * chy[1] - chy[0] * chx[1], chx[0] * chx[1] + chy[0] * chy[1]);
+                        const double bendF = std::atan2(chx[2] * chy[3] - chy[2] * chx[3], chx[2] * chx[3] + chy[2] * chy[3]);
+                        // 크기로 뺌: 곧은 변 위 점의 바깥 현이 옆 모서리를 넘으면 휨만 크고 먼 각은 0 이라 0 아래 → 0.
+                        const double rest = (farTurn < 0 ? -farTurn : farTurn) - (bendB < 0 ? -bendB : bendB) - (bendF < 0 ? -bendF : bendF);
+                        const double farDeg = rest > 0 ? rest * (180.0 / 3.14159265358979323846) : 0.0;
+                        // 꼭짓점 자체도 꺾여 있을 때만(가까운 각 ≥ 0.4 × 먼 각) — 모서리 옆 몇 픽셀의 점(한쪽 현이 모서리를 넘음)은 가까운 각이 거의 0.
+                        if(deg >= 0.4 * farDeg) { deg = farDeg > deg ? farDeg : deg; }
+                    }
+                    angle_[i] = deg;
                 }
                 // 모서리: 각이 cornerDeg 보다 크고 앞뒤 두 점보다 클 때(같으면 앞의 것만) — 한 모서리가 이웃 점 여럿으로 번지지 않게.
                 corner_.resize(n);
@@ -338,17 +384,23 @@ namespace yr {
                 for(size_t i = 0; i < n; ++i) {
                     corner_[i] = 0;
                     if(angle_[i] <= cornerDeg) { continue; }
-                    // 견주는 이웃은 호 길이 window 안의 것만(멀리 떨어진 다른 모서리와 견주지 않게).
+                    // 견주는 이웃은 거리 2 × window 안의 모서리 후보(먼 각이 꼭짓점 둘레 그만큼 높게 퍼짐). 견주는 값은 가까운 각 —
+                    // 먼 각은 한쪽 변이 원호면 꼭짓점에서 멀어질수록 커져 자리를 밀어내므로, 자리는 가장 날카로운 점으로.
+                    const double reachSq = 4.0 * window * window;
                     bool peak = true;
-                    for(size_t k = 1; k <= 2 && k < n; ++k) {
+                    for(size_t k = 1; k < n / 2 + 1 && peak; ++k) {
                         const size_t jb = (i + n - k) % n;
-                        const size_t jf = (i + k) % n;
                         const double bx = pts_[jb * 2] - pts_[i * 2];
                         const double by = pts_[jb * 2 + 1] - pts_[i * 2 + 1];
+                        if(bx * bx + by * by >= reachSq) { break; }
+                        if(angle_[jb] > cornerDeg && tmp_[jb] >= tmp_[i]) { peak = false; }
+                    }
+                    for(size_t k = 1; k < n / 2 + 1 && peak; ++k) {
+                        const size_t jf = (i + k) % n;
                         const double fx = pts_[jf * 2] - pts_[i * 2];
                         const double fy = pts_[jf * 2 + 1] - pts_[i * 2 + 1];
-                        if(bx * bx + by * by < window * window && angle_[jb] >= angle_[i]) { peak = false; }
-                        if(fx * fx + fy * fy < window * window && angle_[jf] > angle_[i]) { peak = false; }
+                        if(fx * fx + fy * fy >= reachSq) { break; }
+                        if(angle_[jf] > cornerDeg && tmp_[jf] > tmp_[i]) { peak = false; }
                     }
                     if(!peak) { continue; }
                     corner_[i] = 1;

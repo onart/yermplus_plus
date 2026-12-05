@@ -490,6 +490,75 @@ static void testCorners() {
     }
 }
 
+static void testRotatedRectSweep() {
+    // 돌린 직사각형 훑기: 크기 셋 × 각 0~87°(3° 간격) × 가운데 옮김 넷 × 두 값·안티에일리어싱, 매끄러움 0·0.5·1 마다
+    // 직선 넷(꼭짓점이 참 모서리에서 1 픽셀 안)인 비율. 두 값 래스터가 깎은 모서리도 모서리로 잡혀야 함.
+    VectorTracer tracer;
+    TraceResult r;
+    static const double kSize[3][2] = { { 14, 8 }, { 9, 9 }, { 5, 12 } };
+    int good[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };   // [매끄러움][두 값·aa]
+    int goodSize[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };   // [매끄러움][크기]
+    int total[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    Canvas b(48, 48);
+    for (int sz = 0; sz < 3; ++sz) {
+        for (int ang = 0; ang < 90; ang += 3) {
+            for (int off = 0; off < 4; ++off) {
+                for (int aa = 0; aa < 2; ++aa) {
+                    const double an = ang * 3.14159265358979323846 / 180.0;
+                    const double ca = std::cos(an), sa = std::sin(an);
+                    const double cx = 24 + off * 0.25, cy = 24 + off * 0.13, hw = kSize[sz][0], hh = kSize[sz][1];
+                    const int ns = aa ? 8 : 1;
+                    for (uint32_t y = 0; y < b.h; ++y) {
+                        for (uint32_t x = 0; x < b.w; ++x) {
+                            int hits = 0;
+                            for (int sy = 0; sy < ns; ++sy) {
+                                for (int sx = 0; sx < ns; ++sx) {
+                                    const double px = x + (sx + 0.5) / ns - cx, py = y + (sy + 0.5) / ns - cy;
+                                    const double u = px * ca + py * sa, v = -px * sa + py * ca;
+                                    hits += (std::fabs(u) <= hw && std::fabs(v) <= hh) ? 1 : 0;
+                                }
+                            }
+                            b.ink(x, y, uint32_t(hits * 255 / (ns * ns)));
+                        }
+                    }
+                    for (int si = 0; si < 3; ++si) {
+                        TraceParams p;
+                        p.smooth = float(si) * 0.5f;
+                        CHECK(tracer.trace(b.rgba.data(), b.w, b.h, p, &r));
+                        ++total[si][aa];
+                        if (r.contours.size() != 1 || r.contours[0].segments.size() != 4) { continue; }
+                        bool ok = true;
+                        for (size_t i = 0; i < 4; ++i) {
+                            const TraceSegment& g = r.contours[0].segments[i];
+                            double best = 1e9;
+                            for (int t = 0; t < 4; ++t) {
+                                const double su = (t & 1) ? hw : -hw, sv = (t & 2) ? hh : -hh;
+                                const double dx = g.end.x - (cx + su * ca - sv * sa), dy = g.end.y - (cy + su * sa + sv * ca);
+                                const double d = std::sqrt(dx * dx + dy * dy);
+                                best = d < best ? d : best;
+                            }
+                            ok = ok && g.kind == SegmentKind::LINE && best <= 1.0;
+                        }
+                        good[si][aa] += ok ? 1 : 0;
+                        goodSize[si][sz] += ok ? 1 : 0;
+                    }
+                }
+            }
+        }
+    }
+    for (int si = 0; si < 3; ++si) {
+        for (int aa = 0; aa < 2; ++aa) {
+            std::printf("rect sweep s%.1f %s: %d / %d four lines\n", si * 0.5, aa ? "aa" : "binary", good[si][aa], total[si][aa]);
+        }
+        std::printf("rect sweep s%.1f by size 28x16 / 18x18 / 10x24: %d / %d / %d of 240\n", si * 0.5, goodSize[si][0], goodSize[si][1], goodSize[si][2]);
+        // 회귀 문턱(2026-12-05 값 바로 아래): 먼 각을 넣기 전 1.0 은 두 값 86·aa 58 이었음.
+        // 1.0 의 남은 실패는 거의 10 × 24(짧은 변 10 픽셀이 먼 각이 보는 앞뒤 10 픽셀보다 짧음).
+        static const int kMin[3][2] = { { 310, 335 }, { 325, 345 }, { 255, 255 } };
+        CHECK(good[si][0] >= kMin[si][0]);
+        CHECK(good[si][1] >= kMin[si][1]);
+    }
+}
+
 static void testLineMeetsArc() {
     // D 꼴(원의 왼쪽을 세로 직선으로 자름): 곧은 변은 줄 하나뿐인 긴 계단 줄 — 짧은 줄과 만나는 꼭짓점도 표본으로 넣어야
     // 모서리가 짧은 줄 가운데점(1 픽셀 옆)에 잡히지 않고 곧은 변이 LINE 하나가 됨. 곡선의 조절점은 도형 둘레 2 픽셀 안
@@ -772,6 +841,7 @@ int main(int argc, char** argv) {
     testCircleFit();
     testCorners();
     testLineMeetsArc();
+    testRotatedRectSweep();
     testRasterArea();
     testDeterminismAndDiff();
     testErrors();

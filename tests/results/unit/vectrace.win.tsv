@@ -1,5 +1,5 @@
 # testrec=1	test=unit/vectrace	platform=win	suite=3dc351a259db
-# own=a773ab7d292b	tree=d82101d7e0bb499e29bb1bc380a4bf14d9e51467	commit=81e71de2e5840bbe2139b9d9d893afa848f053c3	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T20:59:57	mut=-
+# own=7e456d0a0b8d	tree=5fccb6f8e17a4d2772c2d8ffa7f7ab381ca60403	commit=90b8381ca7e117e4a6b072746b830af91b10d073	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T21:17:39	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	1688	d82101d7e0bb	81e71de2e584+	2026-12-05
+pass	0	1911	5fccb6f8e17a	90b8381ca7e1+	2026-12-05
