@@ -51,7 +51,7 @@ if not exist "%OUT%\deps\done.txt" (
 
 rem 1) generator and the in-process front test (both from SCRIPTING_SRC)
 if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 if not exist "%OUT%\front\" mkdir "%OUT%\front"
 cl %FLAGS% /MP /Fe:"%OUT%\front\test_scripting_front.exe" /Fo:"%OUT%\front\\" /Fd:"%OUT%\front\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%~dp0test_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 set "FAILED=0"
@@ -77,7 +77,8 @@ set "TOOL=%OUT%\tool\yr_scripting.exe"
 set "UNITS=%~dp0units"
 set "UOUT=%OUT%\units"
 if exist "%UOUT%\" rmdir /s /q "%UOUT%"
-"%TOOL%" --stub --clang "%CLANG%" --name core --out "%UOUT%\stubs\core.yrstub" -I "%ROOT%\src" -I "%ROOT%\src\core" -D YR_PLATFORM_WINDOWS --headers "%UNITS%\core\note.h" || exit /b 1
+rem include_first.h goes first and reaches note.h as "../core/note.h": clang then names note.h with '..', and the stub's declaration file (JId go-to-definition) must still come out without it
+"%TOOL%" --stub --clang "%CLANG%" --name core --out "%UOUT%\stubs\core.yrstub" -I "%ROOT%\src" -I "%ROOT%\src\core" -D YR_PLATFORM_WINDOWS --headers "%UNITS%\core\include_first.h" "%UNITS%\core\note.h" || exit /b 1
 "%TOOL%" --stub --clang "%CLANG%" --name asset --out "%UOUT%\stubs\asset.yrstub" --spell-root "%ROOT%\src" -I "%ROOT%\src" -I "%ROOT%\src\core" -D YR_PLATFORM_WINDOWS --headers "%ROOT%\src\core\yr_asset_manager.h" || exit /b 1
 "%TOOL%" --stub --clang "%CLANG%" --name math --out "%UOUT%\stubs\math.yrstub" --spell-root "%ROOT%\src" -I "%ROOT%\src" -I "%ROOT%\src\core" -D YR_PLATFORM_WINDOWS --headers "%ROOT%\src\math\yr_math.h" || exit /b 1
 for %%U in (core play) do (

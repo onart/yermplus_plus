@@ -1065,6 +1065,7 @@ TOOL_TESTS = {
     'journal': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'journal.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'export': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'export.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'dynamic': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'dynamic.py')], ['ouroboros_sample_%s'], ['vulkan']),
+    'lsp': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'lsp.py')], [], ['-']),   # 스크립트가 build/tools/yr_scripting 을 지음(따로 구성)
     'lightlab': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'lightlab.py')], ['yerm_lightlab_%s'], ['vulkan', 'd3d11', 'd3d12', 'gl3']),
     'workmap': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'workmap.py')], [], []),   # 작업 지도 생성기(spec-44 WM) — 지을 것 없음
 }

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Yrs",
+  "scopeName": "source.yrs",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#tags" },
+    { "include": "#keywords" },
+    { "include": "#types" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.yrs", "match": "//.*$" },
+        { "name": "comment.block.yrs", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.yrs",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.yrs", "match": "\\\\[\"\\\\nt]" }]
+    },
+    "numbers": {
+      "name": "constant.numeric.yrs",
+      "match": "\\b\\d+(\\.\\d*)?([eE][+-]?\\d+)?\\b|\\B\\.\\d+([eE][+-]?\\d+)?\\b"
+    },
+    "tags": {
+      "name": "storage.modifier.attribute.yrs",
+      "match": "@(transient|old)\\b"
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.yrs", "match": "\\b(if|else|while|for|return|break|continue)\\b" },
+        { "name": "storage.type.yrs", "match": "\\b(part|struct|enum|using|namespace|use|auto|void)\\b" },
+        { "name": "storage.modifier.yrs", "match": "\\b(private|public|const)\\b" },
+        { "name": "constant.language.yrs", "match": "\\b(true|false)\\b" },
+        { "name": "support.function.yrs", "match": "\\bclone\\b(?=\\s*\\()" }
+      ]
+    },
+    "types": {
+      "name": "support.type.yrs",
+      "match": "\\b(bool|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|int64_t|uint64_t|float|vec2|vec3|vec4|quat|String|Entity)\\b"
+    }
+  }
+}

@@ -124,6 +124,8 @@ namespace yrs {
         Array<Alias> aliases;
         /// 메서드·수명 훅(Unit::functions 번호, JIc).
         Array<uint32_t> methods;
+        /// 닫는 '}' 자리(닫히지 않았으면 글 끝 — LSP 범위 찾기, JId).
+        Pos end;
     };
 
     struct SourceFile {
@@ -172,9 +174,34 @@ namespace yrs {
         String message;
     };
 
+    /// 토큰(Lexer 가 자름 — 파서와 LSP 의미 토큰이 씀).
+    struct Token {
+        enum class Kind : uint8_t { END, IDENT, NUMBER, STRING, PUNCT };
+        Kind kind = Kind::END;
+        /// IDENT·NUMBER: 글, STRING: 따옴표 안 원문, PUNCT: 연산자 글("::"·"<<=" 등).
+        String text;
+        Pos pos;
+    };
+
+    /// 글 → 토큰(끝에 END 하나). 오류는 diags 에 적고 false — recover(LSP)면 적고 건너뛰어 끝까지 자름.
+    class Lexer {
+    public:
+        Lexer(StringView text, uint32_t file, Array<Diag>* diags, bool recover) : text_(text), file_(file), diags_(diags), recover_(recover) {}
+        bool run(Array<Token>* tokens);
+
+    private:
+        bool fail(const Pos& pos, StringView message);
+
+        StringView text_;
+        uint32_t file_;
+        Array<Diag>* diags_;
+        bool recover_;
+    };
+
     /// 글 하나를 읽어 unit 에 더합니다. 문법 오류는 diags 에 적고 false(그 파일의 선언은 더하지 않음).
     /// buildUnit 은 이 파일의 굽기 단위(Unit::buildUnits 번호, 단위가 없으면 0).
-    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit = 0);
+    /// recover(LSP)면 오류를 모두 적고 건너뛰며 계속 읽어, 읽어 낸 선언·몸체를 넣습니다(오류가 있으면 여전히 false).
+    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit = 0, bool recover = false);
     /// 모든 파일을 읽은 뒤 이름을 풀고 검사합니다(이름 겹침·모르는 타입·값 순환·힌트 짝·초깃값·칸 이름, 그 뒤 몸체 — checkBodies). 하나라도 틀리면 false.
     bool resolve(Unit* unit, Array<Diag>* diags);
     /// 몸체 검사(yr_scripting_check.cpp, JIc): 식 타입·값 의미(이동·clone·이동 뒤 읽기)·const·수명 훅 꼴·엔진 모듈 시그니처. resolve 가 부릅니다.

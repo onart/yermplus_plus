@@ -1,0 +1,40 @@
+{
+  "name": "yrs",
+  "publisher": "yermplus",
+  "displayName": "Yrs",
+  "description": "yermplus 굽는 스크립트(.yrs) — 색칠·진단·완성·정의로 가기(언어 서버 yr_scripting --lsp)",
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:yrs"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "yrs",
+        "aliases": ["Yrs", "yrs"],
+        "extensions": [".yrs"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "yrs", "scopeName": "source.yrs", "path": "./syntaxes/yrs.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "Yrs",
+      "properties": {
+        "yrs.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "yr_scripting 실행 파일. 비면 열린 파일에서 위로 올라가며 build/tools/yr_scripting/bin 을 찾고, 없으면 확장을 묶은 빌드의 것을 씁니다."
+        },
+        "yrs.stubDir": {
+          "type": "string",
+          "default": "",
+          "description": "빌드가 만든 스텁 폴더(<빌드>/yrs/<대상>/stubs). 비면 서버가 <프로젝트>/.yrs/stubs 에 만듭니다."
+        }
+      }
+    }
+  }
+}

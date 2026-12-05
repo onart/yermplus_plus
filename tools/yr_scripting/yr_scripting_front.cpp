@@ -7,15 +7,6 @@ namespace yrs {
 
     namespace {
 
-        /// 토큰.
-        struct Token {
-            enum class Kind : uint8_t { END, IDENT, NUMBER, STRING, PUNCT };
-            Kind kind = Kind::END;
-            /// IDENT·NUMBER: 글, STRING: 따옴표 안 원문, PUNCT: 한 글자(또는 "::").
-            String text;
-            Pos pos;
-        };
-
         /// C++ 예약어와 겹치는 이름(멤버·타입 이름으로 쓰면 생성 C++ 가 깨짐). 스크립트 키워드도 함께.
         const char* const RESERVED[] = {
             "alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "const_cast",
@@ -38,12 +29,29 @@ namespace yrs {
         bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
         /// 글 하나를 토큰으로 자르고 문법대로 읽는 것. 실패하면 첫 오류 하나만 적습니다.
+        /// recover(LSP)면 오류를 적고 건너뛰어 계속 읽습니다 — 문은 블록 안에서, 멤버는 선언 안에서, 선언은 맨 위에서 다음 자리까지.
         class Parser {
         public:
-            Parser(StringView text, uint32_t file, Unit* unit, Array<Diag>* diags) : text_(text), file_(file), unit_(unit), diags_(diags) {}
+            Parser(StringView text, uint32_t file, Unit* unit, Array<Diag>* diags, bool recover) : text_(text), file_(file), unit_(unit), diags_(diags), recover_(recover) {}
 
             bool run(SourceFile* src, Array<Decl>* decls) {
-                if (!lex()) { return false; }
+                Lexer lexer(text_, file_, diags_, recover_);
+                if (!lexer.run(&tokens_)) { return false; }
+                if (!runHead(src)) {
+                    if (!recover_) { return false; }
+                    skipTopLevel();
+                }
+                while (cur().kind != Token::Kind::END) {
+                    if (runDecl(src, decls)) { continue; }
+                    if (!recover_) { return false; }
+                    skipTopLevel();
+                }
+                return true;
+            }
+
+        private:
+            /// namespace·use 머리.
+            bool runHead(SourceFile* src) {
                 // namespace(선택, 맨 앞)
                 if (isIdent("namespace")) {
                     next();
@@ -68,7 +76,12 @@ namespace yrs {
                     src->uses.pushBack(std::move(module));
                     src->usePos.pushBack(pos);
                 }
-                while (cur().kind != Token::Kind::END) {
+                return true;
+            }
+
+            /// 맨 위 선언 하나(using·enum·struct·part·자유 함수).
+            bool runDecl(SourceFile* src, Array<Decl>* decls) {
+                {
                     if (isIdent("using")) {
                         Alias a;
                         if (!parseAlias(&a)) { return false; }
@@ -105,105 +118,51 @@ namespace yrs {
                 return true;
             }
 
-        private:
-            // ---------------------------------------------------------------- 토큰
-            bool lex() {
-                uint32_t line = 1, column = 1;
-                size_t i = 0;
-                const size_t n = text_.size();
-                auto advance = [&](size_t k) {
-                    for (size_t j = 0; j < k && i < n; ++j, ++i) {
-                        if (text_[i] == '\n') {
-                            ++line;
-                            column = 1;
-                        }
-                        else if ((uint8_t(text_[i]) & 0xC0) != 0x80) { ++column; }   // UTF-8 이어지는 바이트는 칸을 세지 않음
-                    }
-                };
-                // UTF-8 BOM
-                if (n >= 3 && uint8_t(text_[0]) == 0xEF && uint8_t(text_[1]) == 0xBB && uint8_t(text_[2]) == 0xBF) { i = 3; }
-                while (i < n) {
-                    const char c = text_[i];
-                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-                        advance(1);
-                        continue;
-                    }
-                    if (c == '/' && i + 1 < n && text_[i + 1] == '/') {
-                        while (i < n && text_[i] != '\n') { advance(1); }
-                        continue;
-                    }
-                    if (c == '/' && i + 1 < n && text_[i + 1] == '*') {
-                        const Pos at{ file_, line, column };
-                        advance(2);
-                        while (i < n && !(text_[i] == '*' && i + 1 < n && text_[i + 1] == '/')) { advance(1); }
-                        if (i >= n) { return fail(at, "닫히지 않은 /* 주석"); }
-                        advance(2);
-                        continue;
-                    }
-                    Token t;
-                    t.pos = Pos{ file_, line, column };
-                    if (isIdentStart(c)) {
-                        const size_t start = i;
-                        while (i < n && (isIdentStart(text_[i]) || isDigit(text_[i]))) { advance(1); }
-                        t.kind = Token::Kind::IDENT;
-                        t.text = String(text_.data() + start, i - start);
-                    }
-                    else if (isDigit(c) || (c == '.' && i + 1 < n && isDigit(text_[i + 1]))) {
-                        // 10진 수: 정수부·소수부·지수부(접미사 없음)
-                        const size_t start = i;
-                        while (i < n && isDigit(text_[i])) { advance(1); }
-                        if (i < n && text_[i] == '.') {
-                            advance(1);
-                            while (i < n && isDigit(text_[i])) { advance(1); }
-                        }
-                        if (i < n && (text_[i] == 'e' || text_[i] == 'E')) {
-                            advance(1);
-                            if (i < n && (text_[i] == '+' || text_[i] == '-')) { advance(1); }
-                            if (i >= n || !isDigit(text_[i])) { return fail(t.pos, "지수가 비었습니다"); }
-                            while (i < n && isDigit(text_[i])) { advance(1); }
-                        }
-                        if (i < n && (isIdentStart(text_[i]) || text_[i] == '.')) { return fail(t.pos, "수 뒤에 글자가 붙었습니다(접미사는 쓰지 않습니다)"); }
-                        t.kind = Token::Kind::NUMBER;
-                        t.text = String(text_.data() + start, i - start);
-                    }
-                    else if (c == '"') {
-                        advance(1);
-                        const size_t start = i;
-                        while (i < n && text_[i] != '"' && text_[i] != '\n') {
-                            if (text_[i] == '\\') {
-                                if (i + 1 >= n || std::strchr("\"\\nt", text_[i + 1]) == nullptr) { return fail(t.pos, "글 안의 이스케이프는 \\\" \\\\ \\n \\t 만 씁니다"); }
-                                advance(2);
+            // ---------------------------------------------------------------- 복구(recover)
+            /// 문·멤버 자리에서 건너뜀: 괄호 깊이 0 의 ';' 를 먹고 서거나, 깊이 0 의 '}'(먹지 않음)·끝에서 섭니다.
+            void skipStatement() {
+                int depth = 0;
+                while (cur().kind != Token::Kind::END) {
+                    if (cur().kind == Token::Kind::PUNCT) {
+                        const StringView t = cur().text.view();
+                        if (t == "{" || t == "(" || t == "[") { ++depth; }
+                        else if (t == "}") {
+                            if (depth == 0) { return; }
+                            --depth;
+                            // 깊이 0 으로 닫힌 블록(함수 몸·람다)은 문 하나의 끝
+                            if (depth == 0) {
+                                next();
+                                return;
                             }
-                            else { advance(1); }
                         }
-                        if (i >= n || text_[i] != '"') { return fail(t.pos, "닫히지 않은 글"); }
-                        t.kind = Token::Kind::STRING;
-                        t.text = String(text_.data() + start, i - start);
-                        advance(1);
-                    }
-                    else {
-                        // 연산자: 긴 것부터(몸체 JIc). 선언 문법이 쓰는 < > 는 한 글자 그대로
-                        static const char* const MULTI[] = { "<<=", ">>=", "::", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=",
-                                                             "%=", "&=", "|=", "^=", "<<", ">>", "->" };
-                        size_t len = 0;
-                        for (const char* m : MULTI) {
-                            const size_t ml = std::strlen(m);
-                            if (len == 0 && i + ml <= n && std::strncmp(text_.data() + i, m, ml) == 0) { len = ml; }
+                        else if (t == ")" || t == "]") {
+                            if (depth > 0) { --depth; }
                         }
-                        if (len == 0 && std::strchr("{}()<>[];,=:@-+*/%!~?.&|^", c) != nullptr) { len = 1; }
-                        if (len == 0) { return fail(t.pos, "모르는 글자"); }
-                        t.kind = Token::Kind::PUNCT;
-                        t.text = String(text_.data() + i, len);
-                        advance(len);
+                        else if (t == ";" && depth == 0) {
+                            next();
+                            return;
+                        }
                     }
-                    tokens_.pushBack(std::move(t));
+                    next();
                 }
-                Token end;
-                end.pos = Pos{ file_, line, column };
-                tokens_.pushBack(std::move(end));
-                return true;
+            }
+            /// 맨 위에서 건너뜀: 한 토큰 이상 넘기고, 괄호 깊이 0 에서 using·enum·struct·part 나 끝에서 섭니다.
+            void skipTopLevel() {
+                int depth = 0;
+                bool moved = false;
+                while (cur().kind != Token::Kind::END) {
+                    if (moved && depth == 0 && (isIdent("using") || isIdent("enum") || isIdent("struct") || isIdent("part"))) { return; }
+                    if (cur().kind == Token::Kind::PUNCT) {
+                        const StringView t = cur().text.view();
+                        if (t == "{" || t == "(" || t == "[") { ++depth; }
+                        else if ((t == "}" || t == ")" || t == "]") && depth > 0) { --depth; }
+                    }
+                    next();
+                    moved = true;
+                }
             }
 
+            // ---------------------------------------------------------------- 토큰
             const Token& cur() const { return tokens_[at_]; }
             void next() {
                 if (at_ + 1 < tokens_.size()) { ++at_; }
@@ -335,6 +294,7 @@ namespace yrs {
                     if (isPunct(",")) { next(); }
                     else if (!isPunct("}")) { return fail(cur().pos, "',' 나 '}' 가 와야 합니다"); }
                 }
+                d->end = cur().pos;
                 next();
                 if (d->values.empty()) { return fail(d->pos, "enum 에 값이 없습니다"); }
                 return true;
@@ -349,12 +309,29 @@ namespace yrs {
                 if (isPunct("[")) { return fail(cur().pos, "부품 속성(주기·priority·reap)은 프로젝트 파일의 \"parts\" 표에 적습니다"); }
                 if (!expectPunct("{")) { return false; }
                 while (!isPunct("}")) {
-                    if (cur().kind == Token::Kind::END) { return fail(d->pos, "닫히지 않은 선언"); }
+                    if (cur().kind == Token::Kind::END) {
+                        d->end = cur().pos;
+                        fail(d->pos, "닫히지 않은 선언");
+                        // 복구: 치는 중인 선언도 지금까지 읽은 멤버로 남김
+                        return recover_;
+                    }
+                    if (parseMember(d)) { continue; }
+                    if (!recover_) { return false; }
+                    skipStatement();
+                }
+                d->end = cur().pos;
+                next();
+                return true;
+            }
+
+            /// 선언 안 멤버 하나(using·칸·메서드).
+            bool parseMember(Decl* d) {
+                {
                     if (isIdent("using")) {
                         Alias a;
                         if (!parseAlias(&a)) { return false; }
                         d->aliases.pushBack(std::move(a));
-                        continue;
+                        return true;
                     }
                     Member m;
                     m.pos = cur().pos;
@@ -400,7 +377,7 @@ namespace yrs {
                         if (!parseFunctionRest(&f)) { return false; }
                         d->methods.pushBack(uint32_t(unit_->functions.size()));
                         unit_->functions.pushBack(std::move(f));
-                        continue;
+                        return true;
                     }
                     if (isPunct("=")) {
                         next();
@@ -409,7 +386,6 @@ namespace yrs {
                     if (!expectPunct(";")) { return false; }
                     d->members.pushBack(std::move(m));
                 }
-                next();
                 return true;
             }
 
@@ -518,15 +494,28 @@ namespace yrs {
                 const Pos pos = cur().pos;
                 if (!expectPunct("{")) { return false; }
                 Array<uint32_t> list;
+                bool closed = true;
                 while (!isPunct("}")) {
-                    if (cur().kind == Token::Kind::END) { return fail(pos, "닫히지 않은 몸 '{'"); }
+                    if (cur().kind == Token::Kind::END) {
+                        fail(pos, "닫히지 않은 몸 '{'");
+                        if (!recover_) { return false; }
+                        closed = false;
+                        break;
+                    }
                     uint32_t s = NONE;
-                    if (!parseStmt(&s)) { return false; }
-                    list.pushBack(s);
+                    if (parseStmt(&s)) {
+                        list.pushBack(s);
+                        continue;
+                    }
+                    if (!recover_) { return false; }
+                    skipStatement();
                 }
-                next();
+                const Pos end = cur().pos;
+                if (closed) { next(); }
                 *out = newStmt(Stmt::Kind::BLOCK, pos);
                 unit_->stmts[*out].list = std::move(list);
+                unit_->stmts[*out].endLine = end.line;
+                unit_->stmts[*out].endColumn = end.column;
                 return true;
             }
 
@@ -883,6 +872,7 @@ namespace yrs {
             uint32_t file_;
             Unit* unit_;
             Array<Diag>* diags_;
+            bool recover_;
             Array<Token> tokens_;
             size_t at_ = 0;
         };
@@ -1151,6 +1141,16 @@ namespace yrs {
                     t->header = c->header.clone();
                     return;
                 }
+                // use 하지 않은 엔진 모듈에 있는 C++ 타입이면 그 모듈을 짚음(언어 서버는 모든 모듈을 보여 주므로 빠진 use 가 흔함)
+                for (const Stub& s : unit_->stubs) {
+                    if (stubUnit(s) >= 0) { continue; }
+                    for (const StubType& st : s.types) {
+                        if (st.name != t->name.view()) { continue; }
+                        error(t->pos, String("C++ 타입 '") + t->name.view() + "' 은 엔진 모듈 '" + s.name.view() + "' 에 있습니다 — 파일 위에 use " + s.name.view() + "; 를 붙이십시오");
+                        t->kind = TypeRef::Kind::BUILTIN;
+                        return;
+                    }
+                }
                 error(t->pos, String("모르는 타입 '") + t->name.view() + "'(칸 타입: bool·int32_t·uint32_t·float·vec2·vec3·vec4·quat·String·Entity·스크립트 enum·struct)");
                 t->kind = TypeRef::Kind::BUILTIN;
             }
@@ -1325,7 +1325,137 @@ namespace yrs {
         };
     }
 
-    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit) {
+    bool Lexer::fail(const Pos& pos, StringView message) {
+        Diag d;
+        d.pos = pos;
+        d.message = String(message);
+        diags_->pushBack(std::move(d));
+        return false;
+    }
+
+    bool Lexer::run(Array<Token>* tokens) {
+        uint32_t line = 1, column = 1;
+        size_t i = 0;
+        const size_t n = text_.size();
+        auto advance = [&](size_t k) {
+            for (size_t j = 0; j < k && i < n; ++j, ++i) {
+                if (text_[i] == '\n') {
+                    ++line;
+                    column = 1;
+                }
+                else if ((uint8_t(text_[i]) & 0xC0) != 0x80) { ++column; }   // UTF-8 이어지는 바이트는 칸을 세지 않음
+            }
+        };
+        // UTF-8 BOM
+        if (n >= 3 && uint8_t(text_[0]) == 0xEF && uint8_t(text_[1]) == 0xBB && uint8_t(text_[2]) == 0xBF) { i = 3; }
+        while (i < n) {
+            const char c = text_[i];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                advance(1);
+                continue;
+            }
+            if (c == '/' && i + 1 < n && text_[i + 1] == '/') {
+                while (i < n && text_[i] != '\n') { advance(1); }
+                continue;
+            }
+            if (c == '/' && i + 1 < n && text_[i + 1] == '*') {
+                const Pos at{ file_, line, column };
+                advance(2);
+                while (i < n && !(text_[i] == '*' && i + 1 < n && text_[i + 1] == '/')) { advance(1); }
+                if (i >= n) {
+                    if (!recover_) { return fail(at, "닫히지 않은 /* 주석"); }
+                    fail(at, "닫히지 않은 /* 주석");
+                    break;
+                }
+                advance(2);
+                continue;
+            }
+            Token t;
+            t.pos = Pos{ file_, line, column };
+            if (isIdentStart(c)) {
+                const size_t start = i;
+                while (i < n && (isIdentStart(text_[i]) || isDigit(text_[i]))) { advance(1); }
+                t.kind = Token::Kind::IDENT;
+                t.text = String(text_.data() + start, i - start);
+            }
+            else if (isDigit(c) || (c == '.' && i + 1 < n && isDigit(text_[i + 1]))) {
+                // 10진 수: 정수부·소수부·지수부(접미사 없음)
+                const size_t start = i;
+                while (i < n && isDigit(text_[i])) { advance(1); }
+                if (i < n && text_[i] == '.') {
+                    advance(1);
+                    while (i < n && isDigit(text_[i])) { advance(1); }
+                }
+                if (i < n && (text_[i] == 'e' || text_[i] == 'E')) {
+                    advance(1);
+                    if (i < n && (text_[i] == '+' || text_[i] == '-')) { advance(1); }
+                    if (i >= n || !isDigit(text_[i])) {
+                        fail(t.pos, "지수가 비었습니다");
+                        if (!recover_) { return false; }
+                    }
+                    while (i < n && isDigit(text_[i])) { advance(1); }
+                }
+                if (i < n && (isIdentStart(text_[i]) || text_[i] == '.')) {
+                    fail(t.pos, "수 뒤에 글자가 붙었습니다(접미사는 쓰지 않습니다)");
+                    if (!recover_) { return false; }
+                    while (i < n && (isIdentStart(text_[i]) || isDigit(text_[i]) || text_[i] == '.')) { advance(1); }
+                }
+                t.kind = Token::Kind::NUMBER;
+                t.text = String(text_.data() + start, i - start);
+            }
+            else if (c == '"') {
+                advance(1);
+                const size_t start = i;
+                while (i < n && text_[i] != '"' && text_[i] != '\n') {
+                    if (text_[i] == '\\') {
+                        if (i + 1 >= n || std::strchr("\"\\nt", text_[i + 1]) == nullptr) {
+                            fail(t.pos, "글 안의 이스케이프는 \\\" \\\\ \\n \\t 만 씁니다");
+                            if (!recover_) { return false; }
+                        }
+                        advance(2);
+                    }
+                    else { advance(1); }
+                }
+                const bool closed = i < n && text_[i] == '"';
+                if (!closed) {
+                    fail(t.pos, "닫히지 않은 글");
+                    if (!recover_) { return false; }
+                }
+                t.kind = Token::Kind::STRING;
+                t.text = String(text_.data() + start, i - start);
+                if (closed) { advance(1); }
+            }
+            else {
+                // 연산자: 긴 것부터(몸체 JIc). 선언 문법이 쓰는 < > 는 한 글자 그대로
+                static const char* const MULTI[] = { "<<=", ">>=", "::", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=",
+                                                     "%=", "&=", "|=", "^=", "<<", ">>", "->" };
+                size_t len = 0;
+                for (const char* m : MULTI) {
+                    const size_t ml = std::strlen(m);
+                    if (len == 0 && i + ml <= n && std::strncmp(text_.data() + i, m, ml) == 0) { len = ml; }
+                }
+                if (len == 0 && std::strchr("{}()<>[];,=:@-+*/%!~?.&|^", c) != nullptr) { len = 1; }
+                if (len == 0) {
+                    fail(t.pos, "모르는 글자");
+                    if (!recover_) { return false; }
+                    // UTF-8 한 글자를 통째로 넘김
+                    advance(1);
+                    while (i < n && (uint8_t(text_[i]) & 0xC0) == 0x80) { advance(1); }
+                    continue;
+                }
+                t.kind = Token::Kind::PUNCT;
+                t.text = String(text_.data() + i, len);
+                advance(len);
+            }
+            tokens->pushBack(std::move(t));
+        }
+        Token end;
+        end.pos = Pos{ file_, line, column };
+        tokens->pushBack(std::move(end));
+        return true;
+    }
+
+    bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit, bool recover) {
         SourceFile src;
         src.unit = buildUnit;
         src.path = String(path);
@@ -1334,11 +1464,12 @@ namespace yrs {
         Array<Decl> decls;
         // 실패하면 이 파일이 만든 몸체 마디를 되돌림
         const size_t functions = unit->functions.size(), lambdas = unit->lambdas.size(), stmts = unit->stmts.size(), exprs = unit->exprs.size();
-        Parser p(text, file, unit, diags);
-        const bool ok = p.run(&src, &decls);
-        // 진단이 경로를 찾게 실패해도 파일은 넣음(선언은 넣지 않음)
+        const size_t diagsBefore = diags->size();
+        Parser p(text, file, unit, diags, recover);
+        const bool ok = p.run(&src, &decls) && diags->size() == diagsBefore;
+        // 진단이 경로를 찾게 실패해도 파일은 넣음(선언은 넣지 않음 — recover 면 읽어 낸 만큼 넣음)
         unit->files.pushBack(std::move(src));
-        if (!ok) {
+        if (!ok && !recover) {
             while (unit->functions.size() > functions) { unit->functions.popBack(); }
             while (unit->lambdas.size() > lambdas) { unit->lambdas.popBack(); }
             while (unit->stmts.size() > stmts) { unit->stmts.popBack(); }
@@ -1359,7 +1490,7 @@ namespace yrs {
             }
             unit->decls.pushBack(std::move(d));
         }
-        return true;
+        return ok;
     }
 
     bool resolve(Unit* unit, Array<Diag>* diags) {

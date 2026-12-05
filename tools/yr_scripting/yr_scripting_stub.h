@@ -32,6 +32,9 @@ namespace yrs {
         bool isTemplate = false;
         /// 정의한 헤더를 넣는 꼴(--spell-root 아래면 그 기준 상대 경로, 아니면 '/' 로 쓴 절대 경로).
         String header;
+        /// 선언 자리(정의가 있으면 정의 — LSP 정의로 가기, JId): '/' 로 쓴 clang 경로·1 부터 줄(모르면 빈 글·0).
+        String file;
+        uint32_t line = 0;
     };
 
     struct StubFunction {
@@ -41,6 +44,9 @@ namespace yrs {
         String name;
         /// clang qualType("float () const").
         String type;
+        /// 선언 자리(LSP 정의로 가기, JId).
+        String file;
+        uint32_t line = 0;
     };
 
     struct Stub {

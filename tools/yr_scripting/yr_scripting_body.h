@@ -111,6 +111,8 @@ namespace yrs {
         /// BLOCK: 문들.
         Array<uint32_t> list;
         uint32_t line = 0, column = 0, file = 0;
+        /// BLOCK: 닫는 '}' 자리(닫히지 않았으면 글 끝 — LSP 범위 찾기, JId).
+        uint32_t endLine = 0, endColumn = 0;
         // ---- 검사가 채움
         Ty type;
     };

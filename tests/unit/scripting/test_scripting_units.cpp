@@ -84,6 +84,13 @@ static void testStubs(const char* dir) {
         secret = secret || f.name == StringView("secret");
     }
     CHECK(level && !secret);   // 공개 메서드만
+    // 선언 자리(JId 정의로 가기): '..' 없는 '/' 경로·줄(note.h 의 struct Note 12줄, Gauge::level 21줄)
+    CHECK(note && note->file.view().endsWith("units/core/note.h") && !note->file.view().contains("..") && !note->file.view().contains("\\") && note->line == 12);
+    bool levelAt = false;
+    for (const yrs::StubFunction& f : core.functions) {
+        levelAt = levelAt || (f.name == StringView("level") && f.file.view().endsWith("units/core/note.h") && f.line == 21);
+    }
+    CHECK(levelAt);
     // 엔진 모듈: --spell-root(src) 기준 넣는 꼴, 템플릿 표시, detail 빼기, class 의 공개 메서드
     const yrs::StubType* ref = stubType(asset, "yr::AssetRef");
     CHECK(ref && ref->isTemplate && ref->kind == StringView("alias") && ref->header == StringView("core/yr_asset_manager.h"));

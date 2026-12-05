@@ -13,3 +13,6 @@ compile_commands.json
 
 # 기존 코드 리뷰 노트. 리포에 커밋하지 않습니다.
 /review/
+
+# 굽는 스크립트 언어 서버가 프로젝트 옆에 만드는 스텁 캐시(spec-37 JId)
+.yrs/

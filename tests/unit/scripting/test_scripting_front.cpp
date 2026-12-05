@@ -1,4 +1,4 @@
-// 굽는 스크립트 생성기(tools/yr_scripting, spec-37 JIa·JIb) 프런트엔드·내기 시험 — 생성기 소스를 직접 링크해 글 → Unit 을 봅니다.
+// 굽는 스크립트 생성기(tools/yr_scripting, spec-37 JIa·JIb·JId) 프런트엔드·내기 시험 — 생성기 소스를 직접 링크해 글 → Unit 을 봅니다.
 //   JIb: 굽기 단위 보임(자기·직접 참조만)·단위 사이 이름 겹침·use(엔진 참조 필요)·스텁 C++ 타입(불투명 — @transient)·yr::AssetRef 애셋 칸·
 //   다른 단위 struct 의 배치 해시 static_assert·HardPartsAccess 꼬리표 등록(스텁은 손으로 만든 표 — clang 은 test_scripting_units 가 씀).
 //   오류 꼴(문법·이름 겹침·모르는 타입·값 순환·파일 순환·힌트 짝·초깃값·칸 이름·예약어·옛 이름 겹침·부품 칸·using 두 힌트·enum 범위·부품 속성 자리),
@@ -279,7 +279,7 @@ static void testUnits() {
     CHECK(runUnits("part A { @transient lib::Tween t; @transient lib::Mode m; }", "part B { @transient lib::Tween t; }", "part C { float z; }").ok);
     CHECK(runUnits("part A { lib::Tween t; }", "part B { float x; }", "part C { float z; }").says("@transient 를 붙이십시오"));
     CHECK(runUnits("part A { float x; }", "part B { float y; }", "part C { @transient lib::Tween t; }").says("모르는 타입 'lib::Tween'"));
-    CHECK(runUnits("part A { @transient yr::AssetId id; }", "part B { float y; }", "part C { float z; }").says("모르는 타입 'yr::AssetId'"));   // use 없음
+    CHECK(runUnits("part A { @transient yr::AssetId id; }", "part B { float y; }", "part C { float z; }").says("엔진 모듈 'asset' 에 있습니다 — 파일 위에 use asset;"));   // use 없음: 빠진 모듈을 짚음
     CHECK(runUnits("part A { @transient lib::Tween t = 1; }", "part B { float y; }", "part C { float z; }").says("초깃값을 적지 않습니다"));
     CHECK(!runUnits("part A { @transient lib::Tween<slider(0, 1)> t; }", "part B { float y; }", "part C { float z; }").ok);   // C++ 이름 뒤 < > 는 템플릿 인자 자리
     // 애셋 칸
@@ -417,7 +417,69 @@ static void testBodies() {
     CHECK(body.view().contains("#include \"a.yrs.h\"") && body.view().contains("#include \"core/yr_scripting.h\""));
 }
 
+/// 파서 복구(JId, LSP): 오류를 모두 적고 건너뛰어 읽어 낸 선언·몸체를 남김. 굽기(recover 끔)는 첫 오류 하나·선언 없음 그대로.
+static void testRecover() {
+    auto parse = [](const char* text, Run* r, bool recover) {
+        r->ok = yrs::parseFile(StringView(text), "a.yrs", "a", &r->unit, &r->diags, 0, recover);
+    };
+    auto findDecl = [](const Run& r, const char* name) -> const yrs::Decl* {
+        for (const yrs::Decl& d : r.unit.decls) {
+            if (d.name == StringView(name)) { return &d; }
+        }
+        return nullptr;
+    };
+    {   // 멤버 하나가 깨져도 뒤 멤버·다음 선언이 남음, 오류는 둘
+        const char* text = "part A {\n    float x = 1\n    int32_t y;\n    vec3 = 2;\n    float z;\n}\nstruct B { float w; }\n";
+        Run off;
+        parse(text, &off, false);
+        CHECK(!off.ok && off.diags.size() == 1 && off.unit.decls.empty());
+        Run on;
+        parse(text, &on, true);
+        CHECK(!on.ok && on.diags.size() == 2);
+        const yrs::Decl* a = findDecl(on, "A");
+        CHECK(a != nullptr && a->members.size() == 1 && a->members[0].name == StringView("z"));
+        CHECK(findDecl(on, "B") != nullptr);
+    }
+    {   // 몸체: 깨진 문만 빠지고 메서드는 남음(뒤 문·지역 그대로)
+        Run r;
+        parse("part A {\n    float s;\n    void update(float dt, Entity self) {\n        float a = ;\n        float b = 2;\n        s = b;\n    }\n}\n", &r, true);
+        CHECK(!r.ok && r.diags.size() == 1 && r.diags[0].pos.line == 4);
+        const yrs::Decl* a = findDecl(r, "A");
+        CHECK(a != nullptr && a->methods.size() == 1);
+        if (a != nullptr && a->methods.size() == 1) {
+            const yrs::Stmt& body = r.unit.stmts[r.unit.functions[a->methods[0]].body];
+            CHECK(body.list.size() == 2 && r.unit.stmts[body.list[0]].name == StringView("b"));
+        }
+    }
+    {   // 치는 중(닫히지 않은 몸·선언): 읽은 만큼 남음
+        Run r;
+        parse("part A {\n    float s;\n    void update(float dt, Entity self) {\n        float b = 2;\n        s.", &r, true);
+        CHECK(!r.ok && r.diags.size() >= 2);
+        const yrs::Decl* a = findDecl(r, "A");
+        CHECK(a != nullptr && a->members.size() == 1 && a->methods.size() == 1);
+    }
+    {   // 맨 위: 모르는 것은 다음 선언까지 건너뜀, 모르는 글자·닫히지 않은 글도 계속
+        Run r;
+        parse("garbage ( ) ; part A { float x; } $ struct B { String t = \"x; }\n", &r, true);
+        CHECK(!r.ok && r.diags.size() >= 2);
+        CHECK(findDecl(r, "A") != nullptr);
+    }
+    {   // 멤버 복구: 머리가 깨진 메서드는 닫힌 몸까지가 한 멤버 — 다음 멤버를 먹지 않음
+        Run r;
+        parse("part A {\n    float s;\n    void f(float dt) oops { s = 1; }\n    float z;\n}\n", &r, true);
+        CHECK(!r.ok && r.diags.size() == 1);
+        const yrs::Decl* a = findDecl(r, "A");
+        CHECK(a != nullptr && a->members.size() == 2 && a->members[1].name == StringView("z"));
+    }
+    {   // 오류 없는 글은 recover 여도 똑같이 통과
+        Run r;
+        parse("part A { float x = 1; void update(float dt, Entity self) { x = x + dt; } }", &r, true);
+        CHECK(r.ok && r.diags.empty() && r.unit.decls.size() == 1);
+    }
+}
+
 int main() {
+    testRecover();
     testErrors();
     testUnits();
     testBodies();

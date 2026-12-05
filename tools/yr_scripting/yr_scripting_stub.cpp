@@ -29,7 +29,7 @@ namespace yrs {
         }
 
         /// clang -ast-dump=json 을 흘려 읽는 SAX. 객체마다 틀(frame)을 쌓고, 선언 틀이 닫힐 때 남길지 정합니다.
-        /// clang 은 앞 자리와 파일이 같으면 "file" 을 생략하므로, 문서 차례대로 마지막 파일(includedFrom 은 빼고)을 따라갑니다.
+        /// clang 은 앞 자리와 파일·줄이 같으면 "file"·"line" 을 생략하므로, 문서 차례대로 마지막 파일·줄(includedFrom 은 빼고)을 따라갑니다.
         class AstReader final : public nlohmann::json_sax<nlohmann::json> {
         public:
             AstReader(const Array<String>& targets, const Array<String>& spellings, Stub* out) : targets_(targets), spellings_(spellings), out_(out) {}
@@ -37,10 +37,17 @@ namespace yrs {
             bool null() override { return true; }
             bool boolean(bool val) override {
                 if (!frames_.empty() && frames_.back().key == StringView("isImplicit") && val) { frames_.back().implicit = true; }
+                if (!frames_.empty() && frames_.back().key == StringView("completeDefinition") && val) { frames_.back().complete = true; }
                 return true;
             }
-            bool number_integer(number_integer_t) override { return true; }
-            bool number_unsigned(number_unsigned_t) override { return true; }
+            bool number_integer(number_integer_t val) override {
+                lineValue(int64_t(val));
+                return true;
+            }
+            bool number_unsigned(number_unsigned_t val) override {
+                lineValue(int64_t(val));
+                return true;
+            }
             bool number_float(number_float_t, const string_t&) override { return true; }
             bool binary(binary_t&) override { return true; }
             bool string(string_t& val) override {
@@ -76,9 +83,16 @@ namespace yrs {
                 if (!f.isDecl && f.role == StringView("loc") && !frames_.empty() && frames_.back().isDecl) {
                     // 선언 자리: loc 안 마지막 파일(매크로면 expansionLoc 이 뒤)
                     frames_.back().file = file_.clone();
+                    frames_.back().line = line_;
                     frames_.back().hasLoc = true;
                 }
-                if (f.isDecl) { finish(f); }
+                if (f.isDecl) {
+                    // 템플릿 정의: 안쪽 record 의 completeDefinition 을 바깥 ClassTemplateDecl 로(frames_ 끝은 "inner" 배열)
+                    if (f.complete && frames_.size() >= 2 && frames_.back().isArray && frames_[frames_.size() - 2].kind == StringView("ClassTemplateDecl")) {
+                        frames_[frames_.size() - 2].complete = true;
+                    }
+                    finish(f);
+                }
                 return true;
             }
             bool start_array(std::size_t) override {
@@ -98,9 +112,24 @@ namespace yrs {
             }
 
         private:
+            /// "line"(includedFrom 밖) 을 문서 차례로 따라감.
+            void lineValue(int64_t val) {
+                if (!frames_.empty() && frames_.back().key == StringView("line") && frames_.back().role != StringView("includedFrom") && val > 0) { line_ = uint32_t(val); }
+            }
+
+            /// '..' 을 푼 '/' 경로(정의로 가기).
+            static String slashed(const String& path) {
+                if (path.empty()) { return String(); }
+                const std::string norm = fs::u8path(path.cStr()).lexically_normal().u8string();
+                String out;
+                for (char c : norm) { out += c == '\\' ? '/' : c; }
+                return out;
+            }
+
             struct Frame {
                 String role, key;
-                bool isDecl = false, isArray = false, implicit = false, hasLoc = false;
+                bool isDecl = false, isArray = false, implicit = false, hasLoc = false, complete = false;
+                uint32_t line = 0;
                 String kind, name, access, tag, file, qualType;
                 /// record 안에서 지금까지의 접근(AccessSpecDecl 가 바꿈 — 비면 tag 기본: class 는 private, 그 밖은 public).
                 String current;
@@ -167,6 +196,8 @@ namespace yrs {
                     fn.owner = scope + owner->name.view();
                     fn.name = f.name.clone();
                     fn.type = f.qualType.clone();
+                    fn.file = slashed(f.file);
+                    fn.line = f.line;
                     out_->functions.pushBack(std::move(fn));
                     return;
                 }
@@ -175,15 +206,26 @@ namespace yrs {
                     StubFunction fn;
                     fn.name = full.clone();
                     fn.type = f.qualType.clone();
+                    fn.file = slashed(f.file);
+                    fn.line = f.line;
                     out_->functions.pushBack(std::move(fn));
                     return;
                 }
-                for (const StubType& t : out_->types) {
-                    if (t.name == full.view()) { return; }   // 앞선 선언과 정의가 둘 다 나옴
+                for (StubType& t : out_->types) {
+                    if (t.name == full.view()) {
+                        // 앞선 선언과 정의가 둘 다 나옴 — 자리는 정의 쪽
+                        if (f.complete) {
+                            t.file = slashed(f.file);
+                            t.line = f.line;
+                        }
+                        return;
+                    }
                 }
                 StubType t;
                 t.name = full.clone();
                 t.header = spellings_[size_t(target)].clone();
+                t.file = slashed(f.file);
+                t.line = f.line;
                 t.isTemplate = kind == "ClassTemplateDecl" || kind == "TypeAliasTemplateDecl";
                 if (kind == "EnumDecl") { t.kind = "enum"; }
                 else if (kind == "TypeAliasDecl" || kind == "TypedefDecl" || kind == "TypeAliasTemplateDecl") { t.kind = "alias"; }
@@ -198,6 +240,7 @@ namespace yrs {
             Stub* out_;
             Array<Frame> frames_;
             String file_;
+            uint32_t line_ = 0;
         };
 
         /// cmd.exe 로 넘길 따옴표 글.
@@ -272,6 +315,8 @@ namespace yrs {
             o["kind"] = t.kind.cStr();
             o["template"] = t.isTemplate;
             o["header"] = t.header.cStr();
+            o["file"] = t.file.cStr();
+            o["line"] = int64_t(t.line);
             types.pushBack(std::move(o));
         }
         j["types"] = std::move(types);
@@ -281,6 +326,8 @@ namespace yrs {
             o["owner"] = f.owner.cStr();
             o["name"] = f.name.cStr();
             o["type"] = f.type.cStr();
+            o["file"] = f.file.cStr();
+            o["line"] = int64_t(f.line);
             functions.pushBack(std::move(o));
         }
         j["functions"] = std::move(functions);
@@ -320,6 +367,8 @@ namespace yrs {
             t.kind = o["kind"].asString();
             t.isTemplate = o["template"].isBool() && o["template"].asBool();
             t.header = o["header"].isString() ? String(o["header"].asString()) : String();
+            t.file = o["file"].isString() ? String(o["file"].asString()) : String();
+            t.line = o["line"].isInteger() ? uint32_t(o["line"].asInt64()) : 0;
             out->types.pushBack(std::move(t));
         }
         const yr::Json& functions = j["functions"];
@@ -329,6 +378,8 @@ namespace yrs {
             f.owner = o["owner"].isString() ? String(o["owner"].asString()) : String();
             f.name = o["name"].isString() ? String(o["name"].asString()) : String();
             f.type = o["type"].isString() ? String(o["type"].asString()) : String();
+            f.file = o["file"].isString() ? String(o["file"].asString()) : String();
+            f.line = o["line"].isInteger() ? uint32_t(o["line"].asInt64()) : 0;
             out->functions.pushBack(std::move(f));
         }
         return true;

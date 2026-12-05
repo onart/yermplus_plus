@@ -44,6 +44,10 @@ add_executable(yr_scripting
     yr_scripting_check.cpp
     yr_scripting_emit.cpp
     yr_scripting_emit.h
+    yr_scripting_lsp.cpp
+    yr_scripting_lsp.h
+    yr_scripting_project.cpp
+    yr_scripting_project.h
     yr_scripting_stub.cpp
     yr_scripting_stub.h
     ${YRSC_ENGINE_CORE}/yr_array.cpp
@@ -61,4 +65,37 @@ else()
     target_compile_options(yr_scripting PRIVATE -Wall -Wextra -fno-exceptions)
 endif()
 
+# LSP 서버(spec-37 JId)가 스텁을 직접 만들 때 엔진 모듈 표·헤더 자리(--engine-src 로 덮음)
+get_filename_component(YRSC_ENGINE_SRC ${YRSC_ENGINE_CORE}/.. ABSOLUTE)
+target_compile_definitions(yr_scripting PRIVATE "YRSC_ENGINE_SRC=\"${YRSC_ENGINE_SRC}\"")
+
 set_target_properties(yr_scripting PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin$<0:>")
+
+# VS Code 확장(spec-37 JId): vscode/ 를 vsix(zip)로 묶습니다 — code --install-extension <빌드>/yrs-<판>.vsix
+# server.json 에 이 빌드의 서버 자리를 적어(설정·위로 찾기가 다 비었을 때 씀) 함께 넣습니다.
+set(YRS_VSCODE ${CMAKE_CURRENT_LIST_DIR}/vscode)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${YRS_VSCODE}/package.json)
+file(READ ${YRS_VSCODE}/package.json _yrs_package)
+string(JSON YRS_VSIX_VERSION GET "${_yrs_package}" version)
+set(_yrs_stage ${CMAKE_BINARY_DIR}/vsix)
+configure_file(${YRS_VSCODE}/vsix/extension.vsixmanifest.in ${_yrs_stage}/extension.vsixmanifest @ONLY)
+configure_file(${YRS_VSCODE}/vsix/Content_Types.xml "${_yrs_stage}/[Content_Types].xml" COPYONLY)
+file(GENERATE OUTPUT ${_yrs_stage}/extension/server.json CONTENT "{ \"serverPath\": \"$<TARGET_FILE:yr_scripting>\" }\n")
+set(_yrs_files package.json extension.js language-configuration.json syntaxes/yrs.tmLanguage.json)
+set(_yrs_copy "")
+set(_yrs_depends "")
+foreach(f ${_yrs_files})
+    list(APPEND _yrs_copy COMMAND ${CMAKE_COMMAND} -E copy_if_different ${YRS_VSCODE}/${f} ${_yrs_stage}/extension/${f})
+    list(APPEND _yrs_depends ${YRS_VSCODE}/${f})
+endforeach()
+set(YRS_VSIX ${CMAKE_BINARY_DIR}/yrs-${YRS_VSIX_VERSION}.vsix)
+add_custom_command(
+    OUTPUT ${YRS_VSIX}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_yrs_stage}/extension/syntaxes
+    ${_yrs_copy}
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${YRS_VSIX}
+    COMMAND ${CMAKE_COMMAND} -E chdir ${_yrs_stage} ${CMAKE_COMMAND} -E tar cf ${YRS_VSIX} --format=zip "[Content_Types].xml" extension.vsixmanifest extension
+    DEPENDS ${_yrs_depends} ${YRS_VSCODE}/vsix/extension.vsixmanifest.in ${YRS_VSCODE}/vsix/Content_Types.xml
+    COMMENT "VS Code 확장 묶기 yrs-${YRS_VSIX_VERSION}.vsix"
+    VERBATIM)
+add_custom_target(yrs_vsix ALL DEPENDS ${YRS_VSIX})
