@@ -186,6 +186,12 @@ node RANDOM
   file  src/math/yr_random.h src/math/yr_random.cpp
   test  unit/random
 
+node BEHAVIOR
+  what  행동 트리(spec-40 W1): 잎(상태) = 컴포넌트(BehaviorLeaf), 전이 규칙 = 트리, BT 패스·블랙보드·감시 중단
+  needs GENERIC_UPDATE UPDATE LOG CONTAINERS
+  file  src/core/yr_behavior.h src/core/yr_behavior.cpp
+  test  unit/behavior
+
 node SIMD
   what  SIMD 연산 판(SSE2·NEON·스칼라·AVX2)과 묶음 커널 디스패치
   needs HARDWARE CONST_DIVISOR CONTEXT LOG

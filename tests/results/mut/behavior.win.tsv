@@ -1,0 +1,18 @@
+# testrec_mut=1	test=unit/behavior	platform=win	total=14
+# killed=14	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=df7ff99bfd8da5382bf1fc71fe1f369114cc080d	commit=f82f94757b58f634c815a3f55ef6687d29de077e	date=2026-12-05T16:35:33
+file	line	op	result	killed_by	blob	tree	commit	date
+src/core/yr_behavior.cpp	62	empty composite result	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	80	selector onward	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	79	sequence onward	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	102	no exit on done	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	127	guard sense	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	148	priority restart node	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	29	enqueue flag	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	298	leaf depth	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	225	start keeps words	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	50	leaf transition count	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	108	watch dirty skip	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	159	process order (no queue growth)	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	287	watch key bound	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
+src/core/yr_behavior.cpp	252	agent onDestroy alive	killed	unit/behavior	bbbf8567e8459d0cdb0945cd440710750913dc6e	df7ff99bfd8d	f82f94757b58+	2026-12-05
