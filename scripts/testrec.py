@@ -1714,13 +1714,16 @@ def public_decls(f, text):
     key = (f, hashlib.sha1(text.encode('utf-8')).hexdigest())
     if key in _DECLS:
         return _DECLS[key]
+    cl = os.path.join(llvm_dir(), 'bin', 'clang-cl.exe')
+    if not os.path.isfile(cl):   # LLVM 이 없는 트리(워크트리마다 build/llvm) — 실패와 같게 토큰 비교로 물러남
+        _DECLS[key] = None
+        return None
     work = tempfile.mkdtemp(prefix='yr_decl_')
     try:
         base = os.path.basename(f)
         open(os.path.join(work, base), 'w', encoding='utf-8', newline='\n').write(text)
         tu = os.path.join(work, 'tu.cpp')
         open(tu, 'w', encoding='utf-8').write('#include "%s"\n' % base)
-        cl = os.path.join(llvm_dir(), 'bin', 'clang-cl.exe')
         p = subprocess.run([cl, '/nologo', '/std:c++17', '/TP', '/EHs-c-', '/D_HAS_EXCEPTIONS=0', '-fsyntax-only', '-Wno-everything',
                             '-Xclang', '-ast-dump=json', '/I', work, '/I', os.path.join(ROOT, os.path.dirname(f)), '/I', os.path.join(ROOT, 'src'), tu],
                            capture_output=True, env=vcenv())
