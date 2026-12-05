@@ -178,3 +178,4 @@ tool	journal	-	-	-	-	-	-	-	-	툴 장 저널(T6): 저장 = 이어 붙이기·다�
 tool	export	-	-	-	-	-	-	-	-	툴 게임 내보내기(T8): --export → 산출 폴더·내보낸 exe 캡처·다시 내보내기·실패 그대로, vulkan(VS 필요, 첫 회 엔진 Release 빌드 수 분)
 tool	dynamic	-	-	-	-	-	-	-	manual	툴 동적 꼴(T5) — windows-dynamic-debug 빌드와 VS 게임 빌드가 있어야 함
 tool	lightlab	-	-	-	-	-	-	-	-	라이팅 실험장(spec-27 LL ④d): PC 네 백엔드 숨긴 창 스모크(--frames 120)·길 순회(--cycle 8, 고를 수 있는 조합 전부 세움 — failed·alerts 0)
+tool	workmap	-	-	-	-	-	-	-	-	작업 지도 생성기(spec-44 WM): 가짜 STRUCTURE·queue 로 칸·선·상태·줄·브랜치 노드·같은 바이트

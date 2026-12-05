@@ -1,0 +1,5 @@
+# testrec=1	test=tool/workmap	platform=win	suite=dc01c407d0d7
+# own=ceaea5bff47a	tree=7754809b58d3d5ff5b725546ac39ca16ad16aac6	commit=81e71de2e5840bbe2139b9d9d893afa848f053c3	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-12-05T20:38:34	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	3114	7754809b58d3	81e71de2e584+	2026-12-05

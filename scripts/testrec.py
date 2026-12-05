@@ -1066,6 +1066,7 @@ TOOL_TESTS = {
     'export': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'export.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'dynamic': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'dynamic.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'lightlab': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'lightlab.py')], ['yerm_lightlab_%s'], ['vulkan', 'd3d11', 'd3d12', 'gl3']),
+    'workmap': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'workmap.py')], [], []),   # 작업 지도 생성기(spec-44 WM) — 지을 것 없음
 }
 
 
@@ -1265,11 +1266,13 @@ class Node:
         self.what, self.backend = '', None
         self.needs, self.files, self.syms, self.tests = [], [], [], []   # syms: (경로 glob, [심볼])
         self.contract = []   # 번짐 멈춤을 허용하는 바탕 노드의 자기 시험(spec-23 §2-7)
+        self.work = []       # 장부 항목 코드(review/queue.md 의 #, spec-44 WM) — 고르기에는 안 쓰고 작업 지도(scripts/workmap.py)가 읽음
 
 
-def load_structure():
+def load_structure(lines=None):
+    """STRUCTURE.txt → {이름: Node}. lines: 다른 판의 줄들(작업 지도가 브랜치 판을 읽을 때, 없으면 저장소의 파일)."""
     nodes, cur = {}, None
-    for no, raw in enumerate(open(STRUCTURE, encoding='utf-8'), 1):
+    for no, raw in enumerate(open(STRUCTURE, encoding='utf-8') if lines is None else lines, 1):
         line = raw.rstrip('\r\n')
         body = line.split(' #', 1)[0] if not line.lstrip().startswith('#') else ''
         if not body.strip():
@@ -1301,6 +1304,8 @@ def load_structure():
             cur.tests += vals
         elif kw == 'contract':
             cur.contract += vals
+        elif kw == 'work':
+            cur.work += vals
         else:
             raise RuntimeError('STRUCTURE.txt:%d: 모르는 칸 %s' % (no, kw))
     return nodes
@@ -1476,6 +1481,8 @@ def cmd_structure(a):
     externals = {n.name for n in nodes.values() if all(p.startswith('externals/') for p in n.files + [s[0] for s in n.syms])}
     gaps = sorted(n.name for n in nodes.values() if not n.tests and n.name not in externals)
     log('== 시험이 직접 붙지 않은 노드(정보, 외부 뺌): %d — %s' % (len(gaps), ' '.join(gaps)))
+    # 장부 항목(work)이 없는 노드 — 작업 지도(spec-44 WM)에 소속 없이 나옴
+    report('장부 항목(work) 없는 노드', sorted(n.name for n in nodes.values() if not n.work))
     # 5. 어긋남: 통째 주인 X 의 파일이 통째 주인 Y 의 파일을 include 하는데 X 가 (사슬로) Y 에 기대지 않음
     mism = set()
     for f in files:
