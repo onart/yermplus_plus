@@ -1,46 +1,65 @@
-# testrec_mut=1	test=unit/scripting	platform=win	total=42
-# killed=42	survived=0	timeout=0	build_fail=0
-# score=1.00	tree=ce312033941cf29e8180a205281218a69a1e215c	commit=42cde6e0547a395bcd45defa3977a90bc32c55c3	date=2026-11-30T20:26:20
+# testrec_mut=1	test=unit/scripting	platform=win	total=61
+# killed=61	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=83f73a40f43237ea6c9308be4b78397afdcceeb5	commit=8d30c2d722b8d492fa93c92e4550c24593c6f487	date=2026-12-05T10:35:04
 file	line	op	result	killed_by	blob	tree	commit	date
-tools/yr_scripting/yr_scripting_front.cpp	708	slider fits vec	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	752	uint32 negative ok	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	779	enum next = same	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	835	collectNames keeps transient	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	824	reserved field name type	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	494	no duplicate decl check	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	801	no value cycle	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	646	part as field type	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	106	column count	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	367	private dropped	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	628	alias hint lost	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	782	uint8 range	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	620	double hint allowed	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	35	float literal	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	169	registration keeps transient	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	220	single old name dropped	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	111	hash ignores names	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	463	no specialization	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	423	private label	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	271	file order ignores deps	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	242	never period lost	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	77	slider step default	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	51	entity init default	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	59	uint suffix	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	211	enum value = index	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting.cpp	60	always rewrite	killed	unit/scripting	b1c291f5a4fc55dfc0acb217a8d076c9c97937d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting.cpp	129	reap ignored	killed	unit/scripting	b1c291f5a4fc55dfc0acb217a8d076c9c97937d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting.cpp	376	exit code on error	killed	unit/scripting	b1c291f5a4fc55dfc0acb217a8d076c9c97937d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_stub.cpp	138	stub keeps every header	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_stub.cpp	149	stub keeps detail	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_stub.cpp	165	stub keeps private methods	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_stub.cpp	226	stub spell root ignored	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_stub.cpp	187	stub template flag	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_stub.cpp	188	stub enum kind	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	525	units all visible	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	569	use without engine ref	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	456	cpp field allowed	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	459	asset in struct allowed	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_front.cpp	550	module visible without use	killed	unit/scripting	6a35e13a4419404ca5c0b8f7cf58c067cc4d8349	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	363	no boundary static_assert	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	508	registration all units	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
-tools/yr_scripting/yr_scripting_emit.cpp	496	unit header all units	killed	unit/scripting	36493fd811af1d5f80d5ed80420df5ae5ac2a4d3	ce312033941c	42cde6e0547a+	2026-11-30
+tools/yr_scripting/yr_scripting_front.cpp	1171	slider fits vec	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1215	uint32 negative ok	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1242	enum next = same	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1298	collectNames keeps transient	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1287	reserved field name type	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	957	no duplicate decl check	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1264	no value cycle	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1109	part as field type	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	120	column count	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	385	private dropped	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1091	alias hint lost	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1245	uint8 range	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1083	double hint allowed	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	35	float literal	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	169	registration keeps transient	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	220	single old name dropped	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	111	hash ignores names	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	834	no specialization	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	774	private label	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	599	file order ignores deps	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	242	never period lost	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	77	slider step default	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	51	entity init default	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	59	uint suffix	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	211	enum value = index	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting.cpp	60	always rewrite	killed	unit/scripting	c7f4cc883953814f5577916ac251ea6030531f7a	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting.cpp	129	reap ignored	killed	unit/scripting	c7f4cc883953814f5577916ac251ea6030531f7a	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting.cpp	376	exit code on error	killed	unit/scripting	c7f4cc883953814f5577916ac251ea6030531f7a	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_stub.cpp	138	stub keeps every header	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_stub.cpp	149	stub keeps detail	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_stub.cpp	165	stub keeps private methods	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_stub.cpp	226	stub spell root ignored	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_stub.cpp	187	stub template flag	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_stub.cpp	188	stub enum kind	killed	unit/scripting	ea8fe0f456a6f963e5d9bfdda212232ecce82ed0	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	988	units all visible	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1032	use without engine ref	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	919	cpp field allowed	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	922	asset in struct allowed	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	1013	module visible without use	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	714	no boundary static_assert	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	939	registration all units	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	927	unit header all units	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	524	read after move allowed	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	389	move out of field allowed	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	363	branch moves leak out	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	451	const method writes field	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	443	read borrow writable	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	117	struct always cheap	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	245	hook shape unchecked	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	48	builtins all same	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	1050	unknown arithmetic allowed	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	531	lambda sees fields	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	1007	engine signature unchecked	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_check.cpp	871	builtin part without use scene	killed	unit/scripting	ed0edf9dd33689a970acd405a9626317e3dd83be	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	355	dt not in seconds	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	493	no std::move	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	364	no #line	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	474	no deref	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_emit.cpp	290	write borrow by value	killed	unit/scripting	274c3f90d1a27dba3040522acfb03e11ddb86576	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	710	precedence of *	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
+tools/yr_scripting/yr_scripting_front.cpp	553	locals not recognised	killed	unit/scripting	e9e2be95c35d6d2af969e0a86578e7b4c45a327d	83f73a40f432	8d30c2d722b8+	2026-12-05
