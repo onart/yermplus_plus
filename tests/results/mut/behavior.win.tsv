@@ -1,31 +1,43 @@
-# testrec_mut=1	test=unit/behavior	platform=win	total=27
-# killed=27	survived=0	timeout=0	build_fail=0
-# score=1.00	tree=3abfcd8943ef9cb3018b52330353072dc08b836c	commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	date=2026-12-05T18:26:54
+# testrec_mut=1	test=unit/behavior	platform=win	total=39
+# killed=39	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=9c446012af004ccf0332918dc4e04818597761a9	commit=66b8c9cbd0b04c995269afd160a0791a4f61b554	date=2026-12-05T18:55:00
 file	line	op	result	killed_by	blob	tree	commit	date
-src/core/yr_behavior.cpp	83	empty composite result	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	168	selector onward	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	167	sequence onward	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	246	no exit on done	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	289	guard sense	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	301	priority restart node	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	44	enqueue flag	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	576	leaf depth	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	461	start keeps words	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	69	leaf transition count	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	276	watch dirty skip	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	365	process order (no queue growth)	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	560	watch key bound	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	495	agent onDestroy alive	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	189	W2a invert	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	204	W2a repeat count	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	205	W2a sync defer	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	102	W2a weighted pick	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	357	W2a nested expiry outer	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	221	W2a cooldown on finish	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	314	W2a cooldown on abort	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	200	W2a retry symmetry	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	378	W2a resume kind	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	507	W2a weight zero	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	529	W2a end on decorator	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	135	W2a timeout deadline	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
-src/core/yr_behavior.cpp	122	W2a cooldown gate	killed	-	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	3abfcd8943ef	45fba60eb95b+	2026-12-05
+src/core/yr_behavior.cpp	141	empty composite result	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	244	selector onward	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	243	sequence onward	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	367	no exit on done	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	426	guard sense	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	439	priority restart node	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	46	enqueue flag	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	740	leaf depth	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	599	start keeps words	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	123	leaf transition count	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	400	watch dirty skip	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	486	process order (no queue growth)	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	724	watch key bound	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	638	agent onDestroy alive	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	293	W2a invert	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	308	W2a repeat count	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	309	W2a sync defer	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	160	W2a weighted pick	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	385	W2a nested expiry outer	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	328	W2a cooldown on finish	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	91	W2a cooldown on abort	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	304	W2a retry symmetry	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	507	W2a resume kind	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	652	W2a weight zero	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	675	W2a end on decorator	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	212	W2a timeout deadline	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	199	W2a cooldown gate	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	274	W2b success threshold	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	275	W2b hopeless success	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	285	W2b pending drop	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	186	W2b branch order	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	288	W2b abort on finish	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	409	W2b watch present	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	701	W2b same leaf reject	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	694	W2b fail threshold reject	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	359	W2b done by ops	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	388	W2b all expiries	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	499	W2b all parks	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05
+src/core/yr_behavior.cpp	288	W2b last on parallel end	killed	-	842981d1b522ec4acaec1a1de6f853c4abf0fa15	9c446012af00	66b8c9cbd0b0+	2026-12-05

@@ -1,9 +1,11 @@
-// 행동 트리(spec-40 W1·W2a, src/core/yr_behavior.cpp) CPU 단위 시험과 측정. GPU 없음, Updator::update 로 몲.
+// 행동 트리(spec-40 W1·W2a·W2b, src/core/yr_behavior.cpp) CPU 단위 시험과 측정. GPU 없음, Updator::update 로 몲.
 //   test_behavior          순차·선택·조건의 SUCCESS·FAILURE·RUNNING 전파, 빈 합성, 진입 즉시·tick 은 다음 프레임, 같은 잎 타입 다시 들어가기,
 //                          감시 중단 두 꼴(지키는 조건·우선 가지)과 onExit(ABORTED), 감시 안 하는 칸·같은 값 쓰기, stop·start 다시,
 //                          BehaviorAgent 떼기·엔티티 사망 중 정리, 고정 스텝 잎, 블랙보드 네 타입, 경로 질의, 빌더 거절, 같은 dt 열 같은 전이 열
 //                          W2a: 뒤집기·결과 고정, 반복·재시도 횟수와 잎 없이 끝난 회를 다음 패스로 미룸, 무작위 순차·선택(같은 Rng 같은 순서·가중치 빈도),
 //                          제한 시간(만료 ABORTED·FAILURE, 제때 끝나면 안 발동, 겹친 것은 바깥), 재사용 대기(막힘·풀림·중단 뒤 대기), 빌더 거절, 결정성
+//                          W2b: 병렬 끝 규칙(기본·하나 성공·k 중 m·성공 불가능), 동시 진입·나머지 ABORTED, 조건 가지, 겹친 병렬, 반복 속 병렬,
+//                          가지 하나만의 지키는 조건·병렬 위 우선 가지, 두 제한 시간 동시, 중단된 가지의 재사용 대기, stop·start·떼기·사망, 빌더 거절, 결정성
 //   test_behavior bench    엔티티 1만·10만 × 잎 타입 4 의 tick·전이 비용, 엔티티마다 가상 호출 잎(이 파일 안의 기준)과 비교
 // 알림(YR_DEBUG_ALERT)은 디버그 빌드에서 창이 없으면 로그만 남기고 계속하므로 debugAlertCount 로 셉니다.
 
@@ -1021,6 +1023,383 @@ static void testDeterminismW2a() {
     std::printf("determinism W2a hash 0x%016llx, log %zu\n", (unsigned long long)h1, log1.size());
 }
 
+// ---------------------------------------------------------------- W2b 병렬
+
+using SlowG = Fixed<'g', BehaviorStatus::SUCCESS, 3>;
+static bool notSeen(const Entity&, const Blackboard& b) { return !b.get(g_seen); }
+
+/// 기록에서 tick(tX)을 빼고 진입·이탈만. 여러 잎 타입이 한 프레임에 돌 때 tick 순서(Manager 순서)에 기대지 않으려고.
+static std::string ev() {
+    std::string o;
+    for (size_t i = 0; i < g_log.size();) {
+        if (g_log[i] == 't') { i += 2; continue; }
+        const size_t n = g_log[i] == '-' ? 3 : 2;
+        o.append(g_log, i, n);
+        i += n;
+    }
+    return o;
+}
+static int countOf(const std::string& s, const char* what) {
+    int n = 0;
+    for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + 1)) { ++n; }
+    return n;
+}
+
+static void testParallelRules() {
+    BehaviorTreeBuilder b;
+    Entity e;
+    Pointer<BehaviorAgent> a = e.addComponent<BehaviorAgent>();
+
+    // 기본 (0, 1): 모두 성공해야 성공. 들어갈 때 가지마다 바로.
+    b.parallel(); b.leaf<SlowW>(); b.leaf<OkA>(); b.end();
+    BehaviorTree all;
+    CHECK(b.build(&all));
+    CHECK(all.kind(0) == BehaviorTree::Kind::PARALLEL);
+    g_log.clear();
+    a->start(e, &all);
+    CHECK(ev() == "+w+a");
+    CHECK(a->activeLeafCount() == 2 && a->activeLeaf(0) == 1 && a->activeLeaf(1) == 2 && a->activeLeaf() == 1);
+    frame();
+    CHECK(ev() == "+w+a-aS" && a->activeLeafCount() == 1 && a->activeLeaf() == 1 && a->result() == BehaviorStatus::RUNNING);
+    frame();
+    CHECK(ev() == "+w+a-aS-wS" && a->result() == BehaviorStatus::SUCCESS && a->activeLeafCount() == 0);
+
+    // 기본: 하나라도 실패하면 실패, 나머지는 ABORTED
+    b.parallel(); b.leaf<LoopD>(); b.leaf<FailC>(); b.end();
+    BehaviorTree oneFail;
+    CHECK(b.build(&oneFail));
+    g_log.clear();
+    a->start(e, &oneFail);
+    frame();
+    CHECK(ev() == "+d+c-cF-dA" && a->result() == BehaviorStatus::FAILURE && a->activeLeafCount() == 0);
+    CHECK(a->lastTransition().to == NONE && a->lastTransition().status == BehaviorStatus::FAILURE);
+
+    // (1, 0): 하나 성공이면 성공
+    b.parallel(1, 0); b.leaf<LoopD>(); b.leaf<OkA>(); b.end();
+    BehaviorTree first;
+    CHECK(b.build(&first));
+    g_log.clear();
+    a->start(e, &first);
+    frame();
+    CHECK(ev() == "+d+a-aS-dA" && a->result() == BehaviorStatus::SUCCESS);
+    // (1, 0) 모두 실패면 실패(둘 다 끝난 뒤)
+    b.parallel(1, 0); b.leaf<FailC>(); b.leaf<FailF>(); b.end();
+    BehaviorTree allFail;
+    CHECK(b.build(&allFail));
+    g_log.clear();
+    a->start(e, &allFail);
+    frame();
+    CHECK(countOf(ev(), "-cF") == 1 && countOf(ev(), "-fF") == 1 && a->result() == BehaviorStatus::FAILURE);
+
+    // (2, 0): 셋 중 둘
+    b.parallel(2, 0); b.leaf<OkA>(); b.leaf<FailC>(); b.leaf<SlowW>(); b.end();
+    BehaviorTree twoOfThree;
+    CHECK(b.build(&twoOfThree));
+    g_log.clear();
+    a->start(e, &twoOfThree);
+    frame();
+    CHECK(a->result() == BehaviorStatus::RUNNING && a->activeLeafCount() == 1);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS && countOf(ev(), "-wS") == 1);
+
+    // 성공이 더는 불가능하면 실패 문턱 전이라도 실패
+    b.parallel(2, 0); b.leaf<FailC>(); b.leaf<FailF>(); b.leaf<LoopD>(); b.end();
+    BehaviorTree hopeless;
+    CHECK(b.build(&hopeless));
+    g_log.clear();
+    a->start(e, &hopeless);
+    frame();
+    CHECK(a->result() == BehaviorStatus::FAILURE && countOf(ev(), "-dA") == 1 && a->activeLeafCount() == 0);
+
+    // 조건만 있는 가지: 들어갈 때 그 자리에서 셈
+    b.parallel(); b.condition(&alwaysTrue, "yes"); b.leaf<OkA>(); b.end();
+    BehaviorTree condBranch;
+    CHECK(b.build(&condBranch));
+    g_log.clear();
+    a->start(e, &condBranch);
+    CHECK(ev() == "+a");
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+    b.parallel(); b.condition(&alwaysFalse, "no"); b.leaf<LoopD>(); b.end();
+    BehaviorTree condFail;
+    CHECK(b.build(&condFail));
+    g_log.clear();
+    a->start(e, &condFail);                        // 첫 가지가 실패 → 병렬 끝, 둘째 가지는 시작하지 않음
+    CHECK(ev() == "" && a->result() == BehaviorStatus::FAILURE && a->activeLeafCount() == 0);
+    // 같은 걷기가 다른 잎으로 이어져도 버린 가지는 시작하지 않음
+    b.selector(); b.parallel(); b.condition(&alwaysFalse, "no"); b.leaf<LoopD>(); b.end(); b.leaf<OkB>(); b.end();
+    BehaviorTree condOnward;
+    CHECK(b.build(&condOnward));
+    g_log.clear();
+    a->start(e, &condOnward);
+    CHECK(ev() == "+b" && a->activeLeafCount() == 1);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS && countOf(ev(), "+d") == 0);
+
+    // 빈 병렬은 성공
+    b.parallel(); b.end();
+    BehaviorTree empty;
+    CHECK(b.build(&empty));
+    a->start(e, &empty);
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+    e.destroy();
+    frame();
+}
+
+static void testParallelNesting() {
+    BehaviorTreeBuilder b;
+    Entity e;
+    Pointer<BehaviorAgent> a = e.addComponent<BehaviorAgent>();
+
+    // 겹친 병렬, 끝난 뒤 이어가기
+    b.sequence();
+      b.parallel();
+        b.parallel(); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+        b.leaf<SlowW>();
+      b.end();
+      b.leaf<OkP>();
+    b.end();
+    BehaviorTree nested;
+    CHECK(b.build(&nested));
+    g_log.clear();
+    a->start(e, &nested);
+    CHECK(ev() == "+a+b+w" && a->activeLeafCount() == 3);
+    frame();
+    CHECK(a->activeLeafCount() == 1 && a->activeLeaf() == 5);
+    frame();
+    CHECK(countOf(ev(), "+p") == 1 && a->activeLeaf() == 6);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+
+    // 반복 속 병렬: 잎이 있으면 같은 패스에서 다음 회
+    b.repeat(2); b.parallel(); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+    BehaviorTree rep;
+    CHECK(b.build(&rep));
+    g_log.clear();
+    a->start(e, &rep);
+    frame();
+    CHECK(countOf(ev(), "+a") == 2 && countOf(ev(), "+b") == 2 && a->activeLeafCount() == 2);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS && countOf(ev(), "+a") == 2);
+
+    // 반복 속 병렬, 가지가 모두 조건: 회마다 다음 패스로
+    b.repeat(3); b.parallel(); b.condition(&alwaysTrue, "y1"); b.condition(&alwaysTrue, "y2"); b.end();
+    BehaviorTree sync;
+    CHECK(b.build(&sync));
+    a->start(e, &sync);
+    frame();
+    CHECK(a->result() == BehaviorStatus::RUNNING);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+
+    // 반복이 두 가지에 따로: 둘 다 미뤘다가 다음 패스에 둘 다 이어 감
+    b.parallel();
+      b.repeat(2); b.condition(&alwaysTrue, "y1");
+      b.repeat(2); b.condition(&alwaysTrue, "y2");
+    b.end();
+    BehaviorTree twoParks;
+    CHECK(b.build(&twoParks));
+    a->start(e, &twoParks);
+    CHECK(a->result() == BehaviorStatus::RUNNING && a->activeLeafCount() == 0);
+    frame();
+    CHECK(a->result() == BehaviorStatus::SUCCESS);
+    e.destroy();
+    frame();
+}
+
+static void testParallelAborts() {
+    BehaviorTreeBuilder b;
+    BlackboardSlot<bool> seen = b.slot<bool>("seen");
+    g_seen = seen;
+    // 지키는 조건은 자기 가지만 중단
+    b.parallel(1, 2);
+      b.sequence(); b.condition(&notSeen, "!seen", seen); b.leaf<LoopD>(); b.end();
+      b.leaf<LoopE>();
+    b.end();
+    BehaviorTree guard;
+    CHECK(b.build(&guard));
+    Entity e;
+    Pointer<BehaviorAgent> a = e.addComponent<BehaviorAgent>();
+    g_log.clear();
+    a->start(e, &guard);
+    CHECK(ev() == "+d+e");
+    a->blackboard().set(seen, true);
+    frame();
+    CHECK(ev() == "+d+e-dA" && a->activeLeafCount() == 1 && a->activeLeaf() == 4 && a->result() == BehaviorStatus::RUNNING);
+
+    // 병렬 위의 우선 가지는 병렬 전체를 중단
+    BehaviorTreeBuilder b2;
+    seen = b2.slot<bool>("seen");
+    g_seen = seen;
+    b2.selector();
+      b2.sequence(); b2.condition(&isSeen, "seen", seen); b2.leaf<OkA>(); b2.end();
+      b2.parallel(); b2.leaf<LoopD>(); b2.leaf<LoopE>(); b2.end();
+    b2.end();
+    BehaviorTree prio;
+    CHECK(b2.build(&prio));
+    g_log.clear();
+    a->start(e, &prio);
+    CHECK(ev() == "-eA+d+e");                      // 앞 트리의 e 를 떼고 시작
+    a->blackboard().set(seen, true);
+    frame();
+    CHECK(ev() == "-eA+d+e-dA-eA+a" && a->activeLeafCount() == 1);
+
+    // 따로 떨어진 두 가지의 제한 시간이 같은 프레임에 만료 → 둘 다
+    BehaviorTreeBuilder b3;
+    b3.parallel(1, 0);
+      b3.timeout(40000000ull); b3.leaf<LoopD>();
+      b3.timeout(40000000ull); b3.leaf<LoopE>();
+    b3.end();
+    BehaviorTree twoTimeouts;
+    CHECK(b3.build(&twoTimeouts));
+    a->stop();
+    g_log.clear();
+    a->start(e, &twoTimeouts);
+    frame(); frame();
+    CHECK(a->result() == BehaviorStatus::RUNNING && a->activeLeafCount() == 2);
+    frame();                                       // 48ms ≥ 40
+    CHECK(ev() == "+d+e-dA-eA" && a->result() == BehaviorStatus::FAILURE);
+
+    // 병렬이 끝나며 중단한 가지의 재사용 대기는 그때부터
+    b3.repeat(0);
+      b3.selector();
+        b3.parallel(1, 0);
+          b3.cooldown(40000000ull); b3.leaf<LoopD>();
+          b3.leaf<OkA>();
+        b3.end();
+        b3.leaf<OkB>();
+      b3.end();
+    BehaviorTree cool;
+    CHECK(b3.build(&cool));
+    g_log.clear();
+    a->start(e, &cool);
+    frame();                                       // 16: a 성공 → 병렬 성공, d 중단(56 까지 대기) → 다시: d 막힘, a
+    CHECK(ev() == "+d+a-aS-dA+a");
+    frame(); frame();                              // 32, 48
+    CHECK(countOf(ev(), "+d") == 1);
+    frame();                                       // 64 ≥ 56
+    CHECK(countOf(ev(), "+d") == 2 && a->activeLeafCount() == 2);
+    e.destroy();
+    frame();
+}
+
+static void testParallelLifecycle() {
+    BehaviorTreeBuilder b;
+    b.parallel(); b.leaf<LoopD>(); b.leaf<LoopE>(); b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    Entity e;
+    g_log.clear();
+    Pointer<BehaviorAgent> a = startOn(e, &t);
+    CHECK(ev() == "+d+e");
+    a->stop();
+    CHECK(ev() == "+d+e-dA-eA" && a->result() == BehaviorStatus::ABORTED && a->activeLeafCount() == 0);
+    CHECK(a->lastTransition().from == 1 && a->lastTransition().status == BehaviorStatus::ABORTED);
+    frame();
+    g_log.clear();
+    a->start(e, &t);
+    a->start(e, &t);                               // 다시 시작: 모든 잎을 ABORTED 로
+    CHECK(ev() == "+d+e-dA-eA+d+e");
+    e.removeComponent<BehaviorAgent>();            // 산 채 떼면 모든 잎을 ABORTED 로
+    CHECK(ev() == "+d+e-dA-eA+d+e-dA-eA");
+    CHECK(!e.getComponent<yr::BehaviorLeaf<LoopD>>() && !e.getComponent<yr::BehaviorLeaf<LoopE>>());
+    frame();
+    g_log.clear();
+    a = startOn(e, &t);
+    e.destroy();                                   // 사망: 잎마다 수거 때 onExit(ABORTED) 한 번
+    frame();
+    CHECK(countOf(ev(), "-dA") == 1 && countOf(ev(), "-eA") == 1);
+    frame();
+    CHECK(countOf(ev(), "-dA") == 1 && countOf(ev(), "-eA") == 1);
+}
+
+static void testBuilderRejectsW2b() {
+    BehaviorTree t;
+    BehaviorTreeBuilder b;
+    b.parallel(); b.leaf<OkA>(); b.leaf<OkA>(); b.end();
+    CHECK(!b.build(&t));                           // 두 가지에 같은 잎 타입
+    b.parallel(); b.sequence(); b.leaf<OkB>(); b.leaf<OkA>(); b.end(); b.invert(); b.leaf<OkA>(); b.end();
+    CHECK(!b.build(&t));                           // 깊은 곳에서 겹침
+    b.parallel(); b.parallel(); b.leaf<OkA>(); b.leaf<OkB>(); b.end(); b.leaf<OkA>(); b.end();
+    CHECK(!b.build(&t));                           // 안쪽 병렬과 바깥 가지
+    b.parallel(3, 0); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+    CHECK(!b.build(&t));                           // 성공 문턱 > 자식 수
+    b.parallel(0, 3); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+    CHECK(!b.build(&t));                           // 실패 문턱 > 자식 수
+    b.parallel(); b.sequence(); b.leaf<OkA>(); b.leaf<OkA>(); b.end(); b.leaf<OkB>(); b.end();
+    CHECK(b.build(&t));                            // 같은 가지 안의 같은 타입은 됨(동시가 아님)
+    b.sequence(); b.parallel(); b.leaf<OkA>(); b.leaf<OkB>(); b.end(); b.parallel(); b.leaf<OkA>(); b.leaf<OkB>(); b.end(); b.end();
+    CHECK(b.build(&t));                            // 차례로 오는 두 병렬은 됨
+    b.parallel(2, 2); b.leaf<OkA>(); b.leaf<OkB>(); b.end();
+    CHECK(b.build(&t));
+}
+
+static uint64_t runDeterminismW2b(uint64_t seed) {
+    BehaviorTreeBuilder b;
+    g_waitSlot = b.slot<int32_t>("wait-ms");
+    BlackboardSlot<bool> seen = b.slot<bool>("seen");
+    g_seen = seen;
+    b.repeat(0);
+      b.selector();
+        b.sequence();
+          b.condition(&isSeen, "seen", seen);
+          b.parallel(1, 0);
+            b.timeout(40000000ull); b.leaf<Wait>();
+            b.sequence(); b.leaf<OkA>(); b.leaf<SlowG>(); b.end();
+          b.end();
+        b.end();
+        b.parallel(2, 0);
+          b.randomSelector(); b.leaf<FailC>(); b.leaf<OkP>(); b.end();
+          b.cooldown(30000000ull); b.leaf<SlowW>();
+          b.sequence(); b.condition(&notSeen, "!seen", seen); b.leaf<LoopD>(); b.end();
+        b.end();
+      b.end();
+    BehaviorTree t;
+    CHECK(b.build(&t));
+    static const int dts[] = { 16, 17, 33, 1, 16, 50, 16, 16, 8, 16 };
+    Entity es[64];
+    uint32_t seenCount[64] = {};
+    const Rng root(seed);
+    for (int i = 0; i < 64; ++i) {
+        Pointer<BehaviorAgent> a = es[i].addComponent<BehaviorAgent>();
+        a->start(es[i], &t, root.split(uint64_t(i)));
+    }
+    Hash h;
+    for (int f = 0; f < 120; ++f) {
+        for (int i = 0; i < 64; ++i) {
+            Pointer<BehaviorAgent> a = es[i].getComponent<BehaviorAgent>();
+            if ((f * 7 + i * 3) % 11 == 0) { a->blackboard().set(seen, ((f + i) & 1) != 0); }
+            if ((f + i) % 13 == 0) { a->blackboard().set(g_waitSlot, (f * 5 + i) % 60); }
+        }
+        frame(dts[f % 10]);
+        for (int i = 0; i < 64; ++i) {
+            Pointer<BehaviorAgent> a = es[i].getComponent<BehaviorAgent>();
+            if (a->transitionCount() != seenCount[i]) {
+                seenCount[i] = a->transitionCount();
+                h.add(uint64_t(i) | (uint64_t(a->lastTransition().from) << 8) | (uint64_t(a->lastTransition().to) << 24) | (uint64_t(a->lastTransition().status) << 40));
+                h.add(a->activeLeafCount());
+            }
+        }
+    }
+    for (int i = 0; i < 64; ++i) { es[i].destroy(); }
+    frame();
+    return h.h;
+}
+
+static void testDeterminismW2b() {
+    g_log.clear();
+    const uint64_t h1 = runDeterminismW2b(91);
+    const std::string log1 = g_log;
+    g_log.clear();
+    const uint64_t h2 = runDeterminismW2b(91);
+    CHECK(h1 == h2);
+    CHECK(log1 == g_log);
+    CHECK(log1.size() > 1000);
+    g_log.clear();
+    CHECK(runDeterminismW2b(92) != h1);
+    std::printf("determinism W2b hash 0x%016llx, log %zu\n", (unsigned long long)h1, log1.size());
+}
+
 // ---------------------------------------------------------------- 측정
 
 static volatile uint64_t g_sink = 0;
@@ -1171,6 +1550,12 @@ int main(int argc, char** argv) {
     testCooldown();
     testBuilderRejectsW2a();
     testDeterminismW2a();
+    testParallelRules();
+    testParallelNesting();
+    testParallelAborts();
+    testParallelLifecycle();
+    testBuilderRejectsW2b();
+    testDeterminismW2b();
     yr::ManagerManager::finalize();
     Updator::finalize();
     std::printf("%s: %ld checks, %ld failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);

@@ -1,9 +1,9 @@
-# testrec_cov=1	test=unit/behavior	tree=3abfcd8943ef9cb3018b52330353072dc08b836c	commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16
+# testrec_cov=1	test=unit/behavior	tree=9c446012af004ccf0332918dc4e04818597761a9	commit=66b8c9cbd0b04c995269afd160a0791a4f61b554
 # files=21
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
-src/core/yr_behavior.cpp	whole	4d7aaf826dfe57d36f9f31f5357ca68acb359d95	-	-
-src/core/yr_behavior.h	whole	e476ffe72c8c0f06fcf47b9e743715a55b3c6da8	-	-
+src/core/yr_behavior.cpp	whole	842981d1b522ec4acaec1a1de6f853c4abf0fa15	-	-
+src/core/yr_behavior.h	whole	043ee1eb83680b723efa8e9dde5e8d473fa44faa	-	-
 src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
@@ -21,4 +21,4 @@ src/core/yr_update.h	whole	833fa9591556753bab6ff3afad3125f320d1c940	-	-
 src/core/yr_update_priority.h	whole	604f116109454e8fe46ebdb63b4598f297a907a4	-	-
 src/math/yr_random.h	whole	c0b79abfd5a8bf909b3947619bc007e14c1f3815	-	-
 tests/unit/behavior/build.bat	whole	83a90befda90cf112d7729b417428fa8c52d207a	-	-
-tests/unit/behavior/test_behavior.cpp	whole	8bab1c9175f0c4b318a10de3b756044184a38317	-	-
+tests/unit/behavior/test_behavior.cpp	whole	8cc7848054ec2c3fda3b0202addc50c1402917c5	-	-
