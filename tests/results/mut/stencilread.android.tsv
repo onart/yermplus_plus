@@ -1,0 +1,5 @@
+# testrec_mut=1	test=gpu/stencilread	platform=android	total=1
+# killed=0	survived=1	timeout=0	build_fail=0
+# score=0.00	tree=2568d06be8482491ecd48a0a7834bc817ad3949f	commit=39cc6b84558d8131c8b3dce90b04d544657236c4	date=2026-12-05T17:32:09
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/vulkan/yr_gfx_vulkan.cpp	6404	V1 stencilStoreOp not forced to STORE (survived on S23 Adreno too: the small depth-only pass keeps memory)	survived	-	68ad9f8436836c8dcfb19f9fdb78b9f163670b85	2568d06be848	39cc6b84558d	2026-12-05
