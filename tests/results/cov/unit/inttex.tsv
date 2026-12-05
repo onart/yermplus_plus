@@ -1,20 +1,24 @@
-# testrec_cov=1	test=unit/inttex	tree=c835404ab2465396d7aff98cf7acb321fb3ebdb0	commit=c5a59b990c82734ffe0c52f864208426cce43c4a
-# files=24
+# testrec_cov=1	test=unit/inttex	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402	commit=e1788499d73edf6e4a93f2a711d1e72ff186830e
+# files=28
 path	kind	blob	hit	funcs
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
-src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.cpp	whole	c1e6e81d7292236c3228b9e1191342570fba6c16	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_published.cpp	whole	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	-	-
+src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
-tests/unit/inttex/build.bat	whole	3c97a228cbd0ad5d1399e0175d410f7ad7a54e09	-	-
+tests/unit/inttex/build.bat	whole	61034b229fd1bd1a3b3d14f34d6b2ae5773ca058	-	-
 tests/unit/inttex/combined.frag	whole	011cdc90dd6e02be82fbee1ba4bad7c330f9bf29	-	-
 tests/unit/inttex/filtered.frag	whole	b17e2ed030173c20b1590b8360e4d2821f56df08	-	-
 tests/unit/inttex/images.comp	whole	658bb747218ad4430f9922dda857394ae1fc1733	-	-
 tests/unit/inttex/mix.frag	whole	97ea330efe4358db58120692ade782c613a926d9	-	-
 tests/unit/inttex/sampled.frag	whole	3f74ea5383c56ac19f7bdddfe7d89d66b5337fa1	-	-
 tests/unit/inttex/test_inttex.cpp	whole	d69a7fe0071c2091ac933f0dd085cedf7ccfe369	-	-
-tools/yr_shaderc/CMakeLists.txt	whole	747ab0f0e72197efd47e77e5a26ce17924c36f96	-	-
+tools/yr_shaderc/CMakeLists.txt	whole	3d5fb80b905070c442e7071e76db899924751baf	-	-
 tools/yr_shaderc/shim/absl/strings/charconv.h	whole	a133fe5a8cb447e26da789ff78a45110fea9ad0a	-	-
 tools/yr_shaderc/yr_shaderc.cpp	whole	a02ceb8783a6f1c10ed33db235069421ab97b14d	-	-
 tools/yr_shaderc/yr_shaderc_compile.cpp	whole	058683bc44b7881029c28544a8d3a040714bd3e0	-	-

@@ -1,0 +1,7 @@
+# testrec_mut=1	test=unit/published	platform=win	total=3
+# killed=3	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402	commit=e1788499d73edf6e4a93f2a711d1e72ff186830e	date=2026-12-05T11:05:16
+file	line	op	result	killed_by	blob	tree	commit	date
+src/core/yr_published.cpp	33	게시 store·읽기 load 를 relaxed 로	killed	TSan data race(build.sh)	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	f36de6c539cd	e1788499d73e	2026-12-05
+src/core/yr_published.cpp	32	게시 때 옛 판을 바로 지움	killed	ASan heap-use-after-free(testStress)	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	f36de6c539cd	e1788499d73e	2026-12-05
+src/core/yr_published.cpp	42	reset 이 판을 안 지움	killed	testSingle(살아 있는 수)	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	f36de6c539cd	e1788499d73e	2026-12-05

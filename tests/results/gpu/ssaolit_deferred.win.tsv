@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/ssaolit_deferred	platform=win	config=Debug
 # size=256x144	frames=8	tol=0.0025	depth_tol=0
-# allow=0	suite=b7a18f1d22af	own=44c3761457d2	tree=c835404ab2465396d7aff98cf7acb321fb3ebdb0
-# commit=c5a59b990c82734ffe0c52f864208426cce43c4a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-30T18:10:45	build_s=msvc_vulkan:0,msvc_d3d11:4,msvc_d3d12:5,msvc_gl3:4,cov_vulkan:8,cov_d3d11:5,cov_d3d12:6,cov_gl3:5	mut=-
+# allow=0	suite=b7a18f1d22af	own=44c3761457d2	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402
+# commit=e1788499d73edf6e4a93f2a711d1e72ff186830e	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T10:49:00	build_s=msvc_vulkan:0,msvc_d3d11:10,msvc_d3d12:11,msvc_gl3:8,cov_vulkan:42,cov_d3d11:12,cov_d3d12:13,cov_gl3:13	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ssaolit_vulkan_f8	pass	0,0	91,87	0	same	8e2dffc38f618389	ref	-	-	same	c835404ab246	c5a59b990c82	2026-11-30
-d3d11	ssaolit_d3d11_f8	pass	0,0	55,61	0	same	84d572a46bc71a2e	within	0.00244140625	0	same	c835404ab246	c5a59b990c82	2026-11-30
-d3d12	ssaolit_d3d12_f8	pass	0,0	108,107	0	same	8e2dffc38f618389	same	0	0	same	c835404ab246	c5a59b990c82	2026-11-30
-gl3	ssaolit_opengl3_f8	pass	0,0	62,56	0	same	078c6edff07499f8	within	0.00244140625	0	same	c835404ab246	c5a59b990c82	2026-11-30
+vulkan	ssaolit_vulkan_f8	pass	0,0	90,85	0	same	8e2dffc38f618389	ref	-	-	same	f36de6c539cd	e1788499d73e	2026-12-05
+d3d11	ssaolit_d3d11_f8	pass	0,0	53,53	0	same	84d572a46bc71a2e	within	0.00244140625	0	same	f36de6c539cd	e1788499d73e	2026-12-05
+d3d12	ssaolit_d3d12_f8	pass	0,0	105,102	0	same	8e2dffc38f618389	same	0	0	same	f36de6c539cd	e1788499d73e	2026-12-05
+gl3	ssaolit_opengl3_f8	pass	0,0	63,57	0	same	078c6edff07499f8	within	0.00244140625	0	same	f36de6c539cd	e1788499d73e	2026-12-05

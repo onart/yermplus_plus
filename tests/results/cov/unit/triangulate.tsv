@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/triangulate	tree=c835404ab2465396d7aff98cf7acb321fb3ebdb0	commit=c5a59b990c82734ffe0c52f864208426cce43c4a
-# files=18
+# testrec_cov=1	test=unit/triangulate	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402	commit=e1788499d73edf6e4a93f2a711d1e72ff186830e
+# files=22
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -7,15 +7,19 @@ src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
-src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.cpp	whole	c1e6e81d7292236c3228b9e1191342570fba6c16	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_published.cpp	whole	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	-	-
+src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
 src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/scene/yr_triangulate.cpp	whole	779ad0957a28ea114401333a41097bc5e255f982	-	-
-tests/unit/triangulate/build.bat	whole	030ed8592b594baef351e29aa770d032f6aae845	-	-
+tests/unit/triangulate/build.bat	whole	e9bb217ad3a7e976e0187250b37fa7a0f75ced68	-	-
 tests/unit/triangulate/test_triangulate.cpp	whole	2ef76880344eec8598db88c0b460e528b383a082	-	-

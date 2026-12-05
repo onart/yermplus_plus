@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/containers	tree=69a40862584c6bfd9cd7393ea2bb41010c3efc90	commit=30669ac1d06413f1217403153834fbb341bb2163
-# files=33
+# testrec_cov=1	test=unit/containers	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402	commit=e1788499d73edf6e4a93f2a711d1e72ff186830e
+# files=36
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -10,13 +10,15 @@ src/core/yr_deque.h	whole	7a92c1c9de7c6e4a22044bedff9f8fd8376eee0c	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_hash_map.cpp	whole	a35742cbf0ccca40316ea8150acef3e4a4672365	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
-src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.cpp	whole	c1e6e81d7292236c3228b9e1191342570fba6c16	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
 src/core/yr_map.cpp	whole	f93aa6b77a1e08231859e45d8dbcfc61401ee674	-	-
 src/core/yr_map.h	whole	096e6fea84c53fb070e6a01dfc13e741b0c352de	-	-
 src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
 src/core/yr_piecewise.h	whole	de8f66adefd78f78b0cef9d9f667712bdae61b6a	-	-
 src/core/yr_ptrmap.h	whole	efc510df37e08fe602a2699c854195a9d986b260	-	-
+src/core/yr_published.cpp	whole	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	-	-
+src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_system.h	whole	48be9cb1bd9e67e3e17d28e412119d36756347f4	-	-
@@ -25,7 +27,8 @@ src/core/yr_ticket_vector.h	whole	d18397a3acedf89f72512760264bb9c282fb9bb6	-	-
 src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
-tests/unit/containers/build.bat	whole	0fc1eede5d08b5ec73c8081231695991d2ca122a	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
+tests/unit/containers/build.bat	whole	d0e0b3834e36004ba376cca3a077818d192b9b3a	-	-
 tests/unit/containers/test_array.cpp	whole	09cfa6742fe84411440486ae91fa80cf964e0762	-	-
 tests/unit/containers/test_common.h	whole	3eaebcd4714064dc0c66d315d446e473233d72c6	-	-
 tests/unit/containers/test_containers.cpp	whole	c1305ee94faf783e394f261d1e49a0028fc7bfee	-	-
