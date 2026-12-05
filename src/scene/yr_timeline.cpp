@@ -99,6 +99,24 @@ namespace yr {
         return base == index ? d : nullptr;
     }
 
+    const TimelineTrack* Timeline::slotTrack(uint32_t slot) const noexcept {
+        const Timeline* d = this;
+        uint32_t base = 0;
+        while (slot - base >= d->tracks_.size()) {
+            const Timeline* next = nullptr;
+            for (const TimelineClip& c : d->clips_) {
+                if (c.sub && slot >= base + c.slotOffset && slot - base - c.slotOffset < c.sub->slotCount_) {
+                    next = c.sub;
+                    base += c.slotOffset;
+                    break;
+                }
+            }
+            if (!next) { return nullptr; }
+            d = next;
+        }
+        return &d->tracks_[slot - base];
+    }
+
     TimelineBuilder::TimelineBuilder(uint64_t lengthNs, TimelineLoop loop) {
         t.lengthNs_ = lengthNs;
         t.loop_ = loop;
@@ -580,5 +598,19 @@ namespace yr {
             for (uint32_t i = 0; i < comps; ++i) { out[i] = a.value[i]; }
         }
         return true;
+    }
+
+    // ---------------------------------------------------------------- 컴포넌트
+
+    void TimelineComponent::apply() {
+        for (UniquePtr<detail::TimelineBindingBase>& b : bindings) {
+            float v[4] = {};
+            if (player.value(b->slot, v)) { b->write(v); }
+        }
+    }
+
+    void TimelineComponent::update(size_t dtNs, const Entity&) {
+        player.update(uint64_t(dtNs));
+        apply();
     }
 }

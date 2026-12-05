@@ -28,14 +28,21 @@
 //           (하위 타임라인도 같은 규칙으로 접되 수는 세지 않음).
 //   seek    seek(t, true) 는 지금 자리에서 t 까지 곧장(바퀴를 돌지 않고) 지나며 사건·클립을 냅니다. seek(t, false) 는 소리 없이 옮깁니다.
 //
-// 이번 단계(TL1)는 정의·재생기만입니다. 컴포넌트·묶기(TimelineComponent)는 TL2, W(BT) 재생 잎·블랙보드 묶기는 W1 뒤.
+// 컴포넌트(TimelineComponent, 윗단, TL2): 재생기(player)와 묶기 목록을 듭니다. Manager 가 주는 dt 로 재생한 뒤 묶은 트랙 값을 대상
+// 컴포넌트 칸에 씁니다. 묶기 = bind<&T::칸>(slot, Manager<T>::Pointer) — 칸은 float 1~4 개 꼴(float·vec2·vec3·vec4 등)이고 트랙
+// 성분 수와 같아야 합니다. 같은 칸에 여럿 묶으면 묶은 순서대로 덮어씁니다(엔진이 섞지 않음). 트랙의 인스턴스가 안에 있지 않으면(하위
+// 클립 밖) 칸을 그대로 두고, 대상이 떨어졌으면 건너뜁니다. 대상보다 먼저 돌려면 Manager 우선순위를 대상보다 작게 두십시오.
+// W(BT) 재생 잎·블랙보드 묶기는 W1 뒤.
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include "../core/yr_array.h"
+#include "../core/yr_unique_ptr.h"
 
 namespace yr {
 
+    class Entity;
     class Timeline;
 
     /// 반복 꼴.
@@ -109,6 +116,8 @@ namespace yr {
         uint32_t depth() const noexcept { return depth_; }
         /// 인스턴스 번호의 타임라인. 범위 밖은 nullptr.
         const Timeline* instance(uint32_t index) const noexcept;
+        /// slot 의 트랙(하위 것이면 그 하위 정의의 트랙). 범위 밖은 nullptr.
+        const TimelineTrack* slotTrack(uint32_t slot) const noexcept;
 
     private:
         friend class TimelineBuilder;
@@ -260,6 +269,69 @@ namespace yr {
         /// enter 면 그 자리에 막 들어온 것(그 자리의 사건·클립을 냄), exitAtEnd 면 끝에서 열린 클립을 모두 닫음. at 은 정렬 거리.
         void advance(const Timeline& def, uint32_t instance, uint32_t depth, uint64_t* time, uint8_t* ph, int8_t* dir,
                      uint64_t rem, int8_t udir, bool enter, bool exitAtEnd, uint64_t at);
+    };
+
+    namespace detail {
+        /// 묶기 하나(대상 칸에 값 쓰기 — 묶기마다 가상 호출 1회).
+        class TimelineBindingBase {
+        public:
+            uint32_t slot = 0;
+            virtual ~TimelineBindingBase() = default;
+            /// 대상 칸에 씁니다(대상이 떨어졌으면 아무것도).
+            virtual void write(const float* value) = 0;
+        };
+
+        template<class M> struct TimelineField;
+        template<class T, class F> struct TimelineField<F T::*> {
+            using Owner = T;
+            using Field = F;
+        };
+
+        template<auto Member, class Ptr>
+        class TimelineBinding final : public TimelineBindingBase {
+        public:
+            using Field = typename TimelineField<decltype(Member)>::Field;
+            explicit TimelineBinding(const Ptr& p) : target(p) {}
+            void write(const float* value) override {
+                auto* owner = target.operator->();
+                if (!owner) { return; }
+                float* f = reinterpret_cast<float*>(&(owner->*Member));
+                for (size_t i = 0; i < sizeof(Field) / sizeof(float); ++i) { f[i] = value[i]; }
+            }
+        private:
+            Ptr target;
+        };
+    }
+
+    /// 재생기 + 묶기(윗단 컴포넌트). Manager<TimelineComponent, 0, 우선순위> 로 붙이면 update 가 dt(ns)를 줍니다. 엔티티 없이 쓰면
+    /// 앱이 player 를 진행하고 apply 를 부릅니다.
+    class TimelineComponent {
+    public:
+        TimelinePlayer player;
+
+        /// slot 의 트랙을 대상 칸에 묶습니다. 타임라인이 없거나 slot 이 없거나 성분 수가 칸과 다르면 false. 타임라인을 바꾸면 다시 묶으십시오.
+        template<auto Member, class Ptr>
+        bool bind(uint32_t slot, const Ptr& target) {
+            using Field = typename detail::TimelineField<decltype(Member)>::Field;
+            static_assert(std::is_trivially_copyable_v<Field> && alignof(Field) >= alignof(float) && sizeof(Field) % sizeof(float) == 0
+                          && sizeof(Field) >= sizeof(float) && sizeof(Field) <= 4 * sizeof(float), "칸은 float 1~4 개 꼴");
+            const Timeline* t = player.timeline();
+            const TimelineTrack* tr = t ? t->slotTrack(slot) : nullptr;
+            if (!tr || tr->components != sizeof(Field) / sizeof(float)) { return false; }
+            UniquePtr<detail::TimelineBindingBase> b(new detail::TimelineBinding<Member, Ptr>(target));
+            b->slot = slot;
+            bindings.pushBack(static_cast<UniquePtr<detail::TimelineBindingBase>&&>(b));
+            return true;
+        }
+        void unbindAll() noexcept { bindings.clear(); }
+        uint32_t bindingCount() const noexcept { return uint32_t(bindings.size()); }
+        /// 묶은 순서대로 지금 값을 씁니다(play·seek 뒤 손으로 부를 때).
+        void apply();
+        /// player.update(dt) 뒤 apply.
+        void update(size_t dtNs, const Entity&);
+
+    private:
+        Array<UniquePtr<detail::TimelineBindingBase>> bindings;
     };
 }
 
