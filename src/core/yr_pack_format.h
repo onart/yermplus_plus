@@ -64,8 +64,10 @@ namespace yr {
         TILE_SET,
         /// 2D 타일맵(JSON 텍스트, TileMap — 격자·층, 칸 배열은 base64, 층마다 타일셋 참조). spec-31 OS2b.
         TILE_MAP,
+        /// 타임라인(JSON 텍스트, TimelineAsset — 사건·클립·값 트랙, 클립은 다른 타임라인을 하위로 참조). spec-41 TL4.
+        TIMELINE,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 18;
+    constexpr uint32_t ASSET_TYPE_COUNT = 19;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

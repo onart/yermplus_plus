@@ -99,6 +99,13 @@ namespace yr {
         return base == index ? d : nullptr;
     }
 
+    uint32_t Timeline::findSlot(uint32_t trackId) const noexcept {
+        for (uint32_t slot = 0; slot < slotCount_; ++slot) {
+            if (slotTrack(slot)->id == trackId) { return slot; }
+        }
+        return NONE;
+    }
+
     const TimelineTrack* Timeline::slotTrack(uint32_t slot) const noexcept {
         const Timeline* d = this;
         uint32_t base = 0;

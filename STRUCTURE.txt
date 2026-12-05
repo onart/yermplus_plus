@@ -529,6 +529,11 @@ node TIMELINE_BEHAVIOR
   needs TIMELINE BEHAVIOR
   file  src/scene/yr_timeline_behavior.h
   test  unit/timeline
+node TIMELINE_ASSET
+  what  타임라인 JSON 애셋(spec-41 TL4): 애셋 종류 TIMELINE, TimelineAsset(읽기·하위 의존·attachSubs 로 지음)·AssetLoader, 이름 id = timelineId(FNV-1a)
+  needs TIMELINE ASSET_MANAGER JSON CONTAINERS
+  file  src/scene/yr_timeline_asset.h src/scene/yr_timeline_asset.cpp
+  test  unit/timeline
 
 
 node NINE_SLICE

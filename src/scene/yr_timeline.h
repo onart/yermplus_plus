@@ -32,7 +32,10 @@
 // 컴포넌트 칸에 씁니다. 묶기 = bind<&T::칸>(slot, Manager<T>::Pointer) — 칸은 float 1~4 개 꼴(float·vec2·vec3·vec4 등)이고 트랙
 // 성분 수와 같아야 합니다. 같은 칸에 여럿 묶으면 묶은 순서대로 덮어씁니다(엔진이 섞지 않음). 트랙의 인스턴스가 안에 있지 않으면(하위
 // 클립 밖) 칸을 그대로 두고, 대상이 떨어졌으면 건너뜁니다. 대상보다 먼저 돌려면 Manager 우선순위를 대상보다 작게 두십시오.
-// W(BT) 재생 잎·블랙보드 묶기는 W1 뒤.
+// W(BT) 재생 잎·블랙보드 묶기는 yr_timeline_behavior.h(TL3), JSON 애셋은 yr_timeline_asset.h(TL4).
+//
+// 이름(TL4): id 는 아무 uint32 나 되지만, 이름을 쓰려면 timelineId("hit")(이름의 32 비트 FNV-1a) 로 — JSON 애셋도 같은 셈이라
+// 코드 빌더·애셋·하위 타임라인 어디서나 같은 이름이면 같은 id 입니다. 트랙의 slot 은 Timeline::findSlot(id).
 
 #include <cstddef>
 #include <cstdint>
@@ -89,8 +92,22 @@ namespace yr {
         float outTangent[4] = {};
     };
 
+    /// 이름의 id(32 비트 FNV-1a, 바이트 단위). JSON 애셋의 이름도 이 셈입니다.
+    constexpr uint32_t timelineId(const char* name, size_t length) noexcept {
+        uint32_t h = 2166136261u;
+        for (size_t i = 0; i < length; ++i) { h = (h ^ uint8_t(name[i])) * 16777619u; }
+        return h;
+    }
+    /// 0 으로 끝나는 이름의 id.
+    constexpr uint32_t timelineId(const char* name) noexcept {
+        size_t n = 0;
+        while (name[n]) { ++n; }
+        return timelineId(name, n);
+    }
+
     class Timeline {
     public:
+        static constexpr uint32_t NONE = UINT32_MAX;
         /// 하위 타임라인 깊이 한도(맨 위 = 0).
         static constexpr uint32_t MAX_DEPTH = 16;
 
@@ -118,6 +135,8 @@ namespace yr {
         const Timeline* instance(uint32_t index) const noexcept;
         /// slot 의 트랙(하위 것이면 그 하위 정의의 트랙). 범위 밖은 nullptr.
         const TimelineTrack* slotTrack(uint32_t slot) const noexcept;
+        /// id 가 같은 첫 트랙의 slot(펼친 순서 — 자기 트랙 먼저, 그다음 하위 클립 순서). 없으면 NONE.
+        uint32_t findSlot(uint32_t trackId) const noexcept;
 
     private:
         friend class TimelineBuilder;
