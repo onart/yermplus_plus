@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Timeline (spec-41 TL1 player, TL2 component on ECS Manager; src/scene/yr_timeline.cpp) CPU unit tests, no GPU. Calls MSVC directly, separate from the engine targets.
+rem Timeline (spec-41 TL1 player, TL2 component on ECS Manager, TL3 behavior leaf/blackboard; src/scene/yr_timeline*) CPU unit tests, no GPU. Calls MSVC directly, separate from the engine targets.
 rem   build.bat           MSVC /O2 /MT, then run
 rem   build.bat asan      MSVC /fsanitize=address, then run
 rem   build.bat clang     clang-cl from the VS install, then run
@@ -31,5 +31,8 @@ if "%MODE%"=="clang" (
 "%OUT%\test_timeline.exe" || exit /b 1
 rem TL2: TimelineComponent on the ECS Manager (generic update + scheduler).
 "%CC%" %FLAGS% /Fe:"%OUT%\test_timeline_component.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_timeline_component.cpp" "%ROOT%\src\scene\yr_timeline.cpp" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
-"%OUT%\test_timeline_component.exe"
+"%OUT%\test_timeline_component.exe" || exit /b 1
+rem TL3: TimelineLeaf (behavior tree leaf) and TimelineBoard (blackboard binding).
+"%CC%" %FLAGS% /Fe:"%OUT%\test_timeline_behavior.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_timeline_behavior.cpp" "%ROOT%\src\scene\yr_timeline.cpp" "%ROOT%\src\core\yr_behavior.cpp" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\math\yr_random.cpp" || exit /b 1
+"%OUT%\test_timeline_behavior.exe"
 exit /b %ERRORLEVEL%

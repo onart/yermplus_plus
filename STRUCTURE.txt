@@ -523,6 +523,12 @@ node TIMELINE
   needs LOG CONTAINERS
   file  src/scene/yr_timeline.h src/scene/yr_timeline.cpp
   test  unit/timeline
+node TIMELINE_BEHAVIOR
+  what  타임라인 ↔ 행동 트리(spec-41 TL3): 재생 잎 TimelineLeaf<&타임라인>·블랙보드 묶기 TimelineBoard(값 float·사건 세기 int32·클립 bool)
+  needs TIMELINE BEHAVIOR
+  file  src/scene/yr_timeline_behavior.h
+  test  unit/timeline
+
 
 node NINE_SLICE
   what  2D 9-slice(NineSlice·NineSliceBatch·NineSliceMaterial, 윗단 컴포넌트 NineSliceRenderer, spec-31 OS1d) — 정점 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것, 여백은 시트 "slice" 칸(SPRITE_ANIM)

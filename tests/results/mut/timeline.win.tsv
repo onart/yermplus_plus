@@ -1,33 +1,52 @@
-# testrec_mut=1	test=unit/timeline	platform=win	total=29
-# killed=29	survived=0	timeout=0	build_fail=0
-# score=1.00	tree=2980c1abcb89ee4eb2bb7e66c7c444a5a916dda3	commit=68bff53fb7620db2c13859a7fc9f336af451e5a1	date=2026-12-05T17:40:51
+# testrec_mut=1	test=unit/timeline	platform=win	total=48
+# killed=48	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=96646c21acddc27682cdb1946e1abca36012af72	commit=35c332e314004b07cf2bec61d91dadb5c7c91f4d	date=2026-12-05T18:56:08
 file	line	op	result	killed_by	blob	tree	commit	date
-src/scene/yr_timeline.cpp	402	fwd 사건 시작 넣음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	413	bwd 사건 시작 넣음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	506	REPEAT 이음 늘 넣음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	370	접기 k	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	425	before 앞 끝 포함	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	433	visited fwd 끝	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	459	통과 EXIT 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	220	호스트 들어옴 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	220	호스트 나감 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	509	PINGPONG 0 남음에 뒤집음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	30	REPEAT 거꾸로 L 쪽	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	352	나머지 버림	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	474	ONCE 하위 머묾	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	591	에르미트 h10	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	250	정렬 안정	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	499	ONCE 끝남	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	132	같은 시각 넣은 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	305	play 닫기	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	395	closeAll	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	477	하위 before 방향	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	608	묶기: 안에 없어도 씀	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	613	update 에 apply 없음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	108	slotTrack 범위	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.cpp	109	slotTrack 하위 바탕	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.h	320	bind 성분 수	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.h	320	bind slot 없음	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.h	297	떨어진 대상	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.h	299	칸 성분 수	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	2980c1abcb89	68bff53fb762+	2026-12-05
-src/scene/yr_timeline.h	326	unbindAll	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	2980c1abcb89	68bff53fb762+	2026-12-05
+src/scene/yr_timeline.cpp	402	fwd 사건 시작 넣음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	413	bwd 사건 시작 넣음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	506	REPEAT 이음 늘 넣음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	370	접기 k	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	425	before 앞 끝 포함	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	433	visited fwd 끝	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	459	통과 EXIT 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	220	호스트 들어옴 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	220	호스트 나감 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	509	PINGPONG 0 남음에 뒤집음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	30	REPEAT 거꾸로 L 쪽	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	352	나머지 버림	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	474	ONCE 하위 머묾	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	591	에르미트 h10	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	250	정렬 안정	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	499	ONCE 끝남	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	132	같은 시각 넣은 순서	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	305	play 닫기	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	395	closeAll	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	477	하위 before 방향	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	608	묶기: 안에 없어도 씀	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	613	update 에 apply 없음	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	108	slotTrack 범위	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.cpp	109	slotTrack 하위 바탕	killed	-	e9abb245f1f2ba3caa08cd9fc792d2ef9cc4829d	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.h	320	bind 성분 수	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.h	320	bind slot 없음	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.h	297	떨어진 대상	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.h	299	칸 성분 수	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline.h	326	unbindAll	killed	-	32d8d14a6e4db55e73992891a7829464d7e730e0	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	40	bindValue 성분 수	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	40	bindValue slot 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	55	값: 안에 없어도 씀	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	64	클립 id 안 봄	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	64	클립 안 여부 안 봄	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	67	클립 늘 true	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	60	클립 맨 위만	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	71	사건 종류 안 봄	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	73	사건 id 안 봄	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	73	사건 +0	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	79	clear 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	48	unbindAll 클립 남김	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	99	생성자 타임라인 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	105	play 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	106	play 뒤 apply 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	104	started 안 세움	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	109	컴포넌트 칸 apply 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	111	끝나도 RUNNING	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
+src/scene/yr_timeline_behavior.h	115	onExit clear 없음	killed	-	c29a703f1b114c8b27109bcbb536ab7cabbb2da7	96646c21acdd	35c332e31400+	2026-12-05
