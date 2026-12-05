@@ -455,6 +455,9 @@ namespace yr {
 
     static void detachImeContext(GLFWwindow* window);   // 파일 끝(Windows 네이티브 헤더 뒤)
     static GLFWcursor* createCursor(CursorShape shape);  // 파일 끝(Windows 네이티브 헤더 뒤)
+    /// 파일 고르기 대화상자 하나(이벤트 스레드). 열기면 고른 파일을 opened·name(표시 이름)에 읽고, 저장이면 req.data 를 씁니다.
+    /// 취소·실패면 false. linux 는 지원하지 않아 늘 false.
+    static bool fileDialog(GLFWwindow* window, const detail::InputState::FileRequest& req, Array<uint8_t>* opened, String* name);   // 파일 끝
 
     /// GLFW 스레드에서 창을 만듭니다. 실패하면 nullptr.
     static WindowValue* createOnGuiThread(const WindowCreationOptions& options){
@@ -654,6 +657,20 @@ namespace yr {
                 return out;
             });
             detail::deliverClipboard(w->input, text.cStr(), text.size());
+        }
+        // 파일 고르기. 창마다 맨 앞 요청 하나를 이벤트 스레드의 대화상자로 끝냅니다(닫힐 때까지 이 pollEvents 가 멈춤).
+        // 콜백이 창을 파괴할 수 있어 클립보드처럼 번호로 돕니다.
+        for(size_t i = 0; i < openWindows.size(); ++i){
+            WindowValue* w = openWindows[i];
+            if(w->input.fileRequests.empty()) continue;
+            const detail::InputState::FileRequest& req = w->input.fileRequests[0];
+            const bool save = req.save;
+            Array<uint8_t> opened;
+            String name;
+            const bool ok = onGuiThread([w, &req, &opened, &name]{ return fileDialog(w->handle, req, &opened, &name); });
+            if(save) detail::deliverSaveFile(w->input, ok);
+            else if(ok) detail::deliverOpenFile(w->input, opened.data(), opened.size(), name.cStr());
+            else detail::deliverOpenFile(w->input, nullptr, 0, "");
         }
         if(WV->closed){
             return true;
@@ -915,6 +932,7 @@ namespace yr {
 #   define GLFW_EXPOSE_NATIVE_WIN32
 #   include "../../externals/glfw/include/GLFW/glfw3native.h"
 #   include <imm.h>
+#   include <commdlg.h>
 #endif
 
 namespace yr {
@@ -925,6 +943,126 @@ namespace yr {
         if(!ImmAssociateContextEx(glfwGetWin32Window(window), nullptr, 0)) LOGWITH("ImmAssociateContextEx failed");
 #else
         (void)window;
+#endif
+    }
+
+    static bool fileDialog(GLFWwindow* window, const detail::InputState::FileRequest& req, Array<uint8_t>* opened, String* name){
+#if defined(YR_PLATFORM_WINDOWS)
+        // 거르개: 열기는 확장자 목록("png;jpg" → "*.png;*.jpg"), 저장은 제안 이름의 확장자. 둘 다 뒤에 "모든 파일". 이름·패턴 쌍을 \0 으로
+        // 가르고 \0\0 으로 끝냅니다(OPENFILENAMEW.lpstrFilter).
+        Array<wchar_t> filter;
+        Array<wchar_t> pattern;
+        const char* src = req.text.cStr();
+        if(req.save){
+            const char* dot = nullptr;
+            for(const char* c = src; *c; ++c){
+                if(*c == '.') dot = c;
+                else if(*c == '/' || *c == '\\') dot = nullptr;
+            }
+            if(dot && dot[1]){
+                pattern.pushBack(L'*');
+                for(const char* c = dot; *c; ++c) pattern.pushBack(wchar_t(uint8_t(*c) < 0x80 ? *c : '_'));
+            }
+        }
+        else{
+            const char* c = src;
+            while(*c){
+                const char* e = c;
+                while(*e && *e != ';') ++e;
+                if(e != c){
+                    if(!pattern.empty()) pattern.pushBack(L';');
+                    pattern.pushBack(L'*');
+                    pattern.pushBack(L'.');
+                    for(const char* k = c; k != e; ++k) pattern.pushBack(wchar_t(uint8_t(*k) < 0x80 ? *k : '_'));
+                }
+                c = *e ? e + 1 : e;
+            }
+        }
+        if(!pattern.empty()){
+            for(wchar_t ch : pattern) filter.pushBack(ch);
+            filter.pushBack(L'\0');
+            for(wchar_t ch : pattern) filter.pushBack(ch);
+            filter.pushBack(L'\0');
+        }
+        const wchar_t allFiles[] = L"*.*";
+        for(int pass = 0; pass < 2; ++pass){
+            for(const wchar_t* ch = allFiles; *ch; ++ch) filter.pushBack(*ch);
+            filter.pushBack(L'\0');
+        }
+        filter.pushBack(L'\0');
+
+        // 파일 이름 칸(긴 경로까지): 저장은 제안 이름으로 채워 둡니다.
+        const DWORD pathCap = 32768;
+        Array<wchar_t> path;
+        path.resize(pathCap, L'\0');
+        if(req.save && !req.text.empty()){
+            const int n = MultiByteToWideChar(CP_UTF8, 0, src, int(req.text.size()), path.data(), int(pathCap - 1));
+            path[size_t(n > 0 ? n : 0)] = L'\0';
+        }
+        // 저장 기본 확장자(점 없이): 사용자가 확장자 없이 이름을 치면 붙습니다.
+        const wchar_t* defExt = nullptr;
+        if(req.save && pattern.size() > 2){
+            pattern.pushBack(L'\0');
+            defExt = pattern.data() + 2;
+        }
+
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = window ? glfwGetWin32Window(window) : nullptr;
+        ofn.lpstrFilter = filter.data();
+        ofn.nFilterIndex = 1;
+        ofn.lpstrFile = path.data();
+        ofn.nMaxFile = pathCap;
+        ofn.lpstrDefExt = defExt;
+        ofn.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (req.save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+        const BOOL picked = req.save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+        if(!picked){
+            const DWORD err = CommDlgExtendedError();
+            if(err != 0) LOGWITH("파일 대화상자 실패:", unsigned(err));
+            return false;
+        }
+
+        FILE* fp = nullptr;
+        if(_wfopen_s(&fp, path.data(), req.save ? L"wb" : L"rb") != 0) fp = nullptr;
+        if(!fp){
+            LOGWITH(req.save ? "저장할 파일을 열지 못함" : "고른 파일을 열지 못함");
+            return false;
+        }
+        bool ok = true;
+        if(req.save){
+            if(!req.data.empty() && std::fwrite(req.data.data(), 1, req.data.size(), fp) != req.data.size()) ok = false;
+            if(std::fclose(fp) != 0) ok = false;
+            if(!ok) LOGWITH("파일을 다 쓰지 못함");
+            return ok;
+        }
+        if(_fseeki64(fp, 0, SEEK_END) != 0){ std::fclose(fp); LOGWITH("파일 크기를 알 수 없음"); return false; }
+        const int64_t size = _ftelli64(fp);
+        if(size < 0 || size > (int64_t(1) << 30) || _fseeki64(fp, 0, SEEK_SET) != 0){
+            std::fclose(fp);
+            LOGWITH("파일이 너무 크거나 크기를 알 수 없음:", size);
+            return false;
+        }
+        opened->resize(size_t(size));
+        if(size > 0 && std::fread(opened->data(), 1, size_t(size), fp) != size_t(size)) ok = false;
+        std::fclose(fp);
+        if(!ok){
+            opened->clear();
+            LOGWITH("파일을 다 읽지 못함");
+            return false;
+        }
+        // 표시 이름 = 경로의 마지막 조각(UTF-16 → UTF-8).
+        const wchar_t* base = path.data() + (ofn.nFileOffset < pathCap ? ofn.nFileOffset : 0);
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, base, -1, nullptr, 0, nullptr, nullptr);
+        if(bytes > 1){
+            String out(size_t(bytes - 1), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, base, -1, out.data(), bytes, nullptr, nullptr);
+            *name = std::move(out);
+        }
+        return true;
+#else
+        (void)window; (void)req; (void)opened; (void)name;
+        LOGWITH("이 플랫폼(linux)은 파일 고르기를 지원하지 않음");
+        return false;
 #endif
     }
 

@@ -1,7 +1,196 @@
 package onart.yermplus;
 
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.webkit.MimeTypeMap;
+
 import com.google.androidgamesdk.GameActivity;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+
 /// 네이티브 라이브러리는 GameActivity가 매니페스트의 android.app.lib_name을 보고 직접 로드합니다.
+///
+/// 시스템 파일 고르기 다리(Window::requestOpenFile·requestSaveFile, src/platform/yr_gui_mobile.cpp):
+/// 네이티브(android_main 스레드)가 yrRequest* 로 시작하고, pollEvents 마다 yrFileState 로 끝났는지 본 뒤 결과를 꺼내고 yrFileReset 합니다.
+/// 고르기는 UI 스레드, 파일 읽기·쓰기는 일꾼 스레드에서 합니다. 한 번에 하나만(네이티브가 차례로 넘김).
 public class MainActivity extends GameActivity {
+    private static final int YR_REQUEST_OPEN = 0x5901;
+    private static final int YR_REQUEST_SAVE = 0x5902;
+    /// 열기 파일 크기 상한(바이트).
+    private static final long YR_OPEN_LIMIT = 1L << 30;
+
+    private final Object yrFileLock = new Object();
+    /// 0 없음, 1 고르는 중, 2 끝(네이티브가 꺼내 가기를 기다림).
+    private int yrFileState;
+    private boolean yrFileOk;
+    private byte[] yrFileData;
+    private String yrFileName = "";
+    /// 저장할 바이트(고르기가 끝날 때까지 들고 있음).
+    private byte[] yrSaveData;
+
+    /// extensions: ';' 로 가른 확장자(점 없이). 이미 고르는 중이면 false.
+    public boolean yrRequestOpenFile(String extensions) {
+        synchronized (yrFileLock) {
+            if (yrFileState == 1) return false;
+            yrFileState = 1;
+            yrFileOk = false;
+            yrFileData = null;
+            yrFileName = "";
+            yrSaveData = null;
+        }
+        final ArrayList<String> mimes = new ArrayList<>();
+        final MimeTypeMap map = MimeTypeMap.getSingleton();
+        boolean allImages = true;
+        for (String ext : extensions.split(";")) {
+            final String e = ext.trim().toLowerCase();
+            if (e.isEmpty()) continue;
+            final String mime = map.getMimeTypeFromExtension(e);
+            if (mime == null) continue;
+            if (!mime.startsWith("image/")) allImages = false;
+            if (!mimes.contains(mime)) mimes.add(mime);
+        }
+        // 이미지만 고르면 Android 13+ 시스템 사진 선택기(갤러리처럼 격자·앨범, 권한 없음 — 사용자 2026-12-05 「일반 파일 탐색은 사진 모아 보기가 까다로움」).
+        // 선택기는 MIME 하나만 받으니 여럿이면 image/* (디코드 못 하는 꼴은 네이티브가 거름). 그 밖은 문서 고르기.
+        final Intent intent;
+        if (allImages && !mimes.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            intent.setType(mimes.size() == 1 ? mimes.get(0) : "image/*");
+        } else {
+            intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            if (!mimes.isEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+        }
+        yrStart(intent, YR_REQUEST_OPEN);
+        return true;
+    }
+
+    /// name: 처음 보이는 파일 이름, mime: 문서 꼴. 이미 고르는 중이면 false.
+    public boolean yrRequestSaveFile(String name, String mime, byte[] data) {
+        synchronized (yrFileLock) {
+            if (yrFileState == 1) return false;
+            yrFileState = 1;
+            yrFileOk = false;
+            yrFileData = null;
+            yrFileName = "";
+            yrSaveData = data;
+        }
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mime);
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        yrStart(intent, YR_REQUEST_SAVE);
+        return true;
+    }
+
+    public int yrFileState() {
+        synchronized (yrFileLock) { return yrFileState; }
+    }
+
+    public boolean yrFileOk() {
+        synchronized (yrFileLock) { return yrFileOk; }
+    }
+
+    public byte[] yrFileData() {
+        synchronized (yrFileLock) { return yrFileData; }
+    }
+
+    public String yrFileName() {
+        synchronized (yrFileLock) { return yrFileName; }
+    }
+
+    public void yrFileReset() {
+        synchronized (yrFileLock) {
+            if (yrFileState != 2) return;
+            yrFileState = 0;
+            yrFileData = null;
+            yrFileName = "";
+        }
+    }
+
+    private void yrStart(final Intent intent, final int code) {
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(intent, code);
+            } catch (Exception e) {
+                // 문서 고르기가 없는 기기 등
+                yrFinish(false, null, "");
+            }
+        });
+    }
+
+    private void yrFinish(boolean ok, byte[] data, String name) {
+        synchronized (yrFileLock) {
+            yrFileOk = ok;
+            yrFileData = data;
+            yrFileName = name == null ? "" : name;
+            yrSaveData = null;
+            yrFileState = 2;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != YR_REQUEST_OPEN && requestCode != YR_REQUEST_SAVE) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
+        final Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) {
+            yrFinish(false, null, "");
+            return;
+        }
+        final boolean save = requestCode == YR_REQUEST_SAVE;
+        final byte[] toSave;
+        synchronized (yrFileLock) { toSave = yrSaveData; }
+        new Thread(() -> {
+            if (save) {
+                boolean ok = false;
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out != null) {
+                        if (toSave != null) out.write(toSave);
+                        ok = true;
+                    }
+                } catch (Exception e) {
+                    ok = false;
+                }
+                yrFinish(ok, null, "");
+                return;
+            }
+            String name = "";
+            try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+            } catch (Exception e) {
+                name = "";
+            }
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    yrFinish(false, null, "");
+                    return;
+                }
+                final ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                final byte[] chunk = new byte[1 << 16];
+                long total = 0;
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    total += n;
+                    if (total > YR_OPEN_LIMIT) {
+                        yrFinish(false, null, "");
+                        return;
+                    }
+                    buf.write(chunk, 0, n);
+                }
+                yrFinish(true, buf.toByteArray(), name);
+            } catch (Exception e) {
+                yrFinish(false, null, "");
+            }
+        }, "yr-file").start();
+    }
 }

@@ -527,6 +527,13 @@ namespace yr {
                 else done("");
             });
         }
+        // 파일 고르기는 web 에서 지원하지 않습니다 — 쌓인 요청을 취소로 끝냄(콜백이 다시 요청하면 다음 pollEvents 에서).
+        for(size_t n = gui.input->fileRequests.size(); n > 0 && gui.input && !gui.input->fileRequests.empty(); --n){
+            LOGWITH("web 은 파일 고르기를 지원하지 않음");
+            if(gui.input->fileRequests[0].save) detail::deliverSaveFile(*gui.input, false);
+            else detail::deliverOpenFile(*gui.input, nullptr, 0, "");
+        }
+        if(!gui.input) return true;   // 콜백이 창을 부순 경우
         detail::notifyResize(*gui.input, gui.width, gui.height);   // 크기는 onResize 가 바로 바꿔 둠. 콜백은 여기서
         return false;
     }

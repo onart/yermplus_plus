@@ -1,0 +1,66 @@
+<!-- 벡터 트레이스 앱 UI(spec-43 VT2): 조절 판(열기·저장·매끄러움·원본 보기·세부 값) + 미리보기 자리(view — 그리기는 2D 장면이 함). -->
+<!-- 가로가 길면 판이 왼쪽(main 이 row), 세로가 길면 위(코드가 main 을 column 으로, 판 너비 fill·높이 fit). 세부 값은 「세부」를 켜야 보임. -->
+<!-- 세부 값 줄마다 왼쪽 체크(「직접」)를 끄면 그 값은 매끄러움에서 정하고(자동) 슬라이더는 꺼짐. -->
+<ui style="vt/style" font="vt/font" font-mode="bitmap" font-size="14">
+  <panel id="main" width="fill" height="fill" layout="row" hit="pass">
+    <panel id="side" class="side" width="300" height="fill" padding="8" gap="6" layout="column" clip="true">
+      <panel width="fill" layout="row" gap="6">
+        <button id="open" class="btn" focusable="true">열기</button>
+        <button id="save-svg" class="btn" focusable="true">SVG 저장</button>
+        <button id="save-png" class="btn" focusable="true">PNG 저장</button>
+      </panel>
+      <text id="name" class="info" width="fill" wrap="true">그림을 여십시오</text>
+      <panel class="row" width="fill" layout="row" gap="6">
+        <text class="label">매끄러움</text>
+        <slider id="smooth" class="slider" width="fill" min="0" max="1" step="0.05" value="0.5" precision="2"/>
+      </panel>
+      <panel class="row" width="fill" layout="row" gap="6">
+        <check id="original" class="check"/>
+        <text class="label">원본 보기</text>
+        <check id="detail" class="check"/>
+        <text class="label">세부</text>
+      </panel>
+      <panel id="details" width="fill" layout="column" gap="4" visible="false">
+        <panel class="row" width="fill" layout="row" gap="6">
+          <check id="threshold-on" class="check"/>
+          <text class="label">문턱</text>
+          <slider id="threshold" class="slider" width="fill" min="0" max="255" step="1" value="128" enabled="false"/>
+        </panel>
+        <panel class="row" width="fill" layout="row" gap="6">
+          <check id="min-area-on" class="check"/>
+          <text class="label">작은 얼룩</text>
+          <slider id="min-area" class="slider" width="fill" min="0" max="400" step="1" value="16" enabled="false"/>
+        </panel>
+        <panel class="row" width="fill" layout="row" gap="6">
+          <check id="fit-on" class="check"/>
+          <text class="label">맞춤 허용</text>
+          <slider id="fit" class="slider" width="fill" min="0.05" max="2" step="0.05" value="0.5" precision="2" enabled="false"/>
+        </panel>
+        <panel class="row" width="fill" layout="row" gap="6">
+          <check id="corner-on" class="check"/>
+          <text class="label">모서리 각</text>
+          <slider id="corner" class="slider" width="fill" min="5" max="170" step="1" value="55" enabled="false"/>
+        </panel>
+        <panel class="row" width="fill" layout="row" gap="6">
+          <check id="passes-on" class="check"/>
+          <text class="label">다듬기</text>
+          <slider id="passes" class="slider" width="fill" min="0" max="8" step="1" value="2" enabled="false"/>
+        </panel>
+        <panel class="row" width="fill" layout="row" gap="6">
+          <check id="invert" class="check"/>
+          <text class="label">밝은 쪽을 그림으로</text>
+        </panel>
+        <panel class="row" width="fill" layout="row" gap="6">
+          <text class="label">곡선</text>
+          <dropdown id="curve" class="dropdown" focusable="true">
+            <option>3차 베지어</option>
+            <option>2차 베지어</option>
+            <option>직선(픽셀 계단)</option>
+          </dropdown>
+        </panel>
+      </panel>
+      <text id="status" class="info" width="fill" wrap="true"/>
+    </panel>
+    <panel id="view" width="fill" height="fill" hit="none"/>
+  </panel>
+</ui>

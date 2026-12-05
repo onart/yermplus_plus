@@ -2,7 +2,7 @@
 
 #include "../core/yr_app.h"
 
-#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB)
+#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE)
 #include <sys/stat.h>
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
@@ -13,7 +13,7 @@ namespace yr
     void setAndroidApp(void*);
 } // namespace yr
 
-#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB)
+#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE)
 namespace {
     /// GPU 시험 앱(spec-04n G8d)·라이팅 실험장(spec-27 ④c): 인텐트 extra 문자열 yr_args(`am start ... --es yr_args '...'`)를 JNI 로 읽습니다.
     /// 없으면 빈 문자열.
@@ -52,12 +52,14 @@ namespace {
 // gradle product flavor(vulkan / gles3)가 채웁니다.
 extern "C" void android_main(android_app* app) {
     yr::setAndroidApp(app);
-#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB)
+#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE)
     // 인자는 yr_args 를 공백으로 자른 것. GPU 시험은 --out 이 없으면 앱 외부 파일 폴더의 gputest/(adb pull 로 가져감)를 줍니다.
 #   ifdef YR_GPU_TEST
     yr::Array<yr::String> words{ "yerm_gputest" };
-#   else
+#   elif defined(YR_LIGHTLAB)
     yr::Array<yr::String> words{ "yerm_lightlab" };
+#   else
+    yr::Array<yr::String> words{ "yerm_vectrace" };
 #   endif
     const yr::String s = intentArgs(app);
     bool hasOut = false;

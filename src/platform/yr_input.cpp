@@ -341,6 +341,31 @@ namespace yr {
         }
     }
 
+    void detail::deliverOpenFile(InputState& s, const uint8_t* data, size_t size, const char* nameu8) {
+        if (s.fileRequests.empty()) { return; }
+        InputState::FileRequest req = std::move(s.fileRequests[0]);
+        s.fileRequests.erase(s.fileRequests.data());
+        if (req.save) {
+            LOGWITH("맨 앞 파일 요청이 저장인데 열기로 끝냄");
+            if (req.saveCallback) { req.saveCallback(false); }
+            return;
+        }
+        if (!data) { size = 0; }
+        if (req.openCallback) { req.openCallback(data, size, nameu8 ? nameu8 : ""); }
+    }
+
+    void detail::deliverSaveFile(InputState& s, bool saved) {
+        if (s.fileRequests.empty()) { return; }
+        InputState::FileRequest req = std::move(s.fileRequests[0]);
+        s.fileRequests.erase(s.fileRequests.data());
+        if (!req.save) {
+            LOGWITH("맨 앞 파일 요청이 열기인데 저장으로 끝냄");
+            if (req.openCallback) { req.openCallback(nullptr, 0, ""); }
+            return;
+        }
+        if (req.saveCallback) { req.saveCallback(saved); }
+    }
+
     // ---- 응용단 질의 --------------------------------------------------------------------------
 
     bool Touch::isPressed() const { return frame > 0; }
@@ -549,6 +574,31 @@ namespace yr {
         detail::InputState::Injected in;
         in.type = detail::InputState::Injected::Type::RELEASE_ALL;
         s->injected.pushBack(in);
+    }
+
+    void Window::requestOpenFile(const char* extensions, OpenFileCallback callback) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !callback) { return; }
+        detail::InputState::FileRequest req;
+        req.save = false;
+        req.text = extensions ? extensions : "";
+        req.openCallback = std::move(callback);
+        s->fileRequests.pushBack(std::move(req));
+    }
+
+    void Window::requestSaveFile(const char* suggestedNameu8, const char* mime, const uint8_t* data, size_t size, SaveFileCallback callback) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !callback) { return; }
+        detail::InputState::FileRequest req;
+        req.save = true;
+        req.text = suggestedNameu8 ? suggestedNameu8 : "";
+        req.mime = mime ? mime : "application/octet-stream";
+        if (data && size) {
+            req.data.resize(size);
+            std::memcpy(req.data.data(), data, size);
+        }
+        req.saveCallback = std::move(callback);
+        s->fileRequests.pushBack(std::move(req));
     }
 
     // ---- 콜백 등록 ----------------------------------------------------------------------------

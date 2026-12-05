@@ -1,4 +1,4 @@
-// 벡터 트레이스 핵심(spec-43 VT) CPU 단위 시험. 입력은 모두 코드로 그립니다(저장소 견본 그림 없음 — 축 9).
+﻿// 벡터 트레이스 핵심(spec-43 VT) CPU 단위 시험. 입력은 모두 코드로 그립니다(저장소 견본 그림 없음 — 축 9).
 //   test_vectrace          윤곽(사각·구멍·대각 8-연결·가장자리·빈 그림·뒤집기·문턱·알파·작은 얼룩), 계단 다각형 왕복(래스터가 원본과 같음),
 //                          원 맞춤 오차(3차·2차)·이음매 매끄러움, 모서리(사각형·기운 막대·마름모·돌린 사각형은 직선 넷), D 꼴(곧은 변 + 원호), 래스터 면적, 결정성·SVG 해시 고정값,
 //                          원본 ↔ 다시 래스터한 것 차(허용 차·허용 픽셀 수), 오류 길
@@ -18,6 +18,7 @@ using yr::Array;
 using yr::SegmentKind;
 using yr::TraceContour;
 using yr::TraceParams;
+using yr::TracePoint;
 using yr::TraceResult;
 using yr::TraceSegment;
 using yr::VectorTracer;
@@ -694,6 +695,97 @@ static void testRasterArea() {
     }
 }
 
+static void compositeScene(Scene* s);
+
+/// flatten: 윤곽마다 꺾은선 하나, 넓이·방향이 곡선과 맞고, 꼭짓점이 곡선 위, 현이 곡선에서 tolerance 안.
+static void testFlatten() {
+    Scene s;
+    compositeScene(&s);
+    Canvas c(160, 100);
+    drawScene(s, 1.0, &c);
+    VectorTracer tracer;
+    TraceResult r;
+    Array<TracePoint> pts;
+    Array<uint32_t> ends;
+    for (int mode = 0; mode < 3; ++mode) {
+        TraceParams p;
+        p.curve = mode == 0 ? SegmentKind::CUBIC : (mode == 1 ? SegmentKind::QUAD : SegmentKind::LINE);
+        CHECK(tracer.trace(c.rgba.data(), c.w, c.h, p, &r));
+        const float tols[2] = { 0.25f, 0.02f };
+        for (int ti = 0; ti < 2; ++ti) {
+            const float tol = tols[ti];
+            r.flatten(tol, &pts, &ends);
+            CHECK(ends.size() == r.contours.size());
+            if (ends.size() != r.contours.size()) { continue; }
+            CHECK(ends.size() == 0 || ends[ends.size() - 1] == pts.size());
+            double worstChord = 0;
+            for (size_t ci = 0; ci < r.contours.size(); ++ci) {
+                const TraceContour& con = r.contours[ci];
+                const uint32_t b0 = ci == 0 ? 0 : ends[ci - 1];
+                const uint32_t b1 = ends[ci];
+                CHECK(b1 >= b0 + 3);
+                if (b1 < b0 + 3) { continue; }
+                CHECK(pts[b0].x == con.start.x && pts[b0].y == con.start.y);
+                // LINE 은 구간마다 꼭짓점 하나(닫는 점 뺌).
+                if (p.curve == SegmentKind::LINE) { CHECK(b1 - b0 == con.segments.size()); }
+                double area2 = 0;
+                for (uint32_t i = b0; i < b1; ++i) {
+                    const TracePoint& u = pts[i];
+                    const TracePoint& v = pts[i + 1 == b1 ? b0 : i + 1];
+                    area2 += double(u.x) * v.y - double(v.x) * u.y;
+                }
+                const double exact = flatArea(con);
+                // 현이 곡선 안쪽을 깎는 넓이 ≤ 둘레 × tol 쯤. 방향(부호)은 같아야 함.
+                double perim = 0;
+                for (uint32_t i = b0; i < b1; ++i) {
+                    const TracePoint& u = pts[i];
+                    const TracePoint& v = pts[i + 1 == b1 ? b0 : i + 1];
+                    perim += std::sqrt(double(v.x - u.x) * (v.x - u.x) + double(v.y - u.y) * (v.y - u.y));
+                }
+                CHECK((area2 > 0) == (exact > 0));
+                CHECK(std::fabs(area2 * 0.5 - exact) <= perim * tol + 0.01);
+                // 구간마다 곡선의 촘촘한 표본이 그 구간을 편 꺾은선에서 tol 안(곡선 위 표본 → 가장 가까운 현).
+                uint32_t k = b0;
+                double px = con.start.x, py = con.start.y;
+                for (size_t si = 0; si < con.segments.size(); ++si) {
+                    const TraceSegment& g = con.segments[si];
+                    const double sx = px, sy = py;
+                    // 이 구간의 꼭짓점 범위: k ~ 끝점(다음 구간 시작, 마지막이면 b0).
+                    uint32_t kEnd = k;
+                    while (kEnd + 1 < b1 && !(pts[kEnd + 1].x == g.end.x && pts[kEnd + 1].y == g.end.y)) { ++kEnd; }
+                    ++kEnd;
+                    for (int t = 0; t <= 64; ++t) {
+                        double x = 0, y = 0;
+                        evalSegment(g, sx, sy, t / 64.0, &x, &y);
+                        double best = 1e30;
+                        for (uint32_t i = k; i < kEnd; ++i) {
+                            const TracePoint& u = pts[i];
+                            const TracePoint& v = pts[i + 1 >= b1 ? b0 : i + 1];
+                            const double ex = double(v.x) - u.x, ey = double(v.y) - u.y;
+                            const double l2 = ex * ex + ey * ey;
+                            double w = l2 > 0 ? ((x - u.x) * ex + (y - u.y) * ey) / l2 : 0;
+                            w = w < 0 ? 0 : (w > 1 ? 1 : w);
+                            const double dx = u.x + ex * w - x, dy = u.y + ey * w - y;
+                            const double d = std::sqrt(dx * dx + dy * dy);
+                            best = d < best ? d : best;
+                        }
+                        worstChord = best > worstChord ? best : worstChord;
+                    }
+                    k = kEnd;
+                    px = g.end.x;
+                    py = g.end.y;
+                }
+            }
+            std::printf("flatten %s tol %.2f: %u points, worst %.4f\n", p.curve == SegmentKind::CUBIC ? "cubic" : (p.curve == SegmentKind::QUAD ? "quad" : "line"), tol, unsigned(pts.size()), worstChord);
+            CHECK(worstChord <= tol + 1e-3);
+        }
+    }
+    // 빈 결과: 둘 다 빔.
+    TraceResult empty;
+    empty.flatten(0.1f, &pts, &ends);
+    CHECK(pts.size() == 0 && ends.size() == 0);
+}
+
 /// 합성 견본(원판 + 구멍·사각·기운 막대) 160×100.
 static void compositeScene(Scene* s) {
     s->cx = 48.6; s->cy = 50.2; s->r = 34; s->holeR = 13;
@@ -843,6 +935,7 @@ int main(int argc, char** argv) {
     testLineMeetsArc();
     testRotatedRectSweep();
     testRasterArea();
+    testFlatten();
     testDeterminismAndDiff();
     testErrors();
     std::printf("%s: %ld checks, %ld failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);

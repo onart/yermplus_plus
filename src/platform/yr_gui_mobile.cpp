@@ -40,6 +40,7 @@ namespace yr {
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
         detail::TextMirror textMirror;   // 소프트 키보드 버퍼의 거울(확정 글의 차이 → 문자·지우기, R4)
         bool editorAction = false;       // IME 동작(완료 등)이 옴 — 이번 글을 낸 뒤 Enter 로(R3)
+        bool fileRequestStarted = false; // 맨 앞 파일 요청을 Java(MainActivity)에 넘겼고 끝나기를 기다림
         Array<char16_t> contextUnits;   // setTextContext 안에서만(할당 재사용)
         Array<char16_t> imeUnits;  // 마지막으로 읽은 IME 버퍼 전체(cancelComposition 이 조합을 확정 글로 바꿔 되돌려 씀)
 #if defined(YR_USE_GLES3)
@@ -497,6 +498,7 @@ namespace yr {
         if(gui.instance) return pWindow(nullptr);
         // hidden 은 android 에서 의미가 없습니다(창은 액티비티의 표면이라 늘 보임).
         gui.input = makeUnique<detail::InputState>();
+        gui.fileRequestStarted = false;   // 앞 창이 기다리던 고르기는 Java 쪽에 끝난 채 남아도 다음 요청이 덮어씀
 #if defined(YR_USE_GLES3)
         if(!createEGL()){
             destroyEGL();
@@ -667,6 +669,81 @@ namespace yr {
             }
             detail::deliverClipboard(*gui.input, text.cStr(), text.size());
             if(!gui.input) return true;   // 콜백이 창을 부순 경우(gui 는 정적이라 읽어도 됨)
+        }
+
+        // 파일 고르기. 맨 앞 요청을 MainActivity(yrRequestOpenFile·yrRequestSaveFile)에 넘기고, 다음 pollEvents 부터 yrFileState 로
+        // 끝났는지 봅니다(고르기·읽기·쓰기는 Java 가 UI 스레드와 일꾼 스레드에서). 끝나면 결과를 꺼내 콜백에 넘깁니다.
+        if(!gui.input->fileRequests.empty()){
+            const detail::InputState::FileRequest& req = gui.input->fileRequests[0];
+            const bool save = req.save;
+            // 0 이어 감, 1 끝(취소·실패 포함 — 결과는 아래 값)
+            int done = 0;
+            bool ok = false;
+            Array<uint8_t> opened;
+            String name;
+            {
+                JniScope j;
+                JNIEnv* env = j.env;
+                do{
+                    if(!env){ done = 1; break; }
+                    jobject act = gui.app->activity->javaGameActivity;
+                    jclass actCls = env->GetObjectClass(act);
+                    if(!gui.fileRequestStarted){
+                        jboolean started = JNI_FALSE;
+                        if(save){
+                            jmethodID m = env->GetMethodID(actCls, "yrRequestSaveFile", "(Ljava/lang/String;Ljava/lang/String;[B)Z");
+                            if(j.failed() || !m){ done = 1; break; }
+                            jbyteArray bytes = env->NewByteArray(jsize(req.data.size()));
+                            if(j.failed() || !bytes){ done = 1; break; }
+                            if(!req.data.empty()) env->SetByteArrayRegion(bytes, 0, jsize(req.data.size()), reinterpret_cast<const jbyte*>(req.data.data()));
+                            started = env->CallBooleanMethod(act, m, env->NewStringUTF(req.text.cStr()), env->NewStringUTF(req.mime.cStr()), bytes);
+                        }
+                        else{
+                            jmethodID m = env->GetMethodID(actCls, "yrRequestOpenFile", "(Ljava/lang/String;)Z");
+                            if(j.failed() || !m){ done = 1; break; }
+                            started = env->CallBooleanMethod(act, m, env->NewStringUTF(req.text.cStr()));
+                        }
+                        if(j.failed() || !started){ done = 1; break; }
+                        gui.fileRequestStarted = true;
+                        break;
+                    }
+                    jmethodID stateM = env->GetMethodID(actCls, "yrFileState", "()I");
+                    if(j.failed() || !stateM){ done = 1; break; }
+                    const jint st = env->CallIntMethod(act, stateM);
+                    if(j.failed()){ done = 1; break; }
+                    if(st != 2) break;   // 아직 고르는 중
+                    done = 1;
+                    jmethodID okM = env->GetMethodID(actCls, "yrFileOk", "()Z");
+                    jmethodID dataM = env->GetMethodID(actCls, "yrFileData", "()[B");
+                    jmethodID nameM = env->GetMethodID(actCls, "yrFileName", "()Ljava/lang/String;");
+                    jmethodID resetM = env->GetMethodID(actCls, "yrFileReset", "()V");
+                    if(j.failed() || !okM || !dataM || !nameM || !resetM) break;
+                    ok = env->CallBooleanMethod(act, okM) == JNI_TRUE;
+                    if(j.failed()){ ok = false; break; }
+                    if(ok && !save){
+                        jbyteArray bytes = static_cast<jbyteArray>(env->CallObjectMethod(act, dataM));
+                        if(j.failed()){ ok = false; break; }
+                        const jsize len = bytes ? env->GetArrayLength(bytes) : 0;
+                        opened.resize(size_t(len));
+                        if(len > 0) env->GetByteArrayRegion(bytes, 0, len, reinterpret_cast<jbyte*>(opened.data()));
+                        jstring str = static_cast<jstring>(env->CallObjectMethod(act, nameM));
+                        if(j.failed()){ ok = false; break; }
+                        if(str){
+                            // 수정 UTF-8(널·보조 문자 꼴이 다름)이지만 표시 이름이라 그대로 씁니다.
+                            const char* u = env->GetStringUTFChars(str, nullptr);
+                            if(u){ name = u; env->ReleaseStringUTFChars(str, u); }
+                        }
+                    }
+                    env->CallVoidMethod(act, resetM);
+                }while(false);
+            }
+            if(done){
+                gui.fileRequestStarted = false;
+                if(save) detail::deliverSaveFile(*gui.input, ok);
+                else if(ok) detail::deliverOpenFile(*gui.input, opened.data(), opened.size(), name.cStr());
+                else detail::deliverOpenFile(*gui.input, nullptr, 0, "");
+                if(!gui.input) return true;   // 콜백이 창을 부순 경우
+            }
         }
 
         notifyResizeIfAny();

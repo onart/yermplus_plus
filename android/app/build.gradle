@@ -15,7 +15,16 @@ if (yrLightLab && yrGpuTest) { throw new GradleException('-Pyrgputest 와 -Pyrli
 if (yrLightLab) {
     project.layout.buildDirectory.set(file('build-lightlab'))
 }
-def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrLightLab ? "yerm_lightlab_${b}" : "yerm_${b}" }
+// 벡터 트레이스 앱(spec-43 VT2, samples/vectrace): -Pyrvectrace 면 .so 를 yerm_vectrace_<b> 로, 패키지에 .vectrace 를 붙이고 산출물은 build-vectrace/.
+// 시험 앱·실험장과 함께 줄 수 없습니다.
+def yrVecTrace = project.hasProperty('yrvectrace')
+if (yrVecTrace && (yrGpuTest || yrLightLab)) { throw new GradleException('-Pyrvectrace 는 -Pyrgputest·-Pyrlightlab 과 함께 줄 수 없습니다') }
+if (yrVecTrace) {
+    project.layout.buildDirectory.set(file('build-vectrace'))
+}
+// 홈 화면 이름: 벡터 트레이스 앱만 따로(사용자 2026-12-05), 나머지는 res 의 app_name.
+def yrLabel = yrVecTrace ? '벡터 트레이스' : '@string/app_name'
+def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : "yerm_${b}" }
 // GPU 측정 모듈(spec-29 GT ②b): 대상을 고른 빌드(시험 앱·실험장)도 함께 지어 APK 에 넣음(엔진이 dlopen — 본 앱은 대상을 고르지 않아 늘 들어감).
 def yrProfileLib = 'yr_gpuprofile'
 
@@ -32,6 +41,7 @@ android {
         versionName "1.0"
         if (yrGpuTest) { applicationIdSuffix ".gputest" }
         if (yrLightLab) { applicationIdSuffix ".lightlab" }
+        if (yrVecTrace) { applicationIdSuffix ".vectrace" }
         ndk { abiFilters "arm64-v8a", "x86_64" }
         externalNativeBuild {
             cmake {
@@ -50,8 +60,9 @@ android {
                 arguments "-DYERM_ANDROID_BACKEND=vulkan"
                 if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
                 if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
+                if (yrVecTrace) { arguments "-DYERM_VECTRACE_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
             } }
-            manifestPlaceholders = [nativeLibName: yrLib("vulkan")]
+            manifestPlaceholders = [nativeLibName: yrLib("vulkan"), appLabel: yrLabel]
         }
         gles3 {
             dimension "gfx"
@@ -59,8 +70,9 @@ android {
                 arguments "-DYERM_ANDROID_BACKEND=gles3"
                 if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("gles3"), yrProfileLib }
                 if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("gles3"), yrProfileLib }
+                if (yrVecTrace) { arguments "-DYERM_VECTRACE_APP=ON"; targets yrLib("gles3"), yrProfileLib }
             } }
-            manifestPlaceholders = [nativeLibName: yrLib("gles3")]
+            manifestPlaceholders = [nativeLibName: yrLib("gles3"), appLabel: yrLabel]
         }
     }
 
@@ -98,6 +110,7 @@ android {
             version '3.22.1'
             if (yrGpuTest) { buildStagingDirectory file('build-gputest/.cxx') }
             if (yrLightLab) { buildStagingDirectory file('build-lightlab/.cxx') }
+            if (yrVecTrace) { buildStagingDirectory file('build-vectrace/.cxx') }
         }
     }
 }

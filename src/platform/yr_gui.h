@@ -114,6 +114,11 @@ namespace yr {
     using TextCallback = Function<void(char32_t codepoint)>;
     /// 클립보드 읽기 콜백. 글이 없거나 읽지 못했으면 빈 문자열입니다. 문자열은 콜백 동안만 유효합니다.
     using ClipboardCallback = Function<void(const char* textu8, size_t length)>;
+    /// 파일 열기 콜백. 고르지 않았거나(취소) 읽지 못했으면 data = nullptr, size = 0, nameu8 = "" 입니다. nameu8 은 경로가 아닌
+    /// 표시 이름(확장자 포함 — android 는 문서 제공자가 주는 이름)입니다. data·nameu8 은 콜백 동안만 유효합니다.
+    using OpenFileCallback = Function<void(const uint8_t* data, size_t size, const char* nameu8)>;
+    /// 파일 저장 콜백. 다 썼으면 true, 취소했거나 쓰지 못했으면 false.
+    using SaveFileCallback = Function<void(bool saved)>;
 
     /// 연속된 원소를 range-for 로 읽기 위한 얇은 범위.
     template<class T>
@@ -302,6 +307,19 @@ namespace yr {
             void showSoftKeyboard();
             /// 소프트 키보드를 내립니다. windows·linux 는 아무 일도 하지 않습니다.
             void hideSoftKeyboard();
+        public:
+            // ---- 시스템 파일 고르기 ----
+            // 콜백은 **바로 부르지 않고** 뒤의 pollEvents 안에서 부릅니다. 요청이 겹치면 들어온 차례로 하나씩 고릅니다.
+            // windows 는 대화상자가 닫힐 때까지 그 pollEvents 가 멈춥니다(대화상자는 이벤트 스레드에서 뜸). android 는 시스템 문서 고르기
+            // (ACTION_OPEN_DOCUMENT·ACTION_CREATE_DOCUMENT)가 앞에 뜨고 여러 프레임 뒤에 옵니다(그동안 앱은 멈춤·표면 잃음을 겪을 수 있음).
+            // web·linux 는 지원하지 않아 다음 pollEvents 에서 취소(열기 nullptr, 저장 false)로 옵니다. 그 전에 창이 파괴되면 부르지 않습니다.
+            /// 파일 하나를 골라 그 내용을 callback 에 줍니다. extensions 는 ';' 로 가른 확장자(점 없이, 예 "png;jpg") — 빈 글이나
+            /// nullptr 이면 모든 파일. android 는 확장자를 MIME 꼴로 바꿔 거릅니다(모르는 확장자는 빠짐).
+            void requestOpenFile(const char* extensions, OpenFileCallback callback);
+            /// 저장할 자리를 골라 data(size 바이트 — 부를 때 복사해 둠)를 씁니다(있으면 덮어씀). suggestedNameu8 은 처음 보이는 파일 이름
+            /// (확장자 포함 — windows 는 그 확장자로 거르고 붙여 줌), mime 은 android 의 문서 꼴(예 "image/svg+xml", nullptr 이면
+            /// "application/octet-stream").
+            void requestSaveFile(const char* suggestedNameu8, const char* mime, const uint8_t* data, size_t size, SaveFileCallback callback);
         public:
             // ---- 콜백 등록. 돌려받은 티켓이 사라지거나 reset 되면 해지됩니다 ----
             // 콜백은 pollEvents 안에서 이벤트를 처리하는 순서대로 불리고, 그 시점의 질의 상태는 이미 갱신돼 있습니다.

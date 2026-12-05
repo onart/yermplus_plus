@@ -57,8 +57,8 @@ elseif(YR_PLATFORM STREQUAL "android")
 else()
     set(YR_PLATFORM_LINK glfw)
     if(YR_PLATFORM STREQUAL "windows")
-        # 손조합 창의 IME 문맥 떼기(ImmAssociateContextEx, platform/yr_gui_pc.cpp)
-        list(APPEND YR_PLATFORM_LINK imm32)
+        # 손조합 창의 IME 문맥 떼기(ImmAssociateContextEx), 파일 고르기 대화상자(GetOpenFileNameW) — platform/yr_gui_pc.cpp
+        list(APPEND YR_PLATFORM_LINK imm32 comdlg32)
     endif()
 endif()
 # 오디오(miniaudio)는 전 플랫폼 공통입니다.
@@ -432,6 +432,7 @@ elseif(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/lightlab/lightlab.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/vectrace/vectrace.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 if(YR_PLATFORM STREQUAL "windows")

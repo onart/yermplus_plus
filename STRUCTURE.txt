@@ -339,7 +339,7 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
   work  CORE C
 
@@ -1050,7 +1050,7 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake
   work  CORE BE
 
 node BUILD_SCRIPTS
@@ -1088,7 +1088,7 @@ node PACK_TOOL
 node FONTBAKE
   what  글꼴 굽기(yr_fontbake: 비트맵·SDF·basis 페이지)
   needs FONT_FORMAT BASISU STB
-  file  tools/yr_fontbake/** tool/ouroboros/fonts/* samples/lightlab/fonts/*
+  file  tools/yr_fontbake/** tool/ouroboros/fonts/* samples/lightlab/fonts/* samples/vectrace/fonts/*
   test  gpu/glyph gpu/ui gpu/uiperf gpu/fontperf tool/capture   # 구운 글꼴을 읽는 시험
   work  H
 
@@ -1116,6 +1116,12 @@ node VECTRACE
   needs CONTAINERS LOG TIME PUBLISHED STB
   file  tools/yr_vectrace/**
   test  unit/vectrace
+  work  VT
+
+node VECTRACE_APP
+  what  벡터 트레이스 손 앱(spec-43 VT2 — samples/vectrace: 열기·미리보기(다각형 채움)·매끄러움·세부 값·SVG/PNG 저장, android 도)
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_RENDERER OWNERSHIP CONTAINERS LOG ALGORITHM TIME PACK_TOOL FONTBAKE SHADERC VECTRACE STB
+  file  samples/vectrace/*.h samples/vectrace/*.cpp samples/vectrace/ui/*
   work  VT
 
 node GPULOCK

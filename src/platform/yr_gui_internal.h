@@ -152,6 +152,22 @@ namespace yr::detail {
         InputRecording* recording = nullptr;
         /// inputReleaseAll 안처럼 한 레코드로 묶은 동안 안쪽 input* 가 따로 남기지 않게(0 보다 크면 남기지 않음).
         uint32_t recordMute = 0;
+
+        // ---- 시스템 파일 고르기 ----
+        /// requestOpenFile·requestSaveFile 하나.
+        struct FileRequest {
+            bool save = false;
+            /// 열기: ';' 로 가른 확장자, 저장: 제안 파일 이름(UTF-8).
+            String text;
+            /// 저장: android 문서 꼴.
+            String mime;
+            /// 저장: 쓸 바이트.
+            Array<uint8_t> data;
+            OpenFileCallback openCallback;
+            SaveFileCallback saveCallback;
+        };
+        /// 들어온 차례. 맨 앞이 지금 고르는 것(플랫폼이 시작했으면) — 플랫폼 구현이 pollEvents 안에서 deliverOpenFile·deliverSaveFile 로 끝냅니다.
+        Array<FileRequest> fileRequests;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };
@@ -186,6 +202,11 @@ namespace yr::detail {
     /// 합성 입력 줄을 넣습니다(spec-42 IG-0). pollEvents 가 OS 이벤트를 다 처리한 뒤, 클립보드 읽기 전에 창마다 한 번 부릅니다.
     /// 첫 프레임 나눔까지 넣고, 그동안 콜백이 넣은 것은 다음 번으로 남깁니다. 주입한 클립보드 글이 있고 요청이 있으면 여기서 답합니다.
     void applyInjected(InputState& s);
+
+    /// 맨 앞 파일 요청(열기여야 함)을 빼고 그 콜백을 부릅니다(취소·실패는 nullptr, 0, ""). 콜백 안에서 다시 요청한 것은 뒤에 남습니다.
+    void deliverOpenFile(InputState& s, const uint8_t* data, size_t size, const char* nameu8);
+    /// 맨 앞 파일 요청(저장이어야 함)을 빼고 그 콜백을 부릅니다.
+    void deliverSaveFile(InputState& s, bool saved);
 }
 
 #endif // YR_GUI_INTERNAL_H_

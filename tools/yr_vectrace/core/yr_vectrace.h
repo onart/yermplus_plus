@@ -79,6 +79,11 @@ namespace yr {
         /// 0~255(정확 면적 — 곡선은 출력 픽셀 0.01 안으로 꺾은선으로 펴고 그 다각형의 면적을 셈, 위 행부터, 덮어씀).
         /// 크기가 0 이거나 너무 크면 false.
         bool rasterize(uint32_t outWidth, uint32_t outHeight, Array<uint8_t>* coverage) const;
+
+        /// 윤곽을 꺾은선 다각형으로 폅니다(원본 픽셀 단위, 미리보기·삼각화용). tolerance 는 현이 곡선에서 떨어지는 최대 깊이(픽셀, 0 보다 큼).
+        /// points 에 윤곽마다 꼭짓점을 이어 붙이고(닫는 점 — start 와 같은 끝 — 은 넣지 않음), contourEnds 에 윤곽마다 끝 다음 첨자를 둡니다
+        /// (윤곽 i 는 [i == 0 ? 0 : contourEnds[i − 1], contourEnds[i])). 둘 다 덮어씀. 윤곽 방향·순서는 contours 와 같습니다.
+        void flatten(float tolerance, Array<TracePoint>* points, Array<uint32_t>* contourEnds) const;
     };
 
     /// 비트맵을 윤곽으로 땁니다. 안쪽 작업 버퍼를 다음 호출에 다시 씁니다(매개변수를 바꿔 가며 다시 딸 때 할당을 줄임).

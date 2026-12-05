@@ -925,6 +925,72 @@ namespace yr {
         *out += "\"/>\n</svg>\n";
     }
 
+    void TraceResult::flatten(float tolerance, Array<TracePoint>* points, Array<uint32_t>* contourEnds) const {
+        points->clear();
+        contourEnds->clear();
+        const double flatTol = tolerance > 1e-4f ? double(tolerance) : 1e-4;
+        for(size_t ci = 0; ci < contours.size(); ++ci) {
+            const TraceContour& contour = contours[ci];
+            double px = double(contour.start.x);
+            double py = double(contour.start.y);
+            points->emplaceBack(contour.start);
+            const size_t n = contour.segments.size();
+            for(size_t si = 0; si < n; ++si) {
+                const TraceSegment& seg = contour.segments[si];
+                const double x0 = px;
+                const double y0 = py;
+                const double x1 = double(seg.c1.x);
+                const double y1 = double(seg.c1.y);
+                const double x2 = double(seg.c2.x);
+                const double y2 = double(seg.c2.y);
+                const double x3 = double(seg.end.x);
+                const double y3 = double(seg.end.y);
+                // 펴는 조각 수는 rasterize 와 같은 꼴: 꺾은선 오차 ≤ max|B''| / (8 k²).
+                int steps = 1;
+                if(seg.kind == SegmentKind::QUAD) {
+                    const double ddx = x0 - 2.0 * x1 + x3;
+                    const double ddy = y0 - 2.0 * y1 + y3;
+                    steps = int(std::ceil(std::sqrt(std::sqrt(ddx * ddx + ddy * ddy) * 0.25 / flatTol)));
+                }
+                else if(seg.kind == SegmentKind::CUBIC) {
+                    const double ax = x0 - 2.0 * x1 + x2;
+                    const double ay = y0 - 2.0 * y1 + y2;
+                    const double bx = x1 - 2.0 * x2 + x3;
+                    const double by = y1 - 2.0 * y2 + y3;
+                    const double da = ax * ax + ay * ay;
+                    const double db = bx * bx + by * by;
+                    steps = int(std::ceil(std::sqrt(std::sqrt(da > db ? da : db) * 0.75 / flatTol)));
+                }
+                else if(seg.kind != SegmentKind::LINE) {
+                    YR_DEBUG_ALERT("모르는 구간 꼴:", int(seg.kind));
+                    steps = 1;
+                }
+                if(steps < 1) { steps = 1; }
+                if(steps > 1024) { steps = 1024; }
+                for(int step = 1; step <= steps; ++step) {
+                    TracePoint q = seg.end;
+                    if(step < steps) {
+                        const double t = double(step) / double(steps);
+                        const double mt = 1.0 - t;
+                        if(seg.kind == SegmentKind::QUAD) {
+                            q.x = float(mt * mt * x0 + 2.0 * mt * t * x1 + t * t * x3);
+                            q.y = float(mt * mt * y0 + 2.0 * mt * t * y1 + t * t * y3);
+                        }
+                        else if(seg.kind == SegmentKind::CUBIC) {
+                            q.x = float(mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3);
+                            q.y = float(mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3);
+                        }
+                    }
+                    // 마지막 구간의 끝은 start 와 같아 넣지 않습니다.
+                    if(!(si + 1 == n && step == steps)) { points->emplaceBack(q); }
+                }
+                px = x3;
+                py = y3;
+            }
+            contourEnds->emplaceBack(uint32_t(points->size()));
+        }
+    }
+
     bool TraceResult::rasterize(uint32_t outWidth, uint32_t outHeight, Array<uint8_t>* coverage) const {
         coverage->clear();
         if(outWidth == 0 || outHeight == 0 || width == 0 || height == 0) {

@@ -1,0 +1,70 @@
+# ------------------------------------------------------------------ 벡터 트레이스 앱 (spec-43 VT2)
+# 비트맵을 열어 따 낸 윤곽을 미리 보고 매끄러움·세부 값을 바꿔 다시 따고 SVG·PNG 로 저장하는 앱 yerm_vectrace_<b>.
+# 엔진 소스 + samples/vectrace + 따기 핵심(tools/yr_vectrace/core — CLI 와 같은 파일). YR_VECTRACE 는 yr_app_main.cpp(·yr_entry_mobile.cpp)의
+# 진입 걸이만 켭니다. PC·웹은 늘 만들고, android 는 gradle 속성 -Pyrvectrace 가 넘기는 YERM_VECTRACE_APP 일 때만.
+# 동적 꼴(YERM_ENGINE_DLL)에서는 만들지 않습니다(엔진을 정적으로 품는 앱이라).
+option(YERM_VECTRACE_APP "android: 벡터 트레이스 앱 yerm_vectrace_<b> 를 만듭니다(gradle -Pyrvectrace)." OFF)
+if(YR_ENGINE_DYNAMIC OR (YR_PLATFORM STREQUAL "android" AND NOT YERM_VECTRACE_APP))
+    return()
+endif()
+
+set(_vt_dir ${CMAKE_CURRENT_LIST_DIR})
+set(_vt_core ${_vt_dir}/../../tools/yr_vectrace/core)
+yr_read_sources(_vt_sources ../samples/vectrace)
+file(GLOB _vt_headers CONFIGURE_DEPENDS ${_vt_dir}/*.h)
+list(APPEND _vt_sources ${_vt_core}/yr_vectrace.cpp)
+list(APPEND _vt_headers ${_vt_core}/yr_vectrace.h)
+source_group(TREE ${_vt_dir} PREFIX vectrace FILES ${_vt_dir}/vt_app.cpp ${_vt_dir}/vt_app.h)
+if(MSVC)
+    set_property(SOURCE ${_vt_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# UI 글꼴: ASCII·한글 비트맵 14(실험장과 같은 꼴). 구운 .yrfont 는 플랫폼과 무관해 교차 빌드도 호스트에서 구운 같은 파일을 씁니다.
+set(VECTRACE_UI_FONT "C:/Windows/Fonts/malgun.ttf" CACHE FILEPATH "벡터 트레이스 앱 UI 글꼴(TTF·OTF·TTC, ASCII·한글 굽기). 빌드 때 tools/yr_fontbake 로 굽습니다.")
+set(_vt_font_cfg ${CMAKE_BINARY_DIR}/vectrace_fontcfg)
+configure_file(${_vt_dir}/fonts/ui.fontbake.in ${_vt_font_cfg}/vt_ui.fontbake @ONLY)
+yr_add_fonts(vectrace_fonts ROOT ${_vt_font_cfg} SOURCES vt_ui.fontbake)
+
+# 팩 하나(EMBED — android 는 파일 팩이 APK 에 없음): 글꼴·UI 문서·스타일.
+yr_add_pack(vectrace OUTPUT vectrace.yrpack EMBED
+    ROOT ${_vt_dir} DEPENDS vectrace_fonts
+    ENTRIES
+        "vt none FONT vt/font ${vectrace_fonts_INCLUDE_DIR}/vt_ui.yrfont"
+        "vt none UI_DOCUMENT vt/ui/main ui/main.xml"
+        "vt none UI_STYLE vt/style ui/style.xml"
+)
+
+foreach(b ${YR_BACKENDS})
+    set(app yerm_vectrace_${b})
+    if(YR_PLATFORM STREQUAL "android")
+        add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_vt_sources} ${_vt_headers})
+        # yr_add_backend 와 같은 까닭(GameActivity JNI 진입점을 끌어옴)
+        target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
+    else()
+        add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_vt_sources} ${_vt_headers})
+    endif()
+    get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
+    get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
+    target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
+    if(_app_link_options)
+        target_link_options(${app} PRIVATE ${_app_link_options})
+    endif()
+    target_compile_definitions(${app} PRIVATE YR_VECTRACE)
+    # 핵심 헤더는 엔진 core 헤더를 이름만으로 include(CLI 와 같은 꼴)하므로 src/core 도.
+    target_include_directories(${app} PRIVATE ${_vt_core} ${_vt_dir}/../../src/core ${_vt_dir}/../../externals/stb)
+    set_target_properties(${app} PROPERTIES FOLDER "samples")
+    yr_target_shaders(${app} yr_test_shaders ${b})
+    yr_target_shaders(${app} yr_scene_shaders ${b})
+    yr_target_shaders(${app} yr_sprite_shaders ${b})
+    yr_target_shaders(${app} yr_ui_shaders ${b})
+    yr_target_pack(${app} vectrace)
+    if(YR_PLATFORM STREQUAL "web")
+        set_target_properties(${app} PROPERTIES SUFFIX ".html")
+        file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
+        set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
+    elseif(NOT YR_PLATFORM STREQUAL "android")
+        add_custom_command(TARGET ${app} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
+            VERBATIM)
+    endif()
+endforeach()
