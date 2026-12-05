@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/vectrace	tree=5fccb6f8e17a4d2772c2d8ffa7f7ab381ca60403	commit=90b8381ca7e117e4a6b072746b830af91b10d073
+# testrec_cov=1	test=unit/vectrace	tree=31962e29f1a8d2ad19c4361bbea38f1287606fda	commit=09c6db82c61891865ace65a0ebc75cc3dc8fdd64
 # files=20
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -18,6 +18,6 @@ src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 tests/unit/vectrace/build.bat	whole	4442a679136e693a6d5f8e0d32b412b2951a5bc7	-	-
-tests/unit/vectrace/test_vectrace.cpp	whole	19b17fa2c485958a7767e657626c8f712868abbc	-	-
-tools/yr_vectrace/core/yr_vectrace.cpp	whole	c29d4cf0dab20ccc9ac4b234fc9a122fbcfc8d41	-	-
-tools/yr_vectrace/core/yr_vectrace.h	whole	551f127a0df687672951122ca6ad20070cf49ecf	-	-
+tests/unit/vectrace/test_vectrace.cpp	whole	cb72813d9006f436f26cb3b92da8c7213ae64b67	-	-
+tools/yr_vectrace/core/yr_vectrace.cpp	whole	538b510dc277abef535d5fcaf8f3ef115a5b0774	-	-
+tools/yr_vectrace/core/yr_vectrace.h	whole	9e17c880f3aebec9138a2209e0633490b0d2b58c	-	-
