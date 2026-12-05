@@ -57,7 +57,7 @@ node BITFLAGS
 
 node LOG
   what  로그(yr_log, 인자 접기·OStringStream)
-  needs ENGINE_DLL CONTAINERS
+  needs ENGINE_DLL CONTAINERS PUBLISHED
   file  src/core/yr_log.h src/core/yr_log.cpp
   test  unit/log
   contract unit/log
@@ -304,13 +304,13 @@ node GFX
 node GFX_VULKAN
   what  Vulkan 백엔드 핵심(장치·큐·업로드·자원·패스·세트)
   backend vulkan
-  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE
+  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING
   file  src/gfx/vulkan/yr_gfx_vulkan.h src/gfx/vulkan/yr_gfx_vulkan.cpp
 
 node GFX_D3D12
   what  D3D12 백엔드 핵심
   backend d3d12
-  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE
+  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING
   file  src/gfx/d3d12/yr_gfx_d3d12.h src/gfx/d3d12/yr_gfx_d3d12.cpp
 
 node GFX_D3D11
