@@ -84,6 +84,39 @@ namespace yr::ui {
         version_ = ++nextVersion;
     }
 
+    void DrawList::addScreen(const Quad& q) {
+        const Rect& r = q.rect;
+        const float values[11] = { r.x, r.y, r.width, r.height, q.u0, q.v0, q.u1, q.v1, q.sdfEdge, q.insetU, q.insetV };
+        for (float v : values) {
+            if (!std::isfinite(v)) { return; }
+        }
+        if (!(r.width > 0) || !(r.height > 0)) { return; }
+        // add 와 같은 인스턴스 꼴(단위 변환, 클립 없음, 투명도 1): 돌린 글자는 오른쪽 위에서 x 축이 아래, y 축이 왼쪽.
+        const float px = q.rotated ? r.x + r.width : r.x;
+        const float ax = q.rotated ? 0.0f : r.width, ay = q.rotated ? r.height : 0.0f;
+        const float bx = q.rotated ? -r.width : 0.0f, by = q.rotated ? 0.0f : r.height;
+        float kind;
+        if (q.kind == ItemKind::COLOR) { kind = 0.0f; }
+        else if (q.kind == ItemKind::BITMAP_GLYPH) { kind = 1.0f; }
+        else if (q.kind == ItemKind::SDF_GLYPH) { kind = 2.0f; }
+        else {
+            YR_DEBUG_ALERT("DrawList::addScreen: 모르는 항목 종류", static_cast<uint32_t>(q.kind));
+            return;
+        }
+        const float f[20] = { px, r.y, ax, ay, bx, by, 0.5f, 0.5f, 0, 0, 0, 0,
+                              q.u0, q.v0, q.u1, q.v1, kind, q.sdfEdge, q.insetU, q.insetV };
+        const uint8_t rgba[4] = { uint8_t(q.color), uint8_t(q.color >> 8), uint8_t(q.color >> 16), uint8_t(q.color >> 24) };
+        const size_t at = instances_.size();
+        instances_.resize(at + INSTANCE_STRIDE);
+        std::memcpy(instances_.data() + at, f, sizeof(f));
+        std::memcpy(instances_.data() + at + sizeof(f), rgba, 4);
+        const uint32_t index = uint32_t(at / INSTANCE_STRIDE);
+        detail::GfxObject* const t = q.texture ? q.texture->get() : nullptr;
+        if (!runs_.empty() && runs_.back().texture.get() == t) { ++runs_.back().count; }
+        else { runs_.pushBack(Run{ q.texture ? *q.texture : Texture(), index, 1 }); }
+        version_ = ++nextVersion;
+    }
+
     void DrawList::addRegion(const Element& e, const Rect& rect, const Atlas& atlas, const Atlas::Region& g, float sliceScale, uint32_t color) {
         if (!atlas.texture() || !g.width || !g.height) { return; }
         Quad q;

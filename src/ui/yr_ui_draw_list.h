@@ -83,6 +83,9 @@ namespace yr::ui {
         void clear();
         /// 성분 e 의 그리기 상태로 항목 하나를 더합니다. 유한하지 않은 값·크기 0 이하는 넣지 않습니다.
         void add(const Element& e, const Quad& quad);
+        /// 성분 없이 화면 픽셀 그대로 항목 하나를 더합니다(변환·클립·투명도 없음 — UI 트리 밖, 예: 호스트가 장 보기 텍스처를 창에 깔 때).
+        /// 유한하지 않은 값·크기 0 이하는 넣지 않습니다.
+        void addScreen(const Quad& quad);
         /// 아틀라스 구획을 사각형에 그립니다. 9-slice 여백이 있으면 조각 아홉(크기 0 인 조각은 뺌)으로, 여백 텍셀 하나가 sliceScale 픽셀입니다.
         /// 사각형이 여백 합보다 작으면 그 축의 여백을 같은 비율로 줄입니다. 아틀라스가 묶이지 않았으면(texture() 가 nullptr) 넣지 않습니다.
         void addRegion(const Element& e, const Rect& rect, const Atlas& atlas, const Atlas::Region& region, float sliceScale, uint32_t color);

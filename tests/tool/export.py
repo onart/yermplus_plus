@@ -10,6 +10,8 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) headless with --exp
      marker = the backend's blob target), no other side pack
   B  the exported exe alone: --hidden --frames 3 --capture <png> -> exit 0, a PNG, "[host] stage" in its log, both props packs attached
      (the exe itself is built with YERM_SHADER_STRIP — its shader arrays hold the backend's blobs only)
+  B2 the exported exe in a visible window: PrintWindow of its client area shows the stage (the floor's bright pixels), not the
+     clear colour alone — the host lays the stage view on the window with DrawList::addScreen (the capture of B reads the view only)
   C  export again (a stray file in the old folder is gone — the folder is replaced, the marker lets the tool clear it)
   D  a folder without the marker (--out to a folder holding windows-vulkan/keep.txt) -> fails at pack, keep.txt untouched
   E  failure leaves the last export as it was: packSteps [copy, amalgamate] -> packSteps failed "not implemented yet";
@@ -44,6 +46,56 @@ def check(ok, what):
     if not ok:
         FAILS.append(what)
         print("FAIL", what, flush=True)
+
+
+def window_bright_fraction(pid, wait=8.0):
+    """PrintWindow (client area, full content) of the first visible top-level window of pid; the fraction of pixels whose RGB
+    mean is over 160. None if no window showed up within wait seconds."""
+    import ctypes
+    from ctypes import wintypes
+    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    found = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+    end = time.time() + wait
+    while not found and time.time() < end:
+        user32.EnumWindows(proc(each), 0)
+        if not found:
+            time.sleep(0.2)
+    if not found:
+        return None
+    time.sleep(2.0)   # a few frames on screen
+    hwnd = found[0]
+    rc = wintypes.RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rc))
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    if w <= 0 or h <= 0:
+        return None
+    wdc = user32.GetDC(hwnd)
+    mdc = gdi32.CreateCompatibleDC(wdc)
+    bmp = gdi32.CreateCompatibleBitmap(wdc, w, h)
+    gdi32.SelectObject(mdc, bmp)
+    user32.PrintWindow(hwnd, mdc, 3)   # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+    info = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    buf = ctypes.create_string_buffer(w * h * 4)
+    rows = gdi32.GetDIBits(mdc, bmp, 0, h, buf, info, 0)
+    gdi32.DeleteObject(bmp)
+    gdi32.DeleteDC(mdc)
+    user32.ReleaseDC(hwnd, wdc)
+    if rows != h:
+        return None
+    raw = buf.raw
+    bright = 0
+    for i in range(0, len(raw), 4 * 7):   # every 7th pixel
+        if raw[i] + raw[i + 1] + raw[i + 2] > 480:
+            bright += 1
+    return bright / float(len(raw) // (4 * 7))
 
 
 def main():
@@ -194,6 +246,17 @@ def main():
             check("[host] stage stages/demo.yrstage" in log and "[host] frames 3 done" in log, "B host log %s" % log[-400:])
             check("[host] export Sample" in log, "B exported form (game.json)")
             check("props.yrpack" in log and ("props.shaders.%s.yrpack" % b) in log and "pack attach failed" not in log, "B props packs attached %s" % log[-600:])
+
+            # ---- B2: the window itself (not the view texture)
+            g = subprocess.Popen([os.path.join(out_dir, "Sample.exe")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+            procs.append(g)
+            try:
+                frac = window_bright_fraction(g.pid)
+            finally:
+                g.kill()
+                g.wait(timeout=30)
+            print("  B2 window bright fraction %s" % (("%.3f" % frac) if frac is not None else "-"), flush=True)
+            check(frac is not None and frac > 0.2, "B2 window shows the stage (bright fraction %s)" % frac)
 
         # ---- C
         with open(os.path.join(out_dir, "stray.txt"), "w") as f:

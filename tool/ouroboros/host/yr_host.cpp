@@ -24,7 +24,6 @@
 #include "../../../src/platform/yr_file.h"
 #include "../../../src/scene/yr_lit_asset.h"
 #include "../../../src/ui/yr_ui_draw_list.h"
-#include "../../../src/ui/yr_ui_element.h"
 #include "../../../src/ui/yr_ui_renderer.h"
 
 #include <cstdio>
@@ -113,7 +112,7 @@ namespace yr::tool {
                 ui::Quad q;
                 q.rect = ui::Rect{ 0, 0, float(viewWidth), float(viewHeight) };
                 q.texture = &viewTexture;
-                list.add(quadOwner, q);
+                list.addScreen(q);
                 // 캡처(--capture): N 프레임째에 장 보기 색을 복사 → 다음 tick 에 읽기 → PNG 를 쓰고 끝냄
                 if (capturePhase == 1) {
                     capturePhase = 2;
@@ -256,8 +255,6 @@ namespace yr::tool {
             Array<Pair<uint32_t, UniquePtr<PassGraph>>> retired;
             ui::Renderer renderer;
             ui::DrawList list;
-            /// 그리기 목록 항목의 주인(변환·투명도 없음).
-            ui::Element quadOwner;
             Texture viewTexture;
         };
     }
