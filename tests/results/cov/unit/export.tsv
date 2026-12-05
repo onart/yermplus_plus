@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/export	tree=83f73a40f43237ea6c9308be4b78397afdcceeb5	commit=8d30c2d722b8d492fa93c92e4550c24593c6f487
+# testrec_cov=1	test=unit/export	tree=890fc8f0395987358bb16ad4c3adec73e150fa07	commit=6065faa4f368a37ebb8654394b317a06ff2d1e93
 # files=18
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-

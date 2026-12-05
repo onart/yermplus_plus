@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scripting	tree=d606461b79f5a2719b9d96435f87bbfd676ce673	commit=1550183a1c3145db84731332bebcda70d421826a
+# testrec_cov=1	test=unit/scripting	tree=890fc8f0395987358bb16ad4c3adec73e150fa07	commit=6065faa4f368a37ebb8654394b317a06ff2d1e93
 # files=67
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -37,12 +37,12 @@ src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 src/core/yr_update.h	whole	833fa9591556753bab6ff3afad3125f320d1c940	-	-
 src/core/yr_update_priority.h	whole	08d93bb511927b7ad6250f44086e35e970d059e1	-	-
 src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
-src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
+src/math/yr_math.h	whole	c224e9fa215b8f3af590000a0667bc352dda84be	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 tests/unit/scripting/build.bat	whole	44235790ef99680093be71c4b0b7810f572d1243	-	-
 tests/unit/scripting/test_scripting.cpp	whole	27b42da09d81f89e950ddb93c0d85220d7084f66	-	-
-tests/unit/scripting/test_scripting_front.cpp	whole	4d58eb5377768a4f649c3be4774760d03a9983ca	-	-
+tests/unit/scripting/test_scripting_front.cpp	whole	61d2c0b7a4d72062442dab0fa4b46223c5a80640	-	-
 tests/unit/scripting/test_scripting_units.cpp	whole	04c921d3560dce3b32cf6fab8b5232bd898da032	-	-
 tests/unit/scripting/units/core/include_first.h	whole	f6a9c449f98a101d685866b809b90e5417425dde	-	-
 tests/unit/scripting/units/core/note.h	whole	1a561b461bb57285c9d7e7096772cf3311a121d0	-	-
@@ -60,7 +60,7 @@ tools/yr_scripting/yr_scripting_body.h	whole	b2cc75175affd599b9cb44dcd9cf8d456d1
 tools/yr_scripting/yr_scripting_check.cpp	whole	ed0edf9dd33689a970acd405a9626317e3dd83be	-	-
 tools/yr_scripting/yr_scripting_emit.cpp	whole	274c3f90d1a27dba3040522acfb03e11ddb86576	-	-
 tools/yr_scripting/yr_scripting_emit.h	whole	09d5b1d27636015337ccfb70d3ac2d6e323629eb	-	-
-tools/yr_scripting/yr_scripting_front.cpp	whole	5a4f3aff5066ac60b119b66b9a17015e0053eb19	-	-
+tools/yr_scripting/yr_scripting_front.cpp	whole	4d65937fa8ad9ba2273a21418f83aa2059ce26ed	-	-
 tools/yr_scripting/yr_scripting_front.h	whole	a58cfa437c8c638d41c065629708ff4b280fd9e7	-	-
 tools/yr_scripting/yr_scripting_lsp.cpp	whole	8c65181441688a6b18a8048022c38b1c1479c0c4	-	-
 tools/yr_scripting/yr_scripting_lsp.h	whole	659c152a1a373955fd7794a8afbad3a3b5fe10a4	-	-
