@@ -1,0 +1,24 @@
+# testrec_mut=1	test=unit/inputreplay	platform=win	total=20
+# killed=20	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=4ff4dae91754db4f451d837ddc2b6ba2d46841b8	commit=3412bfb62d2f9e5c8f63724a69e1501f4376ce8c	date=2026-12-05T19:28:10
+file	line	op	result	killed_by	blob	tree	commit	date
+src/platform/yr_input.cpp	127	key not recorded	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	59	mute ignored	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	236	release all recorded with nothing down	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	156	unchanged composition recorded	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	181	same cursor recorded	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	75	synthetic touch not folded apart	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	275	clipboard recorded without request	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	502	frame dt not kept	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	514	restore shows Now	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	533	restore keeps injected	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	305	release all record ignored	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input.cpp	485	recording size not written	killed	unit/inputreplay	d4d6b789b7f00da96188eae4cd861abec6969aa8	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input_record.cpp	102	frame order not checked	killed	unit/inputreplay	4e24a1453dcee3e0df241ab6bd6c61884436025b	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input_record.cpp	77	extra bytes accepted	killed	unit/inputreplay	4e24a1453dcee3e0df241ab6bd6c61884436025b	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/platform/yr_input_record.cpp	133	clipboard range off by one	killed	unit/inputreplay	4e24a1453dcee3e0df241ab6bd6c61884436025b	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/scene/yr_input_replay.cpp	30	event one frame late	killed	unit/inputreplay	1e4c8c0a303799487776f541b45a53f74dbbc1ea	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/scene/yr_input_replay.cpp	68	seek excludes records at now	killed	unit/inputreplay	1e4c8c0a303799487776f541b45a53f74dbbc1ea	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/scene/yr_input_replay.cpp	74	negative speed accepted	killed	unit/inputreplay	1e4c8c0a303799487776f541b45a53f74dbbc1ea	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/scene/yr_input_replay.cpp	44	play keeps old state	killed	unit/inputreplay	1e4c8c0a303799487776f541b45a53f74dbbc1ea	4ff4dae91754	3412bfb62d2f+	2026-12-05
+src/scene/yr_input_replay.cpp	24	empty recording length 0	killed	unit/inputreplay	1e4c8c0a303799487776f541b45a53f74dbbc1ea	4ff4dae91754	3412bfb62d2f+	2026-12-05

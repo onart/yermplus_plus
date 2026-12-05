@@ -80,6 +80,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_uiperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_debugparam.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_inputgen.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_inputreplay.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_litreset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_gpuprofile.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_viewray.cpp

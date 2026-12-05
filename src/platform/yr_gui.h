@@ -162,6 +162,7 @@ namespace yr {
     };
 
     class pWindow;
+    class InputRecording;
 
     namespace detail {
         /// 라이브러리 내부가 Window 의 비공개 상태에 닿는 통로. 정의는 내부 헤더에 있어
@@ -331,6 +332,19 @@ namespace yr {
             /// 꺼짐 → 켜짐이면 다음 pollEvents 에서 눌린 키·버튼·터치를 모두 떼고 조합 글을 비운 뒤 합성 입력을 넣습니다(콜백은 그 안에서).
             void blockRealInput(bool block);
             bool isRealInputBlocked() const;
+        public:
+            // ---- 입력 녹화(spec-42 IG-1, yr_input_record.h). 재생은 InputReplay(scene/yr_input_replay.h) ----
+            // 프레임 루프의 같은 자리(pollEvents 앞)에서 녹화를 시작하고 재생을 play 하십시오. 녹화 프레임은 endInputFrame 사이의 pollEvents 입니다.
+            /// out 에 이어 씁니다(창 크기를 머리에 적음, 시드는 응용이 넣음). 이미 녹화 중이면 out 으로 바꿉니다. out 은 녹화가 끝날 때까지 살아 있어야 합니다.
+            void startInputRecording(InputRecording* out);
+            void stopInputRecording();
+            bool isInputRecording() const;
+            /// 프레임마다 한 번(이번 pollEvents 뒤, 다음 pollEvents 앞): 이 프레임의 dt 를 남기고 녹화 프레임을 넘깁니다. 녹화 중이 아니면 아무것도.
+            void endInputFrame(uint64_t dtNs);
+            /// 녹화의 앞 recordCount 개 레코드를 빈 입력 상태에 콜백 없이 적용해 이 창의 입력 상태(눌림·커서·터치·조합)를 덮어씁니다.
+            /// 덮어쓴 눌림은 '이번 프레임' 질의(isKeyDownNow 등)·frameKeyInputs·frameTextInputs 에는 보이지 않습니다. 넣지 않은 합성 입력 줄과
+            /// 주입 클립보드는 버립니다. 클립보드 레코드는 적용하지 않습니다. recordCount 가 레코드 수보다 크면 전부.
+            void restoreInputState(const InputRecording& recording, uint32_t recordCount);
 #if defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
         public:
             // GL 계열 전용. 다른 백엔드 빌드에는 선언 자체가 없습니다(설계 03 §3.2).

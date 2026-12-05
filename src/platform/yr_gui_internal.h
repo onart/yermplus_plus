@@ -128,7 +128,7 @@ namespace yr::detail {
         // ---- 합성 입력(spec-42 IG-0) ----
         /// 줄의 한 칸. EVENT 는 event, COMPOSITION 은 injectedChars 의 [textStart, textStart + textSize) 와 cursor.
         struct Injected {
-            enum class Type : uint8_t { EVENT, COMPOSITION, FRAME_BREAK };
+            enum class Type : uint8_t { EVENT, COMPOSITION, FRAME_BREAK, RELEASE_ALL };
             Type type = Type::EVENT;
             InputEvent event;
             uint32_t textStart = 0, textSize = 0, cursor = 0;
@@ -146,6 +146,12 @@ namespace yr::detail {
         bool injecting = false;
         /// 막기가 켜진 뒤 첫 applyInjected 에서 모두 떼고 조합을 비움.
         bool releasePending = false;
+
+        // ---- 입력 녹화(spec-42 IG-1) ----
+        /// startInputRecording 의 대상(없으면 녹화 안 함). 레코드의 frame 은 frameDts 의 길이.
+        InputRecording* recording = nullptr;
+        /// inputReleaseAll 안처럼 한 레코드로 묶은 동안 안쪽 input* 가 따로 남기지 않게(0 보다 크면 남기지 않음).
+        uint32_t recordMute = 0;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };

@@ -298,8 +298,8 @@ node TEXT_INPUT
 node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
   needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE
-  file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
-  test  unit/inputgen
+  file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
+  test  unit/inputgen unit/inputreplay
   work  CORE Y SA IG
 
 node AUDIO
@@ -617,6 +617,12 @@ node TIMELINE_ASSET
   file  src/scene/yr_timeline_asset.h src/scene/yr_timeline_asset.cpp
   test  unit/timeline
   work  TL
+node INPUT_REPLAY
+  what  입력 재생(spec-42 IG-1): InputReplay — 녹화(WINDOW 의 InputRecording)를 타임라인 사건으로 지어 합성 입력 줄로 다시 넣음, seek 는 restoreInputState
+  needs TIMELINE WINDOW LOG CONTAINERS
+  file  src/scene/yr_input_replay.h src/scene/yr_input_replay.cpp
+  test  unit/inputreplay gpu/inputreplay
+  work  IG
 
 
 node NINE_SLICE

@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/inputreplay	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=d0623a91be43	own=c086fd22cc52	tree=4ff4dae91754db4f451d837ddc2b6ba2d46841b8
+# commit=3412bfb62d2f9e5c8f63724a69e1501f4376ce8c	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T19:26:33	build_s=msvc_vulkan:14,msvc_d3d11:0,msvc_d3d12:16,msvc_gl3:19,cov_vulkan:30,cov_d3d11:24,cov_d3d12:24,cov_gl3:30	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	inputreplay_vulkan_f10	pass	0,0	78,87	0	same	b90a2266d925cb77	ref	-	-	new	4ff4dae91754	3412bfb62d2f+	2026-12-05
+d3d11	inputreplay_d3d11_f10	pass	0,0	99,103	0	same	b90a2266d925cb77	same	0	0	new	4ff4dae91754	3412bfb62d2f+	2026-12-05
+d3d12	inputreplay_d3d12_f10	pass	0,0	81,101	0	same	b90a2266d925cb77	same	0	0	new	4ff4dae91754	3412bfb62d2f+	2026-12-05
+gl3	inputreplay_opengl3_f10	pass	0,0	80,76	0	same	b90a2266d925cb77	same	0	0	new	4ff4dae91754	3412bfb62d2f+	2026-12-05

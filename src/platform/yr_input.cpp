@@ -1,7 +1,10 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
+#include "yr_input_record.h"
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_log.h"
+
+#include <cstring>
 
 // 입력 상태의 플랫폼 공통 부분. 플랫폼 구현은 이벤트를 공통 키 코드로 바꿔 아래 input* 함수에 넘기고,
 // 응용단 질의(Window::isKeyDown 등)는 전부 여기서 답합니다.
@@ -47,6 +50,65 @@ namespace yr {
             const size_t i = static_cast<size_t>(button);
             return s && i < static_cast<size_t>(MouseButton::COUNT) ? &s->mouse[i] : nullptr;
         }
+
+        // ---- 입력 녹화(spec-42 IG-1) ----
+
+        /// 녹화 중이고 묶음 안이 아니면 레코드 하나를 더해 돌려줍니다(아니면 nullptr). frame 은 지금 녹화 프레임.
+        InputRecord* addRecord(detail::InputState& s, InputRecord::Type type) {
+            InputRecording* r = s.recording;
+            if (!r || s.recordMute) { return nullptr; }
+            InputRecord rec;
+            rec.type = type;
+            rec.frame = uint32_t(r->frameDts.size());
+            r->records.pushBack(rec);
+            return &r->records.back();
+        }
+
+        void recordEvent(detail::InputState& s, InputEvent::Kind kind, Key key, MouseButton button, int64_t touchId, vec2 pos, char32_t codepoint) {
+            InputRecord* r = addRecord(s, InputRecord::Type::EVENT);
+            if (!r) { return; }
+            r->event.kind = kind;
+            r->event.key = key;
+            r->event.button = button;
+            // 실제 번호는 2^61 아래로, 합성 번호(플랫폼 번호에 2^62 를 더한 것)는 2^61 을 더해 접음 — 재생(모두 합성)에서도 둘이 다른 터치
+            const int64_t low = touchId & ((int64_t(1) << 61) - 1);
+            r->event.touchId = (touchId & (int64_t(1) << 62)) ? low | (int64_t(1) << 61) : low;
+            r->event.pos = pos;
+            r->event.codepoint = codepoint;
+        }
+
+        /// 레코드 하나를 합성 입력 줄에 넣습니다(injectRecord·restoreInputState). 클립보드 레코드는 주입 클립보드로.
+        void queueRecord(detail::InputState& s, const InputRecording& rec, uint32_t index) {
+            if (index >= rec.records.size()) { return; }
+            const InputRecord& r = rec.records[index];
+            detail::InputState::Injected in;
+            switch (r.type) {
+                case InputRecord::Type::EVENT:
+                    in.type = detail::InputState::Injected::Type::EVENT;
+                    in.event = r.event;
+                    s.injected.pushBack(in);
+                    return;
+                case InputRecord::Type::COMPOSITION:
+                    if (uint64_t(r.textStart) + r.textSize > rec.chars.size()) { YR_DEBUG_ALERT("queueRecord: composition range", index); return; }
+                    in.type = detail::InputState::Injected::Type::COMPOSITION;
+                    in.textStart = uint32_t(s.injectedChars.size());
+                    in.textSize = r.textSize;
+                    in.cursor = r.cursor;
+                    for (uint32_t i = 0; i < r.textSize; ++i) { s.injectedChars.pushBack(rec.chars[r.textStart + i]); }
+                    s.injected.pushBack(in);
+                    return;
+                case InputRecord::Type::CLIPBOARD:
+                    if (uint64_t(r.textStart) + r.textSize > rec.utf8.size()) { YR_DEBUG_ALERT("queueRecord: clipboard range", index); return; }
+                    s.injectedClipboard = String(rec.utf8.data() + r.textStart, r.textSize);
+                    s.hasInjectedClipboard = true;
+                    return;
+                case InputRecord::Type::RELEASE_ALL:
+                    in.type = detail::InputState::Injected::Type::RELEASE_ALL;
+                    s.injected.pushBack(in);
+                    return;
+            }
+            YR_DEBUG_ALERT("queueRecord: unknown type", int(r.type));
+        }
     }
 
     // ---- 플랫폼 구현이 부르는 쪽 -----------------------------------------------------------------
@@ -62,6 +124,7 @@ namespace yr {
         const int32_t before = s.keys[i].frame;
         press(s.keys[i], down);
         if (s.keys[i].frame == before) { return; }   // 바뀐 것이 없으면 목록에도 콜백에도 안 넣음
+        if (s.recording) { recordEvent(s, down ? InputEvent::Kind::KEY_DOWN : InputEvent::Kind::KEY_UP, key, MouseButton::LEFT, 0, vec2(0.0f, 0.0f), 0); }
         if (s.frameKeysFrame != inputFrame) {
             s.frameKeys.clear();
             s.frameKeysFrame = inputFrame;
@@ -76,6 +139,7 @@ namespace yr {
     void detail::inputKeyRepeat(InputState& s, Key key) {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
         if (static_cast<size_t>(key) >= static_cast<size_t>(Key::COUNT)) { return; }
+        if (s.recording) { recordEvent(s, InputEvent::Kind::KEY_REPEAT, key, MouseButton::LEFT, 0, vec2(0.0f, 0.0f), 0); }
         if (s.frameKeysFrame != inputFrame) {
             s.frameKeys.clear();
             s.frameKeysFrame = inputFrame;
@@ -86,24 +150,45 @@ namespace yr {
 
     void detail::inputComposition(InputState& s, const char32_t* text, size_t size, uint32_t cursor) {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
+        if (!text) { size = 0; }
+        const uint32_t clamped = cursor < size ? cursor : uint32_t(size);
+        if (s.recording && !s.recordMute
+            && (s.composing.size() != size || s.composingCursor != clamped
+                || (size && std::memcmp(s.composing.data(), text, size * sizeof(char32_t)) != 0))) {
+            InputRecord* r = addRecord(s, InputRecord::Type::COMPOSITION);
+            r->textStart = uint32_t(s.recording->chars.size());
+            r->textSize = uint32_t(size);
+            r->cursor = clamped;
+            for (size_t i = 0; i < size; ++i) { s.recording->chars.pushBack(text[i]); }
+        }
         s.composing.assign(text, size);
-        s.composingCursor = cursor < size ? cursor : uint32_t(size);
+        s.composingCursor = clamped;
     }
 
     void detail::inputMouseButton(InputState& s, MouseButton button, bool down) {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
         const size_t i = static_cast<size_t>(button);
         if (i >= static_cast<size_t>(MouseButton::COUNT)) { return; }
+        const int32_t before = s.mouse[i].frame;
         press(s.mouse[i], down);
+        if (s.recording && s.mouse[i].frame != before) {
+            recordEvent(s, down ? InputEvent::Kind::MOUSE_DOWN : InputEvent::Kind::MOUSE_UP, Key::A, button, 0, vec2(0.0f, 0.0f), 0);
+        }
     }
 
     void detail::inputCursor(InputState& s, vec2 pos) {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
+        if (s.recording && (s.cursor.x != pos.x || s.cursor.y != pos.y)) {
+            recordEvent(s, InputEvent::Kind::CURSOR, Key::A, MouseButton::LEFT, 0, pos, 0);
+        }
         s.cursor = pos;
     }
 
     void detail::inputScroll(InputState& s, vec2 delta) {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
+        if (s.recording && (delta.x != 0.0f || delta.y != 0.0f)) {
+            recordEvent(s, InputEvent::Kind::SCROLL, Key::A, MouseButton::LEFT, 0, delta, 0);
+        }
         if (s.scrollFrame != inputFrame) {
             s.scroll = {};
             s.scrollFrame = inputFrame;
@@ -118,6 +203,11 @@ namespace yr {
         for (int i = 0; i < Touch::MAX_TOUCHES; ++i) {
             Touch& t = s.touches[i];
             if (t.frame <= 0 || s.nativeTouchId[i] != nativeId) { continue; }
+            if (s.recording) {
+                const InputEvent::Kind k = action == TouchAction::UP ? InputEvent::Kind::TOUCH_UP
+                                         : action == TouchAction::MOVE ? InputEvent::Kind::TOUCH_MOVE : InputEvent::Kind::TOUCH_DOWN;
+                recordEvent(s, k, Key::A, MouseButton::LEFT, nativeId, pos, 0);
+            }
             t.pos = pos;
             if (action == TouchAction::UP) { t.frame = -inputFrame; }
             return;
@@ -127,6 +217,7 @@ namespace yr {
         for (int i = 0; i < Touch::MAX_TOUCHES; ++i) {
             Touch& t = s.touches[i];
             if (t.frame > 0 || t.frame == -inputFrame) { continue; }
+            if (s.recording) { recordEvent(s, InputEvent::Kind::TOUCH_DOWN, Key::A, MouseButton::LEFT, nativeId, pos, 0); }
             t.id = touchSerial++;
             t.pos = pos;
             t.frame = inputFrame;
@@ -137,9 +228,18 @@ namespace yr {
 
     void detail::inputReleaseAll(InputState& s) {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
+        if (s.recording) {   // 뗄 것이 있을 때만 한 레코드로(안쪽 떼기는 남기지 않음)
+            bool any = false;
+            for (const auto& k : s.keys) { any = any || isDown(k); }
+            for (const auto& b : s.mouse) { any = any || isDown(b); }
+            for (const Touch& t : s.touches) { any = any || t.frame > 0; }
+            if (any) { addRecord(s, InputRecord::Type::RELEASE_ALL); }
+        }
+        ++s.recordMute;
         for (size_t i = 0; i < static_cast<size_t>(Key::COUNT); ++i) {
             if (isDown(s.keys[i])) { inputKey(s, static_cast<Key>(i), false); }
         }
+        --s.recordMute;
         for (auto& b : s.mouse) { press(b, false); }
         for (Touch& t : s.touches) {
             if (t.frame > 0) { t.frame = -inputFrame; }
@@ -160,6 +260,7 @@ namespace yr {
         if (s.realInputBlocked && !s.injecting) { return; }   // 실제 입력 막기(spec-42 IG-0)
         // 제어 문자 C0·DEL·C1, 서로게이트, 범위 밖
         if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || (c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF) { return; }
+        if (s.recording) { recordEvent(s, InputEvent::Kind::TEXT, Key::A, MouseButton::LEFT, 0, vec2(0.0f, 0.0f), c); }
         if (s.frameTextFrame != inputFrame) {
             s.frameText.clear();
             s.frameTextFrame = inputFrame;
@@ -171,6 +272,13 @@ namespace yr {
     void detail::deliverClipboard(InputState& s, const char* textu8, size_t length) {
         Array<ClipboardCallback> todo;
         todo.swap(s.clipboardRequests);
+        if (!todo.empty()) {
+            if (InputRecord* r = addRecord(s, InputRecord::Type::CLIPBOARD)) {
+                r->textStart = uint32_t(s.recording->utf8.size());
+                r->textSize = textu8 ? uint32_t(length) : 0u;
+                for (uint32_t i = 0; i < r->textSize; ++i) { s.recording->utf8.pushBack(textu8[i]); }
+            }
+        }
         for (ClipboardCallback& f : todo) { f(textu8, length); }
     }
 
@@ -193,6 +301,10 @@ namespace yr {
             const InputState::Injected in = s.injected[i];
             ++i;
             if (in.type == InputState::Injected::Type::FRAME_BREAK) { break; }
+            if (in.type == InputState::Injected::Type::RELEASE_ALL) {   // 녹화 재생(spec-42 IG-1)
+                inputReleaseAll(s);
+                continue;
+            }
             if (in.type == InputState::Injected::Type::COMPOSITION) {
                 inputComposition(s, s.injectedChars.data() + in.textStart, in.textSize, in.cursor);
                 continue;
@@ -361,6 +473,74 @@ namespace yr {
     bool Window::isRealInputBlocked() const {
         const detail::InputState* s = detail::inputState(*this);
         return s && s->realInputBlocked;
+    }
+
+    // ---- 입력 녹화(spec-42 IG-1) ----------------------------------------------------------------
+
+    void Window::startInputRecording(InputRecording* out) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !out) { return; }
+        int w = 0, h = 0;
+        getSize(&w, &h);
+        out->width = w;
+        out->height = h;
+        s->recording = out;
+    }
+
+    void Window::stopInputRecording() {
+        detail::InputState* s = detail::inputState(*this);
+        if (s) { s->recording = nullptr; }
+    }
+
+    bool Window::isInputRecording() const {
+        const detail::InputState* s = detail::inputState(*this);
+        return s && s->recording;
+    }
+
+    void Window::endInputFrame(uint64_t dtNs) {
+        detail::InputState* s = detail::inputState(*this);
+        if (s && s->recording) { s->recording->frameDts.pushBack(dtNs); }
+    }
+
+    void Window::restoreInputState(const InputRecording& recording, uint32_t recordCount) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s) { return; }
+        // 빈 상태에 같은 길(applyInjected)로 적용합니다. 그동안 입력 프레임 번호를 어느 실제 프레임과도 겹치지 않는 값으로 두어,
+        // 덮어쓴 눌림이 '이번 프레임' 질의에 보이지 않게 합니다.
+        detail::InputState scratch;
+        const uint32_t n = recordCount < recording.records.size() ? recordCount : uint32_t(recording.records.size());
+        for (uint32_t i = 0; i < n; ++i) { queueRecord(scratch, recording, i); }
+        const int32_t savedFrame = inputFrame;
+        inputFrame = INT32_MAX;
+        detail::applyInjected(scratch);
+        inputFrame = savedFrame;
+
+        for (size_t i = 0; i < static_cast<size_t>(Key::COUNT); ++i) { s->keys[i] = scratch.keys[i]; }
+        for (size_t i = 0; i < static_cast<size_t>(MouseButton::COUNT); ++i) { s->mouse[i] = scratch.mouse[i]; }
+        s->cursor = scratch.cursor;
+        s->scroll = scratch.scroll;
+        s->scrollFrame = scratch.scrollFrame;
+        s->frameKeys.swap(scratch.frameKeys);
+        s->frameKeysFrame = scratch.frameKeysFrame;
+        for (int i = 0; i < Touch::MAX_TOUCHES; ++i) {
+            s->touches[i] = scratch.touches[i];
+            s->nativeTouchId[i] = scratch.nativeTouchId[i];
+        }
+        s->frameText.swap(scratch.frameText);
+        s->frameTextFrame = scratch.frameTextFrame;
+        s->composing.swap(scratch.composing);
+        s->composingCursor = scratch.composingCursor;
+        s->injected.clear();
+        s->injectedChars.clear();
+        s->injectedHead = 0;
+        s->injectedClipboard = String();
+        s->hasInjectedClipboard = false;
+        s->releasePending = false;
+    }
+
+    void detail::injectRecord(Window& window, const InputRecording& recording, uint32_t index) {
+        detail::InputState* s = detail::inputState(window);
+        if (s) { queueRecord(*s, recording, index); }
     }
 
     // ---- 콜백 등록 ----------------------------------------------------------------------------
