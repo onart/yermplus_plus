@@ -251,7 +251,9 @@ namespace yr {
         void APIENTRY debugMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* message, const void*) {
             if(ctx) ++ctx->debugMessages;
             const char* level = severity == GL_DEBUG_SEVERITY_HIGH ? "high" : severity == GL_DEBUG_SEVERITY_MEDIUM ? "medium" : "low";
-            LOGWITH("GL debug:", level, "type", type, "id", id, message);
+            // 오류 종류(GL_DEBUG_TYPE_ERROR)는 엔진이 막지 못한 잘못된 사용이므로 알립니다(시험이 알림 수로 셈). 나머지는 로그만.
+            if(type == GL_DEBUG_TYPE_ERROR) YR_DEBUG_ALERT("GL debug:", level, "type", type, "id", id, message);
+            else LOGWITH("GL debug:", level, "type", type, "id", id, message);
         }
     }
 
@@ -908,6 +910,8 @@ namespace yr {
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             GLenum internalFormat = 0;
             bool keptSamples = false;  // 패스의 MSAA 본체(GL_TEXTURE_2D_MULTISAMPLE)를 keepSamples 로 만듦(LOAD·공유 가능, spec-04q G9b)
+            bool renderTarget = false; // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스 FBO 에 (layer, mip) 하나를 붙임
+            bool cubeType = false;     // CUBE(층 6 — 면을 층으로 붙임)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1017,16 +1021,29 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
-        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
+        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // 깊이 텍스처는 렌더 타깃에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
-        if(isDepthFormat(o.format)) {
+        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        const bool depthFormat = isDepthFormat(o.format);
+        if(depthFormat && !o.renderTarget) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
+            return {};
+        }
+        if(o.renderTarget && (o.storage || (depthFormat && o.data))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        if(o.renderTarget && volume) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
         }
         if(volume && compressed) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
@@ -1061,8 +1078,10 @@ namespace yr {
         t->storage = o.storage;
         t->layered = volume;
         t->arrayType = array;
+        t->cubeType = cube;
+        t->renderTarget = o.renderTarget;
         t->mipLevels = o.mipLevels;
-        t->layers = array ? o.arrayLayers : 1;
+        t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->depth = volume ? o.depth : 1;
         t->engineFormat = o.format;
         t->internalFormat = format.internal;
@@ -1093,7 +1112,7 @@ namespace yr {
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         const bool layered = cube || array;
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
-        for(uint32_t mip = 0; !src && mip < o.mipLevels; ++mip) {   // 데이터 없는 저장 텍스처는 모든 밉을 0 으로 시작(spec-04r G10)
+        for(uint32_t mip = 0; !src && !o.renderTarget && mip < o.mipLevels; ++mip) {   // 데이터 없는 저장 텍스처는 모든 밉을 0 으로 시작(spec-04r G10)
             glClearTexImage(t->texture, GLint(mip), format.format, format.type, nullptr);
         }
         if(volume) {   // 밉마다 z 조각을 한 번에(압축 없음)
@@ -2458,6 +2477,37 @@ namespace yr {
         }
         constexpr uint32_t DEPTH_T = RenderPassObject::DEPTH_TARGET;   // 타깃 칸: 색 번호, 깊이는 이것
 
+        // ---- 텍스처 타깃(spec-38 GB①): renderTarget 텍스처의 (layer, mip) 하나. 포맷은 칸과 같고, 크기는 그 밉, 표본 1, 함께 못 쓰는 표시 없음 ----
+        bool texTarget[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+            const bool isDepth = t == DEPTH_T;
+            const Texture& tex = isDepth ? dt.texture : o.color[t].texture;
+            if(!tex) continue;
+            if(isDepth ? !hasDepth : t >= colorCount) {   // 빈 칸에 준 텍스처
+                LOGWITH("A texture was given to an empty target slot", t);
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+                return {};
+            }
+            auto ti = static_cast<const TextureObject*>(tex.get());
+            const uint32_t layer = isDepth ? dt.layer : o.color[t].layer;
+            const uint32_t mip = isDepth ? dt.mip : o.color[t].mip;
+            const bool exclusive = isDepth ? dt.copySource || dt.keepSamples || dt.shareFrom
+                : o.color[t].copySource || o.color[t].keepSamples || o.color[t].shareFrom;
+            if(!ti->isCurrent() || !ti->renderTarget || ti->engineFormat != (isDepth ? dt.format : o.color[t].format)
+                || layer >= ti->layers || mip >= ti->mipLevels || exclusive || msaa) {
+                LOGWITH("Texture target", t, "does not match: a current renderTarget texture of the slot's format, layer and mip in range, one sample,"
+                    " no copySource, keepSamples or shareFrom");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+                return {};
+            }
+            if(yr::max(1u, ti->width >> mip) != o.width || yr::max(1u, ti->height >> mip) != o.height) {
+                LOGWITH("Texture target", t, "mip", mip, "is not the pass size");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TARGET_SIZE);
+                return {};
+            }
+            texTarget[t] = true;
+        }
+
         // ---- 타깃 공유(spec-04q G9b): 원본 패스의 그리는 면(표본 1 이면 텍스처, MSAA 면 keepSamples 로 만든 본체)을 빌림 ----
         Texture borrowed[TargetLayout::MAX_COLOR_TARGETS + 1];
         for(uint32_t t = 0; t <= DEPTH_T; ++t) {
@@ -2525,6 +2575,14 @@ namespace yr {
                 if(role == 1 && (!msaa || (isDepth && !depthResult))) continue;
                 const bool body = msaa && role == 0;
                 Texture& slot = isDepth ? (body ? p->msaaDepth : p->depth) : (body ? p->msaaColors[t] : p->colors[t]);
+                if(texTarget[t]) {   // 텍스처 타깃(spec-38 GB①, 표본 1 이라 role 0 만): 사용자 텍스처의 (layer, mip) 하나를 붙임(큐브는 면이 층)
+                    slot = isDepth ? dt.texture : o.color[t].texture;
+                    auto ti = static_cast<const TextureObject*>(slot.get());
+                    const GLint mip = GLint(isDepth ? dt.mip : o.color[t].mip);
+                    if(ti->cubeType || ti->arrayType) glNamedFramebufferTextureLayer(p->fbo, attachment, ti->texture, mip, GLint(isDepth ? dt.layer : o.color[t].layer));
+                    else glNamedFramebufferTexture(p->fbo, attachment, ti->texture, mip);
+                    continue;
+                }
                 if(role == 0 && borrowed[t]) slot = borrowed[t];
                 else {
                     auto tex = makeUnique<TextureObject>();
@@ -2663,13 +2721,13 @@ namespace yr {
 
     Texture RenderPass::colorTarget(uint32_t i) const {
         auto p = static_cast<const RenderPassObject*>(get());
-        if(!p || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};
+        if(!p || i >= p->colorCount || !(p->options.color[i].sampledAfter || p->options.color[i].texture)) return {};   // 텍스처 타깃(spec-38 GB①)은 늘
         return p->colors[i];
     }
 
     Texture RenderPass::depthTarget() const {
         auto p = static_cast<const RenderPassObject*>(get());
-        if(!p || !p->options.depth.sampledAfter) return {};
+        if(!p || !(p->options.depth.sampledAfter || p->options.depth.texture)) return {};
         return p->depth;
     }
 
@@ -4528,6 +4586,10 @@ namespace yr {
             if(o.color[0].shareFrom || dt.shareFrom) YR_DEBUG_ALERT("the screen pass takes no shareFrom; ignoring it");
             for(RenderPassCreationOptions::ColorTarget& c : o.color) c.shareFrom = RenderPass{};
             dt.shareFrom = RenderPass{};
+            // 텍스처 타깃(spec-38 GB①)도 받지 않음
+            if(o.color[0].texture || dt.texture) YR_DEBUG_ALERT("the screen pass takes no texture target; ignoring it");
+            for(RenderPassCreationOptions::ColorTarget& c : o.color) c.texture = Texture{};
+            dt.texture = Texture{};
             if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
                 YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
                 o.color[0].keepSamples = dt.keepSamples = false;
@@ -4970,6 +5032,14 @@ namespace yr {
         }
 
         // ---- 검사: 구성(공용), 크기 한도, 포맷과 용도(입력으로 읽는 첨부는 텍스처로 읽음) ----
+        // 사슬 첨부는 텍스처 타깃(spec-38 GB①)이 될 수 없음
+        bool textureGiven = static_cast<bool>(o.depth.texture);
+        for(const RenderPassCreationOptions::ColorTarget& c : o.color) textureGiven = textureGiven || c.texture;
+        if(textureGiven) {
+            LOGWITH("A render pass chain attachment cannot be a texture target");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
         detail::ChainLayout layout;
         if(!detail::ChainLayout::build(o, &layout)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);

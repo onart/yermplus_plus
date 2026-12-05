@@ -297,7 +297,9 @@ namespace yr {
                 if(FAILED(q->GetMessage(i, nullptr, &size))) continue;
                 auto msg = static_cast<D3D11_MESSAGE*>(::operator new(size));
                 if(SUCCEEDED(q->GetMessage(i, msg, &size))) {
-                    LOGWITH("D3D11 debug:", static_cast<int>(msg->Severity), msg->pDescription);
+                    // 손상·오류는 엔진이 막지 못한 잘못된 사용이므로 알립니다(시험이 알림 수로 셈). 경고 이하는 로그만.
+                    if(msg->Severity <= D3D11_MESSAGE_SEVERITY_ERROR) YR_DEBUG_ALERT("D3D11 debug:", static_cast<int>(msg->Severity), msg->pDescription);
+                    else LOGWITH("D3D11 debug:", static_cast<int>(msg->Severity), msg->pDescription);
                 }
                 ::operator delete(msg);
             }
@@ -1079,6 +1081,7 @@ namespace yr {
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             bool storage = false;
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
+            bool renderTarget = false;   // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스가 (layer, mip) 하나에 RTV·DSV 를 만듦
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1199,18 +1202,35 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
-        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
+        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // 깊이 텍스처는 렌더 타깃에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
-        if(isDepthFormat(o.format)) {
+        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        const bool depthFormat = isDepthFormat(o.format);
+        if(depthFormat && !o.renderTarget) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
+        if(o.renderTarget && (o.storage || (depthFormat && o.data))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        if(o.renderTarget && volume) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
+            return {};
+        }
+        // 깊이(renderTarget)는 TYPELESS 로 만들고 색 포맷 뷰로 읽음(createRenderPass 의 sampledAfter 깊이와 같은 짝). 지원 검사는 그 뷰 포맷으로
+        DXGI_FORMAT resourceFormat = format, srvFormat = format;
+        if(o.format == TextureFormat::D24_UNORM_S8_UINT) { resourceFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
+        else if(o.format == TextureFormat::D32_FLOAT) { resourceFormat = DXGI_FORMAT_R32_TYPELESS; srvFormat = DXGI_FORMAT_R32_FLOAT; }
         if(volume && isCompressedFormat(o.format)) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -1224,7 +1244,7 @@ namespace yr {
         UINT support = 0;
         const UINT need = (cube ? D3D11_FORMAT_SUPPORT_TEXTURECUBE : volume ? D3D11_FORMAT_SUPPORT_TEXTURE3D : D3D11_FORMAT_SUPPORT_TEXTURE2D)
             | (formatBaseType(o.format) != ShaderBaseType::FLOAT ? D3D11_FORMAT_SUPPORT_SHADER_LOAD : D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);   // 정수는 읽기만(G10c)
-        if(format == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFormatSupport(format, &support)) || (support & need) != need) {
+        if(format == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFormatSupport(srvFormat, &support)) || (support & need) != need) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -1243,6 +1263,7 @@ namespace yr {
         t->engineFormat = o.format;
         t->storage = o.storage;
         t->arrayType = array;
+        t->renderTarget = o.renderTarget;
         t->mipLevels = o.mipLevels;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
@@ -1271,7 +1292,7 @@ namespace yr {
         Array<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
         Array<uint8_t> zeros;
-        if(!o.data) {   // 저장 텍스처(비압축): 층 × 밉 전체(spec-04r G10 — 배열·밉)
+        if(!o.data && !o.renderTarget) {   // 저장 텍스처(비압축): 층 × 밉 전체(spec-04r G10 — 배열·밉)
             size_t total = 0;
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 total += size_t(yr::max(1u, o.width >> mip)) * yr::max(1u, o.height >> mip) * yr::max(1u, depth >> mip) * blockBytes;
@@ -1279,7 +1300,7 @@ namespace yr {
             zeros.assign(total * layers, 0);
         }
         const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
-        for(uint32_t layer = 0; layer < layers; ++layer) {
+        for(uint32_t layer = 0; src && layer < layers; ++layer) {   // 데이터 없는 패스 타깃은 init 없음
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, depth >> mip);
                 const uint32_t rowBytes = (w + blockW - 1) / blockW * blockBytes, rows = (h + blockH - 1) / blockH;
@@ -1338,15 +1359,20 @@ namespace yr {
         td.Height = o.height;
         td.MipLevels = o.mipLevels;
         td.ArraySize = layers;
-        td.Format = format;
+        td.Format = resourceFormat;
         td.SampleDesc.Count = 1;
-        td.Usage = o.storage ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
+        td.Usage = o.storage || o.renderTarget ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
         td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (o.storage ? D3D11_BIND_UNORDERED_ACCESS : 0);
+        if(o.renderTarget) {   // 패스 타깃(spec-38 GB①): 정수 색은 지우기 UAV 도(createRenderPass 의 정수 타깃과 같음)
+            td.BindFlags |= depthFormat ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET;
+            if(!depthFormat && formatBaseType(o.format) != ShaderBaseType::FLOAT) td.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+        }
         td.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
-        HRESULT hr = ctx->device->CreateTexture2D(&td, init.data(), &t->texture);
+        // 데이터 없는 패스 타깃은 내용을 정하지 않음(init 없음)
+        HRESULT hr = ctx->device->CreateTexture2D(&td, o.renderTarget && !o.data ? nullptr : init.data(), &t->texture);
         if(SUCCEEDED(hr)) {
             D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
-            vd.Format = format;
+            vd.Format = srvFormat;
             if(cube) {
                 vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
                 vd.TextureCube.MipLevels = o.mipLevels;
@@ -2611,6 +2637,37 @@ namespace yr {
         }
         constexpr uint32_t DEPTH_T = RenderPassObject::DEPTH_TARGET;   // 타깃 칸: 색 번호, 깊이는 이것
 
+        // ---- 텍스처 타깃(spec-38 GB①): renderTarget 텍스처의 (layer, mip) 하나. 포맷은 칸과 같고, 크기는 그 밉, 표본 1, 함께 못 쓰는 표시 없음 ----
+        bool texTarget[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+            const bool isDepth = t == DEPTH_T;
+            const Texture& tex = isDepth ? dt.texture : o.color[t].texture;
+            if(!tex) continue;
+            if(isDepth ? !hasDepth : t >= colorCount) {   // 빈 칸에 준 텍스처
+                LOGWITH("A texture was given to an empty target slot", t);
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+                return {};
+            }
+            auto ti = static_cast<const TextureObject*>(tex.get());
+            const uint32_t layer = isDepth ? dt.layer : o.color[t].layer;
+            const uint32_t mip = isDepth ? dt.mip : o.color[t].mip;
+            const bool exclusive = isDepth ? dt.copySource || dt.keepSamples || dt.shareFrom
+                : o.color[t].copySource || o.color[t].keepSamples || o.color[t].shareFrom;
+            if(!ti->isCurrent() || !ti->renderTarget || ti->engineFormat != (isDepth ? dt.format : o.color[t].format)
+                || layer >= ti->layers || mip >= ti->mipLevels || exclusive || msaa) {
+                LOGWITH("Texture target", t, "does not match: a current renderTarget texture of the slot's format, layer and mip in range, one sample,"
+                    " no copySource, keepSamples or shareFrom");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+                return {};
+            }
+            if(yr::max(1u, ti->width >> mip) != o.width || yr::max(1u, ti->height >> mip) != o.height) {
+                LOGWITH("Texture target", t, "mip", mip, "is not the pass size");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TARGET_SIZE);
+                return {};
+            }
+            texTarget[t] = true;
+        }
+
         // ---- 타깃 공유(spec-04q G9b): 원본 패스의 그리는 면(표본 1 이면 이미지, MSAA 면 keepSamples 로 만든 본체)을 빌림 ----
         const RenderPassObject* srcs[TargetLayout::MAX_COLOR_TARGETS + 1]{};
         uint32_t srcIndex[TargetLayout::MAX_COLOR_TARGETS + 1]{};
@@ -2680,7 +2737,11 @@ namespace yr {
                 if(role == 1 && (!msaa || (isDepth && !depthResult))) continue;
                 const bool body = msaa && role == 0;
                 ID3D11Texture2D* raw = nullptr;   // 그리는 면·결과의 텍스처(뷰를 만들 곳)
-                if(role == 0 && srcs[t]) {
+                if(texTarget[t]) {   // 텍스처 타깃(표본 1 이라 role 0 만): 사용자 텍스처의 참조를 쥐고 뷰는 그 (layer, mip) 하나
+                    (isDepth ? p->depth : p->colors[t]) = isDepth ? dt.texture : o.color[t].texture;
+                    raw = static_cast<TextureObject*>((isDepth ? p->depth : p->colors[t]).get())->texture;
+                }
+                else if(role == 0 && srcs[t]) {
                     const RenderPassObject* src = srcs[t];
                     const uint32_t k = srcIndex[t];
                     if(body) {
@@ -2738,19 +2799,33 @@ namespace yr {
                 }
                 if(FAILED(hr)) break;
                 // 뷰: 그리는 면은 RTV·DSV, MSAA 결과는 셰이더 resolve 일 때만 RTV·DSV(평균 색은 ResolveSubresource 가 받음)
+                // 텍스처 타깃은 배열 뷰 꼴로 (layer, mip) 하나(큐브·배열·2D 모두 — 2D 는 층 1 개짜리 배열)
+                const uint32_t tLayer = isDepth ? dt.layer : o.color[t].layer, tMip = isDepth ? dt.mip : o.color[t].mip;
                 if(isDepth && (role == 0 || shaderResolve)) {
                     D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
                     vd.Format = toDxgiFormat(format);
                     vd.ViewDimension = body ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+                    if(texTarget[t]) {
+                        vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+                        vd.Texture2DArray = { tMip, tLayer, 1 };
+                    }
                     hr = ctx->device->CreateDepthStencilView(raw, &vd, role == 0 ? &p->dsv : &p->resultDsv);
                 }
                 else if(!isDepth && (role == 0 || shaderResolve)) {
                     D3D11_RENDER_TARGET_VIEW_DESC vd{};
                     vd.Format = toDxgiFormat(format);
                     vd.ViewDimension = body ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+                    if(texTarget[t]) {
+                        vd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+                        vd.Texture2DArray = { tMip, tLayer, 1 };
+                    }
                     hr = ctx->device->CreateRenderTargetView(raw, &vd, role == 0 ? &p->rtvs[t] : &p->resultRtvs[t]);
                     if(SUCCEEDED(hr) && role == 0 && formatBaseType(format) != ShaderBaseType::FLOAT) {   // 정수 지우기 UAV(spec-04r G10c)
-                        hr = ctx->device->CreateUnorderedAccessView(raw, nullptr, &p->clearUavs[t]);
+                        D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+                        ud.Format = vd.Format;
+                        ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
+                        ud.Texture2DArray = { tMip, tLayer, 1 };
+                        hr = ctx->device->CreateUnorderedAccessView(raw, texTarget[t] ? &ud : nullptr, &p->clearUavs[t]);
                     }
                 }
                 // 셰이더 resolve 가 읽는 본체의 SRV(Texture2DMS)
@@ -2811,13 +2886,13 @@ namespace yr {
 
     Texture RenderPass::colorTarget(uint32_t i) const {
         auto p = static_cast<const RenderPassObject*>(get());
-        if(!p || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};
+        if(!p || i >= p->colorCount || !(p->options.color[i].sampledAfter || p->options.color[i].texture)) return {};   // 텍스처 타깃(spec-38 GB①)은 늘
         return p->colors[i];
     }
 
     Texture RenderPass::depthTarget() const {
         auto p = static_cast<const RenderPassObject*>(get());
-        if(!p || !p->options.depth.sampledAfter) return {};
+        if(!p || !(p->options.depth.sampledAfter || p->options.depth.texture)) return {};
         return p->depth;
     }
 
@@ -5326,6 +5401,10 @@ namespace yr {
             if(o.color[0].shareFrom || dt.shareFrom) YR_DEBUG_ALERT("the screen pass takes no shareFrom; ignoring it");
             for(RenderPassCreationOptions::ColorTarget& c : o.color) c.shareFrom = RenderPass{};
             dt.shareFrom = RenderPass{};
+            // 텍스처 타깃(spec-38 GB①)도 받지 않음
+            if(o.color[0].texture || dt.texture) YR_DEBUG_ALERT("the screen pass takes no texture target; ignoring it");
+            for(RenderPassCreationOptions::ColorTarget& c : o.color) c.texture = Texture{};
+            dt.texture = Texture{};
             if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
                 YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
                 o.color[0].keepSamples = dt.keepSamples = false;
@@ -5760,6 +5839,14 @@ namespace yr {
         }
 
         // ---- 검사: 구성(공용), 크기 한도, 포맷과 용도(입력으로 읽는 첨부는 텍스처로 읽음) ----
+        // 사슬 첨부는 텍스처 타깃(spec-38 GB①)이 될 수 없음
+        bool textureGiven = static_cast<bool>(o.depth.texture);
+        for(const RenderPassCreationOptions::ColorTarget& c : o.color) textureGiven = textureGiven || c.texture;
+        if(textureGiven) {
+            LOGWITH("A render pass chain attachment cannot be a texture target");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
         detail::ChainLayout layout;
         if(!detail::ChainLayout::build(o, &layout)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);

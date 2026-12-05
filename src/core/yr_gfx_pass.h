@@ -237,6 +237,11 @@ namespace yr {
             /// 비어 있지 않으면 그 패스의 색 타깃 shareIndex 를 빌립니다(위 타깃 공유 절).
             RenderPass shareFrom;
             uint32_t shareIndex = 0;
+            /// 비어 있지 않으면 패스가 이미지를 만들지 않고 이 텍스처의 (layer, mip) 하나에 그립니다(아래 텍스처 타깃 절).
+            Texture texture;
+            /// 큐브는 면 번호(+X, -X, +Y, -Y, +Z, -Z = 0~5), 2D 배열은 층, 2D 는 0.
+            uint32_t layer = 0;
+            uint32_t mip = 0;
         } color[TargetLayout::MAX_COLOR_TARGETS];
 
         struct DepthTarget {
@@ -257,7 +262,22 @@ namespace yr {
             bool keepSamples = false;
             /// 비어 있지 않으면 그 패스의 깊이 타깃을 빌립니다(위 타깃 공유 절).
             RenderPass shareFrom;
+            /// ColorTarget::texture·layer·mip 과 같음(깊이 포맷 renderTarget 텍스처).
+            Texture texture;
+            uint32_t layer = 0;
+            uint32_t mip = 0;
         } depth;
+
+        // 텍스처 타깃(spec-38 GB①): 칸의 texture 를 주면 패스는 그 칸의 이미지를 만들지 않고, TextureCreationOptions::renderTarget 으로 만든
+        //   텍스처의 (layer, mip) 하나를 첨부로 씁니다(큐브 면·배열 층·밉 수준에 그리기 — 반사 프로브·그림자 큐브·밉 체인).
+        //   - 칸의 format 은 그 텍스처의 포맷과 같아야 하고, 패스 크기는 그 밉의 크기(max(1, w >> mip) × max(1, h >> mip))여야 합니다
+        //     (다르면 INVALID_ARGUMENT·TARGET_SIZE). 표본 수는 1 만, copySource·keepSamples·shareFrom 과 함께 쓰지 못하고, 사슬 첨부에는 줄 수
+        //     없습니다(INVALID_ARGUMENT·TEXTURE_TARGET). 화면 패스는 무시하고 알립니다(shareFrom 과 같음).
+        //   - sampledAfter 는 보지 않습니다: 텍스처 타깃은 패스가 끝나면 늘 셰이더 읽기 상태로 돌아가고, colorTarget(i)·depthTarget() 은 그
+        //     텍스처를 돌려줍니다. 텍스처 하나의 서로 다른 (layer, mip) 을 패스 여럿이 그려도 되고, 같은 패스 안에서 그 텍스처를 읽는 세트는
+        //     그리기 때 알리고 건너뜁니다(밉 m - 1 을 읽어 밉 m 에 그리는 것도 — 패스 밖에서 하나씩).
+        //   - 텍스처 타깃을 가진 패스의 노드는 병렬 표시가 있어도 직렬로 기록합니다. 노드 사이 순서는 선행 연결(GfxGraph::setPredecessor)입니다.
+        //   - LOAD 는 그 (layer, mip) 의 이전 내용을 이어받습니다.
     };
 
     // =====================================================================

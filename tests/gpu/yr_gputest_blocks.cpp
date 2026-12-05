@@ -61,6 +61,7 @@ namespace yr {
     GpuTestBlock* createTemporalBlock();
     GpuTestBlock* createTaaBlock();
     GpuTestBlock* createDepthPyramidBlock();
+    GpuTestBlock* createTextureTargetBlock();
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
     GpuTestBlock* createSsrBlock();
@@ -168,6 +169,7 @@ namespace yr {
         { "probegi", "RT3b surface probe GI with the HW ray query tracer: floor under a lit ceiling with a shadowing blocker and uniform sky vs a CPU hemisphere integral, geometry pool bytes vs the meshes (copyMesh), focus request paths", createProbeGIBlock },
         { "probeconv", "RT3d probe GI convergence: tile-1 reference vs default knobs, volume priority split, camera pan reprojection, light-on frames with/without focus request, clipmap invalidation dump, EXTERNAL tracer (judged at the end, --frames 1752)", createProbeConvBlock },
         { "probeperf", "RT3d probe GI measurement: ms/frame, rays/frame, memory for read-only / surface / default / custom knobs (YR_PROBEPERF_SCATTER=N boxes, YR_PROBEPERF_KNOBS=tile=8,rays=32,..., --frames 300)", createProbePerfBlock },
+        { "texturetarget", "GB1 texture targets (spec-38): passes drawing into one (layer, mip) of renderTarget textures - color cube 32x32 with 2 mips (12 passes), 2D array 16x16x4 with a CLEAR-then-LOAD half pass, depth cube D32 16x16 (6 depth-only passes) - sampled back by cube direction / array layer / lod; every texel exact (depth within 1/255), refusals (renderTarget+storage, 3D, plain depth texture, non-renderTarget texture, layer/mip range, format, copySource, 4 samples, chain: TEXTURE_TARGET; mip size: TARGET_SIZE); size 256x64", createTextureTargetBlock },
         { nullptr, nullptr, nullptr },
     };
 }

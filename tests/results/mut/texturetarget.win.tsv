@@ -1,0 +1,15 @@
+# testrec_mut=1	test=gpu/texturetarget	platform=win	total=11
+# killed=11	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=4f75cd34f7c70edb734c2c11b7c01ddee7ac9adb	commit=14b4a41be7fcc97308d949c129795f71c358ecda	date=2026-12-05T12:08:18
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/vulkan/yr_gfx_vulkan.cpp	6012	view layer 0 [vulkan]	killed	pixels	a583b316f7e07e166ecb0dc591ba5d8a43427312	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	6012	view mip 0 [vulkan]	killed	pixels	a583b316f7e07e166ecb0dc591ba5d8a43427312	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	7871	start barrier mip 0 [vulkan]	killed	validation_alert	a583b316f7e07e166ecb0dc591ba5d8a43427312	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	7978	end barrier layer 0 [vulkan]	killed	validation_alert	a583b316f7e07e166ecb0dc591ba5d8a43427312	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	7967	no end barrier color [vulkan]	killed	validation_alert	a583b316f7e07e166ecb0dc591ba5d8a43427312	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	5819	no mip range check [vulkan]	killed	refusal	a583b316f7e07e166ecb0dc591ba5d8a43427312	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	4945	subresource no layer [d3d12]	killed	validation_alert	3ad4a57467a2a48d627e79887b1156928045b878	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	4670	no close transition [d3d12]	killed	validation_alert	3ad4a57467a2a48d627e79887b1156928045b878	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	4957	rtv layer 0 [d3d12]	killed	pixels	3ad4a57467a2a48d627e79887b1156928045b878	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/gl/yr_gfx_gl.cpp	2582	fbo layer 0 [gl3]	killed	pixels	29418d0ef6c19c02991d49e805f2d807aab7e24b	4f75cd34f7c7	14b4a41be7fc+	2026-12-05
+src/gfx/d3d11/yr_gfx_d3d11.cpp	2810	view layer 0 [d3d11]	killed	pixels	4884adcc95b44c88b89eb3e530906b6d9936e847	4f75cd34f7c7	14b4a41be7fc+	2026-12-05

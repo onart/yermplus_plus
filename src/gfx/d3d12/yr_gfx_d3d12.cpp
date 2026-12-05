@@ -884,7 +884,9 @@ namespace yr {
                 if(FAILED(q->GetMessage(i, nullptr, &size))) continue;
                 auto msg = static_cast<D3D12_MESSAGE*>(::operator new(size));
                 if(SUCCEEDED(q->GetMessage(i, msg, &size))) {
-                    LOGWITH("D3D12 debug:", static_cast<int>(msg->Severity), msg->pDescription);
+                    // 손상·오류는 엔진이 막지 못한 잘못된 사용이므로 알립니다(시험이 알림 수로 셈). 경고 이하는 로그만.
+                    if(msg->Severity <= D3D12_MESSAGE_SEVERITY_ERROR) YR_DEBUG_ALERT("D3D12 debug:", static_cast<int>(msg->Severity), msg->pDescription);
+                    else LOGWITH("D3D12 debug:", static_cast<int>(msg->Severity), msg->pDescription);
                 }
                 ::operator delete(msg);
             }
@@ -2149,6 +2151,10 @@ namespace yr {
             bool keptSamples = false; // MSAA 본체를 keepSamples 로 만듦(LOAD·공유 가능)
             bool msRead = false;      // MSAA 본체를 셰이더가 읽을 수 있음(깊이는 TYPELESS·DENY_SHADER_RESOURCE 없음)
             bool shared = false;      // 다른 패스가 shareFrom 으로 빌렸음(이 리소스를 쓰는 노드는 직렬로 기록 — 상태 추적이 기록 순서를 따름)
+            /// TextureCreationOptions::renderTarget(spec-38 GB①): 패스가 (layer, mip) 하나에 RTV·DSV 를 만들어 그립니다. 노드 밖 상태(state)는
+            /// 색이면 COMMON(읽기는 암묵 승격, 노드 경계에서 쇠퇴 — 데이터 텍스처와 같음), 깊이면 SHADER_READ 고정(깊이 리소스는 암묵 승격이
+            /// 없어 명시 상태로 둠)이고, 패스는 그 하위 자원만 state → 그리기 상태 → state 로 명시 전이합니다(state 는 바뀌지 않음).
+            bool renderTarget = false;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -2260,18 +2266,35 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
-        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
+        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // 깊이 텍스처는 렌더 타깃(G4d-2)에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
-        if(isDepthFormat(o.format)) {
+        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        const bool depthFormat = isDepthFormat(o.format);
+        if(depthFormat && !o.renderTarget) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
+        if(o.renderTarget && (o.storage || (depthFormat && o.data))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        if(o.renderTarget && volume) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
+            return {};
+        }
+        // 깊이(renderTarget)는 TYPELESS 로 만들고 색 포맷 뷰로 읽음(패스의 sampledAfter 깊이와 같은 짝 — makeTarget). 지원 검사는 그 뷰 포맷으로
+        DXGI_FORMAT resourceFormat = format, srvFormat = format;
+        if(o.format == TextureFormat::D24_UNORM_S8_UINT) { resourceFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
+        else if(o.format == TextureFormat::D32_FLOAT) { resourceFormat = DXGI_FORMAT_R32_TYPELESS; srvFormat = DXGI_FORMAT_R32_FLOAT; }
         if(volume && isCompressedFormat(o.format)) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -2282,7 +2305,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
-        D3D12_FEATURE_DATA_FORMAT_SUPPORT fs{ format };
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT fs{ srvFormat };
         const D3D12_FORMAT_SUPPORT1 need = (cube ? D3D12_FORMAT_SUPPORT1_TEXTURECUBE : volume ? D3D12_FORMAT_SUPPORT1_TEXTURE3D
             : D3D12_FORMAT_SUPPORT1_TEXTURE2D)
             | (formatBaseType(o.format) != ShaderBaseType::FLOAT ? D3D12_FORMAT_SUPPORT1_SHADER_LOAD : D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE);   // 정수는 읽기만(G10c)
@@ -2304,6 +2327,7 @@ namespace yr {
         t->format = format;
         t->engineFormat = o.format;
         t->storage = o.storage;
+        t->renderTarget = o.renderTarget;
         t->arrayType = array;
         t->width = o.width;
         t->height = o.height;
@@ -2335,13 +2359,20 @@ namespace yr {
         rd.Height = o.height;
         rd.DepthOrArraySize = static_cast<UINT16>(volume ? t->depth : t->layers);
         rd.MipLevels = static_cast<UINT16>(o.mipLevels);
-        rd.Format = format;
+        rd.Format = resourceFormat;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
         rd.Flags = o.storage ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+        // 패스 타깃(spec-38 GB①): 그리기 허용 표시, 정수 색은 지우기 UAV 허용도(makeTarget 의 정수 타깃과 같음). 전용 할당(makeTarget 과 같은 선택 —
+        // 전용 할당의 타깃 리소스는 첫 사용 전 초기화(Clear·Discard)가 필요 없음). 노드 밖 상태는 TextureObject::renderTarget 주석
+        const bool integerTarget = o.renderTarget && !depthFormat && formatBaseType(o.format) != ShaderBaseType::FLOAT;
+        if(o.renderTarget) rd.Flags = depthFormat ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        if(integerTarget) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        t->state = depthFormat ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_COMMON;
         D3D12MA::ALLOCATION_DESC ad{};
         ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
-        HRESULT hr = ctx->memory->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, &t->alloc, IID_NULL, nullptr);
+        if(o.renderTarget) ad.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;
+        HRESULT hr = ctx->memory->CreateResource(&ad, &rd, t->state, nullptr, &t->alloc, IID_NULL, nullptr);
         if(SUCCEEDED(hr)) {
             t->resource = t->alloc->GetResource();
             hr = ctx->srvCpu.allocate(ctx->device, 1, &t->srv);
@@ -2353,7 +2384,7 @@ namespace yr {
             return {};
         }
         D3D12_SHADER_RESOURCE_VIEW_DESC vd{};
-        vd.Format = format;
+        vd.Format = srvFormat;
         vd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if(cube) {
             vd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
@@ -2373,6 +2404,7 @@ namespace yr {
             vd.Texture2D.MipLevels = o.mipLevels;
         }
         ctx->device->CreateShaderResourceView(t->resource, &vd, ctx->srvCpu.cpu(t->srv, 0));
+        // 정수 색 패스 타깃의 지우기 UAV 는 패스가 (layer, mip) 하나로 만들어 쥠(RenderPassObject::texClearUav)
         // 저장 텍스처: 밉마다 UAV(층·z 통째), 밉이 2 이상이면 읽기 전용 저장 자리용 밉 SRV 도(spec-04r G10)
         for(uint32_t m = 0; o.storage && m < o.mipLevels; ++m) {
             D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
@@ -2400,6 +2432,9 @@ namespace yr {
                 ctx->device->CreateShaderResourceView(t->resource, &md, ctx->srvCpu.cpu(t->mipSrv, m));
             }
         }
+
+        // 데이터 없는 패스 타깃(spec-38 GB①): 내용은 정해지지 않고 처음 상태를 생성 때 골랐으니 올릴 것이 없습니다(업로드 번호 0 — 바로 씀).
+        if(o.renderTarget && !o.data) return Texture(adopt(std::move(t)));
 
         // 스테이징 배치: 서브리소스(= 밉 + 면 × 밉 수, 원본의 면마다 밉 0, 1, … 순서와 같음)마다 행 피치를 256 바이트로 맞춘 자리를
         // 디바이스가 알려 줍니다(GetCopyableFootprints — 서브리소스 시작은 512 바이트 정렬). 원본은 행 사이 패딩이 없으므로 행마다 옮깁니다.
@@ -4230,6 +4265,13 @@ namespace yr {
             /// ResolveSubresource 로 넣습니다(패스의 표본 수 칸은 1 — 본체에 그리는 길은 표본 1 과 같고 뷰만 다중 표본).
             Texture chainResolve[TargetLayout::MAX_COLOR_TARGETS];
             bool chainRun = false;
+            /// 텍스처 타깃(spec-38 GB①): 칸(색 번호, 깊이는 DEPTH_TARGET)이 사용자 renderTarget 텍스처의 하위 자원 하나(colors[i]·depth 가 그
+            /// 텍스처, 뷰는 이 패스 칸)입니다. 열 때 그 하위 자원만 텍스처의 노드 밖 상태(TextureObject::state) → 그리기 상태, 닫을 때 되돌림.
+            /// 정수 색이면 지우기 UAV 도 이 패스가 쥠(원본 srvCpu·셰이더에 보이는 cbvSrvGpu 한 칸씩 — 같은 텍스처의 다른 하위 자원 패스와 따로).
+            bool textureTarget[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            UINT targetSubresource[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            DescriptorAllocator::Range texClearUav[TargetLayout::MAX_COLOR_TARGETS];
+            DescriptorAllocator::Range texClearUavGpu[TargetLayout::MAX_COLOR_TARGETS];
 #if YR_GPU_PROFILE
             // GPU 측정(spec-29 GT ②a): 구간, 사슬 서브패스면 바깥 SubpassGraph 의 이름(안쪽 PassGraph 가 서브패스로 잼)
             detail::GpuProfileScopes profile;
@@ -4268,10 +4310,14 @@ namespace yr {
             void releaseGpu() override {
                 if(rtv.block) ctx->rtvCpu.free(&rtv);
                 if(dsv.block) ctx->dsvCpu.free(&dsv);
-                if(bodySrvs.block) {
+                for(DescriptorAllocator::Range& r : texClearUav) if(r.block) ctx->srvCpu.free(&r);
+                bool gpuRanges = bodySrvs.block != nullptr;
+                for(const DescriptorAllocator::Range& r : texClearUavGpu) gpuRanges = gpuRanges || r.block;
+                if(gpuRanges) {
                     std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 세트 변형을 만들 수 있음
                     if(ctx->pool) lock.lock();
-                    ctx->cbvSrvGpu.free(&bodySrvs);
+                    if(bodySrvs.block) ctx->cbvSrvGpu.free(&bodySrvs);
+                    for(DescriptorAllocator::Range& r : texClearUavGpu) if(r.block) ctx->cbvSrvGpu.free(&r);
                 }
             }
 
@@ -4281,6 +4327,7 @@ namespace yr {
             const Texture& depthAttachment() const { return msaaDepth ? msaaDepth : depth; }
             /// 다른 패스와 함께 쓰는 리소스가 있는가(병렬 기록 안 함).
             bool sharesImages() const {
+                for(bool b : textureTarget) if(b) return true;   // 텍스처 타깃(spec-38 GB①): 다른 패스·세트가 같은 텍스처를 씀
                 for(uint32_t i = 0; i < colorCount; ++i) {
                     if(colors[i] && static_cast<const TextureObject*>(colors[i].get())->shared) return true;
                     if(msaaColors[i] && static_cast<const TextureObject*>(msaaColors[i].get())->shared) return true;
@@ -4403,7 +4450,7 @@ namespace yr {
                     for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) if(colors[i]) stateOf(colors[i]) = chainBefore[i];
                     if(depth) stateOf(depth) = chainDepthBefore;
                 }
-                D3D12_RESOURCE_BARRIER barriers[TargetLayout::MAX_COLOR_TARGETS * 2 + 1]{};
+                D3D12_RESOURCE_BARRIER barriers[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
                 uint32_t barrierCount = 0;
                 if(chain) {   // 사슬 첨부는 여러 서브패스 노드(병렬이면 여러 스레드)가 함께 쓰므로 번호를 모아 찍음
                     for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
@@ -4423,6 +4470,11 @@ namespace yr {
                         auto t = static_cast<TextureObject*>(tx.get());
                         if(!chain) t->graphicsUse = s;
                         const D3D12_RESOURCE_STATES to = k == 1 ? D3D12_RESOURCE_STATE_RESOLVE_DEST : D3D12_RESOURCE_STATE_RENDER_TARGET;
+                        if(textureTarget[i]) {   // 하위 자원 하나만, 텍스처의 노드 밖 상태는 그대로(닫을 때 되돌림)
+                            barriers[barrierCount] = layoutTransitionBarrier(t->resource, t->state, to);
+                            barriers[barrierCount++].Transition.Subresource = targetSubresource[i];
+                            continue;
+                        }
                         if(t->state != to) {
                             barriers[barrierCount++] = layoutTransitionBarrier(t->resource, t->state, to);
                             t->state = to;
@@ -4433,7 +4485,13 @@ namespace yr {
                     auto t = static_cast<TextureObject*>(depthAttachment().get());
                     if(!chain) t->graphicsUse = s;
                     if(depth && depth.get() != t && !chain) static_cast<TextureObject*>(depth.get())->graphicsUse = s;   // MSAA 깊이 결과
-                    if(t->state != D3D12_RESOURCE_STATE_DEPTH_WRITE) {
+                    if(textureTarget[DEPTH_TARGET]) {   // 하위 자원 하나만(D24S8 은 깊이·스텐실 두 평면 모두)
+                        for(UINT plane = 0; plane < (hasStencil(options.depth.format) ? 2u : 1u); ++plane) {
+                            barriers[barrierCount] = layoutTransitionBarrier(t->resource, t->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                            barriers[barrierCount++].Transition.Subresource = targetSubresource[DEPTH_TARGET] + plane * t->mipLevels * t->layers;
+                        }
+                    }
+                    else if(t->state != D3D12_RESOURCE_STATE_DEPTH_WRITE) {
                         barriers[barrierCount++] = layoutTransitionBarrier(t->resource, t->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                         t->state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
                     }
@@ -4449,11 +4507,17 @@ namespace yr {
                         l->SetDescriptorHeaps(2, clearHeaps);
                     }
                     auto t = static_cast<TextureObject*>(colors[i].get());
+                    // 텍스처 타깃(spec-38 GB①)은 하위 자원 하나와 이 패스의 UAV
+                    const UINT sub = textureTarget[i] ? targetSubresource[i] : D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                    const DescriptorAllocator::Range& gpuUav = textureTarget[i] ? texClearUavGpu[i] : t->clearUav;
+                    const DescriptorAllocator::Range& cpuUav = textureTarget[i] ? texClearUav[i] : t->uav;
                     D3D12_RESOURCE_BARRIER b = layoutTransitionBarrier(t->resource, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    b.Transition.Subresource = sub;
                     l->ResourceBarrier(1, &b);
-                    l->ClearUnorderedAccessViewUint(ctx->cbvSrvGpu.gpu(t->clearUav, 0), ctx->srvCpu.cpu(t->uav, 0), t->resource,
+                    l->ClearUnorderedAccessViewUint(ctx->cbvSrvGpu.gpu(gpuUav, 0), ctx->srvCpu.cpu(cpuUav, 0), t->resource,
                         options.color[i].clearUint, 0, nullptr);
                     b = layoutTransitionBarrier(t->resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    b.Transition.Subresource = sub;
                     l->ResourceBarrier(1, &b);
                 }
 
@@ -4536,7 +4600,7 @@ namespace yr {
             /// record 가 끝난 뒤: 패스 끝, sampledAfter 타깃을 셰이더 읽기 상태로. 밖에서 원시 함수를 부르면 알리도록 명령 목록을 비웁니다.
             void close() {
                 list->EndRenderPass();
-                D3D12_RESOURCE_BARRIER barriers[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
+                D3D12_RESOURCE_BARRIER barriers[TargetLayout::MAX_COLOR_TARGETS * 2 + 3]{};
                 uint32_t barrierCount = 0;
                 // 셰이더 resolve(spec-04q G9b): 본체 → 픽셀 셰이더 읽기, 결과 → 그리기 상태. 대상마다 결과를 묶고 전체 화면 삼각형 하나
                 // (본체 SRV 는 bodySrvs 의 칸, 루트 서명·PSO 는 ResolveKit). 뷰포트·가위는 open 의 것(타깃 전체)이 남아 있음
@@ -4602,14 +4666,30 @@ namespace yr {
                         markUsed(res->graphicsUse);
                     }
                 }
+                // 텍스처 타깃(spec-38 GB①): 하위 자원을 텍스처의 노드 밖 상태로 되돌림(sampledAfter 와 무관)
+                for(uint32_t i = 0; i < colorCount; ++i) {
+                    if(!textureTarget[i]) continue;
+                    auto t = static_cast<TextureObject*>(colors[i].get());
+                    barriers[barrierCount] = layoutTransitionBarrier(t->resource, D3D12_RESOURCE_STATE_RENDER_TARGET, t->state);
+                    barriers[barrierCount++].Transition.Subresource = targetSubresource[i];
+                }
+                if(textureTarget[DEPTH_TARGET]) {
+                    auto t = static_cast<TextureObject*>(depth.get());
+                    for(UINT plane = 0; plane < (hasStencil(options.depth.format) ? 2u : 1u); ++plane) {
+                        barriers[barrierCount] = layoutTransitionBarrier(t->resource, D3D12_RESOURCE_STATE_DEPTH_WRITE, t->state);
+                        barriers[barrierCount++].Transition.Subresource = targetSubresource[DEPTH_TARGET] + plane * t->mipLevels * t->layers;
+                    }
+                }
                 // sampledAfter 타깃(이미지·결과)을 셰이더 읽기 상태로(지금 상태에서 — RENDER_TARGET, 평균 resolve 결과면 RESOLVE_DEST, 깊이는 DEPTH_WRITE)
                 for(uint32_t i = screen ? 1 : 0; i < colorCount; ++i) {
+                    if(textureTarget[i]) continue;
                     if(chain ? !((chainWrites & chainReadAfter) >> i & 1u) : !options.color[i].sampledAfter) continue;
                     auto t = static_cast<TextureObject*>(colors[i].get());
                     barriers[barrierCount++] = layoutTransitionBarrier(t->resource, t->state, SHADER_READ);
                     t->state = SHADER_READ;
                 }
-                if(options.depth.format != TextureFormat::NONE && (chain ? chainDepth && chainDepthReadAfter : options.depth.sampledAfter)) {
+                if(options.depth.format != TextureFormat::NONE && !textureTarget[DEPTH_TARGET]
+                    && (chain ? chainDepth && chainDepthReadAfter : options.depth.sampledAfter)) {
                     auto t = static_cast<TextureObject*>(depth.get());
                     barriers[barrierCount++] = layoutTransitionBarrier(t->resource, t->state, SHADER_READ);
                     t->state = SHADER_READ;
@@ -4751,6 +4831,37 @@ namespace yr {
         }
         constexpr uint32_t DEPTH_T = RenderPassObject::DEPTH_TARGET;   // 타깃 칸: 색 번호, 깊이는 이것
 
+        // ---- 텍스처 타깃(spec-38 GB①): renderTarget 텍스처의 (layer, mip) 하나. 포맷은 칸과 같고, 크기는 그 밉, 표본 1, 함께 못 쓰는 표시 없음 ----
+        bool texTarget[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+            const bool isDepth = t == DEPTH_T;
+            const Texture& tex = isDepth ? dt.texture : o.color[t].texture;
+            if(!tex) continue;
+            if(isDepth ? !hasDepth : t >= colorCount) {   // 빈 칸에 준 텍스처
+                LOGWITH("A texture was given to an empty target slot", t);
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+                return {};
+            }
+            auto ti = static_cast<const TextureObject*>(tex.get());
+            const uint32_t layer = isDepth ? dt.layer : o.color[t].layer;
+            const uint32_t mip = isDepth ? dt.mip : o.color[t].mip;
+            const bool exclusive = isDepth ? dt.copySource || dt.keepSamples || dt.shareFrom
+                : o.color[t].copySource || o.color[t].keepSamples || o.color[t].shareFrom;
+            if(!ti->isCurrent() || !ti->renderTarget || ti->engineFormat != (isDepth ? dt.format : o.color[t].format)
+                || layer >= ti->layers || mip >= ti->mipLevels || exclusive || msaa) {
+                LOGWITH("Texture target", t, "does not match: a current renderTarget texture of the slot's format, layer and mip in range, one sample,"
+                    " no copySource, keepSamples or shareFrom");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+                return {};
+            }
+            if(yr::max(1u, ti->width >> mip) != o.width || yr::max(1u, ti->height >> mip) != o.height) {
+                LOGWITH("Texture target", t, "mip", mip, "is not the pass size");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TARGET_SIZE);
+                return {};
+            }
+            texTarget[t] = true;
+        }
+
         // ---- 타깃 공유(spec-04q G9b): 원본 패스의 그리는 면(표본 1 이면 리소스, MSAA 면 keepSamples 로 만든 본체)을 빌림 ----
         Texture borrowed[TargetLayout::MAX_COLOR_TARGETS + 1];
         for(uint32_t t = 0; t <= DEPTH_T; ++t) {
@@ -4826,7 +4937,46 @@ namespace yr {
             const bool sampled = isDepth ? dt.sampledAfter : o.color[t].sampledAfter;
             // 그리는 면: 빌림(뷰만 만듦) 또는 새로(본체는 keepSamples 면 남기고, 셰이더 resolve 하거나 남기면 셰이더 읽기 용도)
             Texture& face = isDepth ? (msaa ? p->msaaDepth : p->depth) : (msaa ? p->msaaColors[t] : p->colors[t]);
-            if(borrowed[t]) {
+            if(texTarget[t]) {   // 텍스처 타깃(spec-38 GB①, 표본 1): 사용자 텍스처의 참조를 쥐고 뷰는 그 (layer, mip) 하나(2D 배열 뷰의 층 하나)
+                face = isDepth ? dt.texture : o.color[t].texture;
+                auto ti = static_cast<TextureObject*>(face.get());
+                const uint32_t layer = isDepth ? dt.layer : o.color[t].layer;
+                const uint32_t mip = isDepth ? dt.mip : o.color[t].mip;
+                p->textureTarget[t] = true;
+                p->targetSubresource[t] = mip + layer * ti->mipLevels;   // D3D12CalcSubresource(mip, layer, 평면 0, 밉 수, 층 수)
+                if(isDepth) {
+                    D3D12_DEPTH_STENCIL_VIEW_DESC dd{};
+                    dd.Format = toDxgiFormat(format);
+                    dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+                    dd.Texture2DArray = { mip, layer, 1 };
+                    ctx->device->CreateDepthStencilView(ti->resource, &dd, ctx->dsvCpu.cpu(p->dsv, 0));
+                }
+                else {
+                    D3D12_RENDER_TARGET_VIEW_DESC rd{};
+                    rd.Format = toDxgiFormat(format);
+                    rd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+                    rd.Texture2DArray = { mip, layer, 1, 0 };
+                    ctx->device->CreateRenderTargetView(ti->resource, &rd, ctx->rtvCpu.cpu(p->rtv, t));
+                    if(formatBaseType(format) != ShaderBaseType::FLOAT) {   // 정수 색의 지우기 UAV(open)
+                        hr = ctx->srvCpu.allocate(ctx->device, 1, &p->texClearUav[t]);
+                        if(SUCCEEDED(hr)) {
+                            std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 세트 변형을 만들 수 있음
+                            if(ctx->pool) lock.lock();
+                            hr = ctx->cbvSrvGpu.allocate(ctx->device, 1, &p->texClearUavGpu[t]);
+                        }
+                        if(SUCCEEDED(hr)) {
+                            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+                            ud.Format = toDxgiFormat(format);
+                            ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+                            ud.Texture2DArray = { mip, layer, 1, 0 };
+                            ctx->device->CreateUnorderedAccessView(ti->resource, nullptr, &ud, ctx->srvCpu.cpu(p->texClearUav[t], 0));
+                            ctx->device->CopyDescriptorsSimple(1, ctx->cbvSrvGpu.cpu(p->texClearUavGpu[t], 0), ctx->srvCpu.cpu(p->texClearUav[t], 0),
+                                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                        }
+                    }
+                }
+            }
+            else if(borrowed[t]) {
                 face = borrowed[t];
                 auto ti = static_cast<TextureObject*>(face.get());
                 if(isDepth) {
@@ -4909,13 +5059,13 @@ namespace yr {
 
     Texture RenderPass::colorTarget(uint32_t i) const {
         auto p = static_cast<const RenderPassObject*>(get());
-        if(!p || p->screen || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};
+        if(!p || p->screen || i >= p->colorCount || !(p->options.color[i].sampledAfter || p->options.color[i].texture)) return {};   // 텍스처 타깃(spec-38 GB①)은 늘
         return p->colors[i];
     }
 
     Texture RenderPass::depthTarget() const {
         auto p = static_cast<const RenderPassObject*>(get());
-        if(!p || !p->options.depth.sampledAfter) return {};
+        if(!p || !(p->options.depth.sampledAfter || p->options.depth.texture)) return {};
         return p->depth;
     }
 
@@ -7412,6 +7562,10 @@ namespace yr {
             if(o.color[0].shareFrom || dt.shareFrom) YR_DEBUG_ALERT("the screen pass takes no shareFrom; ignoring it");
             for(RenderPassCreationOptions::ColorTarget& c : o.color) c.shareFrom = RenderPass{};
             dt.shareFrom = RenderPass{};
+            // 텍스처 타깃(spec-38 GB①)도 받지 않음
+            if(o.color[0].texture || dt.texture) YR_DEBUG_ALERT("the screen pass takes no texture target; ignoring it");
+            for(RenderPassCreationOptions::ColorTarget& c : o.color) c.texture = Texture{};
+            dt.texture = Texture{};
             if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
                 YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
                 o.color[0].keepSamples = dt.keepSamples = false;
@@ -7674,6 +7828,8 @@ namespace yr {
         auto p = static_cast<const RenderPassObject*>(pass.get());
         if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return D3D12_RESOURCE_STATE_COMMON; }
         if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getState index", i, "out of range; the pass has", p->colorCount, "color targets"); return D3D12_RESOURCE_STATE_COMMON; }
+        // 텍스처 타깃(spec-38 GB①): 그 하위 자원의 상태 — 기록 중이면 그리기 상태, 밖이면 텍스처의 노드 밖 상태
+        if(p->textureTarget[i] && p->list) return D3D12_RESOURCE_STATE_RENDER_TARGET;
         if(!(p->screen && i == 0)) return static_cast<const TextureObject*>(p->colors[i].get())->state;
         // 화면 패스: 백버퍼는 record 동안만 RENDER_TARGET 이고, 그 밖은 화면 노드의 것(PRESENT)
         if(!p->screenResource) { YR_DEBUG_ALERT("GfxLowLevel::getState of the screen pass outside recording"); return D3D12_RESOURCE_STATE_COMMON; }
@@ -7684,6 +7840,7 @@ namespace yr {
         auto p = static_cast<const RenderPassObject*>(pass.get());
         if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return D3D12_RESOURCE_STATE_COMMON; }
         if(!p->depthAttachment()) { YR_DEBUG_ALERT("GfxLowLevel::getDepthState: the pass has no depth target"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(p->textureTarget[RenderPassObject::DEPTH_TARGET] && p->list) return D3D12_RESOURCE_STATE_DEPTH_WRITE;   // 텍스처 타깃(spec-38 GB①)
         return static_cast<const TextureObject*>(p->depthAttachment().get())->state;
     }
 
@@ -7779,7 +7936,7 @@ namespace yr {
         auto t = static_cast<const TextureObject*>(texture.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return D3D12_RESOURCE_STATE_COMMON; }
         if(t->target) { YR_DEBUG_ALERT("GfxLowLevel::getState: a render pass target follows its pass; use getState(pass, i) or getDepthState(pass)"); return D3D12_RESOURCE_STATE_COMMON; }
-        return D3D12_RESOURCE_STATE_COMMON;
+        return t->state;   // renderTarget 깊이(spec-38 GB①)는 셰이더 읽기, 그 밖은 COMMON
     }
 
     D3D12_RESOURCE_STATES GfxLowLevel::getState(const ComputePass& pass, const Texture& texture) {
@@ -7927,6 +8084,14 @@ namespace yr {
         collectRetired();
 
         // ---- 검사: 구성(공용), 크기 한도, 포맷과 용도(입력으로 읽는 첨부는 텍스처로 읽음) ----
+        // 사슬 첨부는 텍스처 타깃(spec-38 GB①)이 될 수 없음
+        bool textureGiven = static_cast<bool>(o.depth.texture);
+        for(const RenderPassCreationOptions::ColorTarget& c : o.color) textureGiven = textureGiven || c.texture;
+        if(textureGiven) {
+            LOGWITH("A render pass chain attachment cannot be a texture target");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
         detail::ChainLayout layout;
         if(!detail::ChainLayout::build(o, &layout)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);

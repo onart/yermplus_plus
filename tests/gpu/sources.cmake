@@ -82,4 +82,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_litreset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_gpuprofile.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_viewray.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_texturetarget.cpp
 )

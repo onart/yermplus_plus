@@ -104,6 +104,7 @@ namespace yr {
         static D3D12_CPU_DESCRIPTOR_HANDLE getDsv(const RenderPass& pass);
         /// 색 타깃 i·깊이 타깃의 지금 상태. record 안에서는 RENDER_TARGET·DEPTH_WRITE 이고, 노드 사이는 sampledAfter 면 셰이더 읽기
         /// (NON_PIXEL | PIXEL_SHADER_RESOURCE), 아니면 그리기 상태입니다. 화면 패스의 0 은 record 안에서만 됩니다.
+        /// 텍스처 타깃(spec-38 GB①)은 그 하위 자원 하나의 상태이고, 노드 사이는 텍스처의 노드 사이 상태(getState(texture))입니다.
         static D3D12_RESOURCE_STATES getState(const RenderPass& pass, uint32_t i);
         static D3D12_RESOURCE_STATES getDepthState(const RenderPass& pass);
         /// 패스 쪽 잊기(record 안에서만): 이 패스가 명령 목록에 묶었다고 기억하는 루트 서명·PSO·세트·정점·인덱스 버퍼를 모름으로 돌리고,
@@ -128,7 +129,8 @@ namespace yr {
         /// (SRV 는 sampledAfter 가 아닌 타깃, UAV 는 저장 텍스처가 아닌 것).
         static D3D12_CPU_DESCRIPTOR_HANDLE getSrvDescriptor(const Texture& texture);
         static D3D12_CPU_DESCRIPTOR_HANDLE getUavDescriptor(const Texture& texture);
-        /// 텍스처의 노드 사이 상태. 데이터로 만든 텍스처와 저장 텍스처는 COMMON 입니다.
+        /// 텍스처의 노드 사이 상태. 데이터로 만든 텍스처와 저장 텍스처는 COMMON 입니다. renderTarget 텍스처(spec-38 GB①)는 색이면 COMMON,
+        /// 깊이면 셰이더 읽기(NON_PIXEL | PIXEL_SHADER_RESOURCE — 깊이 리소스는 암묵 승격이 없음)이고, 모든 하위 자원이 그 상태입니다.
         /// 패스 타깃(colorTarget·depthTarget 으로 꺼낸 것)은 패스가 상태를 따라가므로 알리고 COMMON — getState(pass, i) 를 씁니다.
         static D3D12_RESOURCE_STATES getState(const Texture& texture);
         /// 컴퓨트 노드 안의 지금 상태(record 안에서만). 저장 리소스는 그 노드가 디스패치 때 UAV·셰이더 읽기로 옮기고 노드 끝에 COMMON 으로

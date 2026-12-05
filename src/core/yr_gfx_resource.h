@@ -230,6 +230,11 @@ namespace yr {
         /// UNSUPPORTED: 사슬 MSAA 를 못 함(GfxFeature::CHAIN_MULTISAMPLE 거짓 — 다중 표본 텍스처·표본 단위 셰이딩이 없거나 그 백엔드가 아직 안 함,
         /// spec-04q G9c). 엔진은 표본 수를 내리지 않습니다(윗단이 사슬 없이 G9a 꼴로 그림).
         CHAIN_MULTISAMPLE,
+        /// 텍스처 타깃(spec-38 GB①, RenderPassCreationOptions::ColorTarget::texture·DepthTarget::texture)이 맞지 않음:
+        /// INVALID_ARGUMENT — 텍스처가 renderTarget 으로 만들지 않음, 포맷이 타깃 칸의 format 과 다름, layer·mip 이 범위 밖, 함께 못 쓰는 표시
+        /// (copySource·keepSamples·shareFrom, 표본 수 > 1), 사슬 첨부에 텍스처를 줌, renderTarget 텍스처를 storage 로도 만듦.
+        /// UNSUPPORTED — renderTarget 을 3D 텍스처로 만듦. 크기가 그 밉과 다르면 이것이 아니라 INVALID_ARGUMENT·TARGET_SIZE 입니다.
+        TEXTURE_TARGET,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
@@ -958,7 +963,7 @@ namespace yr {
 
     struct TextureCreationOptions {
         TextureType type = TextureType::TEXTURE_2D;
-        /// 깊이 포맷은 UNSUPPORTED 입니다(깊이 텍스처는 렌더 타깃에서 생김).
+        /// 깊이 포맷은 renderTarget 일 때만 됩니다(아니면 UNSUPPORTED, DEPTH_TEXTURE — 데이터에서 올리는 깊이 텍스처는 없음).
         TextureFormat format = TextureFormat::RGBA8_UNORM;
         uint32_t width = 0;
         uint32_t height = 0;
@@ -970,7 +975,8 @@ namespace yr {
         /// 이고 밉 수 한도는 너비·높이·깊이 중 가장 큰 것으로 셉니다.
         uint32_t depth = 1;
         /// 텍셀 데이터. 행 사이 패딩 없이, 면(큐브)·층(배열)마다 밉 0, 1, … 순서로 이어 붙입니다. 3D 는 밉 0, 1, … 마다 z 조각 0, 1, …
-        /// 을 행 우선으로 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
+        /// 을 행 우선으로 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작, renderTarget 이면 nullptr 이면 내용이 정해지지 않음 —
+        /// 깊이 포맷은 nullptr 이어야 함).
         ///
         /// 압축 포맷(isCompressedFormat)은 블록 단위입니다.
         /// - 밉 0 의 너비·높이는 블록 크기(4)의 배수여야 합니다(아니면 INVALID_ARGUMENT).
@@ -987,6 +993,12 @@ namespace yr {
         /// 밉은 몇 개든 됩니다. 세트에는 밉 하나를 묶습니다(ShaderResourceSetCreationOptions::storageTextureMips — 배열은 층 통째, 3D 는 z 통째).
         /// 다른 노드에서 샘플링하면 텍스처 통째(모든 밉·층)입니다. 포맷은 supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
         bool storage = false;
+        /// 패스 타깃으로도 씀(spec-38 GB①): RenderPassCreationOptions::ColorTarget::texture(색 포맷)·DepthTarget::texture(깊이 포맷)에 주고
+        /// (layer, mip) 하나에 그립니다. 2D·큐브·2D 배열만 되고(3D 는 UNSUPPORTED, TEXTURE_TARGET), storage 와 함께 쓰지 못합니다
+        /// (INVALID_ARGUMENT, TEXTURE_TARGET). 포맷은 supportsFormat(f, COLOR_TARGET·DEPTH_TARGET) 여야 하고(FORMAT_COLOR_TARGET·
+        /// FORMAT_DEPTH_TARGET), 샘플링도 되어야 합니다(FORMAT_SAMPLED). 모든 밉·층은 패스 밖에서 늘 셰이더가 읽는 상태라 다른 노드에서 바로
+        /// 세트에 넣어 읽습니다(그 패스를 든 노드를 선행으로 거는 것은 윗단). 깊이 포맷 텍스처는 세트에서 깊이 값(float)으로 읽힙니다.
+        bool renderTarget = false;
     };
 
     class Texture : public detail::GfxHandle<Texture> {
