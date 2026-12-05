@@ -8,6 +8,7 @@
 #include "yr_gfx_webgpu.h"   // 저수준 접근(GfxLowLevel)
 // 셰이더 resolve 빌트인(spec-04q G9b, src/shaders/gfx)
 #include "gfx/msaa_resolve_vert_yrsh.h"
+#include "gfx/mipgen_frag_yrsh.h"
 #include "gfx/msaa_resolve_color_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_nearest_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
@@ -420,6 +421,27 @@ namespace yr {
                     *this = ResolveKit{};
                 }
             } resolve;
+            /// 밉 생성 그리기 길(spec-38 GB②): 원본 하나(texture_2d_array<f32> — 밉 하나·층 하나 보기, textureLoad 라 거르지 않는 float)를 읽는
+            /// 그룹 레이아웃, 정점(msaa_resolve.vert)·조각(mipgen.frag) 모듈, 결과 포맷마다 파이프라인. 처음 쓸 때(createTexture) 만듭니다.
+            struct MipKit {
+                struct Entry {
+                    WGPUTextureFormat format;
+                    WGPURenderPipeline pipeline;
+                };
+                WGPUBindGroupLayout groupLayout{};
+                WGPUPipelineLayout layout{};
+                WGPUShaderModule vs{};
+                WGPUShaderModule fs{};
+                Array<Entry> entries;
+                void destroy() {
+                    for(Entry& e : entries) wgpuRenderPipelineRelease(e.pipeline);
+                    if(fs) wgpuShaderModuleRelease(fs);
+                    if(vs) wgpuShaderModuleRelease(vs);
+                    if(layout) wgpuPipelineLayoutRelease(layout);
+                    if(groupLayout) wgpuBindGroupLayoutRelease(groupLayout);
+                    *this = MipKit{};
+                }
+            } mipKit;
             /// 읽기: 요청마다 원본을 MapRead 버퍼로 옮기는 제출 하나와 mapAsync. 맵이 끝나면(콜백이 mapped 를 세움) 펌프가 콜백.
             struct PendingReadback {
                 uint64_t ticket = 0;
@@ -480,6 +502,7 @@ namespace yr {
                 // 복사·읽기: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(Graphics::free 가 먼저 부름)
                 depthConvert.destroy();
                 resolve.destroy();
+                mipKit.destroy();
                 for(ReadbackStaging& s : freeStaging) {
                     wgpuBufferDestroy(s.buffer);
                     wgpuBufferRelease(s.buffer);
@@ -522,7 +545,7 @@ namespace yr {
 
         // 엔진이 먼저 거르지 못한 검증 오류입니다(위 "디바이스" 주석). 여기 오면 백엔드가 막아야 할 조합을 놓친 것입니다.
         void onUncapturedError(WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void*, void*) {
-            YR_DEBUG_ALERT("WebGPU error:", static_cast<int>(type), str(message));
+            YR_GFX_VALIDATION_ERROR("WebGPU error:", static_cast<int>(type), str(message));
             LOGWITH("WebGPU error:", static_cast<int>(type), str(message));   // 릴리스에서도 남김
         }
 
@@ -1265,10 +1288,21 @@ namespace yr {
             /// TextureCreationOptions::renderTarget(spec-38 GB①): RenderAttachment 용도가 있어 패스가 (layer, mip) 하나의 보기를 첨부로 만듦.
             /// 하위 자원의 쓰임 전이는 WebGPU 가 패스 경계마다 맞춥니다(Vulkan 의 레이아웃 전이 자리를 구현이 함).
             bool renderTarget = false;
+            /// TextureCreationOptions::generateMips(spec-38 GB②): RenderAttachment 용도로 만들고, 층 우선으로 (층, 밉 m = 1 ~) 마다 밉 m 의
+            /// 첨부 보기와 밉 m-1 을 읽는 그룹을 둡니다(MipChain). 밉이 1 이면 비어 있음.
+            bool generateMips = false;
+            Array<WGPUTextureView> mipGenViews;
+            Array<WGPUBindGroup> mipGenGroups;
+            WGPURenderPipeline mipPipeline{};   // ctx->mipKit 의 것(놓지 않음)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
+                for(WGPUBindGroup g : mipGenGroups) wgpuBindGroupRelease(g);
+                mipGenGroups.clear();
+                for(WGPUTextureView v : mipGenViews) wgpuTextureViewRelease(v);
+                mipGenViews.clear();
+                mipPipeline = nullptr;
                 for(WGPUTextureView v : mipViews) wgpuTextureViewRelease(v);
                 mipViews.clear();
                 if(view) { wgpuTextureViewRelease(view); view = nullptr; }
@@ -1276,6 +1310,35 @@ namespace yr {
                     if(!ctx->recording) wgpuTextureDestroy(texture);
                     wgpuTextureRelease(texture);
                     texture = nullptr;
+                }
+            }
+        };
+
+        /// 밉 사슬 채우기 한 건(spec-38 GB② — 생성 때 올린 뒤·TransferPass::generateMips): 층 [firstLayer, +layerCount) 마다 밉 m-1 을 읽어
+        /// 밉 m 에 그리는 작은 렌더 패스(전체 화면 삼각형 + 2×2 박스, WebGPU 에는 고정 기능 밉 생성이 없음). 하위 자원의 쓰임 전이는
+        /// WebGPU 가 패스 경계마다 맞춥니다(Vulkan 의 장벽 자리를 구현이 함).
+        struct MipChain {
+            const TextureObject* t = nullptr;
+            uint32_t firstLayer = 0, layerCount = 1;
+
+            void record(WGPUCommandEncoder cmd) const {
+                for(uint32_t layer = firstLayer; layer < firstLayer + layerCount; ++layer) {
+                    for(uint32_t m = 1; m < t->mipLevels; ++m) {
+                        const uint32_t i = layer * (t->mipLevels - 1) + (m - 1);
+                        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+                        ca.view = t->mipGenViews[i];
+                        ca.loadOp = WGPULoadOp_Clear;   // 모든 픽셀을 덮으므로 이전 내용은 필요 없음
+                        ca.storeOp = WGPUStoreOp_Store;
+                        WGPURenderPassDescriptor rp = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+                        rp.colorAttachmentCount = 1;
+                        rp.colorAttachments = &ca;
+                        WGPURenderPassEncoder e = wgpuCommandEncoderBeginRenderPass(cmd, &rp);
+                        wgpuRenderPassEncoderSetPipeline(e, t->mipPipeline);
+                        wgpuRenderPassEncoderSetBindGroup(e, 0, t->mipGenGroups[i], 0, nullptr);
+                        wgpuRenderPassEncoderDraw(e, 3, 1, 0, 0);
+                        wgpuRenderPassEncoderEnd(e);
+                        wgpuRenderPassEncoderRelease(e);
+                    }
                 }
             }
         };
@@ -1406,6 +1469,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
         }
+        // 밉 생성(spec-38 GB②): 2D·큐브·2D 배열, 그릴 수 있는 포맷만(그리기 길 — MipChain)
+        if(o.generateMips && (volume || !supportsFormat(o.format, FormatUsage::GENERATE_MIPS))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
+            return {};
+        }
         if(volume && isCompressedFormat(o.format)) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -1439,6 +1507,7 @@ namespace yr {
         }
         if(depthFormat) t->kind = cube ? TextureKind::DEPTH_CUBE : array ? TextureKind::OTHER : TextureKind::DEPTH_2D;
         t->renderTarget = o.renderTarget;
+        t->generateMips = o.generateMips;
         t->storage = o.storage;
         t->volume = volume;
         t->arrayType = array;
@@ -1471,7 +1540,7 @@ namespace yr {
         // 저장 텍스처는 복사·읽기의 원본이 되므로 CopySrc 도(spec-04n)
         td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
             | (o.storage ? WGPUTextureUsage_StorageBinding | WGPUTextureUsage_CopySrc : WGPUTextureUsage_None)
-            | (o.renderTarget ? WGPUTextureUsage_RenderAttachment : WGPUTextureUsage_None);
+            | (o.renderTarget || o.generateMips ? WGPUTextureUsage_RenderAttachment : WGPUTextureUsage_None);
         td.dimension = volume ? WGPUTextureDimension_3D : WGPUTextureDimension_2D;
         td.size = WGPUExtent3D{ o.width, o.height, volume ? o.depth : layers };
         td.format = format;
@@ -1496,8 +1565,10 @@ namespace yr {
             wgpuQueueWriteTexture(ctx->queue, &dst, src, bytes, &layout, &extent);
             src += bytes;
         }
+        // 밉 생성(generateMips)이면 원본은 층마다 밉 0 만이고, 나머지 밉은 올린 뒤 그리기로 채웁니다(MipChain, 아래).
+        const uint32_t dataMips = o.generateMips ? 1 : o.mipLevels;
         for(uint32_t layer = 0; layer < layers && src && !volume; ++layer) {
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
                 const uint32_t blocksX = (w + blockW - 1) / blockW, blocksY = (h + blockH - 1) / blockH;
                 WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -1522,6 +1593,101 @@ namespace yr {
             vd.baseMipLevel = m;
             vd.mipLevelCount = 1;
             t->mipViews.pushBack(wgpuTextureCreateView(t->texture, &vd));
+        }
+
+        // 밉 생성(spec-38 GB②): 포맷의 파이프라인(처음이면 키트도), (층, 밉 m = 1 ~) 마다 밉 m 첨부 보기와 밉 m-1 을 읽는 그룹
+        if(o.generateMips && o.mipLevels > 1) {
+            WebGPUContext::MipKit& kit = ctx->mipKit;
+            for(const WebGPUContext::MipKit::Entry& e : kit.entries) if(e.format == format) t->mipPipeline = e.pipeline;
+            if(!t->mipPipeline) {
+                if(!kit.groupLayout) {
+                    WGPUBindGroupLayoutEntry e = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+                    e.binding = 0;
+                    e.visibility = WGPUShaderStage_Fragment;
+                    e.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;   // textureLoad 만(R32F 처럼 거를 수 없는 포맷도)
+                    e.texture.viewDimension = WGPUTextureViewDimension_2DArray;
+                    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+                    ld.entryCount = 1;
+                    ld.entries = &e;
+                    kit.groupLayout = wgpuDeviceCreateBindGroupLayout(ctx->device, &ld);
+                    WGPUPipelineLayoutDescriptor pl = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+                    pl.bindGroupLayoutCount = 1;
+                    pl.bindGroupLayouts = &kit.groupLayout;
+                    kit.layout = wgpuDeviceCreatePipelineLayout(ctx->device, &pl);
+                }
+                const unsigned char* const DATA[2] = { msaa_resolve_vert_yrsh, mipgen_frag_yrsh };
+                const size_t SIZE[2] = { msaa_resolve_vert_yrsh_size, mipgen_frag_yrsh_size };
+                for(uint32_t k = 0; k < 2; ++k) {
+                    WGPUShaderModule& m = k == 0 ? kit.vs : kit.fs;
+                    if(m) continue;
+                    ShaderBlob blob;
+                    size_t size = 0;
+                    const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::WGSL, &size) : nullptr;
+                    if(!code) {
+                        detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+                        return {};
+                    }
+                    WGPUShaderSourceWGSL wsrc = WGPU_SHADER_SOURCE_WGSL_INIT;
+                    wsrc.code = WGPUStringView{ static_cast<const char*>(code), size };
+                    WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+                    sd.nextInChain = &wsrc.chain;
+                    m = wgpuDeviceCreateShaderModule(ctx->device, &sd);
+                }
+                WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
+                target.format = format;
+                WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
+                fs.module = kit.fs;
+                fs.entryPoint = WGPUStringView{ "main", WGPU_STRLEN };
+                fs.targetCount = 1;
+                fs.targets = &target;
+                WGPURenderPipelineDescriptor pd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+                pd.layout = kit.layout;
+                pd.vertex.module = kit.vs;
+                pd.vertex.entryPoint = WGPUStringView{ "main", WGPU_STRLEN };
+                pd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+                pd.multisample.count = 1;
+                pd.fragment = &fs;
+                t->mipPipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &pd);
+                if(!t->mipPipeline) {
+                    detail::setGfxResult(GfxResult::BACKEND_ERROR);
+                    return {};
+                }
+                kit.entries.pushBack({ format, t->mipPipeline });
+            }
+            for(uint32_t layer = 0; layer < layers; ++layer) {
+                for(uint32_t m = 1; m < o.mipLevels; ++m) {
+                    WGPUTextureViewDescriptor av = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;   // 밉 m 첨부
+                    av.dimension = WGPUTextureViewDimension_2D;
+                    av.baseMipLevel = m;
+                    av.mipLevelCount = 1;
+                    av.baseArrayLayer = layer;
+                    av.arrayLayerCount = 1;
+                    t->mipGenViews.pushBack(wgpuTextureCreateView(t->texture, &av));
+                    WGPUTextureViewDescriptor sv = av;   // 밉 m-1 원본(층 하나의 2D 배열 — mipgen.frag)
+                    sv.dimension = WGPUTextureViewDimension_2DArray;
+                    sv.baseMipLevel = m - 1;
+                    const WGPUTextureView sourceView = wgpuTextureCreateView(t->texture, &sv);
+                    WGPUBindGroupEntry be = WGPU_BIND_GROUP_ENTRY_INIT;
+                    be.binding = 0;
+                    be.textureView = sourceView;
+                    WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+                    gd.layout = kit.groupLayout;
+                    gd.entryCount = 1;
+                    gd.entries = &be;
+                    t->mipGenGroups.pushBack(wgpuDeviceCreateBindGroup(ctx->device, &gd));
+                    wgpuTextureViewRelease(sourceView);   // 그룹이 참조를 쥠
+                }
+            }
+            // 올린 밉 0 에서 채움(WriteTexture 뒤 같은 큐 순서). 노드를 기록하는 중일 수 있어 ctx->submit(push 링을 비움)이 아니라 큐에 바로
+            if(o.data) {
+                WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
+                const MipChain chain{ t.get(), 0, layers };
+                chain.record(cmd);
+                WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(cmd, nullptr);
+                wgpuQueueSubmit(ctx->queue, 1, &buffer);
+                wgpuCommandBufferRelease(buffer);
+                wgpuCommandEncoderRelease(cmd);
+            }
         }
 
         t->generation = ctx->generation;
@@ -1588,6 +1754,9 @@ namespace yr {
             case FormatUsage::STORAGE_READ_WRITE:
                 return (format == TextureFormat::R32_FLOAT || format == TextureFormat::R32_UINT || format == TextureFormat::R32_SINT)
                     && supportsFormat(format, FormatUsage::SAMPLED);
+            // 밉 생성(spec-38 GB②)은 그리기 길(MipChain — textureLoad 로 읽어 그림): 비압축 색 float 는 모두 렌더 가능(코어). 압축·정수·깊이는 거짓
+            case FormatUsage::GENERATE_MIPS:
+                return !isDepthFormat(format) && !isCompressedFormat(format) && formatBaseType(format) == ShaderBaseType::FLOAT;
         }
         YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
         return false;
@@ -4937,6 +5106,18 @@ namespace yr {
             YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;
         }
         TransferRecording::copyToTarget(d->cmd, t->texture, false, x, y, c, mip, layer);   // 층·z 조각 모두 origin.z
+    }
+
+    void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t layerCount) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
+        if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
+        if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        if(t->mipLevels == 1) return;
+        const MipChain chain{ t, firstLayer, yr::min(layerCount, t->layers - firstLayer) };
+        chain.record(d->cmd);
     }
 
     void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {

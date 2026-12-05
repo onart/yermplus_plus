@@ -244,12 +244,70 @@ namespace yr {
         }
 #endif
 
+        /// 밉 사슬 채우기 한 건(spec-38 GB② — TextureCreationOptions::generateMips·TransferPass::generateMips): 층 [firstLayer, +layerCount) 의
+        /// 밉 0 에서 밉 1 ~ 끝을 차례로 선형 blit(윗 밉 → 아랫 밉). blit 은 그래픽스 큐 능력이라 그래픽스 큐 명령 버퍼에만 기록합니다.
+        /// 시작과 끝 모두 그 층의 모든 밉이 layout(셰이더 읽기, 저장 텍스처는 GENERAL)입니다.
+        struct MipChain {
+            VkImage image{};
+            uint32_t width = 0, height = 0, mipLevels = 1;
+            uint32_t firstLayer = 0, layerCount = 1;
+            VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+            void record(VkCommandBuffer cmd) const {
+                VkImageMemoryBarrier b[2]{};
+                for(VkImageMemoryBarrier& x : b) {
+                    x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    x.image = image;
+                }
+                // 밉 0 → TRANSFER_SRC, 밉 1 ~ → TRANSFER_DST. 앞선 쓰기(업로드 복사·밉 0 에 그리기·저장 쓰기)와 읽기(셰이더가 밉 1 ~ 를 읽음 — 읽기
+                // 뒤 쓰기) 모두의 뒤에 둡니다. 앞이 무엇이었는지 모르므로 모든 단계.
+                b[0].oldLayout = b[1].oldLayout = layout;
+                b[0].srcAccessMask = b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                b[0].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, firstLayer, layerCount };
+                b[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                b[1].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 1, mipLevels - 1, firstLayer, layerCount };
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
+                for(uint32_t m = 1; m < mipLevels; ++m) {
+                    VkImageBlit r{};
+                    r.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, m - 1, firstLayer, layerCount };
+                    r.srcOffsets[1] = { int32_t(yr::max(1u, width >> (m - 1))), int32_t(yr::max(1u, height >> (m - 1))), 1 };
+                    r.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, m, firstLayer, layerCount };
+                    r.dstOffsets[1] = { int32_t(yr::max(1u, width >> m)), int32_t(yr::max(1u, height >> m)), 1 };
+                    vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, VK_FILTER_LINEAR);
+                    if(m + 1 == mipLevels) break;
+                    // 방금 쓴 밉을 다음 blit 의 원본으로(쓰기 뒤 읽기)
+                    b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                    b[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    b[0].subresourceRange.baseMipLevel = m;
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, b);
+                }
+                // 끝: 밉 0 ~ 끝-1 은 TRANSFER_SRC, 끝은 TRANSFER_DST → layout. 뒤 노드의 셰이더 읽기(저장 텍스처는 쓰기도)에
+                const VkAccessFlags shaderAccess = VK_ACCESS_SHADER_READ_BIT | (layout == VK_IMAGE_LAYOUT_GENERAL ? VK_ACCESS_SHADER_WRITE_BIT : 0);
+                b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                b[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                b[0].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels - 1, firstLayer, layerCount };
+                b[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                b[1].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, mipLevels - 1, 1, firstLayer, layerCount };
+                b[0].newLayout = b[1].newLayout = layout;
+                b[0].dstAccessMask = b[1].dstAccessMask = shaderAccess;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, 2, b);
+            }
+        };
+
         /// 업로드 명령 버퍼와 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
         struct UploadRecorder {
             VkCommandBuffer cmd{};                       // 열려 있는 명령 버퍼. 없으면 VK_NULL_HANDLE
             Array<VkBufferMemoryBarrier> releases; // TQ 일 때 끝에 칠 해제 배리어
             Array<VkBufferMemoryBarrier> acquireBuffers;   // TQ 일 때 그래픽스 큐에서 칠 짝 획득 배리어
             Array<VkImageMemoryBarrier> acquireImages;
+            Array<MipChain> mipChains;             // 올린 뒤 그래픽스 큐에서 채울 밉 사슬(generateMips — TQ 면 획득 뒤, 아니면 업로드 끝)
             Array<VulkanObject*> stamps;           // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
             uint32_t depth = 0;                          // beginUploadBatch 중첩 깊이
         };
@@ -1261,7 +1319,7 @@ namespace yr {
         VKAPI_ATTR VkBool32 VKAPI_CALL onDebugMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
             VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
             // 오류는 엔진이 막지 못한 잘못된 사용이므로 알립니다(WebGPU 의 onUncapturedError 와 같음 — 시험이 알림 수로 셈). 경고는 로그만.
-            if(severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) YR_DEBUG_ALERT("Vulkan error:", data->pMessage);
+            if(severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) YR_GFX_VALIDATION_ERROR("Vulkan error:", data->pMessage);
             else LOGWITH("Vulkan warning:", data->pMessage);
             return VK_FALSE;
         }
@@ -2513,6 +2571,7 @@ namespace yr {
                     0, nullptr, static_cast<uint32_t>(u.releases.size()), u.releases.data(), 0, nullptr);
             }
             else {
+                for(const MipChain& m : u.mipChains) m.record(u.cmd);   // 업로드가 그래픽스 큐(이미지는 이미 셰이더 읽기 레이아웃)
                 VkMemoryBarrier mb{};
                 mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
                 mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -2597,6 +2656,7 @@ namespace yr {
                                 | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
                             static_cast<uint32_t>(u.acquireBuffers.size()), u.acquireBuffers.data(),
                             static_cast<uint32_t>(u.acquireImages.size()), u.acquireImages.data());
+                        for(const MipChain& m : u.mipChains) m.record(graphicsCmd);   // 획득으로 셰이더 읽기 레이아웃이 된 뒤
                         r = vkEndCommandBuffer(graphicsCmd);
                     }
                     if(r != VK_SUCCESS) g.freeCmds.pushBack(graphicsCmd);
@@ -2660,6 +2720,7 @@ namespace yr {
             u.releases.clear();
             u.acquireBuffers.clear();
             u.acquireImages.clear();
+            u.mipChains.clear();
             u.cmd = VK_NULL_HANDLE;
             g.onSubmitted();   // 실패했어도 번호 0 으로 다시 판정하면 바로 놓임(기록 중이면 아직 nextRelease 에 남음)
             collectRetired();
@@ -3239,6 +3300,7 @@ namespace yr {
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
             bool volume = false;      // TEXTURE_3D 로 만듦(자원 표는 2D 만 받음, spec-34 IBc)
             bool renderTarget = false;   // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스가 (layer, mip) 하나를 첨부로 씀
+            bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — TransferPass::generateMips 를 받음
             Array<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
         };
 
@@ -3389,6 +3451,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_TARGET);
             return {};
         }
+        // 밉 생성(spec-38 GB②): 2D·큐브·2D 배열, 선형 blit 이 되는 포맷만(못 하는 포맷의 그리기 길은 아직 없음 — 남은 것)
+        if(o.generateMips && (volume || !supportsFormat(o.format, FormatUsage::GENERATE_MIPS))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
+            return {};
+        }
         if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
@@ -3428,6 +3495,7 @@ namespace yr {
         t->arrayType = array;
         t->volume = volume;
         t->renderTarget = o.renderTarget;
+        t->generateMips = o.generateMips;
         t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
@@ -3525,14 +3593,16 @@ namespace yr {
         // 스테이징 배치: 원본은 면마다 밉 0, 1, … 를 틈 없이 이어 붙였고, 스테이징은 칸마다 시작을 4 와 블록 크기의
         // 배수로 맞춥니다(전송 전용 큐의 bufferOffset 은 4 의 배수, 압축 포맷은 블록 바이트의 배수 — vkCmdCopyBufferToImage 의 VUID).
         // 압축 포맷의 imageExtent 는 텍셀 크기 그대로입니다(블록 배수가 아니어도 밉의 끝까지면 됨). 데이터는 블록 행 단위로 붙어 있습니다.
+        // 밉 생성(generateMips)이면 원본·복사 모두 층마다 밉 0 만이고, 나머지 밉은 올린 뒤 그래픽스 큐가 blit 으로 채웁니다(u.mipChains).
         const VkDeviceSize regionAlign = yr::max<VkDeviceSize>(4, blockBytes);
+        const uint32_t dataMips = o.generateMips ? 1 : o.mipLevels;
         Array<VkBufferImageCopy> regions;
         Array<size_t> regionBytes;
-        regions.reserve(size_t(t->layers) * o.mipLevels);
-        regionBytes.reserve(size_t(t->layers) * o.mipLevels);
+        regions.reserve(size_t(t->layers) * dataMips);
+        regionBytes.reserve(size_t(t->layers) * dataMips);
         VkDeviceSize stagingSize = 0;
         for(uint32_t layer = 0; layer < t->layers; ++layer) {
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, t->depth >> mip);
                 VkBufferImageCopy c{};
                 c.bufferOffset = alignUp(stagingSize, regionAlign);
@@ -3591,6 +3661,7 @@ namespace yr {
                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &toRead);
         }
+        if(o.generateMips && o.mipLevels > 1) u.mipChains.pushBack({ t->image, o.width, o.height, o.mipLevels, 0, t->layers, t->shaderLayout });
 
         staging->destroy = destroyStaging;
         staging->generation = ctx->generation;
@@ -3669,6 +3740,12 @@ namespace yr {
                     && format != TextureFormat::R32_SINT && format != TextureFormat::RG32_UINT) return false;
                 if(!ctx->features.compute) return false;
                 need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+                break;
+            // 밉 생성(spec-38 GB②)은 선형 blit 하나(MipChain). 압축·정수·깊이는 늘 거짓(박스 평균이 뜻이 없거나 blit 이 못 거름)
+            case FormatUsage::GENERATE_MIPS:
+                if(isCompressedFormat(format) || isDepthFormat(format) || formatBaseType(format) != ShaderBaseType::FLOAT) return false;
+                need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT
+                    | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
                 break;
         }
         if(need == 0) {
@@ -9443,6 +9520,20 @@ namespace yr {
         VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;   // 저장 텍스처는 늘 GENERAL
         const bool volume = t->depth > 1;
         d->rec.copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &layout, x, y, c, mip, volume ? 0u : layer, volume ? layer : 0u);
+        d->rec.markUsed(t->graphicsUse);
+    }
+
+    void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t layerCount) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.cmd) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
+        if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
+        if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        if(t->mipLevels > 1) {
+            const MipChain chain{ t->image, t->width, t->height, t->mipLevels, firstLayer, yr::min(layerCount, t->layers - firstLayer), t->shaderLayout };
+            chain.record(d->rec.cmd);
+        }
         d->rec.markUsed(t->graphicsUse);
     }
 

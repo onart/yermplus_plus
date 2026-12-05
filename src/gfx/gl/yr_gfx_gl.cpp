@@ -251,8 +251,8 @@ namespace yr {
         void APIENTRY debugMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* message, const void*) {
             if(ctx) ++ctx->debugMessages;
             const char* level = severity == GL_DEBUG_SEVERITY_HIGH ? "high" : severity == GL_DEBUG_SEVERITY_MEDIUM ? "medium" : "low";
-            // 오류 종류(GL_DEBUG_TYPE_ERROR)는 엔진이 막지 못한 잘못된 사용이므로 알립니다(시험이 알림 수로 셈). 나머지는 로그만.
-            if(type == GL_DEBUG_TYPE_ERROR) YR_DEBUG_ALERT("GL debug:", level, "type", type, "id", id, message);
+            // 오류 종류(GL_DEBUG_TYPE_ERROR)는 엔진이 막지 못한 잘못된 사용이므로 알리고 셉니다(gfxValidationErrorCount — gputest 가 실패로 봄). 나머지는 로그만.
+            if(type == GL_DEBUG_TYPE_ERROR) YR_GFX_VALIDATION_ERROR("GL debug:", level, "type", type, "id", id, message);
             else LOGWITH("GL debug:", level, "type", type, "id", id, message);
         }
     }
@@ -912,6 +912,7 @@ namespace yr {
             bool keptSamples = false;  // 패스의 MSAA 본체(GL_TEXTURE_2D_MULTISAMPLE)를 keepSamples 로 만듦(LOAD·공유 가능, spec-04q G9b)
             bool renderTarget = false; // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스 FBO 에 (layer, mip) 하나를 붙임
             bool cubeType = false;     // CUBE(층 6 — 면을 층으로 붙임)
+            bool generateMips = false; // TextureCreationOptions::generateMips(spec-38 GB②) — TransferPass::generateMips 를 받음
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1046,6 +1047,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
         }
+        // 밉 생성(spec-38 GB②): 2D·큐브·2D 배열, glGenerateTextureMipmap 이 되는 포맷만
+        if(o.generateMips && (volume || !supportsFormat(o.format, FormatUsage::GENERATE_MIPS))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
+            return {};
+        }
         if(volume && compressed) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -1080,6 +1086,7 @@ namespace yr {
         t->arrayType = array;
         t->cubeType = cube;
         t->renderTarget = o.renderTarget;
+        t->generateMips = o.generateMips;
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->depth = volume ? o.depth : 1;
@@ -1112,6 +1119,8 @@ namespace yr {
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         const bool layered = cube || array;
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
+        // 밉 생성(generateMips)이면 원본은 층마다 밉 0 만이고 올린 뒤 glGenerateTextureMipmap 으로 나머지를 채웁니다.
+        const uint32_t dataMips = o.generateMips ? 1 : o.mipLevels;
         for(uint32_t mip = 0; !src && !o.renderTarget && mip < o.mipLevels; ++mip) {   // 데이터 없는 저장 텍스처는 모든 밉을 0 으로 시작(spec-04r G10)
             glClearTexImage(t->texture, GLint(mip), format.format, format.type, nullptr);
         }
@@ -1123,7 +1132,7 @@ namespace yr {
             }
         }
         for(uint32_t layer = 0; layer < layers && src && !volume; ++layer) {
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
                 if(compressed) {   // 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나)
@@ -1138,6 +1147,7 @@ namespace yr {
                 src += bytes;
             }
         }
+        if(o.generateMips && o.data && o.mipLevels > 1) glGenerateTextureMipmap(t->texture);
         const GLenum err = glGetError();
         if(err != GL_NO_ERROR) {   // 만든 이름은 t 의 소멸자가 지움
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
@@ -1219,6 +1229,16 @@ namespace yr {
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_SHADER_IMAGE_STORE, 1, &store);
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_SHADER_IMAGE_LOAD, 1, &load);
                 return sampled != GL_NONE && store != GL_NONE && (usage == FormatUsage::STORAGE || load != GL_NONE);
+            }
+            // 밉 생성(spec-38 GB②)은 glGenerateTextureMipmap — 밉을 만들 수 있고(GL_MIPMAP) 거를 수 있으며 색 렌더 가능. 압축·정수·깊이는 늘 거짓
+            case FormatUsage::GENERATE_MIPS: {
+                if(isCompressedFormat(format) || isDepthFormat(format) || formatBaseType(format) != ShaderBaseType::FLOAT) return false;
+                // GL_MIPMAP·GL_COLOR_RENDERABLE 은 GL_TRUE/GL_FALSE, GL_FILTER 는 GL_FULL_SUPPORT·GL_CAVEAT_SUPPORT·GL_NONE 을 돌려줌
+                GLint mipmap = GL_FALSE, filter = GL_NONE, renderable = GL_FALSE;
+                glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_MIPMAP, 1, &mipmap);
+                glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_FILTER, 1, &filter);
+                glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_COLOR_RENDERABLE, 1, &renderable);
+                return mipmap == GL_TRUE && filter != GL_NONE && renderable == GL_TRUE;
             }
         }
         YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -4432,6 +4452,28 @@ namespace yr {
         }
         const GLenum srcTarget = t->layered ? GL_TEXTURE_3D : t->arrayType ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
         TransferRecording::copyImageToTarget(t->texture, x, y, c, srcTarget, GLint(mip), GLint(layer));
+    }
+
+    void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t layerCount) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
+        if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
+        if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        if(t->mipLevels == 1) return;
+        const uint32_t count = yr::min(layerCount, t->layers - firstLayer);
+        if(firstLayer == 0 && count == t->layers) {
+            glGenerateTextureMipmap(t->texture);
+            return;
+        }
+        // 층 일부: 그 층들만 보는 2D 배열 텍스처 뷰(모든 밉, 불변 저장소라 됨 — 큐브도 면의 2D 배열 뷰)를 잠깐 만들어 채움.
+        // 뷰 이름은 glGenTextures 로(glCreateTextures 로 만든 이름은 glTextureView 가 받지 않음).
+        GLuint view = 0;
+        glGenTextures(1, &view);
+        glTextureView(view, GL_TEXTURE_2D_ARRAY, t->texture, t->internalFormat, 0, t->mipLevels, firstLayer, count);
+        glGenerateTextureMipmap(view);
+        glDeleteTextures(1, &view);
     }
 
     void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {

@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/reproject	platform=win	config=Debug
 # size=256x144	frames=6,8	tol=0.0005	depth_tol=0
-# allow=0	suite=3d760c8d7445	own=32963a93e1ca	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T12:04:46	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=0	suite=3d760c8d7445	own=32963a93e1ca	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:48:18	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	reproject_vulkan_f6	pass	0,0	396,400	0	same	b9072fa309f9400b	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	reproject_vulkan_f8	pass	0,0	396,400	0	same	e2cb5afe35973e76	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	reproject_d3d11_f6	pass	0,0	362,360	0	same	12c17faa646efb20	within	0.00048828125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	reproject_d3d11_f8	pass	0,0	362,360	0	same	e2cb5afe35973e76	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	reproject_d3d12_f6	pass	0,0	431,427	0	same	b9072fa309f9400b	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	reproject_d3d12_f8	pass	0,0	431,427	0	same	e2cb5afe35973e76	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	reproject_opengl3_f6	pass	0,0	380,373	0	same	c0ef693050d48d15	within	0.00048828125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	reproject_opengl3_f8	pass	0,0	380,373	0	same	e2cb5afe35973e76	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	reproject_vulkan_f6	pass	0,0	401,401	0	same	b9072fa309f9400b	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	reproject_vulkan_f8	pass	0,0	401,401	0	same	e2cb5afe35973e76	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	reproject_d3d11_f6	pass	0,0	361,371	0	same	12c17faa646efb20	within	0.00048828125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	reproject_d3d11_f8	pass	0,0	361,371	0	same	e2cb5afe35973e76	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	reproject_d3d12_f6	pass	0,0	445,437	0	same	b9072fa309f9400b	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	reproject_d3d12_f8	pass	0,0	445,437	0	same	e2cb5afe35973e76	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	reproject_opengl3_f6	pass	0,0	372,381	0	same	c0ef693050d48d15	within	0.00048828125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	reproject_opengl3_f8	pass	0,0	372,381	0	same	e2cb5afe35973e76	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

@@ -1,26 +1,26 @@
 # testrec=1	test=gpu/camera2d	platform=win	config=Debug
 # size=640x360	frames=1,3,5,8,10	tol=0	depth_tol=0
-# allow=4	suite=95bc007f6b02	own=1bec33b6ed63	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T11:56:35	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=4	suite=95bc007f6b02	own=1bec33b6ed63	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:40:55	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	camera2d_vulkan_f1	pass	0,0	990,978	0	same	efc0ccc565b085c6	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	camera2d_vulkan_f10	pass	0,0	990,978	0	same	ada93573d775ff66	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	camera2d_vulkan_f3	pass	0,0	990,978	0	same	bfbdfbfa62a0a546	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	camera2d_vulkan_f5	pass	0,0	990,978	0	same	b58b5db6b6939217	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	camera2d_vulkan_f8	pass	0,0	990,978	0	same	9a8cc9dea90345fe	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	camera2d_d3d11_f1	pass	0,0	1011,867	0	same	efc0ccc565b085c6	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	camera2d_d3d11_f10	pass	0,0	1011,867	0	same	ada93573d775ff66	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	camera2d_d3d11_f3	pass	0,0	1011,867	0	same	bfbdfbfa62a0a546	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	camera2d_d3d11_f5	pass	0,0	1011,867	0	same	b58b5db6b6939217	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	camera2d_d3d11_f8	pass	0,0	1011,867	0	same	9a8cc9dea90345fe	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	camera2d_d3d12_f1	pass	0,0	1195,1071	0	same	efc0ccc565b085c6	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	camera2d_d3d12_f10	pass	0,0	1195,1071	0	same	f755c3e3e19ba1e7	allowed	193	2	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	camera2d_d3d12_f3	pass	0,0	1195,1071	0	same	bfbdfbfa62a0a546	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	camera2d_d3d12_f5	pass	0,0	1195,1071	0	same	583a3905c5219d72	allowed	185	2	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	camera2d_d3d12_f8	pass	0,0	1195,1071	0	same	9a8cc9dea90345fe	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	camera2d_opengl3_f1	pass	0,0	709,842	0	same	efc0ccc565b085c6	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	camera2d_opengl3_f10	pass	0,0	709,842	0	same	ada93573d775ff66	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	camera2d_opengl3_f3	pass	0,0	709,842	0	same	bfbdfbfa62a0a546	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	camera2d_opengl3_f5	pass	0,0	709,842	0	same	b58b5db6b6939217	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	camera2d_opengl3_f8	pass	0,0	709,842	0	same	9a8cc9dea90345fe	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	camera2d_vulkan_f1	pass	0,0	419,419	0	same	efc0ccc565b085c6	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	camera2d_vulkan_f10	pass	0,0	419,419	0	same	ada93573d775ff66	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	camera2d_vulkan_f3	pass	0,0	419,419	0	same	bfbdfbfa62a0a546	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	camera2d_vulkan_f5	pass	0,0	419,419	0	same	b58b5db6b6939217	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	camera2d_vulkan_f8	pass	0,0	419,419	0	same	9a8cc9dea90345fe	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	camera2d_d3d11_f1	pass	0,0	404,407	0	same	efc0ccc565b085c6	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	camera2d_d3d11_f10	pass	0,0	404,407	0	same	ada93573d775ff66	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	camera2d_d3d11_f3	pass	0,0	404,407	0	same	bfbdfbfa62a0a546	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	camera2d_d3d11_f5	pass	0,0	404,407	0	same	b58b5db6b6939217	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	camera2d_d3d11_f8	pass	0,0	404,407	0	same	9a8cc9dea90345fe	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	camera2d_d3d12_f1	pass	0,0	416,408	0	same	efc0ccc565b085c6	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	camera2d_d3d12_f10	pass	0,0	416,408	0	same	f755c3e3e19ba1e7	allowed	193	2	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	camera2d_d3d12_f3	pass	0,0	416,408	0	same	bfbdfbfa62a0a546	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	camera2d_d3d12_f5	pass	0,0	416,408	0	same	583a3905c5219d72	allowed	185	2	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	camera2d_d3d12_f8	pass	0,0	416,408	0	same	9a8cc9dea90345fe	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	camera2d_opengl3_f1	pass	0,0	416,407	0	same	efc0ccc565b085c6	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	camera2d_opengl3_f10	pass	0,0	416,407	0	same	ada93573d775ff66	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	camera2d_opengl3_f3	pass	0,0	416,407	0	same	bfbdfbfa62a0a546	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	camera2d_opengl3_f5	pass	0,0	416,407	0	same	b58b5db6b6939217	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	camera2d_opengl3_f8	pass	0,0	416,407	0	same	9a8cc9dea90345fe	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

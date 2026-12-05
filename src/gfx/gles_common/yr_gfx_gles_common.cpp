@@ -795,6 +795,7 @@ namespace yr {
             /// TextureCreationOptions::renderTarget(spec-38 GB①): 패스 FBO 에 (layer, mip) 하나를 붙임(큐브는 면 대상, 배열은 층).
             bool renderTarget = false;
             uint32_t mipLevels = 1, layers = 1;   // 층 수(큐브 6)
+            bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — TransferPass::generateMips 를 받음(층 범위는 못 고름)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -938,6 +939,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
         }
+        // 밉 생성(spec-38 GB②): 2D·큐브·2D 배열, glGenerateMipmap 이 되는 포맷만(색 렌더 가능 + 거를 수 있음)
+        if(o.generateMips && (volume || !supportsFormat(o.format, FormatUsage::GENERATE_MIPS))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
+            return {};
+        }
         if(volume && compressed) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -958,6 +964,7 @@ namespace yr {
         t->sampled = true;
         t->target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : volume ? GL_TEXTURE_3D : GL_TEXTURE_2D;
         t->renderTarget = o.renderTarget;
+        t->generateMips = o.generateMips;
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
@@ -978,12 +985,14 @@ namespace yr {
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(intSampler);
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
+        // 밉 생성(generateMips)이면 원본은 층마다 밉 0 만이고 올린 뒤 glGenerateMipmap 으로 나머지를 채웁니다.
+        const uint32_t dataMips = o.generateMips ? 1 : o.mipLevels;
         // BGRA 원본은 R·B 를 바꾼 사본을 올립니다(toGLFormat 주석)
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
         Array<uint8_t> swapped;
         if(src && (o.format == TextureFormat::BGRA8_UNORM || o.format == TextureFormat::BGRA8_SRGB)) {
             size_t total = 0;
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
                 total += size_t(yr::max(1u, o.width >> mip)) * yr::max(1u, o.height >> mip) * yr::max(1u, (volume ? o.depth : 1u) >> mip) * blockBytes;
             }
             total *= cube ? 6 : array ? o.arrayLayers : 1;
@@ -1015,7 +1024,7 @@ namespace yr {
         }
         for(uint32_t layer = 0; layer < layers && !volume && src; ++layer) {   // 데이터 없는 패스 타깃(spec-38 GB①)은 내용이 정해지지 않음
             const GLenum face = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer : GL_TEXTURE_2D;
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
                 // 압축은 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나). 배열은 층을 z 로.
@@ -1029,6 +1038,7 @@ namespace yr {
                 src += bytes;
             }
         }
+        if(o.generateMips && o.data && o.mipLevels > 1) glGenerateMipmap(t->target);
         glBindTexture(t->target, 0);
         const GLenum err = glGetError();
         if(err != GL_NO_ERROR) {   // 만든 이름은 t 의 소멸자가 지움
@@ -1106,6 +1116,13 @@ namespace yr {
             case FormatUsage::STORAGE:
             case FormatUsage::STORAGE_READ_WRITE:
                 return false;   // 저장 텍스처는 GLES 3.1 이상
+            // 밉 생성(spec-38 GB②)은 glGenerateMipmap — ES 3.0 은 색 렌더 가능 + 거를 수 있는 포맷만(R32F 는 거르기가 확장이라 거짓).
+            // 압축·정수·깊이는 늘 거짓
+            case FormatUsage::GENERATE_MIPS:
+                if(isDepthFormat(format) || isCompressedFormat(format) || formatBaseType(format) != ShaderBaseType::FLOAT) return false;
+                if(format == TextureFormat::R32_FLOAT) return false;
+                if(format == TextureFormat::RGBA16_FLOAT || format == TextureFormat::RG16_FLOAT) return ctx->colorBufferHalfFloat;
+                return true;
         }
         YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
         return false;
@@ -3575,6 +3592,25 @@ namespace yr {
         auto d = static_cast<TransferData*>(state);
         if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
         TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent() || !t->texture) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
+        if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
+        if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        if(t->mipLevels == 1) return;
+        // ES 3.0 에는 텍스처 뷰가 없어 층 범위를 못 고르고 텍스처 통째를 채웁니다(yr_gfx_pass.h). 유닛 0 에 묶어 채우고 그 유닛의 기억을 지움
+        if(ctx->activeUnit != 0) {
+            glActiveTexture(GL_TEXTURE0);
+            ctx->activeUnit = 0;
+        }
+        glBindTexture(t->target, t->texture);
+        glGenerateMipmap(t->target);
+        glBindTexture(t->target, 0);
+        ctx->bound.textures[0] = 0;
     }
 
     // 저장 텍스처·저장 버퍼가 없는 백엔드라(복사·읽기 절) 받는 쪽을 만들 수 없어 닿지 않습니다.

@@ -1,22 +1,22 @@
 # testrec=1	test=gpu/ssao	platform=win	config=Debug
 # size=256x144	frames=1,5,6,7	tol=0.005	depth_tol=0
-# allow=0	suite=d2f571af4bb2	own=70e340efd6d1	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T12:02:19	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=0	suite=d2f571af4bb2	own=70e340efd6d1	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:46:36	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ssao_vulkan_f1	pass	0,0	284,286	0	same	1fd2bf408b74a9f9	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	ssao_vulkan_f5	pass	0,0	284,286	0	same	f75ee2343f8aec7c	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	ssao_vulkan_f6	pass	0,0	284,286	0	same	2569d21fa072b988	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	ssao_vulkan_f7	pass	0,0	284,286	0	same	b052bb3485b4a93f	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	ssao_d3d11_f1	pass	0,0	261,260	0	same	6c7e20ff09f3b46b	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	ssao_d3d11_f5	pass	0,0	261,260	0	same	03291685ab88f5eb	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	ssao_d3d11_f6	pass	0,0	261,260	0	same	bc07a6960203e694	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	ssao_d3d11_f7	pass	0,0	261,260	0	same	3e6ae70c0dbff0e0	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	ssao_d3d12_f1	pass	0,0	291,295	0	same	1fd2bf408b74a9f9	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	ssao_d3d12_f5	pass	0,0	291,295	0	same	f75ee2343f8aec7c	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	ssao_d3d12_f6	pass	0,0	291,295	0	same	2569d21fa072b988	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	ssao_d3d12_f7	pass	0,0	291,295	0	same	b052bb3485b4a93f	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	ssao_opengl3_f1	pass	0,0	265,259	0	same	24022460fc69c8fb	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	ssao_opengl3_f5	pass	0,0	265,259	0	same	5535bae6c18fe815	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	ssao_opengl3_f6	pass	0,0	265,259	0	same	683613e5e587deee	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	ssao_opengl3_f7	pass	0,0	265,259	0	same	8df239c73e28eb74	within	0.00439453125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	ssao_vulkan_f1	pass	0,0	290,284	0	same	1fd2bf408b74a9f9	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	ssao_vulkan_f5	pass	0,0	290,284	0	same	f75ee2343f8aec7c	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	ssao_vulkan_f6	pass	0,0	290,284	0	same	2569d21fa072b988	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	ssao_vulkan_f7	pass	0,0	290,284	0	same	b052bb3485b4a93f	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	ssao_d3d11_f1	pass	0,0	264,267	0	same	6c7e20ff09f3b46b	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	ssao_d3d11_f5	pass	0,0	264,267	0	same	03291685ab88f5eb	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	ssao_d3d11_f6	pass	0,0	264,267	0	same	bc07a6960203e694	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	ssao_d3d11_f7	pass	0,0	264,267	0	same	3e6ae70c0dbff0e0	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	ssao_d3d12_f1	pass	0,0	309,297	0	same	1fd2bf408b74a9f9	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	ssao_d3d12_f5	pass	0,0	309,297	0	same	f75ee2343f8aec7c	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	ssao_d3d12_f6	pass	0,0	309,297	0	same	2569d21fa072b988	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	ssao_d3d12_f7	pass	0,0	309,297	0	same	b052bb3485b4a93f	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	ssao_opengl3_f1	pass	0,0	274,283	0	same	24022460fc69c8fb	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	ssao_opengl3_f5	pass	0,0	274,283	0	same	5535bae6c18fe815	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	ssao_opengl3_f6	pass	0,0	274,283	0	same	683613e5e587deee	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	ssao_opengl3_f7	pass	0,0	274,283	0	same	8df239c73e28eb74	within	0.00439453125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

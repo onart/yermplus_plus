@@ -119,7 +119,7 @@ namespace yr {
             bool deviceWaiting = false;  // 장치 준비를 기다리는 중(WebGPU 는 어댑터·장치가 비동기로 옴)
             TimePoint deviceWaitStart;   // 장치를 기다리기 시작한 시각
             bool harnessFailed = false;  // 종료 코드 1
-            bool checkFailed = false;    // 종료 코드 2(YR_DEBUG_ALERT 가 하나라도 났어도 2 — 검증 계층 오류 포함)
+            bool checkFailed = false;    // 종료 코드 2(검증 계층 오류 gfxValidationErrorCount 가 하나라도 났어도 2)
             bool finished = false;       // 블록·노드를 놓음(웹은 보내기를 기다리는 중일 수 있음)
             bool closed = false;         // 창을 닫음
             TimePoint waitStart;   // 마지막 찍은 프레임 뒤 기다리기 시작한 시각
@@ -169,12 +169,12 @@ namespace yr {
 
             /// 종료 코드를 정하고 요약을 남긴 뒤 창을 닫습니다. 웹은 서버에 종료 코드를, android 는 gputest_exit.txt 를 남깁니다.
             void close() {
-                gExit = harnessFailed ? 1 : (checkFailed || debugAlertCount() != 0) ? 2 : 0;
+                gExit = harnessFailed ? 1 : (checkFailed || gfxValidationErrorCount() != 0) ? 2 : 0;
                 const auto ms = (finishTime - startTime).milliseconds();
                 char summary[512] = {};
                 if(!args.list && args.error.empty()) {
-                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u%s%s%s%s%s%s",
-                        args.block.cStr(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms), debugAlertCount(),
+                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u validation=%u%s%s%s%s%s%s",
+                        args.block.cStr(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms), debugAlertCount(), gfxValidationErrorCount(),
                         gSkipped.empty() ? "" : " skip=", gSkipped.cStr(), gNotImpl.empty() ? "" : " notimpl=", gNotImpl.cStr(),
                         gLockNote.empty() ? "" : " ", gLockNote.cStr());
                     std::printf("%s\n", summary);

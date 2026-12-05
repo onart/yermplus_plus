@@ -183,12 +183,13 @@ yr_add_shaders(yr_ui_shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
     SOURCES ui/ui.vert ui/ui.frag
 )
-# gfx 백엔드 빌트인 셰이더(셰이더 resolve, spec-04q G9b). 다중 표본 텍스처를 읽어 ESSL 3.0 판은 없습니다(GLES·WebGL 은 blit).
+# gfx 백엔드 빌트인 셰이더(셰이더 resolve, spec-04q G9b · 밉 생성 그리기 길, spec-38 GB②). 다중 표본 텍스처를 읽어 ESSL 3.0 판은 없습니다(GLES·WebGL 은 blit).
 yr_add_shaders(yr_gfx_shaders NO_ESSL
     ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/gfx
     SOURCES gfx/msaa_resolve.vert gfx/msaa_resolve_color.frag
             gfx/msaa_resolve_depth_nearest.frag gfx/msaa_resolve_depth_farthest.frag gfx/msaa_resolve_depth_sample0.frag
+            gfx/mipgen.frag
 )
 foreach(b ${YR_BACKENDS})
     if(YR_ENGINE_DYNAMIC)
@@ -232,7 +233,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
                 indirectcull.comp indirectcull.vert
                 texturetable.vert texturetable.frag texturetable_fetch.comp texturetable_strip.vert tableset.vert tableset.frag
                 indirectperf_inst.vert indirectperf_tex.vert
-                texturetarget_fill.frag texturetarget_depth.frag texturetarget_show.frag
+                texturetarget_fill.frag texturetarget_depth.frag texturetarget_show.frag mipgen_show.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures

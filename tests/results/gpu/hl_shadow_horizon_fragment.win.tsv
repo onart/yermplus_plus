@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/hl_shadow_horizon_fragment	platform=win	config=Debug
 # size=640x360	frames=2	tol=1	depth_tol=0
-# allow=64	suite=d5eace27ea27	own=825b90c9948c	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T11:58:25	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=64	suite=d5eace27ea27	own=825b90c9948c	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:42:42	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	hl_shadow_vulkan_f2	pass	0,0	2575,2560	7	same	161214dfabbba653	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	hl_shadow_d3d11_f2	pass	0,0	2494,2482	7	same	ec20e509d94395c9	within	1	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	hl_shadow_d3d12_f2	pass	0,0	2552,2549	7	same	7a903d1af871413e	within	1	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	hl_shadow_opengl3_f2	pass	0,0	2521,2533	7	same	f5b038a65d29d6cb	within	1	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	hl_shadow_vulkan_f2	pass	0,0	2658,2645	7	same	161214dfabbba653	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	hl_shadow_d3d11_f2	pass	0,0	2503,2496	7	same	ec20e509d94395c9	within	1	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	hl_shadow_d3d12_f2	pass	0,0	2582,2547	7	same	7a903d1af871413e	within	1	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	hl_shadow_opengl3_f2	pass	0,0	2555,2552	7	same	f5b038a65d29d6cb	within	1	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/tileasset	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=5f57b7247719	own=6dc555bfacd9	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T11:56:48	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=0	suite=5f57b7247719	own=6dc555bfacd9	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:41:06	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	tileasset_vulkan_f10	pass	0,0	117,120	0	same	ad452759569639be	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	tileasset_d3d11_f10	pass	0,0	104,97	0	same	ad452759569639be	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	tileasset_d3d12_f10	pass	0,0	102,105	0	same	ad452759569639be	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	tileasset_opengl3_f10	pass	0,0	97,95	0	same	ad452759569639be	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	tileasset_vulkan_f10	pass	0,0	118,109	0	same	ad452759569639be	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	tileasset_d3d11_f10	pass	0,0	102,93	0	same	ad452759569639be	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	tileasset_d3d12_f10	pass	0,0	103,102	0	same	ad452759569639be	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	tileasset_opengl3_f10	pass	0,0	94,96	0	same	ad452759569639be	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

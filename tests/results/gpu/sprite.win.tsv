@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/sprite	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=6660a83eeca7	own=56f2385f2300	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T11:55:36	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=0	suite=6660a83eeca7	own=56f2385f2300	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:40:22	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	sprite_vulkan_f10	pass	0,0	365,199	0	same	bc80c57a68ef0f1e	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	sprite_d3d11_f10	pass	0,0	177,163	0	same	bc80c57a68ef0f1e	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	sprite_d3d12_f10	pass	0,0	186,170	0	same	bc80c57a68ef0f1e	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	sprite_opengl3_f10	pass	0,0	172,154	0	same	bc80c57a68ef0f1e	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	sprite_vulkan_f10	pass	0,0	180,183	0	same	bc80c57a68ef0f1e	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	sprite_d3d11_f10	pass	0,0	174,160	0	same	bc80c57a68ef0f1e	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	sprite_d3d12_f10	pass	0,0	170,170	0	same	bc80c57a68ef0f1e	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	sprite_opengl3_f10	pass	0,0	156,156	0	same	bc80c57a68ef0f1e	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

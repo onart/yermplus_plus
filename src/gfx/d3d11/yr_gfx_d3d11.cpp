@@ -298,7 +298,7 @@ namespace yr {
                 auto msg = static_cast<D3D11_MESSAGE*>(::operator new(size));
                 if(SUCCEEDED(q->GetMessage(i, msg, &size))) {
                     // 손상·오류는 엔진이 막지 못한 잘못된 사용이므로 알립니다(시험이 알림 수로 셈). 경고 이하는 로그만.
-                    if(msg->Severity <= D3D11_MESSAGE_SEVERITY_ERROR) YR_DEBUG_ALERT("D3D11 debug:", static_cast<int>(msg->Severity), msg->pDescription);
+                    if(msg->Severity <= D3D11_MESSAGE_SEVERITY_ERROR) YR_GFX_VALIDATION_ERROR("D3D11 debug:", static_cast<int>(msg->Severity), msg->pDescription);
                     else LOGWITH("D3D11 debug:", static_cast<int>(msg->Severity), msg->pDescription);
                 }
                 ::operator delete(msg);
@@ -1082,6 +1082,8 @@ namespace yr {
             bool storage = false;
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
             bool renderTarget = false;   // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스가 (layer, mip) 하나에 RTV·DSV 를 만듦
+            bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — GENERATE_MIPS 로 만듦, TransferPass::generateMips 를 받음
+            bool cube = false;           // TEXTURE_CUBE(층 범위 밉 생성의 뷰를 2D 배열로 — 큐브 자원도 2D 배열 뷰를 받음)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1227,6 +1229,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
         }
+        // 밉 생성(spec-38 GB②): 2D·큐브·2D 배열, GenerateMips 가 되는 포맷만(MIP_AUTOGEN)
+        if(o.generateMips && (volume || !supportsFormat(o.format, FormatUsage::GENERATE_MIPS))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
+            return {};
+        }
         // 깊이(renderTarget)는 TYPELESS 로 만들고 색 포맷 뷰로 읽음(createRenderPass 의 sampledAfter 깊이와 같은 짝). 지원 검사는 그 뷰 포맷으로
         DXGI_FORMAT resourceFormat = format, srvFormat = format;
         if(o.format == TextureFormat::D24_UNORM_S8_UINT) { resourceFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
@@ -1264,6 +1271,8 @@ namespace yr {
         t->storage = o.storage;
         t->arrayType = array;
         t->renderTarget = o.renderTarget;
+        t->generateMips = o.generateMips;
+        t->cube = cube;
         t->mipLevels = o.mipLevels;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
@@ -1285,6 +1294,9 @@ namespace yr {
         // 서브리소스 순서(면마다 밉 0, 1, …)가 원본 데이터 순서와 같습니다(D3D11CalcSubresource = 밉 + 면 × 밉 수).
         // 데이터 없는 저장 텍스처는 0 으로 시작합니다(저장 텍스처는 비압축이라 밉 0 크기면 됨).
         // 압축 포맷의 행 간격은 블록 한 행입니다.
+        // 밉 생성(generateMips)이면 원본은 층마다 밉 0 만이고, 처음 데이터를 줄 수 없어(모든 서브리소스가 필요) 만든 뒤 밉 0 을 UpdateSubresource
+        // 로 올리고 GenerateMips 로 채웁니다(init 은 층마다 밉 0 하나).
+        const uint32_t dataMips = o.generateMips ? 1 : o.mipLevels;
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         const uint32_t depth = volume ? o.depth : 1;
         t->layers = layers;
@@ -1301,7 +1313,7 @@ namespace yr {
         }
         const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
         for(uint32_t layer = 0; src && layer < layers; ++layer) {   // 데이터 없는 패스 타깃은 init 없음
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, depth >> mip);
                 const uint32_t rowBytes = (w + blockW - 1) / blockW * blockBytes, rows = (h + blockH - 1) / blockH;
                 init.pushBack({ src, rowBytes, rowBytes * rows });   // 3D 는 z 조각 간격 = 조각 바이트
@@ -1368,8 +1380,13 @@ namespace yr {
             if(!depthFormat && formatBaseType(o.format) != ShaderBaseType::FLOAT) td.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
         }
         td.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
+        if(o.generateMips) {   // GenerateMips 는 렌더 타깃 바인드·DEFAULT 를 요구
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags |= D3D11_BIND_RENDER_TARGET;
+            td.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        }
         // 데이터 없는 패스 타깃은 내용을 정하지 않음(init 없음)
-        HRESULT hr = ctx->device->CreateTexture2D(&td, o.renderTarget && !o.data ? nullptr : init.data(), &t->texture);
+        HRESULT hr = ctx->device->CreateTexture2D(&td, (o.renderTarget && !o.data) || o.generateMips ? nullptr : init.data(), &t->texture);
         if(SUCCEEDED(hr)) {
             D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
             vd.Format = srvFormat;
@@ -1421,6 +1438,12 @@ namespace yr {
         if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
             detail::setGfxResult(toResult(hr), hr);
             return {};
+        }
+        if(o.generateMips && !init.empty()) {   // 층마다 밉 0(서브리소스 = 층 × 밉 수) → 나머지 밉
+            for(uint32_t layer = 0; layer < layers; ++layer) {
+                ctx->context->UpdateSubresource(t->texture, layer * o.mipLevels, nullptr, init[layer].pSysMem, init[layer].SysMemPitch, 0);
+            }
+            if(o.mipLevels > 1) ctx->context->GenerateMips(t->srv);
         }
         t->generation = ctx->generation;
         ctx->live.link(t.get());
@@ -1497,6 +1520,12 @@ namespace yr {
                 return SUCCEEDED(ctx->device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &fs2, sizeof(fs2)))
                     && (fs2.OutFormatSupport2 & need2) == need2;
             }
+            // 밉 생성(spec-38 GB②)은 GenerateMips(MIP_AUTOGEN — 렌더 타깃·거르기 포함). 압축·정수·깊이는 늘 거짓
+            case FormatUsage::GENERATE_MIPS:
+                if(isCompressedFormat(format) || isDepthFormat(format) || integer) return false;
+                need = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_RENDER_TARGET
+                    | D3D11_FORMAT_SUPPORT_MIP_AUTOGEN;
+                break;
         }
         if(need == 0) {
             YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -5140,6 +5169,31 @@ namespace yr {
         ID3D11Resource* src = volume ? static_cast<ID3D11Resource*>(t->volume) : static_cast<ID3D11Resource*>(t->texture);
         TransferRecording::copyImage(src, mw, mh, false, DXGI_FORMAT_UNKNOWN, x, y, c->width, c->height, c->imageResource(),
             volume ? mip : mip + layer * t->mipLevels, volume ? layer : 0u);   // 서브리소스 = 밉 + 층 × 밉 수(3D 는 밉, z 는 상자)
+    }
+
+    void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t layerCount) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
+        if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
+        if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        if(t->mipLevels == 1) return;
+        const uint32_t count = yr::min(layerCount, t->layers - firstLayer);
+        if(firstLayer == 0 && count == t->layers) {   // 통째면 텍스처의 SRV 로
+            ctx->context->GenerateMips(t->srv);
+            return;
+        }
+        // 층 일부: 그 층들만 보는 2D 배열 뷰(모든 밉)를 잠깐 만들어 GenerateMips 의 범위로 씀(큐브도 면의 2D 배열 뷰를 받음)
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+        t->srv->GetDesc(&vd);
+        vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+        vd.Texture2DArray = { 0, t->mipLevels, firstLayer, count };
+        ID3D11ShaderResourceView* view = nullptr;
+        const HRESULT hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &view);
+        if(FAILED(hr)) { LOGWITH("TransferPass::generateMips: CreateShaderResourceView failed", static_cast<long>(hr)); return; }
+        ctx->context->GenerateMips(view);
+        release(view);
     }
 
     void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {

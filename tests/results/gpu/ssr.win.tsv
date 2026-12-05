@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/ssr	platform=win	config=Debug
 # size=256x144	frames=1,8	tol=0.001	depth_tol=0
-# allow=0	suite=311125bebe91	own=c4b6d23aad12	tree=16bdb32d3f23eeca227a3f1c836687d965621b9a
-# commit=14b4a41be7fcc97308d949c129795f71c358ecda	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T12:03:10	build_s=msvc_vulkan:0,msvc_d3d12:0,msvc_d3d11:0,msvc_gl3:0	mut=-
+# allow=0	suite=311125bebe91	own=c4b6d23aad12	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
+# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T13:47:01	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ssr_vulkan_f1	pass	0,0	106,106	0	same	2e7277ed67e79a74	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-vulkan	ssr_vulkan_f8	pass	0,0	106,106	0	same	2e7277ed67e79a74	ref	-	-	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	ssr_d3d11_f1	pass	0,0	90,82	0	same	69f297683d339d2e	within	0.00048828125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d11	ssr_d3d11_f8	pass	0,0	90,82	0	same	69f297683d339d2e	within	0.00048828125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	ssr_d3d12_f1	pass	0,0	130,125	0	same	2e7277ed67e79a74	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-d3d12	ssr_d3d12_f8	pass	0,0	130,125	0	same	2e7277ed67e79a74	same	0	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	ssr_opengl3_f1	pass	0,0	91,83	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
-gl3	ssr_opengl3_f8	pass	0,0	91,83	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	16bdb32d3f23	14b4a41be7fc+	2026-12-05
+vulkan	ssr_vulkan_f1	pass	0,0	101,101	0	same	2e7277ed67e79a74	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	ssr_vulkan_f8	pass	0,0	101,101	0	same	2e7277ed67e79a74	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	ssr_d3d11_f1	pass	0,0	82,79	0	same	69f297683d339d2e	within	0.00048828125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d11	ssr_d3d11_f8	pass	0,0	82,79	0	same	69f297683d339d2e	within	0.00048828125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	ssr_d3d12_f1	pass	0,0	120,121	0	same	2e7277ed67e79a74	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+d3d12	ssr_d3d12_f8	pass	0,0	120,121	0	same	2e7277ed67e79a74	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	ssr_opengl3_f1	pass	0,0	85,84	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+gl3	ssr_opengl3_f8	pass	0,0	85,84	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05

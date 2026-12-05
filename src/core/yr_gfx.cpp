@@ -9,7 +9,17 @@
 #include "yr_algorithm.h"
 #include "yr_unique_ptr.h"
 
+#include <atomic>
+
 namespace yr {
+    namespace {
+        std::atomic<uint32_t> gfxValidationErrors{ 0 };
+    }
+
+    uint32_t gfxValidationErrorCount() noexcept { return gfxValidationErrors.load(std::memory_order_relaxed); }
+
+    void detail::countGfxValidationError() noexcept { gfxValidationErrors.fetch_add(1, std::memory_order_relaxed); }
+
 
     // =====================================================================
     // vsync (창별 설정 - 값은 창 상태 안의 WindowGfx 에)

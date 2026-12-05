@@ -37,6 +37,7 @@
 #include "gfx/msaa_resolve_depth_nearest_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
+#include "gfx/mipgen_frag_yrsh.h"
 
 #include <cmath>
 #include <atomic>
@@ -219,10 +220,20 @@ namespace yr {
             }
         };
 
+        /// 밉 사슬 채우기 한 건(spec-38 GB② — TextureCreationOptions::generateMips·TransferPass::generateMips): 층 [firstLayer, +layerCount) 마다
+        /// 밉 m-1 을 읽어 밉 m 에 그립니다(전체 화면 삼각형 + 2×2 박스 셰이더 mipgen.frag — D3D12 에는 고정 기능 밉 생성이 없음).
+        /// 그리기라 DIRECT 목록에만 기록합니다. 시작과 끝 모두 그 층의 모든 밉이 텍스처의 노드 밖 상태(COMMON)입니다. 몸통은 텍스처 절.
+        struct MipChain {
+            D3D12Object* texture = nullptr;   // TextureObject(generateMips, 밉 2 이상)
+            uint32_t firstLayer = 0, layerCount = 1;
+            void record(ID3D12GraphicsCommandList* list) const;
+        };
+
         /// 업로드 명령 목록(COPY 큐)과 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
         struct UploadRecorder {
             ID3D12GraphicsCommandList* list{};        // COPY 형. 제출 직후 다시 열 수 있어 하나를 계속 씀
             ID3D12CommandAllocator* allocator{};      // 열려 있으면 그 할당자. 없으면 닫힌 것
+            Array<MipChain> mipChains;                // 복사가 끝난 뒤 그래픽스 큐에서 채울 밉 사슬(generateMips — submitUploads)
             Array<D3D12Object*> stamps;         // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
             uint32_t depth = 0;                       // beginUploadBatch 중첩 깊이
         };
@@ -587,7 +598,8 @@ namespace yr {
         /// 셰이더 resolve(spec-04q G9b — 깊이 모드 전부, 색 SAMPLE_ZERO)의 디바이스 공용 객체: 본체 SRV 하나(t0, space0)의 표 하나짜리 루트 서명,
         /// (결과 포맷, 종류)마다 PSO(전체 화면 삼각형, 깊이는 늘 통과·쓰기 / 색은 깊이 끔). 처음 쓸 때 만들고 디바이스와 함께 놓습니다.
         struct ResolveKit {
-            enum Kind : uint32_t { COLOR_SAMPLE_ZERO, DEPTH_NEAREST, DEPTH_SAMPLE_ZERO, DEPTH_FARTHEST, KIND_COUNT };
+            /// MIP_BOX 는 밉 생성(spec-38 GB② — 같은 루트 서명: SRV 하나, 원본은 층 하나의 2D 배열 뷰)의 색 PSO 입니다.
+            enum Kind : uint32_t { COLOR_SAMPLE_ZERO, DEPTH_NEAREST, DEPTH_SAMPLE_ZERO, DEPTH_FARTHEST, MIP_BOX, KIND_COUNT };
             struct Entry {
                 DXGI_FORMAT format;
                 uint32_t kind;
@@ -622,16 +634,16 @@ namespace yr {
                     if(FAILED(*hr)) return nullptr;
                 }
                 const unsigned char* const DATA[KIND_COUNT] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
-                    msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh };
+                    msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, mipgen_frag_yrsh };
                 const size_t SIZE[KIND_COUNT] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
-                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size };
+                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, mipgen_frag_yrsh_size };
                 ShaderBlob vsBlob, psBlob;
                 size_t vsSize = 0, psSize = 0;
                 const void* vsCode = ShaderBlob::open(msaa_resolve_vert_yrsh, msaa_resolve_vert_yrsh_size, &vsBlob) == ShaderBlob::Result::OK
                     ? vsBlob.code(ShaderTarget::DXIL, &vsSize) : nullptr;
                 const void* psCode = ShaderBlob::open(DATA[kind], SIZE[kind], &psBlob) == ShaderBlob::Result::OK ? psBlob.code(ShaderTarget::DXIL, &psSize) : nullptr;
                 if(!vsCode || !psCode) { *hr = E_FAIL; return nullptr; }
-                const bool depth = kind != COLOR_SAMPLE_ZERO;
+                const bool depth = kind != COLOR_SAMPLE_ZERO && kind != MIP_BOX;
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
                 pd.pRootSignature = root;
                 pd.VS = { vsCode, vsSize };
@@ -742,6 +754,7 @@ namespace yr {
                 ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
             };
             ID3D12GraphicsCommandList* readbackList{};     // DIRECT. 요청마다 열고 바로 내므로 하나를 계속 씀
+            ID3D12GraphicsCommandList* mipList{};          // DIRECT. 업로드 뒤 밉 생성(spec-38 GB②, submitUploads)마다 열고 바로 냄
             /// 간접 인자 하나짜리 명령 서명(spec-34 IBa): 0 정점 그리기 · 1 인덱스 그리기 · 2 디스패치. 간격은 인자 구조체 크기.
             /// 간접 용도 저장 버퍼를 처음 만들 때(tick) 만듭니다. 루트 인자를 바꾸지 않으므로 루트 서명 없이 만듭니다.
             ID3D12CommandSignature* indirectSignatures[3]{};
@@ -794,6 +807,7 @@ namespace yr {
                 }
                 for(D3D12Object* o : upload.stamps) o->uploadSerial = 0;   // 실행되지 않음 → 기다릴 것 없음
                 upload.stamps.clear();
+                upload.mipChains.clear();
                 upload.allocator = nullptr;
                 upload.depth = 0;
                 recording = false;
@@ -824,6 +838,7 @@ namespace yr {
                     p.lost = true;
                 }
                 release(readbackList);
+                release(mipList);
                 for(ID3D12CommandSignature*& sig : indirectSignatures) release(sig);
                 for(StrideSignature& e : strideSignatures) release(e.signature);
                 strideSignatures.clear();
@@ -885,7 +900,7 @@ namespace yr {
                 auto msg = static_cast<D3D12_MESSAGE*>(::operator new(size));
                 if(SUCCEEDED(q->GetMessage(i, msg, &size))) {
                     // 손상·오류는 엔진이 막지 못한 잘못된 사용이므로 알립니다(시험이 알림 수로 셈). 경고 이하는 로그만.
-                    if(msg->Severity <= D3D12_MESSAGE_SEVERITY_ERROR) YR_DEBUG_ALERT("D3D12 debug:", static_cast<int>(msg->Severity), msg->pDescription);
+                    if(msg->Severity <= D3D12_MESSAGE_SEVERITY_ERROR) YR_GFX_VALIDATION_ERROR("D3D12 debug:", static_cast<int>(msg->Severity), msg->pDescription);
                     else LOGWITH("D3D12 debug:", static_cast<int>(msg->Severity), msg->pDescription);
                 }
                 ::operator delete(msg);
@@ -1499,6 +1514,18 @@ namespace yr {
             void releaseGpu() override { release(alloc); }
         };
 
+        /// 그래픽스 큐 명령 할당자를 그 제출 번호가 끝날 때까지 쥐는 껍데기(업로드 뒤 밉 생성 — spec-38 GB②, submitUploads).
+        /// 놓이면 할당자가 gq.freeAllocators 로 돌아갑니다(디바이스를 놓을 때도 이 껍데기가 먼저 놓이고 그 뒤 freeAllocators 가 풀림).
+        struct AllocatorObject : D3D12Object {
+            ID3D12CommandAllocator* allocator{};
+
+            ~AllocatorObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(allocator) ctx->gq.freeAllocators.pushBack(allocator);
+                allocator = nullptr;
+            }
+        };
+
         /// hostWrite 면 UPLOAD 힙(GENERIC_READ, 계속 매핑), 아니면 DEFAULT 힙(COMMON — 업로드가 암묵 승격으로 씀).
         /// unordered 면 UAV 를 허용합니다(쓰는 저장 버퍼, DEFAULT 힙만).
         HRESULT createD3D12Buffer(uint64_t size, bool hostWrite, D3D12MA::Allocation** alloc, uint8_t** mapped, bool unordered = false) {
@@ -1623,6 +1650,40 @@ namespace yr {
                 const uint64_t copySerial = c.signal();
                 c.pending.back().allocators.pushBack(u.allocator);
                 g.queue->Wait(c.fence, copySerial);   // 이 뒤의 그래픽스 큐 제출은 복사가 끝난 뒤에 실행됨
+                if(!u.mipChains.empty()) {
+                    // 밉 생성(spec-38 GB②): COPY 큐는 그리지 못하므로 복사를 기다린 그래픽스 큐에 DIRECT 목록을 따로 냅니다. 할당자는 이 업로드의
+                    // 번호가 끝나면 돌아옵니다(껍데기를 stamps 에 넣어 번호를 찍음). 실패하면 밉이 정해지지 않은 채 남고 로그만 남깁니다
+                    // (복사는 이미 냈으므로 텍스처 생성은 되돌리지 않음).
+                    auto holder = makeUnique<AllocatorObject>();
+                    HRESULT mh = S_OK;
+                    if(!g.freeAllocators.empty()) {
+                        holder->allocator = g.freeAllocators.back();
+                        g.freeAllocators.popBack();
+                        mh = holder->allocator->Reset();
+                    }
+                    else {
+                        mh = ctx->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&holder->allocator));
+                    }
+                    if(SUCCEEDED(mh)) {
+                        if(ctx->mipList) mh = ctx->mipList->Reset(holder->allocator, nullptr);
+                        else mh = ctx->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, holder->allocator, nullptr, IID_PPV_ARGS(&ctx->mipList));
+                    }
+                    if(SUCCEEDED(mh)) {
+                        for(const MipChain& m : u.mipChains) m.record(ctx->mipList);
+                        mh = ctx->mipList->Close();
+                    }
+                    if(SUCCEEDED(mh)) {
+                        ID3D12CommandList* mipLists[] = { ctx->mipList };
+                        g.queue->ExecuteCommandLists(1, mipLists);
+                    }
+                    else {
+                        LOGWITH("Failed to record mip generation after an upload; those mips stay undefined", static_cast<long>(mh));
+                    }
+                    holder->generation = ctx->generation;
+                    holder->uploadSerial = UNSUBMITTED;
+                    u.stamps.pushBack(holder.get());
+                    ctx->releaseWhenDone(holder.release());
+                }
                 serial = ctx->recording ? ctx->recordingSerial : signal();
             }
             else {
@@ -1630,6 +1691,7 @@ namespace yr {
             }
             for(D3D12Object* o : u.stamps) o->uploadSerial = serial;
             u.stamps.clear();
+            u.mipChains.clear();
             u.allocator = nullptr;
             g.onSubmitted();   // 실패했어도 번호 0 으로 다시 판정하면 바로 놓임(기록 중이면 아직 nextRelease 에 남음)
             collectRetired();
@@ -2155,10 +2217,19 @@ namespace yr {
             /// 색이면 COMMON(읽기는 암묵 승격, 노드 경계에서 쇠퇴 — 데이터 텍스처와 같음), 깊이면 SHADER_READ 고정(깊이 리소스는 암묵 승격이
             /// 없어 명시 상태로 둠)이고, 패스는 그 하위 자원만 state → 그리기 상태 → state 로 명시 전이합니다(state 는 바뀌지 않음).
             bool renderTarget = false;
+            /// TextureCreationOptions::generateMips(spec-38 GB②): 밉 m 을 그리는 뷰(MipChain). 층 우선으로 (층, 밉 m = 1 ~) 마다 한 칸 —
+            /// SRV 는 밉 m-1 의 층 하나 2D 배열 뷰(셰이더에 보이는 힙), RTV 는 밉 m. 밉이 1 이면 비어 있음.
+            bool generateMips = false;
+            DescriptorAllocator::Range mipGenSrv;    // cbvSrvGpu
+            DescriptorAllocator::Range mipGenRtv;    // rtvCpu
+            ID3D12PipelineState* mipPso{};           // ctx->resolve 의 MIP_BOX PSO(디바이스 수명 — 여기서 놓지 않음)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
+                if(mipGenSrv.block) ctx->cbvSrvGpu.free(&mipGenSrv);
+                if(mipGenRtv.block) ctx->rtvCpu.free(&mipGenRtv);
+                mipPso = nullptr;
                 if(srv.block) ctx->srvCpu.free(&srv);
                 if(uav.block) ctx->srvCpu.free(&uav);
                 if(mipSrv.block) ctx->srvCpu.free(&mipSrv);
@@ -2167,6 +2238,54 @@ namespace yr {
                 resource = nullptr;
             }
         };
+
+        void MipChain::record(ID3D12GraphicsCommandList* list) const {
+            auto t = static_cast<TextureObject*>(texture);
+            const uint32_t mips = t->mipLevels;
+            ID3D12DescriptorHeap* heaps[] = { ctx->cbvSrvGpu.blocks[0]->heap };
+            list->SetDescriptorHeaps(1, heaps);
+            list->SetGraphicsRootSignature(ctx->resolve.root);
+            list->SetPipelineState(t->mipPso);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            D3D12_RESOURCE_BARRIER b{};
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource = t->resource;
+            for(uint32_t layer = firstLayer; layer < firstLayer + layerCount; ++layer) {
+                const UINT base = layer * mips;   // 서브리소스 = 밉 + 층 × 밉 수
+                // 밉 0: 노드 밖 상태 → 셰이더 읽기
+                b.Transition.Subresource = base;
+                b.Transition.StateBefore = t->state;
+                b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                list->ResourceBarrier(1, &b);
+                for(uint32_t m = 1; m < mips; ++m) {
+                    // 밉 m: 노드 밖 상태 → 그리기, 그린 뒤 셰이더 읽기(다음 밉의 원본)
+                    b.Transition.Subresource = base + m;
+                    b.Transition.StateBefore = t->state;
+                    b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                    list->ResourceBarrier(1, &b);
+                    const uint32_t w = yr::max(1u, t->width >> m), h = yr::max(1u, t->height >> m);
+                    const D3D12_VIEWPORT vp{ 0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f };
+                    const D3D12_RECT sc{ 0, 0, LONG(w), LONG(h) };
+                    list->RSSetViewports(1, &vp);
+                    list->RSSetScissorRects(1, &sc);
+                    const uint32_t i = layer * (mips - 1) + (m - 1);
+                    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = ctx->rtvCpu.cpu(t->mipGenRtv, i);
+                    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                    list->SetGraphicsRootDescriptorTable(0, ctx->cbvSrvGpu.gpu(t->mipGenSrv, i));
+                    list->DrawInstanced(3, 1, 0, 0);
+                    b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                    b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                    list->ResourceBarrier(1, &b);
+                }
+                // 끝: 그 층의 모든 밉을 셰이더 읽기 → 노드 밖 상태로
+                for(uint32_t m = 0; m < mips; ++m) {
+                    b.Transition.Subresource = base + m;
+                    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                    b.Transition.StateAfter = t->state;
+                    list->ResourceBarrier(1, &b);
+                }
+            }
+        }
     }
 
     // ---- 샘플러 --------------------------------------------------------------------------------
@@ -2291,6 +2410,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
         }
+        // 밉 생성(spec-38 GB②): 2D·큐브·2D 배열, 그릴 수 있는 포맷만(그리기 길 — MipChain)
+        if(o.generateMips && (volume || !supportsFormat(o.format, FormatUsage::GENERATE_MIPS))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
+            return {};
+        }
         // 깊이(renderTarget)는 TYPELESS 로 만들고 색 포맷 뷰로 읽음(패스의 sampledAfter 깊이와 같은 짝 — makeTarget). 지원 검사는 그 뷰 포맷으로
         DXGI_FORMAT resourceFormat = format, srvFormat = format;
         if(o.format == TextureFormat::D24_UNORM_S8_UINT) { resourceFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
@@ -2328,6 +2452,7 @@ namespace yr {
         t->engineFormat = o.format;
         t->storage = o.storage;
         t->renderTarget = o.renderTarget;
+        t->generateMips = o.generateMips;
         t->arrayType = array;
         t->width = o.width;
         t->height = o.height;
@@ -2368,10 +2493,11 @@ namespace yr {
         const bool integerTarget = o.renderTarget && !depthFormat && formatBaseType(o.format) != ShaderBaseType::FLOAT;
         if(o.renderTarget) rd.Flags = depthFormat ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         if(integerTarget) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if(o.generateMips) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;   // 밉 m 에 그림(MipChain) — 할당도 전용(아래, 첫 그리기 전 초기화 불요)
         t->state = depthFormat ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_COMMON;
         D3D12MA::ALLOCATION_DESC ad{};
         ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
-        if(o.renderTarget) ad.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;
+        if(o.renderTarget || o.generateMips) ad.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;
         HRESULT hr = ctx->memory->CreateResource(&ad, &rd, t->state, nullptr, &t->alloc, IID_NULL, nullptr);
         if(SUCCEEDED(hr)) {
             t->resource = t->alloc->GetResource();
@@ -2433,6 +2559,41 @@ namespace yr {
             }
         }
 
+        // 밉 생성(spec-38 GB②)의 뷰: (층, 밉 m = 1 ~) 마다 원본 SRV(밉 m-1, 층 하나의 2D 배열 — mipgen.frag)와 RTV(밉 m). PSO 는 포맷마다 하나
+        if(o.generateMips && o.mipLevels > 1) {
+            const uint32_t n = t->layers * (o.mipLevels - 1);
+            hr = ctx->rtvCpu.allocate(ctx->device, n, &t->mipGenRtv);
+            if(SUCCEEDED(hr)) {
+                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 세트 변형을 만들 수 있음
+                if(ctx->pool) lock.lock();
+                hr = ctx->cbvSrvGpu.allocate(ctx->device, n, &t->mipGenSrv);
+            }
+            if(SUCCEEDED(hr)) t->mipPso = ctx->resolve.get(ctx->device, format, ResolveKit::MIP_BOX, &hr);
+            if(FAILED(hr)) {
+                detail::setGfxResult(toResult(hr), hr);
+                return {};
+            }
+            for(uint32_t layer = 0; layer < t->layers; ++layer) {
+                for(uint32_t m = 1; m < o.mipLevels; ++m) {
+                    const uint32_t i = layer * (o.mipLevels - 1) + (m - 1);
+                    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+                    sd.Format = srvFormat;
+                    sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+                    sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                    sd.Texture2DArray.MostDetailedMip = m - 1;
+                    sd.Texture2DArray.MipLevels = 1;
+                    sd.Texture2DArray.FirstArraySlice = layer;
+                    sd.Texture2DArray.ArraySize = 1;
+                    ctx->device->CreateShaderResourceView(t->resource, &sd, ctx->cbvSrvGpu.cpu(t->mipGenSrv, i));
+                    D3D12_RENDER_TARGET_VIEW_DESC rv{};
+                    rv.Format = format;
+                    rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+                    rv.Texture2DArray = { m, layer, 1, 0 };
+                    ctx->device->CreateRenderTargetView(t->resource, &rv, ctx->rtvCpu.cpu(t->mipGenRtv, i));
+                }
+            }
+        }
+
         // 데이터 없는 패스 타깃(spec-38 GB①): 내용은 정해지지 않고 처음 상태를 생성 때 골랐으니 올릴 것이 없습니다(업로드 번호 0 — 바로 씀).
         if(o.renderTarget && !o.data) return Texture(adopt(std::move(t)));
 
@@ -2454,9 +2615,11 @@ namespace yr {
             return {};
         }
         // 데이터 없는 저장 텍스처는 0 으로 시작합니다(밉 1 이라 서브리소스 하나).
+        // 밉 생성(generateMips)이면 원본은 층마다 밉 0 만이라 밉 0 서브리소스만 옮기고, 나머지는 복사 뒤 그래픽스 큐가 그립니다(upload.mipChains).
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
         ID3D12Resource* stagingResource = staging->alloc->GetResource();
         for(uint32_t i = 0; i < subresources; ++i) {
+            if(o.generateMips && i % o.mipLevels != 0) continue;
             const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& fp = footprints[i];
             const size_t rowBytes = static_cast<size_t>(rowSizes[i]);
             const size_t slicePitch = size_t(fp.Footprint.RowPitch) * rows[i];   // 3D 는 z 조각마다(그 밖은 조각 하나)
@@ -2483,6 +2646,7 @@ namespace yr {
             ctx->upload.list->CopyTextureRegion(&dst, 0, 0, 0, &from, nullptr);
         }
         stampUpload(t.get(), std::move(staging));
+        if(o.generateMips && o.mipLevels > 1) ctx->upload.mipChains.pushBack({ t.get(), 0, t->layers });
 
         hr = finishCreationUpload();
         if(FAILED(hr)) {   // 실행되지 않음(번호 0)
@@ -2560,6 +2724,11 @@ namespace yr {
                     ? D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE | D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD : D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
                 return (fs.Support1 & need1) == need1 && (fs.Support2 & need2) == need2;
             }
+            // 밉 생성(spec-38 GB②)은 그리기 길(MipChain): 원본을 읽고(texelFetch) 밉에 그림. 압축·정수·깊이는 늘 거짓
+            case FormatUsage::GENERATE_MIPS:
+                if(isCompressedFormat(format) || isDepthFormat(format) || integer) return false;
+                need = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_LOAD | D3D12_FORMAT_SUPPORT1_RENDER_TARGET;
+                break;
         }
         if(need == D3D12_FORMAT_SUPPORT1_NONE) {
             YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -7357,6 +7526,19 @@ namespace yr {
         d->rec.markUsed(t->graphicsUse);
     }
 
+    void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t layerCount) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
+        if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
+        if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        if(t->mipLevels == 1) return;
+        const MipChain chain{ t, firstLayer, yr::min(layerCount, t->layers - firstLayer) };
+        chain.record(d->rec.list);
+        d->rec.markUsed(t->graphicsUse);
+    }
+
     void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {
         auto d = static_cast<TransferData*>(state);
         if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
@@ -8241,6 +8423,7 @@ namespace yr {
             rd.MipLevels = 1;
             rd.Format = resourceFormat;
             rd.SampleDesc.Count = samples;
+            rd.SampleDesc.Quality = samples > 1 ? D3D12_STANDARD_MULTISAMPLE_PATTERN : 0;   // 파이프라인(createPipeline)·패스 타깃과 같은 표준 패턴
             rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
             rd.Flags = isDepth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
             if(isDepth && !sampled) rd.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;

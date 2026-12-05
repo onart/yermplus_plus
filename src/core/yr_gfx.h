@@ -11,6 +11,10 @@
 
 // GPU 측정·디버그 이름 빌드 스위치 YR_GPU_PROFILE 는 yr_gfx_resource.h 가 정합니다(핸들의 디버그 이름 칸이 그 헤더에 있음).
 
+// YR_GFX_VALIDATION_ERROR(...): 백엔드의 검증 계층·디버그 메시지 콜백이 오류를 받았을 때. gfxValidationErrorCount 를 올리고 YR_DEBUG_ALERT 로
+// 알립니다(부르는 쪽이 yr_log.h 를 include).
+#define YR_GFX_VALIDATION_ERROR(...) do { ::yr::detail::countGfxValidationError(); YR_DEBUG_ALERT(__VA_ARGS__); } while (0)
+
 namespace yr {
     /// 빌드된 백엔드의 클립 공간 규약. 투영·역투영·절두체 함수에 넘깁니다(yr_projection.h).
     /// GL(4.6)은 glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE) 이라 STANDARD 입니다. UPPER_LEFT 는 렌더 타깃의 행 순서를 D3D 와 같게
@@ -31,8 +35,14 @@ namespace yr {
     /// 링크된 백엔드가 읽는 셰이더 블롭 대상(1 << ShaderTarget 의 합 — Vulkan SPIRV, D3D11 DXBC, D3D12 DXIL, GL GLSL, GLES ESSL|ESSL_FETCH,
     /// WebGL ESSL, WebGPU WGSL). 곁 팩을 붙일 때 attachAssetPack(path, shaderTargets)에 넘깁니다(spec-26, platform/yr_file.h).
     uint32_t backendShaderTargets() noexcept;
+    /// 지금까지 백엔드 검증 계층·디버그 메시지가 오류로 보낸 수(Vulkan severity ≥ ERROR, D3D12·D3D11 심각도 ≤ ERROR, GL DEBUG_TYPE_ERROR,
+    /// WebGPU 잡히지 않은 오류). 엔진이 막지 못한 잘못된 사용입니다. 릴리스에서도 셉니다(검증 계층을 켰을 때). gputest 는 0 이 아니면 실패.
+    /// 일부러 틀린 값을 넣어 거절을 보는 YR_DEBUG_ALERT 는 세지 않습니다(debugAlertCount 와 따로).
+    uint32_t gfxValidationErrorCount() noexcept;
 
     namespace detail {
+        /// YR_GFX_VALIDATION_ERROR 가 부릅니다(gfxValidationErrorCount 를 올림). 어느 스레드에서 불러도 됩니다.
+        void countGfxValidationError() noexcept;
         /// 프레임 트리거가 싱크를 다 돈 뒤 부릅니다. 기록했지만 아직 내지 않은 병렬 노드(싱크가 표시하지 못해 조인하지 않은 것 등)를
         /// 도는 순서대로 냅니다. 링크된 백엔드가 정의합니다(직렬 백엔드는 빈 구현).
         void flushGraphicsFrame();

@@ -1,0 +1,12 @@
+# testrec_mut=1	test=gpu/mipgen	platform=win	total=8
+# killed=8	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=2c9fb885e66e7e9a341f695c7d31c8eb42fd1a66	commit=95d77da416eaba86dfb351da72136346491a61c6	date=2026-12-05T13:55:25
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/vulkan/yr_gfx_vulkan.cpp	275	blit 원본 밉 m-1 → 0	killed	mipgen(vulkan) pixels	f63adfb8e52a8ca8c60ec2b0dec967ce89ccf0f9	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	9537	generateMips 층 범위 무시(전부)	killed	mipgen(vulkan) pixels	f63adfb8e52a8ca8c60ec2b0dec967ce89ccf0f9	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	2270	서술자 번호에서 층 뺌	killed	mipgen(d3d12) pixels+validation	7a479d62520574b7f197dafe60adc9f335c746e9	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	7536	generateMips 층 범위 무시(전부)	killed	mipgen(d3d12) pixels	7a479d62520574b7f197dafe60adc9f335c746e9	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	2582	원본 SRV 밉 m-1 → 0	killed	mipgen(d3d12) pixels	7a479d62520574b7f197dafe60adc9f335c746e9	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/shaders/gfx/mipgen.frag	14	mipgen.frag 가장자리 자름 뺌	killed	mipgen(d3d12) pixels (odd)	2dabc21e0f293b20a414a2201946bbbf5842de20	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/gfx/d3d11/yr_gfx_d3d11.cpp	5191	임시 SRV 층 범위 무시	killed	mipgen(d3d11) pixels	2daae5fc14af686626df9e79a121ee45c9bd4d6c	2c9fb885e66e	95d77da416ea+	2026-12-05
+src/gfx/gl/yr_gfx_gl.cpp	4474	glTextureView 층 범위 무시	killed	mipgen(gl3) pixels	6204e639755d4e91094e6174dc63dfc5d89025e2	2c9fb885e66e	95d77da416ea+	2026-12-05

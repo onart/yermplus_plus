@@ -235,6 +235,9 @@ namespace yr {
         /// (copySource·keepSamples·shareFrom, 표본 수 > 1), 사슬 첨부에 텍스처를 줌, renderTarget 텍스처를 storage 로도 만듦.
         /// UNSUPPORTED — renderTarget 을 3D 텍스처로 만듦. 크기가 그 밉과 다르면 이것이 아니라 INVALID_ARGUMENT·TARGET_SIZE 입니다.
         TEXTURE_TARGET,
+        /// UNSUPPORTED: 밉 생성(spec-38 GB②, TextureCreationOptions::generateMips)을 못 함 — 압축·정수·깊이 포맷, 3D 텍스처, 장치가 그 포맷으로
+        /// 밉을 못 만듦(Graphics::supportsFormat(f, GENERATE_MIPS) 거짓).
+        MIP_GENERATION,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
@@ -405,6 +408,10 @@ namespace yr {
         STORAGE,
         /// 저장 텍스처로 한 디스패치 안에서 읽고 씀(한정자 없음). 백엔드마다 좁습니다(WebGPU 는 R32_FLOAT 만, D3D 는 R32 밖이 장치 능력에 달림).
         STORAGE_READ_WRITE,
+        /// 밉 생성(spec-38 GB②, TextureCreationOptions::generateMips·TransferPass::generateMips). 압축·정수·깊이 포맷은 늘 거짓이고, 나머지는
+        /// 장치가 그 포맷을 거르고 쓸 수 있어야 합니다(Vulkan 선형 blit, D3D11 MIP_AUTOGEN, GL·GLES·WebGL 필터 + 색 타깃, D3D12·WebGPU 색 타깃 —
+        /// 예: GLES·WebGL 의 R32_FLOAT 는 거짓). 표본 수는 1 만.
+        GENERATE_MIPS,
     };
 
     /// 블록 하나의 바이트 수. 비압축 포맷은 1×1 블록이라 텍셀 하나의 바이트 수입니다. NONE·열거형 밖은 0.
@@ -967,7 +974,7 @@ namespace yr {
         TextureFormat format = TextureFormat::RGBA8_UNORM;
         uint32_t width = 0;
         uint32_t height = 0;
-        /// 밉 수준 수(1 이상). 데이터에 모든 수준이 들어 있어야 합니다(밉 생성은 G5).
+        /// 밉 수준 수(1 이상). 데이터에 모든 수준이 들어 있어야 합니다(generateMips 면 밉 0 만).
         uint32_t mipLevels = 1;
         /// TEXTURE_2D_ARRAY 의 층 수(1 이상). 다른 타입은 1 이어야 합니다(큐브의 면 6 은 타입이 정함). 아니면 INVALID_ARGUMENT.
         uint32_t arrayLayers = 1;
@@ -999,6 +1006,11 @@ namespace yr {
         /// FORMAT_DEPTH_TARGET), 샘플링도 되어야 합니다(FORMAT_SAMPLED). 모든 밉·층은 패스 밖에서 늘 셰이더가 읽는 상태라 다른 노드에서 바로
         /// 세트에 넣어 읽습니다(그 패스를 든 노드를 선행으로 거는 것은 윗단). 깊이 포맷 텍스처는 세트에서 깊이 값(float)으로 읽힙니다.
         bool renderTarget = false;
+        /// 밉 생성(spec-38 GB②): data 는 면(큐브)·층(배열)마다 밉 0 만 이어 붙이고, 올릴 때 밉 1 ~ mipLevels-1 을 2×2 박스(홀수 크기는 가장자리
+        /// 텍셀을 다시 씀)로 채웁니다. sRGB 는 선형에서 평균합니다. 결과는 백엔드마다 조금 다를 수 있습니다(고정 기능·blit·그리기 셰이더).
+        /// TransferPass::generateMips 로 다시 채울 수도 있습니다(renderTarget·storage 로 밉 0 에 쓴 뒤 등). data 가 nullptr 이면(renderTarget·storage)
+        /// 올릴 때는 채우지 않습니다. 2D·큐브·2D 배열만 되고 포맷은 supportsFormat(f, GENERATE_MIPS) 여야 합니다(아니면 UNSUPPORTED, MIP_GENERATION).
+        bool generateMips = false;
     };
 
     class Texture : public detail::GfxHandle<Texture> {
