@@ -6176,7 +6176,8 @@ namespace yr {
     //   상태 추적(TextureObject::state)은 바뀌지 않고, 저장 리소스는 노드 사이 COMMON 규칙(컴퓨트 노드 절)을 지킵니다. 업로드 힙 버퍼(갱신
     //   가능 저장 버퍼)는 GENERIC_READ 고정이라 전이하지 않습니다. D3D12 의 전이는 Vulkan 의 레이아웃 전이와 실행·메모리 의존을 함께 맡습니다.
     // 읽기: 요청 때 원본 → READBACK 힙 버퍼(늘 COPY_DEST, Vulkan 의 HOST_CACHED 중간 버퍼 자리) 복사를 그래픽스 큐에 바로 냅니다.
-    //   직렬 노드가 기록 중이면 번호를 그 노드의 것으로 씁니다(신호는 그 노드의 묶음이 겖). 그 번호가 끝나면 펌프가 콜백.
+    //   쌓인 노드(직렬 노드 기록 중이면 앞의 병렬 노드)를 먼저 낸 뒤 냅니다. 직렬 노드가 기록 중이면 번호를 그 노드의 것으로 씁니다(신호는
+    //   그 노드의 묶음이 겖). 그 번호가 끝나면 펌프가 콜백.
 
     namespace {
         struct CopyTargetObject : D3D12Object {
@@ -6477,7 +6478,7 @@ namespace yr {
                 HRESULT hr = ctx->readbackList->Close();
                 uint64_t serial = 0;
                 if(SUCCEEDED(hr)) {
-                    if(!ctx->recording) submitPending();   // 먼저 돈 노드를 먼저 냄(그래프 실행 밖이면 쌓인 것이 없음)
+                    submitPending();   // 먼저 돈 노드를 먼저 냄 — 직렬 노드 기록 중이면 앞의 병렬 노드까지(그 노드는 아직 쌓이지 않음), 그래프 실행 밖이면 쌓인 것이 없음
                     ID3D12CommandList* lists[] = { ctx->readbackList };
                     ctx->gq.queue->ExecuteCommandLists(1, lists);
                     serial = ctx->recording ? ctx->recordingSerial : signal();   // 기록 중이면 그 노드의 묶음 신호가 끝냄

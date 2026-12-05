@@ -1,0 +1,15 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// readbackorder 블록: 저장 버퍼 uint 넷에 이번 프레임 도장을 씁니다 — (frame, frame × 3 + 1, ~frame, 0x5EADBAC0).
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Stamp { uint v[]; } stamp;
+
+layout(push_constant) uniform Push { uvec4 info; } pc;
+
+void main() {
+    stamp.v[0] = pc.info.x;
+    stamp.v[1] = pc.info.x * 3u + 1u;
+    stamp.v[2] = ~pc.info.x;
+    stamp.v[3] = 0x5EADBAC0u;
+}

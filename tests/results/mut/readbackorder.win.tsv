@@ -1,0 +1,5 @@
+# testrec_mut=1	test=gpu/readbackorder	platform=win	total=1
+# killed=1	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=bc2654b6134c891796640e2f5f0cca3683cfa26e	commit=47ddf6508ec6d5a66c21b5f28870da63f8f7dde0	date=2026-12-05T18:57:33
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/d3d12/yr_gfx_d3d12.cpp	6481	R1 readback during serial node recording skips submitPending (the bug before the fix)	killed	gpu/readbackorder(d3d12, frame N reads frame N-1)	41eabce95f10ff3f34b5b75227ba4ea177a2ebbd	bc2654b6134c	47ddf6508ec6+	2026-12-05

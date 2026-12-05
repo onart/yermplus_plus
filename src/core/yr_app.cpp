@@ -11,6 +11,8 @@
 
 #include "yr_unique_ptr.h"
 
+#include <cstdlib>
+
 namespace yr {
     struct MainWindowHolder{
         pWindow p;
@@ -48,6 +50,25 @@ namespace yr {
             return false;
         }
         GraphicsConfig graphicsConfig{};
+        {   // 시험·진단: YR_GFX_RECORD_THREADS=N 이면 병렬 기록 스레드 N(기본 0 — 병렬 표시 무시, 앱 설정 자리가 생기면 그쪽이 정함)
+#   if defined(_MSC_VER)
+#       pragma warning(push)
+#       pragma warning(disable: 4996)   // getenv: 읽기만
+#   endif
+            const char* threads = std::getenv("YR_GFX_RECORD_THREADS");
+#   if defined(_MSC_VER)
+#       pragma warning(pop)
+#   endif
+            if(threads) {
+                char* end = nullptr;
+                const unsigned long n = std::strtoul(threads, &end, 10);
+                if(end != threads && !*end && n <= 64) {
+                    graphicsConfig.recordThreads = uint32_t(n);
+                    LOGWITH("YR_GFX_RECORD_THREADS:", graphicsConfig.recordThreads);
+                }
+                else LOGWITH("YR_GFX_RECORD_THREADS ignored (0..64):", threads);
+            }
+        }
         detail::loadGpuProfileModule();   // GPU 측정 모듈은 그래픽스 초기화 전에(spec-29 GT — 필요한 확장·기능을 알림)
         detail::setGfxTickThread();   // 이 스레드가 tick(병렬 기록 콜백의 금지 함수 검사가 씀)
         if(!Graphics::init(graphicsConfig)) {   // 실패하면 아무것도 남기지 않습니다

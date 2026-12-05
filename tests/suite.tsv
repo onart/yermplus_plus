@@ -86,6 +86,7 @@ gpu	mipgen	256x64	3	2	0	107	-	-	-	밉 생성이 CPU 2×2 박스 사슬과 맞음
 gpu	mipgen_draw	256x64	3	2	0	107	-	-	block=mipgen,env=YR_VK_MIPGEN_DRAW=1,android_allow:112	Vulkan 밉 생성 그리기 길 판(spec-38 GB② — YR_VK_MIPGEN_DRAW=1 이면 선형 blit 이 되는 포맷도 mipgen.frag 로 그림, 다른 백엔드는 무시), 블록 자체 검사·허용은 mipgen 과 같음(vulkan 그림이 d3d12 와 바이트 같음). android_allow 112: 그리기 기준이면 S23 gles3 가 홀수 띠 22 + 층 0 띠 85(GLES 는 모든 층) + sRGB 층 반올림 몇 픽셀(blit 기준에서도 5)
 gpu	texupdate	256x64	3	0	0	0	-	-	-	텍스처 부분 갱신이 CPU 모형과 같음(spec-38 GB③: 2D·배열·큐브·3D·BGRA8·BC4 사각형, rowBytes, 매 프레임 스트림, 노드 사이 갱신의 큐 순서, renderTarget 위 덮기, generateMips 다시 채움), 거절은 false·내용 그대로, 깊이 + updatable 은 DEPTH_TEXTURE
 gpu	stencilread	256x64	3	0	0	0	-	-	-	스텐실 읽기가 CPU 기대와 텍셀마다 정확히 맞음(spec-38 GB④: 자체 패스 store DISCARD·REPLACE·PLUS1_CLAMP, 2D 배열 층·큐브 면 6 층 텍스처 타깃), 접근자, 거절 여덟 — GLES·WebGL 은 거절만 보고 skipped
+gpu	readbackorder	64x64	3	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2	직렬 노드의 기록 콜백 안 읽기가 앞서 돈 병렬 노드(컴퓨트 도장) 뒤에 실행되는지 — 노드가 돈 프레임마다 읽기가 그 프레임 도장과 같음(블록 자체 검사), 병렬 기록은 Vulkan·D3D12 만(다른 백엔드는 직렬로 같은 검사), 그림은 지우기만
 gpu	depthpyramid_nearest	256x144	3	0	0	0	-	-	block=depthpyramid,env=YR_DEPTHPYRAMID=nearest	NEAREST 판(RT4e): 블록이 CPU 최대 피라미드와 텍셀마다 맞춤
 gpu	ssao	256x144	1,5,6,7	0.005	0	0	-	-	-	R8 한 단계(0.0044) 차가 d3d11·gl3 에 600~900 px(삼각함수·sqrt 드라이버 차, d3d12 는 0) — 0.005(사용자 2026-11-15); 블록이 CPU 기준(3/255 넘음 ≤ 0.1 %)도 봄
 gpu	ssaolit	256x144	8	0.0025	0	0	-	-	-	forward AO 판(RT4d-b): 블록이 같은 프레임의 켬·끔으로 가림 × 간접광을 봄; d3d11·gl3 가 최대 0.00244(R8 가림 한 단계 × 간접광, ssao 와 같은 차) — 0.0025(사용자 2026-11-15)

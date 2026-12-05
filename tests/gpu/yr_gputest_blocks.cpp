@@ -65,6 +65,7 @@ namespace yr {
     GpuTestBlock* createMipGenBlock();
     GpuTestBlock* createTexUpdateBlock();
     GpuTestBlock* createStencilReadBlock();
+    GpuTestBlock* createReadbackOrderBlock();
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
     GpuTestBlock* createSsrBlock();
@@ -176,6 +177,7 @@ namespace yr {
         { "mipgen", "GB2 mip generation (spec-38): generateMips at upload (2D RGBA8 32x32, odd 13x7, sRGB 2D array 16x16x2, cube 16x16) and TransferPass::generateMips after drawing mip 0 of a renderTarget 2D array (whole, then layer 1 only - GLES/WebGL regenerate every layer) shown 1:1 per mip; power-of-two sizes vs a CPU 2x2 box chain (sRGB averaged in linear) within 3/255 (sRGB 5/255), odd sizes within the 4x4 neighbourhood range of the previous mip, refusals (3D, integer, depth, compressed: MIP_GENERATION) and supportsFormat(GENERATE_MIPS) agreeing with creation; size 256x64", createMipGenBlock },
         { "texupdate", "GB3 partial texture update (spec-38): Texture::updateRegion on updatable textures - 2D RGBA8 from zero (rectangles, rowBytes stride, right edge, mip 1), 2D array layer, cube face, 3D z slice per mip, BGRA8, BC4 (R8 if not sampled) block rectangles and a partial edge block; per frame: whole-texture stream, update between nodes (a node before sees old, the recording node sees new), renderTarget drawn then partly overwritten, generateMips texture refilled by TransferPass::generateMips; exact vs a CPU model (gm mips 1/255), refusals return false and change nothing, depth + updatable is DEPTH_TEXTURE; size 256x64", createTexUpdateBlock },
         { "stencilread", "GB4 stencil read (spec-38): the stencil plane of D24S8 depth targets read by shaders after the pass (utexture2D / utexture2DArray, texelFetch .r) - own pass 64x32 (stencilSampledAfter, store DISCARD; clear, REPLACE, PLUS1_CLAMP) by RenderPass::stencilTarget(), 2D array 16x16x3 and cube 16x16 (faces as 6 layers) texture targets by Texture::stencil(); every texel exact, accessors, refusals (D32 texture/pass, no renderTarget: INVALID_ARGUMENT; 4 samples, chain: STENCIL_SAMPLING; unflagged texture target: TEXTURE_TARGET; unflagged shareFrom: SHARED_TARGET); GLES/WebGL2 only check the refusal and report skipped; size 256x64", createStencilReadBlock },
+        { "readbackorder", "readback order: a parallel compute node stamps the frame number into a storage buffer, the serial capture pass reads it back inside its record callback (Graphics::readback) - every read must hold that frame's stamp (every frame the node runs, at least 2); parallel recording with YR_GFX_RECORD_THREADS (Vulkan/D3D12), others run serially; GLES/WebGL2 check the UNSUPPORTED path", createReadbackOrderBlock },
         { nullptr, nullptr, nullptr },
     };
 }

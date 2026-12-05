@@ -469,11 +469,12 @@ node SUBPASS_CHAIN
   test  gpu/subpass unit/depthload
 
 node PARALLEL_RECORDING
-  what  병렬 기록(기록 전용 스레드 풀, Vulkan·D3D12)
+  what  병렬 기록(기록 전용 스레드 풀, Vulkan·D3D12) — 앱 시작은 기록 스레드 0, 시험·진단은 환경 YR_GFX_RECORD_THREADS=N
   needs GFX
   file  src/core/yr_record_pool.h src/core/yr_record_pool.cpp
   sym   src/gfx/*/yr_gfx_*.cpp waitRecording
-  test  # 없음 — 기록 스레드 0 이 기본이라 블록들이 이 길을 안 씀(빈틈)
+  sym   src/core/yr_app.cpp Context::startApp
+  test  gpu/readbackorder
 
 node LIMITS
   what  장치 한도·지원 질의(Graphics::limits·supports, spec-19)

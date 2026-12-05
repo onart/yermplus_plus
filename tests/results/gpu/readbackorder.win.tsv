@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/readbackorder	platform=win	config=Debug
+# size=64x64	frames=3	tol=0	depth_tol=0
+# allow=0	suite=f2cb4d952606	own=da19cb57c089	tree=bc2654b6134c891796640e2f5f0cca3683cfa26e
+# commit=47ddf6508ec6d5a66c21b5f28870da63f8f7dde0	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T18:56:29	build_s=msvc_vulkan:6,msvc_d3d11:165,msvc_d3d12:46,msvc_gl3:128	mut=1/1
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	readbackorder_vulkan_f3	pass	0,0	16,40	0	same	866ea32e7bef8130	ref	-	-	new	bc2654b6134c	47ddf6508ec6+	2026-12-05
+d3d11	readbackorder_d3d11_f3	pass	0,0	16,7	0	same	866ea32e7bef8130	same	0	0	new	bc2654b6134c	47ddf6508ec6+	2026-12-05
+d3d12	readbackorder_d3d12_f3	pass	0,0	21,12	0	same	866ea32e7bef8130	same	0	0	new	bc2654b6134c	47ddf6508ec6+	2026-12-05
+gl3	readbackorder_opengl3_f3	pass	0,0	95,4	0	same	866ea32e7bef8130	same	0	0	new	bc2654b6134c	47ddf6508ec6+	2026-12-05
