@@ -1,4 +1,5 @@
 #include "yr_input_record.h"
+#include "../core/yr_log.h"
 
 #include <cstring>
 
@@ -154,5 +155,111 @@ namespace yr {
         utf8.swap(u8);
         frameDts.swap(dts);
         return LoadResult::OK;
+    }
+
+    // ---- 각본 빌더(spec-42 IG-2) ----------------------------------------------------------------
+
+    void InputScriptBuilder::wait(uint64_t ns) {
+        if (ns) { rec.frameDts.pushBack(ns); }
+    }
+
+    void InputScriptBuilder::input(const InputEvent& event) {
+        switch (event.kind) {
+            case InputEvent::Kind::KEY_DOWN:
+            case InputEvent::Kind::KEY_UP:
+            case InputEvent::Kind::KEY_REPEAT:
+            case InputEvent::Kind::MOUSE_DOWN:
+            case InputEvent::Kind::MOUSE_UP:
+            case InputEvent::Kind::CURSOR:
+            case InputEvent::Kind::SCROLL:
+            case InputEvent::Kind::TEXT:
+                break;
+            case InputEvent::Kind::TOUCH_DOWN:
+            case InputEvent::Kind::TOUCH_MOVE:
+            case InputEvent::Kind::TOUCH_UP:
+                if (event.touchId < 0 || event.touchId >= (int64_t(1) << 62)) {
+                    YR_DEBUG_ALERT("InputScriptBuilder::input: touchId out of range", event.touchId);
+                    return;
+                }
+                break;
+            default:
+                YR_DEBUG_ALERT("InputScriptBuilder::input: unknown kind", int(event.kind));
+                return;
+        }
+        InputRecord r;
+        r.type = InputRecord::Type::EVENT;
+        r.event = event;
+        r.frame = uint32_t(rec.frameDts.size());
+        rec.records.pushBack(r);
+    }
+
+    void InputScriptBuilder::composition(const char32_t* text, size_t size, uint32_t cursor) {
+        if (!text) { size = 0; }
+        InputRecord r;
+        r.type = InputRecord::Type::COMPOSITION;
+        r.textStart = uint32_t(rec.chars.size());
+        r.textSize = uint32_t(size);
+        r.cursor = cursor < size ? cursor : uint32_t(size);
+        r.frame = uint32_t(rec.frameDts.size());
+        for (size_t i = 0; i < size; ++i) { rec.chars.pushBack(text[i]); }
+        rec.records.pushBack(r);
+    }
+
+    void InputScriptBuilder::clipboard(const char* textu8, size_t length) {
+        if (!textu8) { length = 0; }
+        InputRecord r;
+        r.type = InputRecord::Type::CLIPBOARD;
+        r.textStart = uint32_t(rec.utf8.size());
+        r.textSize = uint32_t(length);
+        r.frame = uint32_t(rec.frameDts.size());
+        for (size_t i = 0; i < length; ++i) { rec.utf8.pushBack(textu8[i]); }
+        rec.records.pushBack(r);
+    }
+
+    void InputScriptBuilder::releaseAll() {
+        InputRecord r;
+        r.type = InputRecord::Type::RELEASE_ALL;
+        r.frame = uint32_t(rec.frameDts.size());
+        rec.records.pushBack(r);
+    }
+
+    void InputScriptBuilder::tap(Key key) {
+        InputEvent e;
+        e.kind = InputEvent::Kind::KEY_DOWN;
+        e.key = key;
+        input(e);
+        e.kind = InputEvent::Kind::KEY_UP;
+        input(e);
+    }
+
+    void InputScriptBuilder::click(vec2 pos, MouseButton button) {
+        InputEvent e;
+        e.kind = InputEvent::Kind::CURSOR;
+        e.pos = pos;
+        input(e);
+        e.kind = InputEvent::Kind::MOUSE_DOWN;
+        e.button = button;
+        input(e);
+        e.kind = InputEvent::Kind::MOUSE_UP;
+        input(e);
+    }
+
+    void InputScriptBuilder::text(const char32_t* text, size_t size) {
+        if (!text) { return; }
+        InputEvent e;
+        e.kind = InputEvent::Kind::TEXT;
+        for (size_t i = 0; i < size; ++i) {
+            e.codepoint = text[i];
+            input(e);
+        }
+    }
+
+    void InputScriptBuilder::build(InputRecording* out) {
+        if (!out) { return; }
+        out->clear();
+        out->records.swap(rec.records);
+        out->chars.swap(rec.chars);
+        out->utf8.swap(rec.utf8);
+        out->frameDts.swap(rec.frameDts);   // 빌더는 out 이 비운 것을 받아 빈 것이 됨
     }
 }

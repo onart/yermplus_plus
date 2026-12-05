@@ -74,9 +74,39 @@ namespace yr {
         LoadResult load(const uint8_t* data, size_t size);
     };
 
+    /// 코드로 짓는 입력 각본(spec-42 IG-2) — 녹화와 같은 InputRecording 을 만들어 InputReplay 로 재생합니다.
+    /// 시간은 ns: wait 가 지금 프레임을 닫고(그 간격이 프레임 dt) 시각을 옮깁니다. 같은 시각에 넣은 것은 같은 프레임(같은 pollEvents)에
+    /// 넣은 순서대로 들어갑니다. 마지막 wait 뒤에 넣은 것은 각본 끝 시각(길이)에 나옵니다. 창 크기·시드는 build 뒤 응용이 적습니다.
+    class InputScriptBuilder {
+    public:
+        /// ns 만큼 시각을 옮깁니다(0 이면 아무것도).
+        void wait(uint64_t ns);
+        /// 사건 하나. 모르는 kind·범위 밖 touchId 는 넣지 않습니다(YR_DEBUG_ALERT, injectInput 과 같음).
+        void input(const InputEvent& event);
+        /// 조합 중 글(size 0 = 조합 없음, cursor 는 0~size 로 자름).
+        void composition(const char32_t* text, size_t size, uint32_t cursor);
+        /// 다음 클립보드 읽기의 답.
+        void clipboard(const char* textu8, size_t length);
+        /// 눌린 키·버튼·터치를 모두 뗌.
+        void releaseAll();
+        /// 같은 프레임에 누름 + 뗌.
+        void tap(Key key);
+        /// 같은 프레임에 커서를 pos 로 + 누름 + 뗌.
+        void click(vec2 pos, MouseButton button = MouseButton::LEFT);
+        /// 확정 문자들(TEXT 하나씩).
+        void text(const char32_t* text, size_t size);
+        /// 지은 것을 out 에 옮기고(out 의 앞 내용은 버림) 빌더를 비웁니다. out 이 nullptr 이면 아무것도.
+        void build(InputRecording* out);
+
+    private:
+        InputRecording rec;
+    };
+
     namespace detail {
         /// 레코드 하나를 창의 합성 입력 줄에 넣습니다(InputReplay 용 — 공개 inject* 로 못 넣는 RELEASE_ALL 까지). 범위 밖 번호는 무시.
         void injectRecord(Window& window, const InputRecording& recording, uint32_t index);
+        /// 「모두 떼기」를 창의 합성 입력 줄에 넣습니다(InputScriptLeaf 가 중간에 떼일 때).
+        void injectReleaseAll(Window& window);
     }
 }
 

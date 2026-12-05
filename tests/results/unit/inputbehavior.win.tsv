@@ -1,0 +1,5 @@
+# testrec=1	test=unit/inputbehavior	platform=win	suite=d0d694a7a62a
+# own=442da1dd73b4	tree=64a4de9c853ff78e73d4e3886e9ca159767bee82	commit=6d1f53e802adbd8d1dc19c9eb2a34686ebf06adc	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T19:58:33	mut=24/24
+result	exit	time_ms	tree	commit	date
+pass	0	2285	64a4de9c853f	6d1f53e802ad+	2026-12-05

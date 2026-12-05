@@ -38,7 +38,7 @@ namespace yr {
 
         /// 녹화와 창을 받아 타임라인을 짓습니다(재생은 play 부터). 실패하면 앞의 것을 버리고 비어 있음.
         Result load(const InputRecording& recording, Window* window);
-        /// 처음부터: 창의 입력 상태를 빈 것으로 덮어쓰고(restoreInputState 0) 첫 프레임 입력을 넣습니다.
+        /// 처음부터: 창의 입력 상태를 빈 것으로 덮어쓰고(restoreInputState 0) 첫 프레임 입력을 넣습니다. 길이 0 녹화는 여기서 끝(finished).
         void play();
         /// dt(ns)만큼 진행하고 지난 레코드를 넣습니다.
         void update(uint64_t dtNs);

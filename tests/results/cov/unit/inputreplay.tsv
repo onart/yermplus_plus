@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/inputreplay	tree=4ff4dae91754db4f451d837ddc2b6ba2d46841b8	commit=3412bfb62d2f9e5c8f63724a69e1501f4376ce8c
+# testrec_cov=1	test=unit/inputreplay	tree=64a4de9c853ff78e73d4e3886e9ca159767bee82	commit=6d1f53e802adbd8d1dc19c9eb2a34686ebf06adc
 # files=29
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -22,11 +22,11 @@ src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/platform/yr_gui.h	whole	d89d6a6cbf02ebf64a90fcd52fec84c171d57599	-	-
 src/platform/yr_gui_internal.h	whole	e0a8e56115bfa09bcb2d874e66e1acaf0e336e78	-	-
-src/platform/yr_input.cpp	whole	d4d6b789b7f00da96188eae4cd861abec6969aa8	-	-
-src/platform/yr_input_record.cpp	whole	4e24a1453dcee3e0df241ab6bd6c61884436025b	-	-
-src/platform/yr_input_record.h	whole	4ab3cd1ab6c6d02f738648fd7126361a4a8eb26a	-	-
-src/scene/yr_input_replay.cpp	whole	1e4c8c0a303799487776f541b45a53f74dbbc1ea	-	-
-src/scene/yr_input_replay.h	whole	b383e3b0cf107225a7e4833ab1f85aecc0e0556b	-	-
+src/platform/yr_input.cpp	whole	a69b67d85b69b4233b53f2c60ab7f7a59ae62032	-	-
+src/platform/yr_input_record.cpp	whole	173498065a60f7753b2b6f42096a5cc5c5172b3d	-	-
+src/platform/yr_input_record.h	whole	bc496c361146b8a0a2e5dbd135da048e7dd48729	-	-
+src/scene/yr_input_replay.cpp	whole	d54c6796c613affed536754784b3f04a876f2c10	-	-
+src/scene/yr_input_replay.h	whole	2c11b503aafb6bf82390fd5e10be52df76d0506e	-	-
 src/scene/yr_timeline.h	whole	32d8d14a6e4db55e73992891a7829464d7e730e0	-	-
 tests/unit/inputreplay/build.bat	whole	5204545a2ba7adff5be530f9f31918c892707104	-	-
-tests/unit/inputreplay/test_inputreplay.cpp	whole	51605f11cebc137bee87c1a9e6d9b8208cf55171	-	-
+tests/unit/inputreplay/test_inputreplay.cpp	whole	a297243114904713e873624c7f17fb230dda29a0	-	-

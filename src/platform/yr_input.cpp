@@ -543,6 +543,14 @@ namespace yr {
         if (s) { queueRecord(*s, recording, index); }
     }
 
+    void detail::injectReleaseAll(Window& window) {
+        detail::InputState* s = detail::inputState(window);
+        if (!s) { return; }
+        detail::InputState::Injected in;
+        in.type = detail::InputState::Injected::Type::RELEASE_ALL;
+        s->injected.pushBack(in);
+    }
+
     // ---- 콜백 등록 ----------------------------------------------------------------------------
 
     UniqueTicket Window::addTextCallback(TextCallback callback) {

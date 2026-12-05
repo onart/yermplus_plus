@@ -299,7 +299,7 @@ node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
   needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
-  test  unit/inputgen unit/inputreplay
+  test  unit/inputgen unit/inputreplay unit/inputbehavior
   work  CORE Y SA IG
 
 node AUDIO
@@ -622,6 +622,12 @@ node INPUT_REPLAY
   needs TIMELINE WINDOW LOG CONTAINERS
   file  src/scene/yr_input_replay.h src/scene/yr_input_replay.cpp
   test  unit/inputreplay gpu/inputreplay
+  work  IG
+node INPUT_BEHAVIOR
+  what  입력 ↔ 행동 트리(spec-42 IG-2): 각본 재생 잎 InputScriptLeaf<&녹화>(떼일 때 모두 떼기)·블랙보드 → 입력 묶기 InputBoard(키·단추 누른 채·커서·탭, 바뀐 것만)
+  needs INPUT_REPLAY BEHAVIOR WINDOW CONTAINERS
+  file  src/scene/yr_input_behavior.h src/scene/yr_input_behavior.cpp
+  test  unit/inputbehavior
   work  IG
 
 

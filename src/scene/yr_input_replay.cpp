@@ -46,6 +46,8 @@ namespace yr {
         for (const TimelineHit& h : player.hits()) {
             if (h.kind == TimelineHit::Kind::EVENT && h.instance == 0) { detail::injectRecord(*window, *rec, h.id); }
         }
+        // 길이 0 녹화(타임라인은 1 ns): 모든 레코드가 0 에 이미 나왔으니 바로 끝으로(사건 없음).
+        if (frameStart[frameStart.size() - 1] == 0) { player.update(1); }
     }
 
     void InputReplay::update(uint64_t dtNs) {

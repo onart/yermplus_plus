@@ -1,0 +1,28 @@
+# testrec_mut=1	test=unit/inputbehavior	platform=win	total=24
+# killed=24	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=64a4de9c853ff78e73d4e3886e9ca159767bee82	commit=6d1f53e802adbd8d1dc19c9eb2a34686ebf06adc	date=2026-12-05T19:59:22
+file	line	op	result	killed_by	blob	tree	commit	date
+src/platform/yr_input_record.cpp	163	wait 0 makes a frame	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	180	touchId upper bound gone	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	186	unknown kind accepted	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	192	event frame 0	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	202	composition cursor not clamped	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	231	tap without up	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	237	click without cursor	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/platform/yr_input_record.cpp	259	build keeps old out	killed	unit/inputbehavior	173498065a60f7753b2b6f42096a5cc5c5172b3d	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_replay.cpp	50	zero length not finished at play	killed	unit/inputbehavior	d54c6796c613affed536754784b3f04a876f2c10	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	39	hold not changes-only	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	54	cursor seen not set	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	63	tap no baseline	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	63	tap on decrease	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	65	tap last not kept	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	80	unbind releases unheld	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	7	move assign keeps held	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	15	destructor no release	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.cpp	35	apply without window	killed	unit/inputbehavior	51f72339dcdebd2acfc1dd19ceb80513547b19f0	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.h	51	release on success	killed	unit/inputbehavior	638a2fb03e502713c987f71d79f538da00c3aed4	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.h	53	never release	killed	unit/inputbehavior	638a2fb03e502713c987f71d79f538da00c3aed4	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.h	40	no window check	killed	unit/inputbehavior	638a2fb03e502713c987f71d79f538da00c3aed4	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.h	44	first tick never finishes	killed	unit/inputbehavior	638a2fb03e502713c987f71d79f538da00c3aed4	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.h	47	update dt ignored	killed	unit/inputbehavior	638a2fb03e502713c987f71d79f538da00c3aed4	64a4de9c853f	6d1f53e802ad+	2026-12-05
+src/scene/yr_input_behavior.h	42	replay kept on load failure	killed	unit/inputbehavior	638a2fb03e502713c987f71d79f538da00c3aed4	64a4de9c853f	6d1f53e802ad+	2026-12-05

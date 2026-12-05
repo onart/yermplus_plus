@@ -537,7 +537,9 @@ static void testReplayEdges() {
     // 빈 녹화: 길이 1
     CHECK(rp.load(rec, &win()) == InputReplay::Result::OK);
     CHECK(rp.length() == 1);
+    CHECK(!rp.finished());
     rp.play();
+    CHECK(rp.finished());   // 길이 0 은 play 에서 끝
     rp.update(1);
     CHECK(rp.finished());
 
