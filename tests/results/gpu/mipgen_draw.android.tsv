@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/mipgen_draw	platform=android	config=Debug
+# size=256x64	frames=3	tol=2	depth_tol=1e-06
+# allow=112	suite=a2d863b58641	own=22d1a0a6cc2c	tree=c3f29feeb0919e6e26e4c50e945fcae43fa60bb1
+# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T18:32:57	build_s=msvc_vulkan:5,apk:4	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	mipgen_vulkan_f3	pass	0,0	86,85	0	same	6f29c6276a0e5a3a	vulkan:allowed	3	2	same	c3f29feeb091	45fba60eb95b+	2026-12-05
+gles3	mipgen_opengles3_f3	pass	0,0	44,43	0	same	66afc101e2b3cf79	vulkan:allowed	114	109	same	c3f29feeb091	45fba60eb95b+	2026-12-05

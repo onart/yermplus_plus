@@ -418,7 +418,7 @@ namespace yr {
         /// 저장 텍스처로 한 디스패치 안에서 읽고 씀(한정자 없음). 백엔드마다 좁습니다(WebGPU 는 R32_FLOAT 만, D3D 는 R32 밖이 장치 능력에 달림).
         STORAGE_READ_WRITE,
         /// 밉 생성(spec-38 GB②, TextureCreationOptions::generateMips·TransferPass::generateMips). 압축·정수·깊이 포맷은 늘 거짓이고, 나머지는
-        /// 장치가 그 포맷을 거르고 쓸 수 있어야 합니다(Vulkan 선형 blit, D3D11 MIP_AUTOGEN, GL·GLES·WebGL 필터 + 색 타깃, D3D12·WebGPU 색 타깃 —
+        /// 장치가 그 포맷을 거르고 쓸 수 있어야 합니다(Vulkan 선형 blit 이나 그게 안 되면 색 타깃 — 그리기 길, D3D11 MIP_AUTOGEN, GL·GLES·WebGL 필터 + 색 타깃, D3D12·WebGPU 색 타깃 —
         /// 예: GLES·WebGL 의 R32_FLOAT 는 거짓). 표본 수는 1 만.
         GENERATE_MIPS,
     };

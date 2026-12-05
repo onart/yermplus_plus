@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/mipgen	platform=android	config=Debug
 # size=256x64	frames=3	tol=2	depth_tol=1e-06
-# allow=107	suite=6d8c62db5950	own=22d1a0a6cc2c	tree=2568d06be8482491ecd48a0a7834bc817ad3949f
-# commit=39cc6b84558d8131c8b3dce90b04d544657236c4	dirty=0	device=SM_S918N	driver=adreno
-# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T17:30:21	build_s=msvc_vulkan:7,apk:283	mut=-
+# allow=107	suite=6d8c62db5950	own=22d1a0a6cc2c	tree=ba114732051f253221744a47fe6c2328680aa426
+# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-05T18:31:13	build_s=msvc_vulkan:5,apk:98	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	mipgen_vulkan_f3	pass	0,0	266,257	0	same	3de13bdfe4cae28e	vulkan:allowed	3	5	new	2568d06be848	39cc6b84558d	2026-12-05
-gles3	mipgen_opengles3_f3	pass	0,0	156,160	0	same	66afc101e2b3cf79	vulkan:allowed	80	90	new	2568d06be848	39cc6b84558d	2026-12-05
+vulkan	mipgen_vulkan_f3	pass	0,0	71,75	0	same	3de13bdfe4cae28e	vulkan:allowed	3	5	same	ba114732051f	45fba60eb95b+	2026-12-05
+gles3	mipgen_opengles3_f3	pass	0,0	45,43	0	same	66afc101e2b3cf79	vulkan:allowed	80	90	same	ba114732051f	45fba60eb95b+	2026-12-05

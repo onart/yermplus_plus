@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/indirectcull	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=9e688e091b92	own=e65f98f3237c	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
-# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T17:00:33	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=9e688e091b92	own=e65f98f3237c	tree=ba114732051f253221744a47fe6c2328680aa426
+# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T18:19:44	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	indirectcull_vulkan_f10	pass	0,0	81,82	0	same	d4094de973fd8f1e	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d11	indirectcull_d3d11_f10	pass	0,0	76,77	0	same	d4094de973fd8f1e	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d12	indirectcull_d3d12_f10	pass	0,0	86,85	0	same	d4094de973fd8f1e	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-gl3	indirectcull_opengl3_f10	pass	0,0	74,75	0	same	d4094de973fd8f1e	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+vulkan	indirectcull_vulkan_f10	pass	0,0	95,85	0	same	d4094de973fd8f1e	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d11	indirectcull_d3d11_f10	pass	0,0	77,77	0	same	d4094de973fd8f1e	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d12	indirectcull_d3d12_f10	pass	0,0	91,119	0	same	d4094de973fd8f1e	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+gl3	indirectcull_opengl3_f10	pass	0,0	79,76	0	same	d4094de973fd8f1e	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05

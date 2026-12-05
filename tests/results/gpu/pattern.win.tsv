@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/pattern	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=ace56f8ea915	own=b2c853fb9d73	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
-# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T16:55:29	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=ace56f8ea915	own=b2c853fb9d73	tree=ba114732051f253221744a47fe6c2328680aa426
+# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T18:06:12	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	pattern_vulkan_f10	pass	0,0	104,102	0	same	9e85c38141cdb1bb	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-vulkan	pattern_vulkan_f10_depth	pass	0,0	104,102	0	same	d333ba4b61ee8731	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d11	pattern_d3d11_f10	pass	0,0	102,96	0	same	9e85c38141cdb1bb	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d11	pattern_d3d11_f10_depth	pass	0,0	102,96	0	same	d333ba4b61ee8731	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d12	pattern_d3d12_f10	pass	0,0	104,104	0	same	9e85c38141cdb1bb	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d12	pattern_d3d12_f10_depth	pass	0,0	104,104	0	same	d333ba4b61ee8731	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-gl3	pattern_opengl3_f10	pass	0,0	108,97	0	same	9e85c38141cdb1bb	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-gl3	pattern_opengl3_f10_depth	pass	0,0	108,97	0	same	d333ba4b61ee8731	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+vulkan	pattern_vulkan_f10	pass	0,0	117,107	0	same	9e85c38141cdb1bb	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
+vulkan	pattern_vulkan_f10_depth	pass	0,0	117,107	0	same	d333ba4b61ee8731	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d11	pattern_d3d11_f10	pass	0,0	102,97	0	same	9e85c38141cdb1bb	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d11	pattern_d3d11_f10_depth	pass	0,0	102,97	0	same	d333ba4b61ee8731	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d12	pattern_d3d12_f10	pass	0,0	124,109	0	same	9e85c38141cdb1bb	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d12	pattern_d3d12_f10_depth	pass	0,0	124,109	0	same	d333ba4b61ee8731	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+gl3	pattern_opengl3_f10	pass	0,0	120,108	0	same	9e85c38141cdb1bb	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+gl3	pattern_opengl3_f10_depth	pass	0,0	120,108	0	same	d333ba4b61ee8731	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05

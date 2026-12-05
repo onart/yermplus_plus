@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/mipgen	platform=win	config=Debug
 # size=256x64	frames=3	tol=2	depth_tol=0
-# allow=107	suite=6d8c62db5950	own=22d1a0a6cc2c	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
-# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T17:01:30	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=8/8,stale 7
+# allow=107	suite=6d8c62db5950	own=22d1a0a6cc2c	tree=ba114732051f253221744a47fe6c2328680aa426
+# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T18:22:38	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=8/8,stale 7
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	mipgen_vulkan_f3	pass	0,0	21,21	0	same	fd595964daf4eaf6	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d11	mipgen_d3d11_f3	pass	0,0	16,13	0	same	920e647fee56a796	within	1	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d12	mipgen_d3d12_f3	pass	0,0	32,30	0	same	b0fc7e02071a5a00	allowed	114	22	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-gl3	mipgen_opengl3_f3	pass	0,0	17,13	0	same	bfcea5b8b8a50a02	allowed	74	22	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+vulkan	mipgen_vulkan_f3	pass	0,0	192,293	0	same	fd595964daf4eaf6	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d11	mipgen_d3d11_f3	pass	0,0	160,280	0	same	920e647fee56a796	within	1	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d12	mipgen_d3d12_f3	pass	0,0	589,245	0	same	b0fc7e02071a5a00	allowed	114	22	same	ba114732051f	45fba60eb95b+	2026-12-05
+gl3	mipgen_opengl3_f3	pass	0,0	115,148	0	same	bfcea5b8b8a50a02	allowed	74	22	same	ba114732051f	45fba60eb95b+	2026-12-05

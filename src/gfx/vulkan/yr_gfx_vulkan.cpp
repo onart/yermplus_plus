@@ -50,6 +50,7 @@
 #include "gfx/msaa_resolve_depth_nearest_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
+#include "gfx/mipgen_frag_yrsh.h"
 
 #include "../../core/yr_algorithm.h"
 #include <cmath>
@@ -247,13 +248,74 @@ namespace yr {
         /// 밉 사슬 채우기 한 건(spec-38 GB② — TextureCreationOptions::generateMips·TransferPass::generateMips): 층 [firstLayer, +layerCount) 의
         /// 밉 0 에서 밉 1 ~ 끝을 차례로 선형 blit(윗 밉 → 아랫 밉). blit 은 그래픽스 큐 능력이라 그래픽스 큐 명령 버퍼에만 기록합니다.
         /// 시작과 끝 모두 그 층의 모든 밉이 layout(셰이더 읽기, 저장 텍스처는 GENERAL)입니다.
+        /// framebuffers 가 있으면 blit 대신 그리기 길(선형 blit 이 안 되는 포맷이나 YR_VK_MIPGEN_DRAW): 밉 m 의 층마다 렌더 패스 하나에서
+        /// mipgen.frag 가 윗 밉을 읽어 2×2 박스(D3D12·WebGPU 와 같은 셰이더). 배열은 텍스처의 것(번호 = 층 × 밉 수 + 밉, 밉 0 칸은 비어 있음).
         struct MipChain {
             VkImage image{};
             uint32_t width = 0, height = 0, mipLevels = 1;
             uint32_t firstLayer = 0, layerCount = 1;
             VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            const VkFramebuffer* framebuffers = nullptr;   // 그리기 길: (층, 밉 ≥ 1) 마다 그 밉 하나·층 하나를 첨부로
+            const VkDescriptorSet* sets = nullptr;         // 그리기 길: (층, 밉 ≥ 1) 마다 윗 밉(층 하나)을 읽는 세트
+            VkRenderPass pass{};                           // 그리기 길: ResolveKit 의 MIPGEN(디바이스 수명)
+            VkPipeline pipeline{};
+            VkPipelineLayout pipelineLayout{};
+
+            void recordDraw(VkCommandBuffer cmd) const {
+                VkImageMemoryBarrier b[2]{};
+                for(VkImageMemoryBarrier& x : b) {
+                    x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    x.image = image;
+                }
+                const VkAccessFlags shaderAccess = VK_ACCESS_SHADER_READ_BIT | (layout == VK_IMAGE_LAYOUT_GENERAL ? VK_ACCESS_SHADER_WRITE_BIT : 0);
+                // 밉 0 은 레이아웃 그대로 앞선 쓰기 뒤 조각 셰이더 읽기로, 밉 1 ~ 는 색 첨부로(앞이 무엇이었는지 모르므로 모든 단계 — blit 길과 같음)
+                b[0].oldLayout = b[0].newLayout = layout;
+                b[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                b[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                b[0].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, firstLayer, layerCount };
+                b[1].oldLayout = layout;
+                b[1].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                b[1].srcAccessMask = b[0].srcAccessMask;
+                b[1].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                b[1].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 1, mipLevels - 1, firstLayer, layerCount };
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
+                for(uint32_t m = 1; m < mipLevels; ++m) {
+                    const uint32_t w = yr::max(1u, width >> m), h = yr::max(1u, height >> m);
+                    const VkViewport vp{ 0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f };
+                    const VkRect2D area{ { 0, 0 }, { w, h } };
+                    for(uint32_t l = firstLayer; l < firstLayer + layerCount; ++l) {
+                        VkRenderPassBeginInfo bi{};
+                        bi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+                        bi.renderPass = pass;
+                        bi.framebuffer = framebuffers[l * mipLevels + m];
+                        bi.renderArea = area;
+                        vkCmdBeginRenderPass(cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
+                        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                        vkCmdSetViewport(cmd, 0, 1, &vp);
+                        vkCmdSetScissor(cmd, 0, 1, &area);
+                        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &sets[l * mipLevels + m], 0, nullptr);
+                        vkCmdDraw(cmd, 3, 1, 0, 0);
+                        vkCmdEndRenderPass(cmd);
+                    }
+                    // 방금 그린 밉 → layout: 다음 밉의 원본(조각 셰이더)이자 뒤 노드의 셰이더 읽기(저장 텍스처는 쓰기도)
+                    b[1].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    b[1].newLayout = layout;
+                    b[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                    b[1].dstAccessMask = shaderAccess;
+                    b[1].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m, 1, firstLayer, layerCount };
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        0, 0, nullptr, 0, nullptr, 1, &b[1]);
+                }
+            }
 
             void record(VkCommandBuffer cmd) const {
+                if(framebuffers) {
+                    recordDraw(cmd);
+                    return;
+                }
                 VkImageMemoryBarrier b[2]{};
                 for(VkImageMemoryBarrier& x : b) {
                     x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -848,9 +910,10 @@ namespace yr {
 
         /// MSAA resolve(spec-04q G9b)의 장치 공용 객체. 고정 기능 깊이 resolve(1.2 depthStencilResolve)의 함수·모드와, 셰이더 resolve 의
         /// 본체 하나를 읽는 세트 레이아웃·파이프라인 레이아웃·셰이더 모듈, (결과 포맷, 종류)마다 결과 하나짜리 렌더 패스와 파이프라인.
-        /// 셰이더 쪽은 처음 쓸 때 만들고 디바이스와 함께 놓습니다.
+        /// 셰이더 쪽은 처음 쓸 때 만들고 디바이스와 함께 놓습니다. MIPGEN 은 밉 생성 그리기 길(spec-38 GB② — 선형 blit 이 안 되는 포맷이나
+        /// YR_VK_MIPGEN_DRAW, mipgen.frag 가 윗 밉 하나·층 하나를 읽음)이 같은 세트 꼴(텍스처 하나)이라 함께 둡니다.
         struct ResolveKit {
-            enum Kind : uint32_t { COLOR_SAMPLE_ZERO, DEPTH_NEAREST, DEPTH_SAMPLE_ZERO, DEPTH_FARTHEST, KIND_COUNT };
+            enum Kind : uint32_t { COLOR_SAMPLE_ZERO, DEPTH_NEAREST, DEPTH_SAMPLE_ZERO, DEPTH_FARTHEST, MIPGEN, KIND_COUNT };
             struct Entry {
                 VkFormat format;
                 uint32_t kind;
@@ -894,9 +957,10 @@ namespace yr {
                 }
                 // 셰이더 모듈: 구운 컨테이너의 SPIR-V(바이트 정렬 보장이 없어 단어로 옮김)
                 const unsigned char* const DATA[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
-                    msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, msaa_resolve_vert_yrsh };
+                    msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, mipgen_frag_yrsh, msaa_resolve_vert_yrsh };
                 const size_t SIZE[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
-                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, msaa_resolve_vert_yrsh_size };
+                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, mipgen_frag_yrsh_size,
+                    msaa_resolve_vert_yrsh_size };
                 for(uint32_t k : { kind, uint32_t(KIND_COUNT) }) {
                     VkShaderModule& m = k == KIND_COUNT ? vert : frag[k];
                     if(m) continue;
@@ -914,7 +978,7 @@ namespace yr {
                     if(*r != VK_SUCCESS) { m = VK_NULL_HANDLE; return nullptr; }
                 }
                 // 결과 하나짜리 렌더 패스(내용은 다 덮으니 불러오기 상관없음, 처음·마지막 레이아웃은 첨부 레이아웃 — 넘김은 패스 밖 배리어)
-                const bool depth = kind != COLOR_SAMPLE_ZERO;
+                const bool depth = kind != COLOR_SAMPLE_ZERO && kind != MIPGEN;
                 const VkImageLayout attLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 VkAttachmentDescription att{};
                 att.format = format;
@@ -1091,6 +1155,7 @@ namespace yr {
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
             RenderPassCache renderPasses;           // 파이프라인용 호환 렌더 패스 표(디바이스 수명)
             ResolveKit resolve;                     // MSAA resolve(spec-04q G9b, 디바이스 수명)
+            bool mipGenDraw = false;                // 시험용 YR_VK_MIPGEN_DRAW=1: 밉 생성이 늘 그리기 길(spec-38 GB② — 선형 blit 이 되는 포맷도)
             DescriptorPools descriptorPools;        // 세트를 나눠 주는 풀 블록들
             VkPipelineCache pipelineCache{};        // 자리만(파이프라인 캐시 기능은 나중에 여기로 붙임)
 
@@ -1854,6 +1919,18 @@ namespace yr {
                     shaderResolveOnly = e && e[0] == '1';
 #endif
                     if(shaderResolveOnly) LOGWITH("YR_VK_SHADER_RESOLVE: depth resolve always uses the shader path");
+                }
+                {   // 밉 생성 그리기 길 강제(spec-38 GB②, 시험용 — 데스크톱은 엔진의 float 포맷이 거의 다 선형 blit 이 됨)
+#if defined(_MSC_VER)
+                    char* e = nullptr;
+                    size_t len = 0;
+                    ctx->mipGenDraw = _dupenv_s(&e, &len, "YR_VK_MIPGEN_DRAW") == 0 && e && e[0] == '1';
+                    std::free(e);
+#else
+                    const char* e = std::getenv("YR_VK_MIPGEN_DRAW");
+                    ctx->mipGenDraw = e && e[0] == '1';
+#endif
+                    if(ctx->mipGenDraw) LOGWITH("YR_VK_MIPGEN_DRAW: mip generation always draws");
                 }
                 if(deviceApi >= VK_API_VERSION_1_2 && getProperties2 && !shaderResolveOnly) {
                     VkPhysicalDeviceDepthStencilResolveProperties dsr{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES };
@@ -3311,11 +3388,32 @@ namespace yr {
             /// 보기의 마지막 참조가 놓일 때 Texture::disposeValue 가 비웁니다.
             TextureObject* stencilView = nullptr;
             Array<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
+            /// 밉 생성 그리기 길(spec-38 GB② — 선형 blit 이 안 되는 포맷이나 YR_VK_MIPGEN_DRAW, generateMips 이고 밉 2 이상): (층, 밉)마다 층 1 개짜리
+            /// 2D 배열 뷰(윗 밉으로 읽히고 그 밉의 첨부도 됨), 밉 ≥ 1 마다 프레임버퍼와 윗 밉을 읽는 세트(번호 = 층 × 밉 수 + 밉, 밉 0 칸은 비어 있음).
+            /// 비어 있으면 blit 길입니다. 렌더 패스·파이프라인은 ResolveKit 의 MIPGEN(디바이스 수명).
+            Array<VkImageView> mipGenViews;
+            Array<VkFramebuffer> mipGenFramebuffers;
+            Array<VkDescriptorSet> mipGenSets;
+            VkDescriptorPool mipGenPool{};
+            VkRenderPass mipGenPass{};
+            VkPipeline mipGenPipeline{};
         };
+
+        /// 밉 생성 그리기 길의 뷰·프레임버퍼·세트 풀을 놓습니다(세트는 풀과 함께).
+        void destroyMipGenObjects(TextureObject* t) {
+            for(VkFramebuffer f : t->mipGenFramebuffers) vkDestroyFramebuffer(ctx->device, f, nullptr);
+            for(VkImageView v : t->mipGenViews) vkDestroyImageView(ctx->device, v, nullptr);
+            vkDestroyDescriptorPool(ctx->device, t->mipGenPool, nullptr);
+            t->mipGenFramebuffers.clear();
+            t->mipGenViews.clear();
+            t->mipGenSets.clear();
+            t->mipGenPool = VK_NULL_HANDLE;
+        }
 
         void destroyTexture(VulkanObject* o, VmaAllocator vma) {
             auto t = static_cast<TextureObject*>(o);
             if(vma) {
+                destroyMipGenObjects(t);
                 for(VkImageView v : t->mipViews) vkDestroyImageView(ctx->device, v, nullptr);
                 vkDestroyImageView(ctx->device, t->view, nullptr);
                 vmaDestroyImage(vma, t->image, t->alloc);
@@ -3325,6 +3423,7 @@ namespace yr {
 
         void releaseTextureGpu(VulkanObject* o, VmaAllocator vma) {
             auto t = static_cast<TextureObject*>(o);
+            destroyMipGenObjects(t);
             for(VkImageView v : t->mipViews) vkDestroyImageView(ctx->device, v, nullptr);
             t->mipViews.clear();
             vkDestroyImageView(ctx->device, t->view, nullptr);
@@ -3344,6 +3443,96 @@ namespace yr {
             auto t = static_cast<TextureObject*>(o);
             vkDestroyImageView(ctx->device, t->view, nullptr);
             t->view = VK_NULL_HANDLE;
+        }
+
+        /// 밉 생성(spec-38 GB②)을 그리기 길로 하는가: 시험용 YR_VK_MIPGEN_DRAW 이거나 포맷이 선형 blit(BLIT_SRC·DST + 선형 필터)을 못 함.
+        bool mipGenByDraw(VkFormat format) {
+            if(ctx->mipGenDraw) return true;
+            const VkFormatFeatureFlags blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            VkFormatProperties fp;
+            vkGetPhysicalDeviceFormatProperties(ctx->gpu, format, &fp);
+            return (fp.optimalTilingFeatures & blit) != blit;
+        }
+
+        /// 밉 생성 그리기 길의 객체(TextureObject::mipGenViews 등)를 만듭니다. 이미지는 COLOR_ATTACHMENT 용도로 만들었어야 합니다.
+        VkResult createMipGenObjects(TextureObject* t) {
+            VkResult r = VK_SUCCESS;
+            const ResolveKit::Entry* e = ctx->resolve.get(ctx->device, t->format, ResolveKit::MIPGEN, &r);
+            if(!e) return r;
+            t->mipGenPass = e->pass;
+            t->mipGenPipeline = e->pipeline;
+            const uint32_t mips = t->mipLevels, count = t->layers * mips, sets = t->layers * (mips - 1);
+            t->mipGenViews.resize(count);
+            t->mipGenFramebuffers.resize(count);
+            t->mipGenSets.resize(count);
+            for(uint32_t i = 0; i < count; ++i) {
+                t->mipGenViews[i] = VK_NULL_HANDLE;
+                t->mipGenFramebuffers[i] = VK_NULL_HANDLE;
+                t->mipGenSets[i] = VK_NULL_HANDLE;
+            }
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = t->image;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;   // mipgen.frag 의 texture2DArray(층 1) — 2D·큐브·배열 모두 같은 뷰 꼴
+            vi.format = t->format;
+            for(uint32_t l = 0; l < t->layers && r == VK_SUCCESS; ++l) {
+                for(uint32_t m = 0; m < mips && r == VK_SUCCESS; ++m) {
+                    vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m, 1, l, 1 };
+                    r = vkCreateImageView(ctx->device, &vi, nullptr, &t->mipGenViews[l * mips + m]);
+                    if(r != VK_SUCCESS || m == 0) continue;
+                    VkFramebufferCreateInfo fi{};
+                    fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+                    fi.renderPass = e->pass;
+                    fi.attachmentCount = 1;
+                    fi.pAttachments = &t->mipGenViews[l * mips + m];
+                    fi.width = yr::max(1u, t->width >> m);
+                    fi.height = yr::max(1u, t->height >> m);
+                    fi.layers = 1;
+                    r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &t->mipGenFramebuffers[l * mips + m]);
+                }
+            }
+            if(r != VK_SUCCESS) return r;
+            const VkDescriptorPoolSize ps{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, sets };
+            VkDescriptorPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            pi.maxSets = sets;
+            pi.poolSizeCount = 1;
+            pi.pPoolSizes = &ps;
+            r = vkCreateDescriptorPool(ctx->device, &pi, nullptr, &t->mipGenPool);
+            for(uint32_t l = 0; l < t->layers && r == VK_SUCCESS; ++l) {
+                for(uint32_t m = 1; m < mips && r == VK_SUCCESS; ++m) {
+                    VkDescriptorSetAllocateInfo ai{};
+                    ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+                    ai.descriptorPool = t->mipGenPool;
+                    ai.descriptorSetCount = 1;
+                    ai.pSetLayouts = &ctx->resolve.setLayout;
+                    VkDescriptorSet& set = t->mipGenSets[l * mips + m];
+                    r = vkAllocateDescriptorSets(ctx->device, &ai, &set);
+                    if(r != VK_SUCCESS) break;
+                    const VkDescriptorImageInfo ii{ VK_NULL_HANDLE, t->mipGenViews[l * mips + m - 1], t->shaderLayout };
+                    VkWriteDescriptorSet w{};
+                    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                    w.dstSet = set;
+                    w.descriptorCount = 1;
+                    w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                    w.pImageInfo = &ii;
+                    vkUpdateDescriptorSets(ctx->device, 1, &w, 0, nullptr);
+                }
+            }
+            return r;
+        }
+
+        /// t 의 층 [firstLayer, +layerCount) 밉 사슬(그리기 길이면 그 객체를 붙임).
+        MipChain mipChainOf(const TextureObject* t, uint32_t firstLayer, uint32_t layerCount) {
+            MipChain c{ t->image, t->width, t->height, t->mipLevels, firstLayer, layerCount, t->shaderLayout };
+            if(!t->mipGenFramebuffers.empty()) {
+                c.framebuffers = t->mipGenFramebuffers.data();
+                c.sets = t->mipGenSets.data();
+                c.pass = t->mipGenPass;
+                c.pipeline = t->mipGenPipeline;
+                c.pipelineLayout = ctx->resolve.layout;
+            }
+            return c;
         }
 
         /// owner(D24S8, 표본 1 — 패스의 깊이 타깃이나 stencilSampledAfter 텍스처)의 스텐실 보기(spec-38 GB④). 모든 층·밉의 STENCIL 면 뷰
@@ -3526,6 +3715,8 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MIP_GENERATION);
             return {};
         }
+        // 밉 생성 그리기 길(선형 blit 을 못 하는 포맷이나 YR_VK_MIPGEN_DRAW)이면 밉마다 색 첨부가 됨
+        const bool mipDraw = o.generateMips && o.mipLevels > 1 && mipGenByDraw(format);
         if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
@@ -3600,7 +3791,8 @@ namespace yr {
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
         ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
             | (o.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0)
-            | (o.renderTarget ? (depthFormat ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : 0);
+            | (o.renderTarget ? (depthFormat ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : 0)
+            | (mipDraw ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
         ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;   // TQ 로 올리면 소유권 이전(해제·획득 배리어 쌍)
         ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VmaAllocationCreateInfo ai{};
@@ -3623,6 +3815,7 @@ namespace yr {
                 r = vkCreateImageView(ctx->device, &vi, nullptr, &mv);
                 if(r == VK_SUCCESS) t->mipViews.pushBack(mv);
             }
+            if(r == VK_SUCCESS && mipDraw) r = createMipGenObjects(t.get());
         }
         if(r != VK_SUCCESS) {
             destroyTexture(t.release(), ctx->vma);
@@ -3733,7 +3926,7 @@ namespace yr {
                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &toRead);
         }
-        if(o.generateMips && o.mipLevels > 1) u.mipChains.pushBack({ t->image, o.width, o.height, o.mipLevels, 0, t->layers, t->shaderLayout });
+        if(o.generateMips && o.mipLevels > 1) u.mipChains.pushBack(mipChainOf(t.get(), 0, t->layers));
 
         staging->destroy = destroyStaging;
         staging->generation = ctx->generation;
@@ -3966,11 +4159,13 @@ namespace yr {
                 if(!ctx->features.compute) return false;
                 need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
                 break;
-            // 밉 생성(spec-38 GB②)은 선형 blit 하나(MipChain). 압축·정수·깊이는 늘 거짓(박스 평균이 뜻이 없거나 blit 이 못 거름)
+            // 밉 생성(spec-38 GB②)은 선형 blit(MipChain), 그게 안 되면(또는 YR_VK_MIPGEN_DRAW) 그리기 길 — 샘플링 + 색 첨부면 됨(mipgen.frag 는
+            // texelFetch 라 거르지 않음). 압축·정수·깊이는 늘 거짓(박스 평균이 뜻이 없음)
             case FormatUsage::GENERATE_MIPS:
                 if(isCompressedFormat(format) || isDepthFormat(format) || formatBaseType(format) != ShaderBaseType::FLOAT) return false;
-                need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT
-                    | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+                need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+                    | (mipGenByDraw(vf) ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT
+                        | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
                 break;
         }
         if(need == 0) {
@@ -9790,8 +9985,7 @@ namespace yr {
         if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
         if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
         if(t->mipLevels > 1) {
-            const MipChain chain{ t->image, t->width, t->height, t->mipLevels, firstLayer, yr::min(layerCount, t->layers - firstLayer), t->shaderLayout };
-            chain.record(d->rec.cmd);
+            mipChainOf(t, firstLayer, yr::min(layerCount, t->layers - firstLayer)).record(d->rec.cmd);
         }
         d->rec.markUsed(t->graphicsUse);
     }

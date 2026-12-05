@@ -1,0 +1,7 @@
+# testrec_mut=1	test=gpu/mipgen_draw	platform=win	total=3
+# killed=3	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=ba114732051f253221744a47fe6c2328680aa426	commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	date=2026-12-05T17:59:16
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/vulkan/yr_gfx_vulkan.cpp	310	M1 drop barrier after drawing a mip (attachment -> shader read)	killed	gpu/mipgen_draw(vulkan validation)	a855ac81548c7391a3afc3cead8b116596b4b776	ba114732051f	45fba60eb95b+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	3512	M2 mip m set reads mip m instead of m-1	killed	gpu/mipgen_draw(vulkan)	a855ac81548c7391a3afc3cead8b116596b4b776	ba114732051f	45fba60eb95b+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	292	M3 framebuffer index ignores the layer	killed	gpu/mipgen_draw(vulkan)	a855ac81548c7391a3afc3cead8b116596b4b776	ba114732051f	45fba60eb95b+	2026-12-05

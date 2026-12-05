@@ -83,6 +83,7 @@ gpu	taa	256x144	40	0.0005	0	0	-	-	android_tol:0.003	백엔드 셋 모두 vulkan 
 gpu	depthpyramid	256x144	3	0	0	0	-	-	-	블록이 CPU 기준과 텍셀마다 맞춤(RT4c: 여섯 백엔드 틀림 0, MIPS↔ATLAS 차 0)
 gpu	texturetarget	256x64	3	0	0	0	-	-	-	블록이 CPU 기대와 텍셀마다 정확히 맞춤(spec-38 GB①: 큐브 면·밉, 배열 층·LOAD, 깊이 큐브 — 비교 샘플러로 기대 둘레 확인), 거절 열한 가지
 gpu	mipgen	256x64	3	2	0	107	-	-	-	밉 생성이 CPU 2×2 박스 사슬과 맞음(spec-38 GB②: 올릴 때 2D·sRGB 배열·큐브, 그린 뒤 TransferPass::generateMips 층 범위 — GLES·WebGL 은 모든 층), 홀수 크기는 앞 밉 둘레 범위(백엔드마다 거르는 자리가 달라 vulkan 대비 허용 107 픽셀 = 홀수 띠 22 + WebGL 의 층 0 띠 85 — 모든 층을 다시 만듦, 나머지는 반올림 ±2; 블록이 백엔드별 기대로 따로 검사), 거절 넷
+gpu	mipgen_draw	256x64	3	2	0	107	-	-	block=mipgen,env=YR_VK_MIPGEN_DRAW=1,android_allow:112	Vulkan 밉 생성 그리기 길 판(spec-38 GB② — YR_VK_MIPGEN_DRAW=1 이면 선형 blit 이 되는 포맷도 mipgen.frag 로 그림, 다른 백엔드는 무시), 블록 자체 검사·허용은 mipgen 과 같음(vulkan 그림이 d3d12 와 바이트 같음). android_allow 112: 그리기 기준이면 S23 gles3 가 홀수 띠 22 + 층 0 띠 85(GLES 는 모든 층) + sRGB 층 반올림 몇 픽셀(blit 기준에서도 5)
 gpu	texupdate	256x64	3	0	0	0	-	-	-	텍스처 부분 갱신이 CPU 모형과 같음(spec-38 GB③: 2D·배열·큐브·3D·BGRA8·BC4 사각형, rowBytes, 매 프레임 스트림, 노드 사이 갱신의 큐 순서, renderTarget 위 덮기, generateMips 다시 채움), 거절은 false·내용 그대로, 깊이 + updatable 은 DEPTH_TEXTURE
 gpu	stencilread	256x64	3	0	0	0	-	-	-	스텐실 읽기가 CPU 기대와 텍셀마다 정확히 맞음(spec-38 GB④: 자체 패스 store DISCARD·REPLACE·PLUS1_CLAMP, 2D 배열 층·큐브 면 6 층 텍스처 타깃), 접근자, 거절 여덟 — GLES·WebGL 은 거절만 보고 skipped
 gpu	depthpyramid_nearest	256x144	3	0	0	0	-	-	block=depthpyramid,env=YR_DEPTHPYRAMID=nearest	NEAREST 판(RT4e): 블록이 CPU 최대 피라미드와 텍셀마다 맞춤

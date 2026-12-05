@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/motionvec	platform=win	config=Debug
 # size=256x144	frames=2,7	tol=0.002	depth_tol=0
-# allow=0	suite=3ed3372e27e8	own=f3cd372d221e	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
-# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T17:03:15	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=3ed3372e27e8	own=f3cd372d221e	tree=ba114732051f253221744a47fe6c2328680aa426
+# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T18:26:09	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	motionvec_vulkan_f2	pass	0,0	360,358	0	same	338c11586b86187b	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-vulkan	motionvec_vulkan_f7	pass	0,0	360,358	0	same	612f06a7afe44824	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d11	motionvec_d3d11_f2	pass	0,0	348,344	0	same	fbbbb53e777333ca	within	0.001953125	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d11	motionvec_d3d11_f7	pass	0,0	348,344	0	same	d5b7b05d0088ccba	within	1.52587891e-05	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d12	motionvec_d3d12_f2	pass	0,0	364,364	0	same	cc226bce8cb12601	within	0.001953125	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-d3d12	motionvec_d3d12_f7	pass	0,0	364,364	0	same	5f7cc3a679b6f5e7	within	3.81469727e-05	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-gl3	motionvec_opengl3_f2	pass	0,0	341,342	0	same	fbbbb53e777333ca	within	0.001953125	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
-gl3	motionvec_opengl3_f7	pass	0,0	341,342	0	same	60339c32eb4f730b	within	1.52587891e-05	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+vulkan	motionvec_vulkan_f2	pass	0,0	375,367	0	same	338c11586b86187b	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
+vulkan	motionvec_vulkan_f7	pass	0,0	375,367	0	same	612f06a7afe44824	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d11	motionvec_d3d11_f2	pass	0,0	377,364	0	same	fbbbb53e777333ca	within	0.001953125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d11	motionvec_d3d11_f7	pass	0,0	377,364	0	same	d5b7b05d0088ccba	within	1.52587891e-05	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d12	motionvec_d3d12_f2	pass	0,0	375,379	0	same	cc226bce8cb12601	within	0.001953125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+d3d12	motionvec_d3d12_f7	pass	0,0	375,379	0	same	5f7cc3a679b6f5e7	within	3.81469727e-05	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+gl3	motionvec_opengl3_f2	pass	0,0	354,885	0	same	fbbbb53e777333ca	within	0.001953125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+gl3	motionvec_opengl3_f7	pass	0,0	354,885	0	same	60339c32eb4f730b	within	1.52587891e-05	0	same	ba114732051f	45fba60eb95b+	2026-12-05
