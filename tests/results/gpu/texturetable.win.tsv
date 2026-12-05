@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/texturetable	platform=win	config=Debug
 # size=640x360	frames=1,3	tol=0	depth_tol=0
-# allow=0	suite=6f96fe7ea634	own=d46b3c8bf10b	tree=fbd36bcbce6db11ceb154bd03171ed8c5fed5713
-# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T13:45:37	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=6f96fe7ea634	own=d46b3c8bf10b	tree=3084607c8a7abe8400adf9285ed7443fa06bbcad
+# commit=c256ccf84a8bbaab2cb892946e4c9e2708897ecf	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T15:08:06	build_s=msvc_vulkan:188,msvc_d3d11:51,msvc_d3d12:52,msvc_gl3:51	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	texturetable_vulkan_f1	pass	0,0	156,154	0	same	5ebee1b13a93165a	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-vulkan	texturetable_vulkan_f3	pass	0,0	156,154	0	same	81cb5d0f7afb3dce	ref	-	-	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-d3d11	texturetable_d3d11_f1	pass	0,0	141,141	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-d3d11	texturetable_d3d11_f3	pass	0,0	141,141	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-d3d12	texturetable_d3d12_f1	pass	0,0	158,158	0	same	5ebee1b13a93165a	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-d3d12	texturetable_d3d12_f3	pass	0,0	158,158	0	same	81cb5d0f7afb3dce	same	0	0	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-gl3	texturetable_opengl3_f1	pass	0,0	145,147	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
-gl3	texturetable_opengl3_f3	pass	0,0	145,147	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	fbd36bcbce6d	95d77da416ea+	2026-12-05
+vulkan	texturetable_vulkan_f1	pass	0,0	158,157	0	same	5ebee1b13a93165a	ref	-	-	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+vulkan	texturetable_vulkan_f3	pass	0,0	158,157	0	same	81cb5d0f7afb3dce	ref	-	-	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+d3d11	texturetable_d3d11_f1	pass	0,0	152,150	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+d3d11	texturetable_d3d11_f3	pass	0,0	152,150	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+d3d12	texturetable_d3d12_f1	pass	0,0	192,173	0	same	5ebee1b13a93165a	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+d3d12	texturetable_d3d12_f3	pass	0,0	192,173	0	same	81cb5d0f7afb3dce	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+gl3	texturetable_opengl3_f1	pass	0,0	151,146	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+gl3	texturetable_opengl3_f3	pass	0,0	151,146	0	same	3e2baba15a91f3e8	skip:TEXTURE_TABLE	191	176896	same	3084607c8a7a	c256ccf84a8b+	2026-12-05

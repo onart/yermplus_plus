@@ -1,0 +1,16 @@
+# testrec_mut=1	test=gpu/texupdate	platform=win	total=12
+# killed=12	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=3084607c8a7abe8400adf9285ed7443fa06bbcad	commit=c256ccf84a8bbaab2cb892946e4c9e2708897ecf	date=2026-12-05T15:19:42
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/vulkan/yr_gfx_vulkan.cpp	3781	V1 update barrier arrayLayer -> 0	killed	gpu/texupdate(vulkan)	227014d72f63f798dbc515b84ebcf4fb907ad8b6	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	3785	V2 copy imageOffset z -> 0	killed	gpu/texupdate(vulkan)	227014d72f63f798dbc515b84ebcf4fb907ad8b6	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	2739	D1 subresource without layer	killed	gpu/texupdate(d3d12)	87af7b8d605f882cc79eca67717502d1bc32c057	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	2756	D2 drop COPY_DEST -> COMMON transition	killed	gpu/texupdate(d3d12)	87af7b8d605f882cc79eca67717502d1bc32c057	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	2754	D3 CopyTextureRegion DstZ -> 0	killed	gpu/texupdate(d3d12)	87af7b8d605f882cc79eca67717502d1bc32c057	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/d3d11/yr_gfx_d3d11.cpp	1498	E1 subresource without layer	killed	gpu/texupdate(d3d11)	f5e0eaf433522e7a53e9f917f87669cc7c33b7b1	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/d3d11/yr_gfx_d3d11.cpp	1495	E2 box z -> 0	killed	gpu/texupdate(d3d11)	f5e0eaf433522e7a53e9f917f87669cc7c33b7b1	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/d3d11/yr_gfx_d3d11.cpp	1495	E3 box without block round-up	killed	gpu/texupdate(d3d11)	f5e0eaf433522e7a53e9f917f87669cc7c33b7b1	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/gl/yr_gfx_gl.cpp	1208	G1 glTextureSubImage3D z -> 0	killed	gpu/texupdate(gl3)	5b63ff44f2d686e90e38fcda245d1b828643b35a	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/gfx/gl/yr_gfx_gl.cpp	1195	G2 skip rowBytes repack	killed	gpu/texupdate(gl3)	5b63ff44f2d686e90e38fcda245d1b828643b35a	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/core/yr_gfx_resource.cpp	154	C1 drop block alignment check	killed	gpu/texupdate(vulkan)	e0d199a403201f75353f8f156cbfd91127f01230	3084607c8a7a	c256ccf84a8b+	2026-12-05
+src/core/yr_gfx_resource.cpp	149	C2 layer >= slices -> layer > slices	killed	gpu/texupdate(vulkan)	e0d199a403201f75353f8f156cbfd91127f01230	3084607c8a7a	c256ccf84a8b+	2026-12-05

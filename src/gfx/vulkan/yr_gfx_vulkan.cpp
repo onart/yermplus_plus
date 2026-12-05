@@ -3301,6 +3301,7 @@ namespace yr {
             bool volume = false;      // TEXTURE_3D 로 만듦(자원 표는 2D 만 받음, spec-34 IBc)
             bool renderTarget = false;   // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스가 (layer, mip) 하나를 첨부로 씀
             bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — TransferPass::generateMips 를 받음
+            bool updatable = false;      // TextureCreationOptions::updatable(spec-38 GB③) — Texture::updateRegion 을 받음
             Array<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
         };
 
@@ -3429,7 +3430,7 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
-        if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
+        if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget && !o.updatable)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
@@ -3439,7 +3440,7 @@ namespace yr {
         // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
         const bool depthFormat = isDepthFormat(o.format);
         const uint32_t maxDim = cube ? ctx->gfxLimits.maxTextureCube : volume ? ctx->gfxLimits.maxTexture3D : ctx->gfxLimits.maxTexture2D;
-        if(depthFormat && !o.renderTarget) {
+        if(depthFormat && (!o.renderTarget || o.updatable)) {   // 부분 갱신(spec-38 GB③)도 데이터에서 올리는 길이라 색 포맷만
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
@@ -3496,6 +3497,7 @@ namespace yr {
         t->volume = volume;
         t->renderTarget = o.renderTarget;
         t->generateMips = o.generateMips;
+        t->updatable = o.updatable;
         t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
@@ -3706,6 +3708,136 @@ namespace yr {
             return false;
         }
         return ctx->gq.isDone(ctx->device, t->uploadSerial);
+    }
+
+    // 부분 갱신(spec-38 GB③): 스테이징에 사각형을 빈틈 없이 담고, 그래픽스 큐 명령 하나에 (밉, 층) 하나의 전이 → 복사 → 되돌림을 기록해
+    // 읽기(Graphics::readback)와 같은 자리로 냅니다 — 직렬 노드 기록 중이면 그 노드 앞(rides), 아니면 쌓인 노드를 먼저 낸 뒤 바로.
+    // 그래픽스 큐 순서라 이미 낸 일이 이전 내용을 다 읽은 뒤에 덮고, 이후 일은 새 내용을 봅니다(전송 큐는 쓰지 않음 — 읽는 중인 이미지와 겹침).
+    bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        YR_GFX_TICK_ONLY(false);
+        auto t = static_cast<TextureObject*>(const_cast<detail::GfxObject*>(get()));
+        if(!t || !isCurrent(t)) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        uint32_t rowSize = 0, rows = 0;
+        if(!t->updatable || !data
+            || !detail::checkTextureRegion(t->engineFormat, t->width, t->height, t->depth, t->layers, t->mipLevels, t->volume,
+                layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
+            return false;
+        }
+        waitRecording();   // 진행 중인 병렬 기록은 이 갱신 전의 내용을 봄(그 노드들이 먼저 나감)
+        // 묶음으로 열린 생성 업로드가 있으면 먼저 냄(이 텍스처를 만든 업로드가 그 안이면 갱신이 그 뒤여야 함)
+        VkResult r = ctx->upload.cmd ? submitUploads() : VK_SUCCESS;
+        auto staging = makeUnique<StagingObject>();
+        uint8_t* mapped = nullptr;
+        const VkDeviceSize size = VkDeviceSize(rowSize) * rows;
+        if(r == VK_SUCCESS) r = createVkBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, &staging->buffer, &staging->alloc, &mapped);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return false;
+        }
+        const uint8_t* src = static_cast<const uint8_t*>(data);
+        const size_t stride = rowBytes ? rowBytes : rowSize;
+        for(uint32_t row = 0; row < rows; ++row) std::memcpy(mapped + size_t(row) * rowSize, src + stride * row, rowSize);
+        vmaFlushAllocation(ctx->vma, staging->alloc, 0, VK_WHOLE_SIZE);   // 일관 메모리면 아무것도 안 함
+        staging->destroy = destroyStaging;
+        staging->generation = ctx->generation;
+
+        QueueTimeline& g = ctx->gq;
+        VkCommandBuffer cmd{};
+        if(!g.freeCmds.empty()) {
+            cmd = g.freeCmds.back();
+            g.freeCmds.popBack();
+        }
+        else {
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = g.pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = 1;
+            r = vkAllocateCommandBuffers(ctx->device, &ai, &cmd);
+        }
+        if(r == VK_SUCCESS) {
+            VkCommandBufferBeginInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            r = vkBeginCommandBuffer(cmd, &bi);
+            if(r != VK_SUCCESS) {
+                g.freeCmds.pushBack(cmd);
+                cmd = VK_NULL_HANDLE;
+            }
+        }
+        if(r == VK_SUCCESS) {
+            // 하위 자원 하나: 앞선 모든 쓰기·읽기(셰이더·복사·blit·저장 쓰기) 뒤 → TRANSFER_DST, 복사, → 셰이더가 읽는 레이아웃(저장 텍스처는 GENERAL)
+            const uint32_t arrayLayer = t->volume ? 0 : layer;
+            VkImageMemoryBarrier b{};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.oldLayout = t->shaderLayout;
+            b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = t->image;
+            b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, arrayLayer, 1 };
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            VkBufferImageCopy c{};
+            c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, arrayLayer, 1 };
+            c.imageOffset = { int32_t(x), int32_t(y), t->volume ? int32_t(layer) : 0 };
+            c.imageExtent = { width, height, 1 };
+            vkCmdCopyBufferToImage(cmd, staging->buffer, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+            b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | (t->storage ? VK_ACCESS_SHADER_WRITE_BIT : 0);
+            b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            b.newLayout = t->shaderLayout;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            r = vkEndCommandBuffer(cmd);
+            if(r != VK_SUCCESS) g.freeCmds.pushBack(cmd);
+        }
+        uint64_t serial = 0;
+        if(r == VK_SUCCESS && ctx->recording) {
+            ctx->rides.pushBack({ cmd, VK_NULL_HANDLE });   // 기록 중인 직렬 노드의 제출 앞에 실음
+            serial = ctx->recordingSerial;
+        }
+        else if(r == VK_SUCCESS) {
+            r = submitPending();   // 먼저 돈 노드를 먼저 냄
+            VkFence fence{};
+            if(r == VK_SUCCESS && !g.freeFences.empty()) {
+                fence = g.freeFences.back();
+                g.freeFences.popBack();
+            }
+            else if(r == VK_SUCCESS) {
+                VkFenceCreateInfo fi{};
+                fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                r = vkCreateFence(ctx->device, &fi, nullptr, &fence);
+            }
+            if(r == VK_SUCCESS) {
+                VkSubmitInfo si{};
+                si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                si.commandBufferCount = 1;
+                si.pCommandBuffers = &cmd;
+                r = vkQueueSubmit(g.queue, 1, &si, fence);
+            }
+            if(r == VK_SUCCESS) {
+                serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음
+                g.submitted = serial;
+                g.pending.pushBack({ serial, fence, true, { cmd }, {}, {} });
+                g.onSubmitted();
+            }
+            else {
+                if(fence) g.freeFences.pushBack(fence);
+                g.freeCmds.pushBack(cmd);
+            }
+        }
+        if(r != VK_SUCCESS) {   // 실행되지 않음: 스테이징은 바로 놓음
+            vmaDestroyBuffer(ctx->vma, staging->buffer, staging->alloc);
+            failVk(r);
+            return false;
+        }
+        staging->uploadSerial = serial;
+        t->graphicsUse = yr::max(t->graphicsUse, serial);   // 놓을 때 이 복사가 끝나기를 기다림
+        ctx->releaseWhenDone(staging.release());
+        return true;
     }
 
     bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples) {

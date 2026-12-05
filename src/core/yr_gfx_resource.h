@@ -637,6 +637,13 @@ namespace yr {
         /// 원인과 함께 남깁니다(Graphics::lastReason 이 읽음). 백엔드 고유 값은 0 이 됩니다.
         void setGfxResult(GfxResult result, GfxReason reason);
 
+        /// Texture::updateRegion 의 인자 검사(spec-38 GB③, 모든 백엔드 공통). 텍스처 모양(밉 0 크기·z·층 수·밉 수·포맷)과 사각형이 맞으면
+        /// true 와 함께 *rowSize(사각형 한 행 — 압축은 블록 행 — 의 빈틈 없는 바이트), *rows(행 수 — 압축은 블록 행)를 채웁니다. 원본의 행 사이는
+        /// rowBytes 가 0 이면 *rowSize, 아니면 rowBytes(*rowSize 이상이어야 함). 3D 는 layer 를 그 밉의 z 조각으로 봅니다.
+        bool checkTextureRegion(TextureFormat format, uint32_t width0, uint32_t height0, uint32_t depth0, uint32_t layers, uint32_t mips, bool volume,
+                                uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes,
+                                uint32_t* rowSize, uint32_t* rows);
+
         /// 지금 스레드를 tick 스레드로 정합니다. Context 가 Graphics::init 전에 부릅니다.
         void setGfxTickThread() noexcept;
         /// 지금 스레드가 tick 스레드인가(YR_GFX_TICK_ONLY 가 씀).
@@ -982,7 +989,7 @@ namespace yr {
         /// 이고 밉 수 한도는 너비·높이·깊이 중 가장 큰 것으로 셉니다.
         uint32_t depth = 1;
         /// 텍셀 데이터. 행 사이 패딩 없이, 면(큐브)·층(배열)마다 밉 0, 1, … 순서로 이어 붙입니다. 3D 는 밉 0, 1, … 마다 z 조각 0, 1, …
-        /// 을 행 우선으로 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작, renderTarget 이면 nullptr 이면 내용이 정해지지 않음 —
+        /// 을 행 우선으로 붙입니다. 필수입니다(storage·updatable 이면 nullptr 이면 0 으로 시작, renderTarget 이면 nullptr 이면 내용이 정해지지 않음 —
         /// 깊이 포맷은 nullptr 이어야 함).
         ///
         /// 압축 포맷(isCompressedFormat)은 블록 단위입니다.
@@ -1011,6 +1018,9 @@ namespace yr {
         /// TransferPass::generateMips 로 다시 채울 수도 있습니다(renderTarget·storage 로 밉 0 에 쓴 뒤 등). data 가 nullptr 이면(renderTarget·storage)
         /// 올릴 때는 채우지 않습니다. 2D·큐브·2D 배열만 되고 포맷은 supportsFormat(f, GENERATE_MIPS) 여야 합니다(아니면 UNSUPPORTED, MIP_GENERATION).
         bool generateMips = false;
+        /// 부분 갱신(spec-38 GB③): Texture::updateRegion 으로 (층, 밉) 의 사각형을 바꿀 수 있음. 모든 타입·색 포맷(압축은 블록 경계)이고,
+        /// renderTarget·storage·generateMips 와 함께 써도 됩니다. 깊이 포맷은 받지 않습니다(UNSUPPORTED, DEPTH_TEXTURE). 기본은 불변(false).
+        bool updatable = false;
     };
 
     class Texture : public detail::GfxHandle<Texture> {
@@ -1019,6 +1029,14 @@ namespace yr {
         uint32_t width() const;
         uint32_t height() const;
         bool isUploaded() const;
+        /// updatable 텍스처의 (layer, mip) 에서 사각형 [x, x + width) × [y, y + height) 를 data 로 바꿉니다(spec-38 GB③). layer 는 2D 배열의 층,
+        /// 큐브의 면, 3D 의 그 밉 z 조각(2D 는 0). data 는 행 우선이고 행 사이가 rowBytes 바이트입니다(0 이면 빈틈 없음 — width × formatBytes,
+        /// 압축 포맷은 블록 행 하나). 압축 포맷은 x·y 가 블록(4)의 배수, width·height 는 블록의 배수이거나 밉 끝까지여야 합니다.
+        /// data 는 엔진의 스테이징으로 옮기고 바로 돌아옵니다(부른 뒤 곧 다시 써도 됨). GPU 복사는 그래픽스 큐 순서로 다음 제출 앞에 실립니다:
+        /// 이미 낸 일은 이전 내용을, 이후에 내는 일(노드 기록 중에 부르면 그 노드부터)은 새 내용을 봅니다. 밉은 다시 만들지 않습니다(generateMips
+        /// 텍스처는 TransferPass::generateMips 로). 스트림(매 프레임 통째 갈기)도 이 함수로 밉 전체 사각형을 줍니다.
+        /// 갱신 불가 텍스처·범위 밖·정렬 어긋남·data nullptr·width 나 height 0 은 false(아무것도 바꾸지 않음). tick 스레드에서 부릅니다(병렬 기록 콜백 안 금지).
+        bool updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes = 0);
     };
 
     // =====================================================================

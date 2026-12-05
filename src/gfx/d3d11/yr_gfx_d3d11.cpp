@@ -1084,6 +1084,7 @@ namespace yr {
             bool renderTarget = false;   // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스가 (layer, mip) 하나에 RTV·DSV 를 만듦
             bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — GENERATE_MIPS 로 만듦, TransferPass::generateMips 를 받음
             bool cube = false;           // TEXTURE_CUBE(층 범위 밉 생성의 뷰를 2D 배열로 — 큐브 자원도 2D 배열 뷰를 받음)
+            bool updatable = false;      // TextureCreationOptions::updatable(spec-38 GB③) — DEFAULT 로 만듦, Texture::updateRegion 을 받음
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1204,7 +1205,7 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
-        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
+        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget && !o.updatable)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
@@ -1213,7 +1214,7 @@ namespace yr {
         }
         // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
         const bool depthFormat = isDepthFormat(o.format);
-        if(depthFormat && !o.renderTarget) {
+        if(depthFormat && (!o.renderTarget || o.updatable)) {   // 부분 갱신(spec-38 GB③)도 데이터에서 올리는 길이라 색 포맷만
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
@@ -1272,6 +1273,7 @@ namespace yr {
         t->arrayType = array;
         t->renderTarget = o.renderTarget;
         t->generateMips = o.generateMips;
+        t->updatable = o.updatable;
         t->cube = cube;
         t->mipLevels = o.mipLevels;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
@@ -1327,7 +1329,7 @@ namespace yr {
             vd3.Depth = depth;
             vd3.MipLevels = o.mipLevels;
             vd3.Format = format;
-            vd3.Usage = o.storage ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
+            vd3.Usage = o.storage || o.updatable ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
             vd3.BindFlags = D3D11_BIND_SHADER_RESOURCE | (o.storage ? D3D11_BIND_UNORDERED_ACCESS : 0);
             HRESULT hr = ctx->device->CreateTexture3D(&vd3, init.data(), &t->volume);
             if(SUCCEEDED(hr)) {
@@ -1373,7 +1375,7 @@ namespace yr {
         td.ArraySize = layers;
         td.Format = resourceFormat;
         td.SampleDesc.Count = 1;
-        td.Usage = o.storage || o.renderTarget ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
+        td.Usage = o.storage || o.renderTarget || o.updatable ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
         td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (o.storage ? D3D11_BIND_UNORDERED_ACCESS : 0);
         if(o.renderTarget) {   // 패스 타깃(spec-38 GB①): 정수 색은 지우기 UAV 도(createRenderPass 의 정수 타깃과 같음)
             td.BindFlags |= depthFormat ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET;
@@ -1471,6 +1473,29 @@ namespace yr {
             YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
             return false;
         }
+        return true;
+    }
+
+    // 부분 갱신(spec-38 GB③): 즉시 컨텍스트의 UpdateSubresource(DEFAULT 자원) — 명령 순서가 곧 큐 순서라 앞서 낸 그리기는 이전 내용,
+    // 뒤의 것은 새 내용을 봅니다(드라이버가 사본을 쥠). 3D 는 상자의 z 가 layer.
+    bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        uint32_t rowSize = 0, rows = 0;
+        if(!t->updatable || !data
+            || !detail::checkTextureRegion(t->engineFormat, t->width, t->height, t->depth, t->layers, t->mipLevels, t->volume != nullptr,
+                layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
+            return false;
+        }
+        // 압축 포맷의 밉 끝 조각 블록은 상자를 블록 배수(물리 크기)로 늘립니다 — 상자 좌표는 블록 정렬이어야 함(디버그 층)
+        const uint32_t bw = formatBlockWidth(t->engineFormat), bh = formatBlockHeight(t->engineFormat);
+        const D3D11_BOX box{ x, y, t->volume ? layer : 0, x + (width + bw - 1) / bw * bw, y + (height + bh - 1) / bh * bh, (t->volume ? layer : 0) + 1 };
+        const uint32_t pitch = rowBytes ? rowBytes : rowSize;
+        if(t->volume) ctx->context->UpdateSubresource(t->volume, mip, &box, data, pitch, pitch * rows);
+        else ctx->context->UpdateSubresource(t->texture, D3D11CalcSubresource(mip, layer, t->mipLevels), &box, data, pitch, pitch * rows);
         return true;
     }
 

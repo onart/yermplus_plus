@@ -52,6 +52,7 @@ namespace yr {
     uint32_t Texture::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
     uint32_t Texture::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
     bool Texture::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
+    bool Texture::updateRegion(const void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
 
     void ShaderModule::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     ShaderStage ShaderModule::stage() const { YR_DEBUG_ALERT("unreachable"); return ShaderStage::VERTEX; }

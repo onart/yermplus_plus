@@ -755,6 +755,7 @@ namespace yr {
             };
             ID3D12GraphicsCommandList* readbackList{};     // DIRECT. 요청마다 열고 바로 내므로 하나를 계속 씀
             ID3D12GraphicsCommandList* mipList{};          // DIRECT. 업로드 뒤 밉 생성(spec-38 GB②, submitUploads)마다 열고 바로 냄
+            ID3D12GraphicsCommandList* updateList{};       // DIRECT. 텍스처 부분 갱신(spec-38 GB③, Texture::updateRegion)마다 열고 바로 냄
             /// 간접 인자 하나짜리 명령 서명(spec-34 IBa): 0 정점 그리기 · 1 인덱스 그리기 · 2 디스패치. 간격은 인자 구조체 크기.
             /// 간접 용도 저장 버퍼를 처음 만들 때(tick) 만듭니다. 루트 인자를 바꾸지 않으므로 루트 서명 없이 만듭니다.
             ID3D12CommandSignature* indirectSignatures[3]{};
@@ -839,6 +840,7 @@ namespace yr {
                 }
                 release(readbackList);
                 release(mipList);
+                release(updateList);
                 for(ID3D12CommandSignature*& sig : indirectSignatures) release(sig);
                 for(StrideSignature& e : strideSignatures) release(e.signature);
                 strideSignatures.clear();
@@ -2223,6 +2225,7 @@ namespace yr {
             DescriptorAllocator::Range mipGenSrv;    // cbvSrvGpu
             DescriptorAllocator::Range mipGenRtv;    // rtvCpu
             ID3D12PipelineState* mipPso{};           // ctx->resolve 의 MIP_BOX PSO(디바이스 수명 — 여기서 놓지 않음)
+            bool updatable = false;   // TextureCreationOptions::updatable(spec-38 GB③) — Texture::updateRegion 을 받음
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -2385,16 +2388,16 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
-        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
+        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget && !o.updatable)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길·부분 갱신(GB③)은 두지 않습니다.
         const bool depthFormat = isDepthFormat(o.format);
-        if(depthFormat && !o.renderTarget) {
+        if(depthFormat && (!o.renderTarget || o.updatable)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
@@ -2453,6 +2456,7 @@ namespace yr {
         t->storage = o.storage;
         t->renderTarget = o.renderTarget;
         t->generateMips = o.generateMips;
+        t->updatable = o.updatable;
         t->arrayType = array;
         t->width = o.width;
         t->height = o.height;
@@ -2595,7 +2599,8 @@ namespace yr {
         }
 
         // 데이터 없는 패스 타깃(spec-38 GB①): 내용은 정해지지 않고 처음 상태를 생성 때 골랐으니 올릴 것이 없습니다(업로드 번호 0 — 바로 씀).
-        if(o.renderTarget && !o.data) return Texture(adopt(std::move(t)));
+        // 갱신 가능(GB③)이면 데이터 없이도 0 으로 시작합니다(아래 업로드가 0 을 씀).
+        if(o.renderTarget && !o.data && !o.updatable) return Texture(adopt(std::move(t)));
 
         // 스테이징 배치: 서브리소스(= 밉 + 면 × 밉 수, 원본의 면마다 밉 0, 1, … 순서와 같음)마다 행 피치를 256 바이트로 맞춘 자리를
         // 디바이스가 알려 줍니다(GetCopyableFootprints — 서브리소스 시작은 512 바이트 정렬). 원본은 행 사이 패딩이 없으므로 행마다 옮깁니다.
@@ -2678,6 +2683,95 @@ namespace yr {
             return false;
         }
         return ctx->gq.isDone(t->uploadSerial);
+    }
+
+    // 부분 갱신(spec-38 GB③): 그래픽스 큐(DIRECT)에 복사 목록 하나를 냅니다. COPY 큐로 내면 앞서 낸 노드가 아직 읽는 중에 쓸 수 있어(큐 사이
+    // 순서가 없음) 읽기(Graphics::readback)와 같은 자리로 냅니다 — 직렬 노드 기록 중이면 앞의 병렬 노드를 먼저 낸 뒤 그 노드 앞에(번호는 그
+    // 노드의 것), 아니면 쌓인 노드를 먼저 낸 뒤 바로(신호 하나). 텍스처는 노드 밖에서 COMMON 이고, DIRECT 의 COPY_DEST 승격은 쓰기라 쇠퇴하지
+    // 않으므로 그 하위 자원만 COMMON → COPY_DEST → COMMON 으로 명시 전이합니다.
+    bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        YR_GFX_TICK_ONLY(false);
+        auto t = static_cast<TextureObject*>(get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("updateRegion: texture handle is empty or belongs to a destroyed device"); return false; }
+        uint32_t rowSize = 0, rows = 0;   // 거절은 다른 백엔드와 같이 false 만(경고 없음)
+        if(!t->updatable || !data
+            || !detail::checkTextureRegion(t->engineFormat, t->width, t->height, t->depth, t->layers, t->mipLevels, t->volume, layer, mip, x, y, width, height,
+                                           rowBytes, &rowSize, &rows)) {
+            return false;
+        }
+        if(ctx->upload.allocator) {   // 아직 내지 않은 생성 업로드(이 텍스처의 처음 내용일 수 있음)를 먼저
+            const HRESULT uh = submitUploads();
+            if(FAILED(uh)) { detail::setGfxResult(toResult(uh), uh); return false; }
+        }
+        submitPending();   // 앞서 돈 노드를 먼저(기록 중인 직렬 노드는 아직 쌓이지 않았으므로 그 앞까지만)
+
+        // 중간 버퍼: 행 간격 256 정렬, 블록 압축은 행 = 블록 한 행. 자리 크기는 블록 배수로 올림(밉 끝의 조각 블록)
+        const uint32_t bw = formatBlockWidth(t->engineFormat), bh = formatBlockHeight(t->engineFormat);
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+        fp.Footprint.Format = t->format;
+        fp.Footprint.Width = static_cast<UINT>(alignUp(width, bw));
+        fp.Footprint.Height = static_cast<UINT>(alignUp(height, bh));
+        fp.Footprint.Depth = 1;
+        fp.Footprint.RowPitch = static_cast<UINT>(alignUp(rowSize, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+        auto staging = makeUnique<StagingObject>();
+        uint8_t* mapped = nullptr;
+        HRESULT hr = createD3D12Buffer(uint64_t(fp.Footprint.RowPitch) * rows, true, &staging->alloc, &mapped);
+        if(FAILED(hr)) { detail::setGfxResult(toResult(hr), hr); return false; }
+        const uint8_t* src = static_cast<const uint8_t*>(data);
+        const size_t srcPitch = rowBytes ? rowBytes : rowSize;
+        for(uint32_t r = 0; r < rows; ++r) std::memcpy(mapped + size_t(r) * fp.Footprint.RowPitch, src + size_t(r) * srcPitch, rowSize);
+
+        auto holder = makeUnique<AllocatorObject>();
+        QueueTimeline& g = ctx->gq;
+        if(!g.freeAllocators.empty()) {
+            holder->allocator = g.freeAllocators.back();
+            g.freeAllocators.popBack();
+            hr = holder->allocator->Reset();
+        }
+        else {
+            hr = ctx->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&holder->allocator));
+        }
+        if(SUCCEEDED(hr)) {
+            if(ctx->updateList) hr = ctx->updateList->Reset(holder->allocator, nullptr);
+            else hr = ctx->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, holder->allocator, nullptr, IID_PPV_ARGS(&ctx->updateList));
+        }
+        if(FAILED(hr)) { detail::setGfxResult(toResult(hr), hr); return false; }   // 할당자는 holder 가 돌려놓음(실행 전)
+        ID3D12GraphicsCommandList* list = ctx->updateList;
+        const UINT subresource = mip + (t->volume ? 0 : layer) * t->mipLevels;
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = t->resource;
+        b.Transition.Subresource = subresource;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+        list->ResourceBarrier(1, &b);
+        D3D12_TEXTURE_COPY_LOCATION dst{}, from{};
+        dst.pResource = t->resource;
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.SubresourceIndex = subresource;
+        from.pResource = staging->alloc->GetResource();
+        from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        from.PlacedFootprint = fp;
+        list->CopyTextureRegion(&dst, x, y, t->volume ? layer : 0, &from, nullptr);
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+        list->ResourceBarrier(1, &b);
+        hr = list->Close();
+        if(FAILED(hr)) { detail::setGfxResult(toResult(hr), hr); return false; }
+        ID3D12CommandList* lists[] = { list };
+        g.queue->ExecuteCommandLists(1, lists);
+        const uint64_t serial = ctx->recording ? ctx->recordingSerial : signal();   // 기록 중이면 그 노드의 묶음 신호가 끝냄
+        for(D3D12Object* o : { static_cast<D3D12Object*>(staging.get()), static_cast<D3D12Object*>(holder.get()) }) {
+            o->generation = ctx->generation;
+            o->uploadSerial = serial;
+        }
+        t->graphicsUse = yr::max(t->graphicsUse, serial);
+        ctx->releaseWhenDone(staging.release());
+        ctx->releaseWhenDone(holder.release());
+        collectRetired();
+        drainDebugMessages();
+        detail::setGfxResult(GfxResult::OK);
+        return true;
     }
 
     bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples) {

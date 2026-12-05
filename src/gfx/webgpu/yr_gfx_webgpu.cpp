@@ -1291,6 +1291,7 @@ namespace yr {
             /// TextureCreationOptions::generateMips(spec-38 GB②): RenderAttachment 용도로 만들고, 층 우선으로 (층, 밉 m = 1 ~) 마다 밉 m 의
             /// 첨부 보기와 밉 m-1 을 읽는 그룹을 둡니다(MipChain). 밉이 1 이면 비어 있음.
             bool generateMips = false;
+            bool updatable = false;   // TextureCreationOptions::updatable(spec-38 GB③) — Texture::updateRegion 을 받음(데이터 없으면 0 으로 시작 — WebGPU 텍스처는 0 으로 시작)
             Array<WGPUTextureView> mipGenViews;
             Array<WGPUBindGroup> mipGenGroups;
             WGPURenderPipeline mipPipeline{};   // ctx->mipKit 의 것(놓지 않음)
@@ -1443,7 +1444,7 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
-        if(format == WGPUTextureFormat_Undefined || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
+        if(format == WGPUTextureFormat_Undefined || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget && !o.updatable)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
@@ -1453,7 +1454,7 @@ namespace yr {
         // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
         // 셰이더는 깊이를 비교 샘플러로만 읽습니다(texture_depth_2d·texture_depth_cube — 깊이 배열은 셰이더 종류가 없어 읽지 못함).
         const bool depthFormat = isDepthFormat(o.format);
-        if(depthFormat && !o.renderTarget) {
+        if(depthFormat && (!o.renderTarget || o.updatable)) {   // 부분 갱신(spec-38 GB③)도 데이터에서 올리는 길이라 색 포맷만
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
@@ -1508,6 +1509,7 @@ namespace yr {
         if(depthFormat) t->kind = cube ? TextureKind::DEPTH_CUBE : array ? TextureKind::OTHER : TextureKind::DEPTH_2D;
         t->renderTarget = o.renderTarget;
         t->generateMips = o.generateMips;
+        t->updatable = o.updatable;
         t->storage = o.storage;
         t->volume = volume;
         t->arrayType = array;
@@ -1716,6 +1718,36 @@ namespace yr {
             YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
             return false;
         }
+        return true;
+    }
+
+    // 부분 갱신(spec-38 GB③): wgpuQueueWriteTexture — 큐 순서라 앞서 낸 노드는 이전 내용, 뒤에 내는 노드(기록 중인 노드도 — 노드는 끝에서
+    // 제출)는 새 내용을 봅니다. 구현이 원본을 복사해 두므로 바로 돌아옵니다. 압축 포맷의 복사 크기는 블록의 배수(밉 끝의 조각 블록은 물리 크기로
+    // 늘림 — createTexture 와 같음). 3D 는 z 조각을 원점 z 로, 배열·큐브는 층을 원점 z 로.
+    bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(!ctx || !ctx->device || ctx->lost) return false;
+        uint32_t rowSize = 0, rows = 0;
+        if(!t->updatable || !data
+            || !detail::checkTextureRegion(t->engineFormat, t->width, t->height, t->depth, t->layers, t->mipLevels, t->volume,
+                layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
+            return false;
+        }
+        const uint32_t blockW = formatBlockWidth(t->engineFormat), blockH = formatBlockHeight(t->engineFormat);
+        const uint32_t pitch = rowBytes ? rowBytes : rowSize;
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = t->texture;
+        dst.mipLevel = mip;
+        dst.origin = WGPUOrigin3D{ x, y, layer };
+        WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+        layout.bytesPerRow = pitch;
+        layout.rowsPerImage = rows;
+        const WGPUExtent3D extent{ (width + blockW - 1) / blockW * blockW, (height + blockH - 1) / blockH * blockH, 1 };
+        wgpuQueueWriteTexture(ctx->queue, &dst, data, size_t(pitch) * (rows - 1) + rowSize, &layout, &extent);
         return true;
     }
 

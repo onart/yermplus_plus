@@ -913,6 +913,7 @@ namespace yr {
             bool renderTarget = false; // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스 FBO 에 (layer, mip) 하나를 붙임
             bool cubeType = false;     // CUBE(층 6 — 면을 층으로 붙임)
             bool generateMips = false; // TextureCreationOptions::generateMips(spec-38 GB②) — TransferPass::generateMips 를 받음
+            bool updatable = false;    // TextureCreationOptions::updatable(spec-38 GB③) — Texture::updateRegion 을 받음
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1022,7 +1023,7 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
-        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget)
+        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage && !o.renderTarget && !o.updatable)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
@@ -1031,7 +1032,7 @@ namespace yr {
         }
         // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
         const bool depthFormat = isDepthFormat(o.format);
-        if(depthFormat && !o.renderTarget) {
+        if(depthFormat && (!o.renderTarget || o.updatable)) {   // 부분 갱신(spec-38 GB③)도 데이터에서 올리는 길이라 색 포맷만
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
@@ -1087,6 +1088,7 @@ namespace yr {
         t->cubeType = cube;
         t->renderTarget = o.renderTarget;
         t->generateMips = o.generateMips;
+        t->updatable = o.updatable;
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->depth = volume ? o.depth : 1;
@@ -1121,7 +1123,19 @@ namespace yr {
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
         // 밉 생성(generateMips)이면 원본은 층마다 밉 0 만이고 올린 뒤 glGenerateTextureMipmap 으로 나머지를 채웁니다.
         const uint32_t dataMips = o.generateMips ? 1 : o.mipLevels;
-        for(uint32_t mip = 0; !src && !o.renderTarget && mip < o.mipLevels; ++mip) {   // 데이터 없는 저장 텍스처는 모든 밉을 0 으로 시작(spec-04r G10)
+        // 데이터 없는 압축 갱신 가능 텍스처(spec-38 GB③)는 glClearTexImage 를 받지 않아 0 블록을 올립니다(압축은 3D·밉 생성이 없음).
+        Array<uint8_t> zeros;
+        if(!src && o.updatable && compressed) {
+            size_t total = 0;
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
+                total += size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
+            }
+            zeros.assign(total * layers, uint8_t(0));
+            src = zeros.data();
+        }
+        // 데이터 없는 저장·갱신 가능 텍스처는 모든 밉을 0 으로 시작(spec-04r G10, spec-38 GB③). 그 밖의 패스 타깃은 내용이 정해지지 않음
+        for(uint32_t mip = 0; !src && (!o.renderTarget || o.updatable) && mip < o.mipLevels; ++mip) {
             glClearTexImage(t->texture, GLint(mip), format.format, format.type, nullptr);
         }
         if(volume) {   // 밉마다 z 조각을 한 번에(압축 없음)
@@ -1160,6 +1174,41 @@ namespace yr {
     }
 
     void Texture::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    // 부분 갱신(spec-38 GB③): glTexture(Compressed)SubImage — GL 명령 흐름 순서가 곧 큐 순서라 앞서 낸 그리기는 이전 내용, 뒤의 것은 새 내용을
+    // 봅니다(드라이버가 원본을 복사해 둠). 큐브·배열은 층을 z 로(DSA), 3D 는 z 조각. 행 사이가 빈틈 없지 않으면 빈틈 없이 옮겨 담아 줍니다
+    // (압축 포맷은 UNPACK_ROW_LENGTH 로 블록 행 간격을 줄 수 없음).
+    bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        uint32_t rowSize = 0, rows = 0;
+        if(!t->updatable || !data
+            || !detail::checkTextureRegion(t->engineFormat, t->width, t->height, t->depth, t->layers, t->mipLevels, t->layered,
+                layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
+            return false;
+        }
+        const uint8_t* src = static_cast<const uint8_t*>(data);
+        Array<uint8_t> packed;
+        if(rowBytes && rowBytes != rowSize) {
+            packed.resize(size_t(rowSize) * rows);
+            for(uint32_t r = 0; r < rows; ++r) std::memcpy(packed.data() + size_t(r) * rowSize, src + size_t(rowBytes) * r, rowSize);
+            src = packed.data();
+        }
+        if(t->storage) glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);   // 앞선 이미지 저장(컴퓨트) 뒤에 덮음
+        const GLFormat format = toGLFormat(t->engineFormat);
+        const bool z = t->layered || t->arrayType || t->cubeType;   // DSA 의 큐브는 층 6 개짜리
+        if(isCompressedFormat(t->engineFormat)) {
+            const GLsizei bytes = GLsizei(size_t(rowSize) * rows);
+            if(z) glCompressedTextureSubImage3D(t->texture, GLint(mip), GLint(x), GLint(y), GLint(layer), GLsizei(width), GLsizei(height), 1, format.internal, bytes, src);
+            else glCompressedTextureSubImage2D(t->texture, GLint(mip), GLint(x), GLint(y), GLsizei(width), GLsizei(height), format.internal, bytes, src);
+        }
+        else if(z) glTextureSubImage3D(t->texture, GLint(mip), GLint(x), GLint(y), GLint(layer), GLsizei(width), GLsizei(height), 1, format.format, format.type, src);
+        else glTextureSubImage2D(t->texture, GLint(mip), GLint(x), GLint(y), GLsizei(width), GLsizei(height), format.format, format.type, src);
+        return true;
+    }
 
     uint32_t Texture::width() const {
         auto t = static_cast<const TextureObject*>(get());

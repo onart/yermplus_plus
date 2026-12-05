@@ -63,6 +63,7 @@ namespace yr {
     GpuTestBlock* createDepthPyramidBlock();
     GpuTestBlock* createTextureTargetBlock();
     GpuTestBlock* createMipGenBlock();
+    GpuTestBlock* createTexUpdateBlock();
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
     GpuTestBlock* createSsrBlock();
@@ -172,6 +173,7 @@ namespace yr {
         { "probeperf", "RT3d probe GI measurement: ms/frame, rays/frame, memory for read-only / surface / default / custom knobs (YR_PROBEPERF_SCATTER=N boxes, YR_PROBEPERF_KNOBS=tile=8,rays=32,..., --frames 300)", createProbePerfBlock },
         { "texturetarget", "GB1 texture targets (spec-38): passes drawing into one (layer, mip) of renderTarget textures - color cube 32x32 with 2 mips (12 passes), 2D array 16x16x4 with a CLEAR-then-LOAD half pass, depth cube D32 16x16 (6 depth-only passes) - sampled back by cube direction / array layer / lod; every texel exact (depth within 1/255), refusals (renderTarget+storage, 3D, plain depth texture, non-renderTarget texture, layer/mip range, format, copySource, 4 samples, chain: TEXTURE_TARGET; mip size: TARGET_SIZE); size 256x64", createTextureTargetBlock },
         { "mipgen", "GB2 mip generation (spec-38): generateMips at upload (2D RGBA8 32x32, odd 13x7, sRGB 2D array 16x16x2, cube 16x16) and TransferPass::generateMips after drawing mip 0 of a renderTarget 2D array (whole, then layer 1 only - GLES/WebGL regenerate every layer) shown 1:1 per mip; power-of-two sizes vs a CPU 2x2 box chain (sRGB averaged in linear) within 3/255 (sRGB 5/255), odd sizes within the 4x4 neighbourhood range of the previous mip, refusals (3D, integer, depth, compressed: MIP_GENERATION) and supportsFormat(GENERATE_MIPS) agreeing with creation; size 256x64", createMipGenBlock },
+        { "texupdate", "GB3 partial texture update (spec-38): Texture::updateRegion on updatable textures - 2D RGBA8 from zero (rectangles, rowBytes stride, right edge, mip 1), 2D array layer, cube face, 3D z slice per mip, BGRA8, BC4 (R8 if not sampled) block rectangles and a partial edge block; per frame: whole-texture stream, update between nodes (a node before sees old, the recording node sees new), renderTarget drawn then partly overwritten, generateMips texture refilled by TransferPass::generateMips; exact vs a CPU model (gm mips 1/255), refusals return false and change nothing, depth + updatable is DEPTH_TEXTURE; size 256x64", createTexUpdateBlock },
         { nullptr, nullptr, nullptr },
     };
 }

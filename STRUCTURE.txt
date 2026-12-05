@@ -444,6 +444,14 @@ node MIP_GENERATION
   file  src/shaders/gfx/mipgen.frag
   test  gpu/mipgen
 
+node TEXTURE_UPDATE
+  what  텍스처 부분 갱신(spec-38 GB③): updatable 텍스처의 (층, 밉) 사각형을 그래픽스 큐 순서로 바꿈 — 스트림(통째 갈기)도 같은 길
+  needs GFX
+  sym   src/core/yr_gfx_resource.h Texture::updateRegion detail::checkTextureRegion
+  sym   src/core/yr_gfx_resource.cpp detail::checkTextureRegion
+  sym   src/gfx/*/yr_gfx_*.cpp Texture::updateRegion
+  test  gpu/texupdate
+
 node SUBPASS_CHAIN
   what  렌더 패스 사슬(RenderPassChain·SubpassGraph·입력 첨부)
   needs GFX

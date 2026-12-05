@@ -140,6 +140,27 @@ namespace yr {
         return 0;
     }
 
+    bool detail::checkTextureRegion(TextureFormat format, uint32_t width0, uint32_t height0, uint32_t depth0, uint32_t layers, uint32_t mips, bool volume,
+                                    uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes,
+                                    uint32_t* rowSize, uint32_t* rows) {
+        if(mip >= mips || width == 0 || height == 0) return false;
+        const uint32_t w = width0 >> mip > 0 ? width0 >> mip : 1, h = height0 >> mip > 0 ? height0 >> mip : 1;
+        const uint32_t slices = volume ? (depth0 >> mip > 0 ? depth0 >> mip : 1) : layers;
+        if(layer >= slices) return false;
+        // 넘침 없이: x + width ≤ w ⇔ width ≤ w 이고 x ≤ w - width
+        if(width > w || x > w - width || height > h || y > h - height) return false;
+        const uint32_t bw = formatBlockWidth(format), bh = formatBlockHeight(format), bytes = formatBytes(format);
+        if(bw == 0 || bh == 0 || bytes == 0) return false;
+        if(x % bw != 0 || y % bh != 0) return false;
+        if(width % bw != 0 && x + width != w) return false;
+        if(height % bh != 0 && y + height != h) return false;
+        const uint64_t size = uint64_t((width + bw - 1) / bw) * bytes;
+        if(size > UINT32_MAX || (rowBytes != 0 && rowBytes < size)) return false;
+        *rowSize = static_cast<uint32_t>(size);
+        *rows = (height + bh - 1) / bh;
+        return true;
+    }
+
     bool isCompressedFormat(TextureFormat format) {
         switch(format) {
             case TextureFormat::NONE:

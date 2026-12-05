@@ -796,6 +796,8 @@ namespace yr {
             bool renderTarget = false;
             uint32_t mipLevels = 1, layers = 1;   // 층 수(큐브 6)
             bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — TransferPass::generateMips 를 받음(층 범위는 못 고름)
+            bool updatable = false;      // TextureCreationOptions::updatable(spec-38 GB③) — Texture::updateRegion 을 받음
+            uint32_t depth = 1;          // TEXTURE_3D 의 z 칸 수(그 밖 1) — 갱신 범위 검사
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -914,16 +916,16 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
-        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.renderTarget)
+        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.renderTarget && !o.updatable)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        // 깊이 텍스처는 패스 타깃(renderTarget, spec-38 GB①)으로만 생깁니다. 데이터에서 올리는 길·부분 갱신(GB③)은 두지 않습니다.
         const bool depthFormat = isDepthFormat(o.format);
-        if(depthFormat && !o.renderTarget) {
+        if(depthFormat && (!o.renderTarget || o.updatable)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
@@ -965,6 +967,8 @@ namespace yr {
         t->target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : volume ? GL_TEXTURE_3D : GL_TEXTURE_2D;
         t->renderTarget = o.renderTarget;
         t->generateMips = o.generateMips;
+        t->updatable = o.updatable;
+        t->depth = volume ? o.depth : 1;
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
@@ -1000,6 +1004,17 @@ namespace yr {
             for(size_t i = 0; i + 3 < total; i += 4) std::swap(swapped[i], swapped[i + 2]);
             src = swapped.data();
         }
+        // 데이터 없는 갱신 가능 텍스처(spec-38 GB③)는 0 으로 시작합니다(ES 의 TexStorage 내용은 정해지지 않음 — 0 을 올림).
+        Array<uint8_t> zeros;
+        if(!src && o.updatable) {
+            size_t total = 0;
+            for(uint32_t mip = 0; mip < dataMips; ++mip) {
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
+                total += size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * yr::max(1u, (volume ? o.depth : 1u) >> mip) * blockBytes;
+            }
+            zeros.assign(total * (cube ? 6 : array ? o.arrayLayers : 1), uint8_t(0));
+            src = zeros.data();
+        }
 
         // 원본은 면마다 밉 0, 1, … 순서. 행 0 이 GL 의 t = 0 행이 되어, y 를 뒤집어 그린 오프스크린 타깃과 같은 행 순서입니다(위에서부터).
         // 유닛 0 에 묶어 고치고 그 유닛의 기억을 지웁니다(다음 그리기가 다시 묶음)
@@ -1015,7 +1030,7 @@ namespace yr {
         else if(volume) glTexStorage3D(t->target, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height), GLsizei(o.depth));
         else glTexStorage2D(t->target, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
-        if(volume) {   // 밉마다 z 조각을 한 번에(압축 없음)
+        if(volume && src) {   // 밉마다 z 조각을 한 번에(압축 없음)
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, o.depth >> mip);
                 glTexSubImage3D(t->target, GLint(mip), 0, 0, 0, GLsizei(w), GLsizei(h), GLsizei(d), format.format, format.type, src);
@@ -1038,7 +1053,7 @@ namespace yr {
                 src += bytes;
             }
         }
-        if(o.generateMips && o.data && o.mipLevels > 1) glGenerateMipmap(t->target);
+        if(o.generateMips && src && o.mipLevels > 1) glGenerateMipmap(t->target);
         glBindTexture(t->target, 0);
         const GLenum err = glGetError();
         if(err != GL_NO_ERROR) {   // 만든 이름은 t 의 소멸자가 지움
@@ -1071,6 +1086,52 @@ namespace yr {
             YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
             return false;
         }
+        return true;
+    }
+
+    // 부분 갱신(spec-38 GB③): glTex(Compressed)SubImage — GL 명령 흐름 순서가 곧 큐 순서라 앞서 낸 그리기는 이전 내용, 뒤의 것은 새 내용을
+    // 봅니다(드라이버가 원본을 복사해 둠). 배열·3D 는 층·z 조각을 z 로, 큐브는 면 대상. 행 사이가 빈틈 없지 않거나 BGRA 면(R·B 바꿈 —
+    // createTexture 와 같음) 빈틈 없는 사본을 올립니다. 유닛 0 에 묶어 고치고 그 유닛의 기억을 지웁니다(createTexture 와 같음).
+    bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        uint32_t rowSize = 0, rows = 0;
+        const bool volume = t->target == GL_TEXTURE_3D;
+        if(!t->updatable || !data
+            || !detail::checkTextureRegion(t->engineFormat, t->width, t->height, t->depth, t->layers, t->mipLevels, volume,
+                layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
+            return false;
+        }
+        const uint8_t* src = static_cast<const uint8_t*>(data);
+        const bool bgra = t->engineFormat == TextureFormat::BGRA8_UNORM || t->engineFormat == TextureFormat::BGRA8_SRGB;
+        Array<uint8_t> packed;
+        if((rowBytes && rowBytes != rowSize) || bgra) {
+            const size_t pitch = rowBytes ? rowBytes : rowSize;
+            packed.resize(size_t(rowSize) * rows);
+            for(uint32_t r = 0; r < rows; ++r) std::memcpy(packed.data() + size_t(r) * rowSize, src + pitch * r, rowSize);
+            if(bgra) for(size_t i = 0; i + 3 < packed.size(); i += 4) std::swap(packed[i], packed[i + 2]);
+            src = packed.data();
+        }
+        const GLFormat format = toGLFormat(t->engineFormat);
+        if(ctx->activeUnit != 0) {
+            glActiveTexture(GL_TEXTURE0);
+            ctx->activeUnit = 0;
+        }
+        glBindTexture(t->target, t->texture);
+        ctx->bound.textures[0] = 0;
+        const bool z = t->target == GL_TEXTURE_2D_ARRAY || volume;
+        const GLenum face = t->target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer : t->target;
+        if(isCompressedFormat(t->engineFormat)) {
+            const GLsizei bytes = GLsizei(size_t(rowSize) * rows);
+            if(z) glCompressedTexSubImage3D(t->target, GLint(mip), GLint(x), GLint(y), GLint(layer), GLsizei(width), GLsizei(height), 1, format.internal, bytes, src);
+            else glCompressedTexSubImage2D(face, GLint(mip), GLint(x), GLint(y), GLsizei(width), GLsizei(height), format.internal, bytes, src);
+        }
+        else if(z) glTexSubImage3D(t->target, GLint(mip), GLint(x), GLint(y), GLint(layer), GLsizei(width), GLsizei(height), 1, format.format, format.type, src);
+        else glTexSubImage2D(face, GLint(mip), GLint(x), GLint(y), GLsizei(width), GLsizei(height), format.format, format.type, src);
+        glBindTexture(t->target, 0);
         return true;
     }
 
