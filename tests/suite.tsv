@@ -131,6 +131,7 @@ unit	tilemap	-	-	-	-	-	-	-	-	타일맵 데이터: 격자·뒤집기·애니·충
 unit	triangulate	-	-	-	-	-	-	-	-	다각형 삼각화(spec-31 OS1b, src/scene/yr_triangulate.cpp)
 unit	bitflags	-	-	-	-	-	-	-	-	-
 unit	const_divisor	-	-	-	-	-	-	-	-	-
+unit	random	-	-	-	-	-	-	-	-	시드 결정적 표본: 같은 시드 같은 열·건너뛰기·쪼개기·분포 카이제곱·이산 해시 고정(spec-39 X)
 unit	debugalert	-	-	-	-	-	-	-	-	-
 unit	depthload	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함(도구 실행 파일을 씀)
 unit	framestats	-	-	-	-	-	-	-	-	-

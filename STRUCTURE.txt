@@ -180,6 +180,12 @@ node CONST_DIVISOR
   file  src/math/yr_const_divisor.h src/math/yr_const_divisor.cpp
   test  unit/const_divisor
 
+node RANDOM
+  what  시드 결정적 표본(spec-39 X): Rng(카운터 splitmix64)·Distribution·SampleStream
+  needs LOG CONTAINERS
+  file  src/math/yr_random.h src/math/yr_random.cpp
+  test  unit/random
+
 node SIMD
   what  SIMD 연산 판(SSE2·NEON·스칼라·AVX2)과 묶음 커널 디스패치
   needs HARDWARE CONST_DIVISOR CONTEXT LOG

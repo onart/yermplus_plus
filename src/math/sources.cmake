@@ -5,6 +5,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_const_divisor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_math.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_projection.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_random.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_simd.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_simd_avx2.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tensor.cpp
