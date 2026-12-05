@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/screenmsaa	platform=web	config=Debug
 # size=256x144	frames=5	tol=0.005	depth_tol=1e-06
-# allow=0	suite=2a4f73434d0b	own=1b8be8c60dd8	tree=6fb9f244dd7af77459e42e9709385a59b55ed9aa
-# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T14:00:34	build_s=msvc_vulkan:0,web_webgl:0,web_webgpu:0	mut=-
+# allow=0	suite=2a4f73434d0b	own=1b8be8c60dd8	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T16:49:48	build_s=msvc_vulkan:4,web_webgl:0,web_webgpu:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	screenmsaa_webgl_f5	FAIL	1,1	-,-	-	same	e2cb5afe35973e76	vulkan:DIFF	1	36864	same	6fb9f244dd7a	ccf55340feff+	2026-11-29
-webgpu	screenmsaa_webgpu_f5	pass	0,0	1914,1859	0	same	f4399ab69410c07b	vulkan:within	0.00439453125	0	same	6fb9f244dd7a	ccf55340feff+	2026-11-29
+webgl	screenmsaa_webgl_f5	FAIL	1,1	-,-	-	same	e2cb5afe35973e76	vulkan:DIFF	1	36864	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	screenmsaa_webgpu_f5	pass	0,0	1512,1575	0	same	f4399ab69410c07b	vulkan:within	0.00439453125	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

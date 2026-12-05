@@ -1,0 +1,5 @@
+# testrec_mut=1	test=gpu/stencilread	platform=web	total=1
+# killed=1	survived=0	timeout=0	build_fail=0
+# score=1.00	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee	commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	date=2026-12-05T16:23:26
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/webgpu/yr_gfx_webgpu.cpp	3084	W1 stencilStoreOp follows depth (Discard)	killed	gpu/stencilread(webgpu)	2b514e30cfeba045e3be3fd872461d3bc098289d	22ec0b1f31cc	c1b4afeda092+	2026-12-05

@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/gradient2d	platform=web	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=1e-06
-# allow=0	suite=004ea57a83d6	own=94fbad514ec7	tree=6d2d7bad01dae2a73e15b25add0a22a9c8e5978f
-# commit=95d77da416eaba86dfb351da72136346491a61c6	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T13:52:04	build_s=msvc_vulkan:0,web_webgl:28,web_webgpu:24	mut=-
+# allow=0	suite=004ea57a83d6	own=94fbad514ec7	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T16:32:27	build_s=msvc_vulkan:4,web_webgl:0,web_webgpu:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	gradient2d_webgl_f10	pass	0,0	961,890	1	same	a18b2d5eaa3cf940	vulkan:within	1	0	same	6d2d7bad01da	95d77da416ea+	2026-12-05
-webgpu	gradient2d_webgpu_f10	pass	0,0	1506,1451	1	same	7d9e6db532c70a44	vulkan:same	0	0	same	6d2d7bad01da	95d77da416ea+	2026-12-05
+webgl	gradient2d_webgl_f10	pass	0,0	1177,982	1	same	a18b2d5eaa3cf940	vulkan:within	1	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	gradient2d_webgpu_f10	pass	0,0	1324,1584	1	same	7d9e6db532c70a44	vulkan:same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

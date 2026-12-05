@@ -85,4 +85,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_texturetarget.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_mipgen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_texupdate.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_stencilread.cpp
 )

@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/stencilread	platform=web	config=Debug
+# size=256x64	frames=3	tol=0	depth_tol=1e-06
+# allow=0	suite=0783f482eb1e	own=1a45582e2a61	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T16:44:32	build_s=msvc_vulkan:4,web_webgl:0,web_webgpu:3	mut=1/1
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	stencilread_webgl_f3	pass	0,0	315,304	0	same	c651b7e78cef18fb	skip:STENCIL_SAMPLING	255	16384	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	stencilread_webgpu_f3	pass	0,0	948,1053	0	same	497d4e5273419d99	vulkan:same	0	0	changed	22ec0b1f31cc	c1b4afeda092+	2026-12-05

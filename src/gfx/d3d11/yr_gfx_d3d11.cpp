@@ -18,6 +18,7 @@
 // 셰이더 resolve 빌트인(spec-04q G9b, src/shaders/gfx)
 #include "gfx/msaa_resolve_vert_yrsh.h"
 #include "gfx/msaa_resolve_color_frag_yrsh.h"
+#include "gfx/stencil_copy_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_nearest_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
@@ -127,6 +128,7 @@ namespace yr {
             enum Kind : uint32_t { COLOR_SAMPLE_ZERO, DEPTH_NEAREST, DEPTH_SAMPLE_ZERO, DEPTH_FARTHEST, KIND_COUNT };
             ID3D11VertexShader* vs{};
             ID3D11PixelShader* ps[KIND_COUNT]{};
+            ID3D11PixelShader* stencilCopy{};   // 스텐실 사본(spec-38 GB④): 스텐실 면 보기(X24_G8 의 G)를 R8_UINT 로
             ID3D11DepthStencilState* depthWrite{};
             ID3D11DepthStencilState* depthOff{};
             ID3D11RasterizerState* raster{};
@@ -145,6 +147,13 @@ namespace yr {
                     const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::DXBC, &size) : nullptr;
                     if(!code) { hr = E_FAIL; break; }
                     hr = k == KIND_COUNT ? device->CreateVertexShader(code, size, nullptr, &vs) : device->CreatePixelShader(code, size, nullptr, &ps[k]);
+                }
+                if(SUCCEEDED(hr)) {
+                    ShaderBlob blob;
+                    size_t size = 0;
+                    const void* code = ShaderBlob::open(stencil_copy_frag_yrsh, stencil_copy_frag_yrsh_size, &blob) == ShaderBlob::Result::OK
+                        ? blob.code(ShaderTarget::DXBC, &size) : nullptr;
+                    hr = code ? device->CreatePixelShader(code, size, nullptr, &stencilCopy) : E_FAIL;
                 }
                 D3D11_DEPTH_STENCIL_DESC dd{};
                 dd.DepthEnable = TRUE;
@@ -169,6 +178,7 @@ namespace yr {
             void destroy() {
                 release(vs);
                 for(ID3D11PixelShader*& p : ps) release(p);
+                release(stencilCopy);
                 release(depthWrite);
                 release(depthOff);
                 release(raster);
@@ -1085,6 +1095,12 @@ namespace yr {
             bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — GENERATE_MIPS 로 만듦, TransferPass::generateMips 를 받음
             bool cube = false;           // TEXTURE_CUBE(층 범위 밉 생성의 뷰를 2D 배열로 — 큐브 자원도 2D 배열 뷰를 받음)
             bool updatable = false;      // TextureCreationOptions::updatable(spec-38 GB③) — DEFAULT 로 만듦, Texture::updateRegion 을 받음
+            /// 스텐실 읽기(spec-38 GB④): D3D11 의 스텐실 면 보기는 스텐실을 G 에 두므로(X24_TYPELESS_G8_UINT), 엔진이 패스 끝에 R8_UINT 사본으로
+            /// 옮깁니다. stencilSampledAfter 깊이 텍스처는 같은 크기·밉·층·종류의 사본(stencilCopy)을 쥐고 Texture::stencil 이 그것을 돌려줍니다
+            /// (그 텍스처를 타깃으로 한 패스가 끝날 때 쓴 (층, 밉) 만 채움). stencilOnly 는 그 사본(세트에는 정수 UINT 텍스처).
+            bool stencilSampledAfter = false;
+            bool stencilOnly = false;
+            Texture stencilCopy;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -1099,6 +1115,57 @@ namespace yr {
                 release(volume);
             }
         };
+
+        /// 스텐실 사본(spec-38 GB④): R8_UINT, 크기·밉·층은 깊이 쪽과 같고 종류는 array 면 2D 배열, 아니면 2D(큐브는 면 6 층의 2D 배열 —
+        /// 정수 텍스처는 HLSL 에서 큐브로 읽을 길이 없음). 그리기 타깃 + 통째 SRV(utexture2D 류)이고
+        /// 기본 샘플러는 가장 가까운 점(정수). 내용은 패스 끝 사본 그리기가 채웁니다. 참조 하나를 든 객체를 돌려주고(부르는 쪽이 Texture 로
+        /// 감쌈), 실패하면 nullptr(결과는 남김).
+        TextureObject* createStencilCopy(uint32_t width, uint32_t height, uint32_t mips, uint32_t layers, bool array) {
+            auto t = makeUnique<TextureObject>();
+            t->width = width;
+            t->height = height;
+            t->mipLevels = mips;
+            t->layers = layers;
+            t->arrayType = array;
+            t->engineFormat = TextureFormat::D24_UNORM_S8_UINT;
+            t->stencilOnly = true;
+            SamplerCreationOptions so{};
+            so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
+            t->defaultSampler = Graphics::createSampler(so);
+            if(!t->defaultSampler) return nullptr;   // 결과는 createSampler 가 남김
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = width;
+            td.Height = height;
+            td.MipLevels = mips;
+            td.ArraySize = layers;
+            td.Format = DXGI_FORMAT_R8_UINT;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            HRESULT hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+            if(SUCCEEDED(hr)) {
+                D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                vd.Format = DXGI_FORMAT_R8_UINT;
+                if(array) {
+                    vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                    vd.Texture2DArray.MipLevels = mips;
+                    vd.Texture2DArray.ArraySize = layers;
+                }
+                else {
+                    vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                    vd.Texture2D.MipLevels = mips;
+                }
+                hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+            }
+            if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
+                detail::setGfxResult(toResult(hr), hr);
+                return nullptr;
+            }
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            detail::setGfxResult(GfxResult::OK);
+            return t.release();
+        }
     }
 
     // ---- 샘플러 --------------------------------------------------------------------------------
@@ -1224,6 +1291,11 @@ namespace yr {
         }
         if(o.renderTarget && volume) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_TARGET);
+            return {};
+        }
+        // 스텐실 읽기(spec-38 GB④): renderTarget 인 D24S8 만(R8_UINT 사본)
+        if(o.stencilSampledAfter && (!o.renderTarget || o.format != TextureFormat::D24_UNORM_S8_UINT)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
@@ -1441,6 +1513,12 @@ namespace yr {
             detail::setGfxResult(toResult(hr), hr);
             return {};
         }
+        if(o.stencilSampledAfter) {   // 스텐실 사본(spec-38 GB④)
+            TextureObject* sc = createStencilCopy(o.width, o.height, o.mipLevels, layers, array || cube);
+            if(!sc) return {};   // 결과는 만드는 쪽이 남김
+            t->stencilCopy = Texture(sc);
+            t->stencilSampledAfter = true;
+        }
         if(o.generateMips && !init.empty()) {   // 층마다 밉 0(서브리소스 = 층 × 밉 수) → 나머지 밉
             for(uint32_t layer = 0; layer < layers; ++layer) {
                 ctx->context->UpdateSubresource(t->texture, layer * o.mipLevels, nullptr, init[layer].pSysMem, init[layer].SysMemPitch, 0);
@@ -1454,6 +1532,15 @@ namespace yr {
     }
 
     void Texture::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    Texture Texture::stencil() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return {};
+        }
+        return t->stencilCopy;   // stencilSampledAfter 가 아니면 빈 핸들
+    }
 
     uint32_t Texture::width() const {
         auto t = static_cast<const TextureObject*>(get());
@@ -2346,8 +2433,10 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            if(static_cast<uint8_t>(formatBaseType(t->engineFormat)) != desc.sampleType) {   // 샘플 타입(spec-04r G10c)
-                LOGWITH("Shader resource set mismatch: texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+            // 샘플 타입(spec-04r G10c). 스텐실 사본(spec-38 GB④)은 정수(UINT)
+            const ShaderBaseType baseType = t->stencilOnly ? ShaderBaseType::UINT : formatBaseType(t->engineFormat);
+            if(static_cast<uint8_t>(baseType) != desc.sampleType) {
+                LOGWITH("Shader resource set mismatch: texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat), t->stencilOnly ? "(stencil view)" : "",
                     "but the shader's sample type is", uint32_t(desc.sampleType), "(0 float, 1 int, 2 uint)");
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
                 return {};
@@ -2491,6 +2580,7 @@ namespace yr {
             case GfxFeature::DRAW_INDIRECT_COUNT: return false;     // 개수 버퍼 없음(늘 최대 수)
             case GfxFeature::INDIRECT_FIRST_INSTANCE: return true;  // StartInstanceLocation
             case GfxFeature::TEXTURE_TABLE: return false;   // 자원 표는 Vulkan·D3D12 만(spec-34 IBc 축 7)
+            case GfxFeature::STENCIL_SAMPLING: return true;   // 패스 끝 R8_UINT 사본(spec-38 GB④)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -2540,6 +2630,11 @@ namespace yr {
             ID3D11ShaderResourceView* bodySrvs[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             ID3D11RenderTargetView* resultRtvs[TargetLayout::MAX_COLOR_TARGETS]{};
             ID3D11DepthStencilView* resultDsv{};
+            /// 스텐실 읽기(spec-38 GB④): 패스 끝에 깊이의 스텐실 면 보기(stencilSrv — 그 (층, 밉) 하나의 2D 배열 뷰, X24_TYPELESS_G8_UINT)를
+            /// R8_UINT 사본 stencil 의 같은 자리(stencilRtv)로 그립니다. 텍스처 타깃이면 stencil 은 그 텍스처의 stencilCopy.
+            Texture stencil;
+            ID3D11ShaderResourceView* stencilSrv{};
+            ID3D11RenderTargetView* stencilRtv{};
             uint32_t shaderKind[TargetLayout::MAX_COLOR_TARGETS + 1]{ NO_SHADER_RESOLVE, NO_SHADER_RESOLVE, NO_SHADER_RESOLVE, NO_SHADER_RESOLVE,
                 NO_SHADER_RESOLVE };
             static_assert(TargetLayout::MAX_COLOR_TARGETS + 1 == 5, "shaderKind initializer");
@@ -2593,6 +2688,8 @@ namespace yr {
                     release(resultRtvs[i]);
                 }
                 for(ID3D11ShaderResourceView*& v : bodySrvs) release(v);
+                release(stencilSrv);
+                release(stencilRtv);
                 release(msaaDepth);
                 release(resultDsv);
                 release(dsv);
@@ -2654,6 +2751,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
+        if(dt.stencilSampledAfter && dt.format != TextureFormat::D24_UNORM_S8_UINT) {   // 스텐실 읽기(spec-38 GB④)는 D24S8 만
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
         if(colorCount == 0 && !hasDepth) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -2665,6 +2766,10 @@ namespace yr {
             return {};
         }
         const bool msaa = samples > 1;
+        if(msaa && dt.stencilSampledAfter) {   // 스텐실은 resolve 하지 않으므로 읽을 단일 표본 면이 없음(spec-38 GB④)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STENCIL_SAMPLING);
+            return {};
+        }
         if(msaa) {
             for(uint32_t i = 0; i < colorCount; ++i) {
                 if(!supportsFormat(o.color[i].format, FormatUsage::COLOR_TARGET, samples)) {
@@ -2708,9 +2813,9 @@ namespace yr {
             const bool exclusive = isDepth ? dt.copySource || dt.keepSamples || dt.shareFrom
                 : o.color[t].copySource || o.color[t].keepSamples || o.color[t].shareFrom;
             if(!ti->isCurrent() || !ti->renderTarget || ti->engineFormat != (isDepth ? dt.format : o.color[t].format)
-                || layer >= ti->layers || mip >= ti->mipLevels || exclusive || msaa) {
+                || layer >= ti->layers || mip >= ti->mipLevels || exclusive || msaa || (isDepth && dt.stencilSampledAfter && !ti->stencilSampledAfter)) {
                 LOGWITH("Texture target", t, "does not match: a current renderTarget texture of the slot's format, layer and mip in range, one sample,"
-                    " no copySource, keepSamples or shareFrom");
+                    " no copySource, keepSamples or shareFrom (and made with stencilSampledAfter for a stencilSampledAfter depth target)");
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEXTURE_TARGET);
                 return {};
             }
@@ -2740,6 +2845,8 @@ namespace yr {
                 auto ti = static_cast<const TextureObject*>((isDepth ? src->depth : src->colors[k]).get());
                 const bool sampled = isDepth ? dt.sampledAfter : o.color[t].sampledAfter;
                 ok = ti && (!sampled || ti->srv);   // 복사 원본은 DEFAULT 사용이면 따로 할 일이 없음
+                // 스텐실 읽기(spec-38 GB④): 원본도 그 표시로 만들었어야 함(TYPELESS 리소스)
+                if(isDepth && dt.stencilSampledAfter) ok = ok && src->options.depth.stencilSampledAfter;
             }
             if(!ok) {
                 LOGWITH("shareFrom does not match: the source must be a current off-screen pass of the same size, sample count and format,"
@@ -2811,7 +2918,8 @@ namespace yr {
                 }
                 else {
                     const bool keep = body && (isDepth ? dt.keepSamples : o.color[t].keepSamples);
-                    const bool sampled = body ? (shaderResolve || keep) : (isDepth ? dt.sampledAfter : o.color[t].sampledAfter);
+                    // 스텐실 읽기(spec-38 GB④, 표본 1 만)도 셰이더가 읽는 깊이(TYPELESS — 깊이 SRV 도 생기지만 꺼내지 않음)
+                    const bool sampled = body ? (shaderResolve || keep) : (isDepth ? dt.sampledAfter || dt.stencilSampledAfter : o.color[t].sampledAfter);
                     D3D11_TEXTURE2D_DESC td{};
                     td.Width = o.width;
                     td.Height = o.height;
@@ -2896,6 +3004,28 @@ namespace yr {
                 if(!ctx->resolve.prepare(ctx->device)) hr = E_FAIL;
             }
         }
+        // 스텐실 읽기(spec-38 GB④): 사본(텍스처 타깃이면 그 텍스처의 것, 아니면 이 패스의 R8_UINT 하나)과 패스 끝 사본 그리기의 뷰 —
+        // 원본은 깊이의 그 (층, 밉) 스텐실 면 보기, 대상은 사본의 같은 자리(둘 다 층 1 개짜리 2D 배열 뷰)
+        if(SUCCEEDED(hr) && dt.stencilSampledAfter) {
+            auto dti = static_cast<TextureObject*>(p->depth.get());
+            const uint32_t sLayer = texTarget[DEPTH_T] ? dt.layer : 0, sMip = texTarget[DEPTH_T] ? dt.mip : 0;
+            if(texTarget[DEPTH_T]) p->stencil = dti->stencilCopy;
+            else if(TextureObject* sc = createStencilCopy(o.width, o.height, 1, 1, false)) p->stencil = Texture(sc);
+            if(!p->stencil) return {};   // 결과는 만드는 쪽이 남김
+            D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+            sv.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+            sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+            sv.Texture2DArray = { sMip, 1, sLayer, 1 };
+            hr = ctx->device->CreateShaderResourceView(dti->texture, &sv, &p->stencilSrv);
+            if(SUCCEEDED(hr)) {
+                D3D11_RENDER_TARGET_VIEW_DESC rv{};
+                rv.Format = DXGI_FORMAT_R8_UINT;
+                rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+                rv.Texture2DArray = { sMip, sLayer, 1 };
+                hr = ctx->device->CreateRenderTargetView(static_cast<TextureObject*>(p->stencil.get())->texture, &rv, &p->stencilRtv);
+            }
+            if(SUCCEEDED(hr) && !ctx->resolve.prepare(ctx->device)) hr = E_FAIL;
+        }
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
             return {};
@@ -2948,6 +3078,12 @@ namespace yr {
         auto p = static_cast<const RenderPassObject*>(get());
         if(!p || !(p->options.depth.sampledAfter || p->options.depth.texture)) return {};
         return p->depth;
+    }
+
+    Texture RenderPass::stencilTarget() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || p->chain) return {};
+        return p->stencil;   // stencilSampledAfter 가 아니면 빈 핸들
     }
 
     // ---- 원시 함수 ----
@@ -4671,6 +4807,30 @@ namespace yr {
             }
             bc.srvs[1][0] = nullptr;
         }
+        // 스텐실 읽기(spec-38 GB④): 스텐실 면 보기(G) → R8_UINT 사본의 같은 (층, 밉)에 전체 화면 삼각형 하나(셰이더 resolve 와 같은 꼴 —
+        // 뷰포트는 열 때의 타깃 전체). 깊이를 버리기(DiscardView) 전에. 사본은 사용자 텍스처라 기록 중 세트가 SRV 로 묶었을 수 있어
+        // (다른 층·밉을 읽는 등) 묶인 SRV 를 먼저 풂(1 과 같은 까닭 — RTV 로 묶을 때 런타임이 조용히 풀면 BindCache 가 어긋남)
+        if(rp->stencilSrv) {
+            if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
+            if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                yr::fill(bc.srvs[st], bc.srvs[st] + sizeof(bc.srvs[st]) / sizeof(bc.srvs[st][0]), nullptr);
+                bc.srvEnd[st] = 0;
+            }
+            const ResolveKit& kit = ctx->resolve;
+            c->IASetInputLayout(nullptr);
+            c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c->VSSetShader(kit.vs, nullptr, 0);
+            c->RSSetState(kit.raster);
+            c->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+            c->OMSetDepthStencilState(kit.depthOff, 0);
+            c->OMSetRenderTargets(1, &rp->stencilRtv, nullptr);
+            c->PSSetShader(kit.stencilCopy, nullptr, 0);
+            c->PSSetShaderResources(0, 1, &rp->stencilSrv);
+            c->Draw(3, 0);
+            c->PSSetShaderResources(0, 1, NULL_SRVS);
+            c->OMSetRenderTargets(0, nullptr, nullptr);
+        }
         if(ctx->context1) {
             for(uint32_t i = 0; i < rp->colorCount; ++i) {
                 if(rp->rtvs[i] && (rp->msaaColors[i] ? !o.color[i].keepSamples : o.color[i].store == StoreOp::DISCARD)) ctx->context1->DiscardView(rp->rtvs[i]);
@@ -5484,6 +5644,9 @@ namespace yr {
             if(o.color[0].texture || dt.texture) YR_DEBUG_ALERT("the screen pass takes no texture target; ignoring it");
             for(RenderPassCreationOptions::ColorTarget& c : o.color) c.texture = Texture{};
             dt.texture = Texture{};
+            // 스텐실 읽기(spec-38 GB④)도 받지 않음
+            if(dt.stencilSampledAfter) YR_DEBUG_ALERT("the screen pass takes no stencilSampledAfter; ignoring it");
+            dt.stencilSampledAfter = false;
             if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
                 YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
                 o.color[0].keepSamples = dt.keepSamples = false;
@@ -6010,6 +6173,10 @@ namespace yr {
         }
         if(hasDepth && (dt.sampledAfter || (inputs & detail::CHAIN_INPUT_DEPTH_BIT)) && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        if(dt.stencilSampledAfter) {   // 사슬 첨부의 스텐실 읽기는 두지 않음(spec-38 GB④)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STENCIL_SAMPLING);
             return {};
         }
         if(hasDepth && dt.copySource) {

@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/texupdate	platform=win	config=Debug
 # size=256x64	frames=3	tol=0	depth_tol=0
-# allow=0	suite=1af387a217d4	own=3e46b5d76d1d	tree=3084607c8a7abe8400adf9285ed7443fa06bbcad
-# commit=c256ccf84a8bbaab2cb892946e4c9e2708897ecf	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T15:09:01	build_s=msvc_vulkan:188,msvc_d3d11:51,msvc_d3d12:52,msvc_gl3:51	mut=12/12
+# allow=0	suite=1af387a217d4	own=3e46b5d76d1d	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T17:01:33	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=12/12,stale 10
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	texupdate_vulkan_f3	pass	0,0	27,28	0	same	8d95e0a65c505838	ref	-	-	new	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d11	texupdate_d3d11_f3	pass	0,0	15,14	0	same	8d95e0a65c505838	same	0	0	new	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d12	texupdate_d3d12_f3	pass	0,0	68,46	0	same	8d95e0a65c505838	same	0	0	new	3084607c8a7a	c256ccf84a8b+	2026-12-05
-gl3	texupdate_opengl3_f3	pass	0,0	16,15	0	same	8d95e0a65c505838	same	0	0	new	3084607c8a7a	c256ccf84a8b+	2026-12-05
+vulkan	texupdate_vulkan_f3	pass	0,0	25,25	0	same	8d95e0a65c505838	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d11	texupdate_d3d11_f3	pass	0,0	17,14	0	same	8d95e0a65c505838	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d12	texupdate_d3d12_f3	pass	0,0	42,43	0	same	8d95e0a65c505838	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+gl3	texupdate_opengl3_f3	pass	0,0	15,14	0	same	8d95e0a65c505838	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

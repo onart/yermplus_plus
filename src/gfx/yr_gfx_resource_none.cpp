@@ -52,6 +52,7 @@ namespace yr {
     uint32_t Texture::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
     uint32_t Texture::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
     bool Texture::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
+    Texture Texture::stencil() const { YR_DEBUG_ALERT("unreachable"); return {}; }
     bool Texture::updateRegion(const void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
 
     void ShaderModule::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
@@ -80,6 +81,7 @@ namespace yr {
     ClipConvention RenderPass::clipConvention() const { YR_DEBUG_ALERT("unreachable"); return NATIVE_CLIP_CONVENTION; }
     Texture RenderPass::colorTarget(uint32_t) const { YR_DEBUG_ALERT("unreachable"); return {}; }
     Texture RenderPass::depthTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
+    Texture RenderPass::stencilTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
     void RenderPass::setViewport(float, float, float, float) { YR_DEBUG_ALERT("unreachable"); }
     void RenderPass::setScissor(int32_t, int32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
     void RenderPass::bindPipeline(const Pipeline&) { YR_DEBUG_ALERT("unreachable"); }

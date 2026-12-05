@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/rtmaskpath	platform=web	config=Debug
 # size=960x360	frames=6,7,8,9	tol=0.001	depth_tol=1e-06
-# allow=0	suite=88a90444aec0	own=5a74f4a78eae	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
-# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T13:01:23	build_s=msvc_vulkan:0,web_webgl:43,web_webgpu:19	mut=-
+# allow=0	suite=88a90444aec0	own=5a74f4a78eae	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T16:40:00	build_s=msvc_vulkan:4,web_webgl:0,web_webgpu:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	rtmaskpath_webgl_f6	pass	0,0	948,955	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskpath_webgl_f7	pass	0,0	948,955	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskpath_webgl_f8	pass	0,0	948,955	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskpath_webgl_f9	pass	0,0	948,955	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskpath_webgpu_f6	pass	0,0	1633,1655	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskpath_webgpu_f7	pass	0,0	1633,1655	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskpath_webgpu_f8	pass	0,0	1633,1655	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskpath_webgpu_f9	pass	0,0	1633,1655	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	192a6d04b3a8	ccf55340feff	2026-11-29
+webgl	rtmaskpath_webgl_f6	pass	0,0	963,965	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskpath_webgl_f7	pass	0,0	963,965	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskpath_webgl_f8	pass	0,0	963,965	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskpath_webgl_f9	pass	0,0	963,965	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskpath_webgpu_f6	pass	0,0	1609,1599	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskpath_webgpu_f7	pass	0,0	1609,1599	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskpath_webgpu_f8	pass	0,0	1609,1599	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskpath_webgpu_f9	pass	0,0	1609,1599	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	8.0234375	250296	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

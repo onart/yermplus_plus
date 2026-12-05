@@ -937,6 +937,12 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_TARGET);
             return {};
         }
+        // 스텐실 읽기(spec-38 GB④): GLES 3.0·WebGL2 는 스텐실 면을 텍스처로 읽을 길이 없음(GfxFeature::STENCIL_SAMPLING 거짓)
+        if(o.stencilSampledAfter) {
+            const bool valid = o.renderTarget && o.format == TextureFormat::D24_UNORM_S8_UINT;
+            detail::setGfxResult(valid ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT, valid ? GfxReason::STENCIL_SAMPLING : GfxReason::NONE);
+            return {};
+        }
         if(o.renderTarget && !supportsFormat(o.format, depthFormat ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, depthFormat ? GfxReason::FORMAT_DEPTH_TARGET : GfxReason::FORMAT_COLOR_TARGET);
             return {};
@@ -1067,6 +1073,8 @@ namespace yr {
     }
 
     void Texture::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    Texture Texture::stencil() const { return {}; }   // stencilSampledAfter 텍스처를 만들 수 없음(spec-38 GB④)
 
     uint32_t Texture::width() const {
         auto t = static_cast<const TextureObject*>(get());
@@ -2203,6 +2211,12 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        // 스텐실 읽기(spec-38 GB④): D24S8 이 아니면 INVALID_ARGUMENT, 맞으면 기능이 없어 UNSUPPORTED
+        if(dt.stencilSampledAfter) {
+            const bool valid = dt.format == TextureFormat::D24_UNORM_S8_UINT;
+            detail::setGfxResult(valid ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT, valid ? GfxReason::STENCIL_SAMPLING : GfxReason::NONE);
+            return {};
+        }
         // ---- 표본 수(spec-04q G9a): 1·2·4·8. 포맷마다 그 표본 수의 타깃이 되는가 ----
         const uint32_t samples = o.sampleCount;
         if(samples != 1 && samples != 2 && samples != 4 && samples != 8) {
@@ -2459,6 +2473,8 @@ namespace yr {
         if(!p || p->screen || !(p->options.depth.sampledAfter || p->options.depth.texture)) return {};
         return p->depth;
     }
+
+    Texture RenderPass::stencilTarget() const { return {}; }   // stencilSampledAfter 패스를 만들 수 없음(spec-38 GB④)
 
     // ---- 원시 함수 ----
     // 세트는 bindSet 이 정해 두기만 하고 그리기 직전에 지금 파이프라인이 매긴 지점·유닛으로 묶습니다. 자리마다 이미 같은 것이 묶여 있으면
@@ -3824,6 +3840,9 @@ namespace yr {
             if(o.color[0].texture || dt.texture) YR_DEBUG_ALERT("the screen pass takes no texture target; ignoring it");
             for(RenderPassCreationOptions::ColorTarget& c : o.color) c.texture = Texture{};
             dt.texture = Texture{};
+            // 스텐실 읽기(spec-38 GB④)도 받지 않음
+            if(dt.stencilSampledAfter) YR_DEBUG_ALERT("the screen pass takes no stencilSampledAfter; ignoring it");
+            dt.stencilSampledAfter = false;
             if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
                 YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
                 o.color[0].keepSamples = dt.keepSamples = false;
@@ -4239,6 +4258,10 @@ namespace yr {
         }
         if(hasDepth && (dt.sampledAfter || (inputs & detail::CHAIN_INPUT_DEPTH_BIT)) && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        if(dt.stencilSampledAfter) {   // 사슬 첨부의 스텐실 읽기는 두지 않음(spec-38 GB④)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STENCIL_SAMPLING);
             return {};
         }
         if(hasDepth && dt.copySource) {

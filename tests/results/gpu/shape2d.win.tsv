@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/shape2d	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=6d43aa396e4e	own=03db460b36b6	tree=3084607c8a7abe8400adf9285ed7443fa06bbcad
-# commit=c256ccf84a8bbaab2cb892946e4c9e2708897ecf	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T15:02:46	build_s=msvc_vulkan:188,msvc_d3d11:51,msvc_d3d12:52,msvc_gl3:51	mut=-
+# allow=0	suite=6d43aa396e4e	own=03db460b36b6	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T16:55:46	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	shape2d_vulkan_f10	pass	0,0	479,479	0	same	3f4a93630b958336	ref	-	-	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d11	shape2d_d3d11_f10	pass	0,0	479,484	0	same	3f4a93630b958336	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d12	shape2d_d3d12_f10	pass	0,0	498,475	0	same	8dc798d29e98d45f	within	1	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-gl3	shape2d_opengl3_f10	pass	0,0	456,481	0	same	3f4a93630b958336	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+vulkan	shape2d_vulkan_f10	pass	0,0	470,453	0	same	3f4a93630b958336	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d11	shape2d_d3d11_f10	pass	0,0	439,441	0	same	3f4a93630b958336	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d12	shape2d_d3d12_f10	pass	0,0	453,470	0	same	8dc798d29e98d45f	within	1	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+gl3	shape2d_opengl3_f10	pass	0,0	437,436	0	same	3f4a93630b958336	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

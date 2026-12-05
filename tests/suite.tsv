@@ -84,6 +84,7 @@ gpu	depthpyramid	256x144	3	0	0	0	-	-	-	블록이 CPU 기준과 텍셀마다 맞�
 gpu	texturetarget	256x64	3	0	0	0	-	-	-	블록이 CPU 기대와 텍셀마다 정확히 맞춤(spec-38 GB①: 큐브 면·밉, 배열 층·LOAD, 깊이 큐브 — 비교 샘플러로 기대 둘레 확인), 거절 열한 가지
 gpu	mipgen	256x64	3	2	0	107	-	-	-	밉 생성이 CPU 2×2 박스 사슬과 맞음(spec-38 GB②: 올릴 때 2D·sRGB 배열·큐브, 그린 뒤 TransferPass::generateMips 층 범위 — GLES·WebGL 은 모든 층), 홀수 크기는 앞 밉 둘레 범위(백엔드마다 거르는 자리가 달라 vulkan 대비 허용 107 픽셀 = 홀수 띠 22 + WebGL 의 층 0 띠 85 — 모든 층을 다시 만듦, 나머지는 반올림 ±2; 블록이 백엔드별 기대로 따로 검사), 거절 넷
 gpu	texupdate	256x64	3	0	0	0	-	-	-	텍스처 부분 갱신이 CPU 모형과 같음(spec-38 GB③: 2D·배열·큐브·3D·BGRA8·BC4 사각형, rowBytes, 매 프레임 스트림, 노드 사이 갱신의 큐 순서, renderTarget 위 덮기, generateMips 다시 채움), 거절은 false·내용 그대로, 깊이 + updatable 은 DEPTH_TEXTURE
+gpu	stencilread	256x64	3	0	0	0	-	-	-	스텐실 읽기가 CPU 기대와 텍셀마다 정확히 맞음(spec-38 GB④: 자체 패스 store DISCARD·REPLACE·PLUS1_CLAMP, 2D 배열 층·큐브 면 6 층 텍스처 타깃), 접근자, 거절 여덟 — GLES·WebGL 은 거절만 보고 skipped
 gpu	depthpyramid_nearest	256x144	3	0	0	0	-	-	block=depthpyramid,env=YR_DEPTHPYRAMID=nearest	NEAREST 판(RT4e): 블록이 CPU 최대 피라미드와 텍셀마다 맞춤
 gpu	ssao	256x144	1,5,6,7	0.005	0	0	-	-	-	R8 한 단계(0.0044) 차가 d3d11·gl3 에 600~900 px(삼각함수·sqrt 드라이버 차, d3d12 는 0) — 0.005(사용자 2026-11-15); 블록이 CPU 기준(3/255 넘음 ≤ 0.1 %)도 봄
 gpu	ssaolit	256x144	8	0.0025	0	0	-	-	-	forward AO 판(RT4d-b): 블록이 같은 프레임의 켬·끔으로 가림 × 간접광을 봄; d3d11·gl3 가 최대 0.00244(R8 가림 한 단계 × 간접광, ssao 와 같은 차) — 0.0025(사용자 2026-11-15)

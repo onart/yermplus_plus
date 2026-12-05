@@ -64,6 +64,7 @@ namespace yr {
     GpuTestBlock* createTextureTargetBlock();
     GpuTestBlock* createMipGenBlock();
     GpuTestBlock* createTexUpdateBlock();
+    GpuTestBlock* createStencilReadBlock();
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
     GpuTestBlock* createSsrBlock();
@@ -174,6 +175,7 @@ namespace yr {
         { "texturetarget", "GB1 texture targets (spec-38): passes drawing into one (layer, mip) of renderTarget textures - color cube 32x32 with 2 mips (12 passes), 2D array 16x16x4 with a CLEAR-then-LOAD half pass, depth cube D32 16x16 (6 depth-only passes) - sampled back by cube direction / array layer / lod; every texel exact (depth within 1/255), refusals (renderTarget+storage, 3D, plain depth texture, non-renderTarget texture, layer/mip range, format, copySource, 4 samples, chain: TEXTURE_TARGET; mip size: TARGET_SIZE); size 256x64", createTextureTargetBlock },
         { "mipgen", "GB2 mip generation (spec-38): generateMips at upload (2D RGBA8 32x32, odd 13x7, sRGB 2D array 16x16x2, cube 16x16) and TransferPass::generateMips after drawing mip 0 of a renderTarget 2D array (whole, then layer 1 only - GLES/WebGL regenerate every layer) shown 1:1 per mip; power-of-two sizes vs a CPU 2x2 box chain (sRGB averaged in linear) within 3/255 (sRGB 5/255), odd sizes within the 4x4 neighbourhood range of the previous mip, refusals (3D, integer, depth, compressed: MIP_GENERATION) and supportsFormat(GENERATE_MIPS) agreeing with creation; size 256x64", createMipGenBlock },
         { "texupdate", "GB3 partial texture update (spec-38): Texture::updateRegion on updatable textures - 2D RGBA8 from zero (rectangles, rowBytes stride, right edge, mip 1), 2D array layer, cube face, 3D z slice per mip, BGRA8, BC4 (R8 if not sampled) block rectangles and a partial edge block; per frame: whole-texture stream, update between nodes (a node before sees old, the recording node sees new), renderTarget drawn then partly overwritten, generateMips texture refilled by TransferPass::generateMips; exact vs a CPU model (gm mips 1/255), refusals return false and change nothing, depth + updatable is DEPTH_TEXTURE; size 256x64", createTexUpdateBlock },
+        { "stencilread", "GB4 stencil read (spec-38): the stencil plane of D24S8 depth targets read by shaders after the pass (utexture2D / utexture2DArray, texelFetch .r) - own pass 64x32 (stencilSampledAfter, store DISCARD; clear, REPLACE, PLUS1_CLAMP) by RenderPass::stencilTarget(), 2D array 16x16x3 and cube 16x16 (faces as 6 layers) texture targets by Texture::stencil(); every texel exact, accessors, refusals (D32 texture/pass, no renderTarget: INVALID_ARGUMENT; 4 samples, chain: STENCIL_SAMPLING; unflagged texture target: TEXTURE_TARGET; unflagged shareFrom: SHARED_TARGET); GLES/WebGL2 only check the refusal and report skipped; size 256x64", createStencilReadBlock },
         { nullptr, nullptr, nullptr },
     };
 }

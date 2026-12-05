@@ -1,16 +1,16 @@
 # testrec=1	test=gpu/rtmaskgi	platform=web	config=Debug
 # size=640x360	frames=10,20,30,40,50	tol=0.001	depth_tol=1e-06
-# allow=0	suite=4519f1a82dc1	own=03cb32dac69f	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
-# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T13:01:41	build_s=msvc_vulkan:0,web_webgl:43,web_webgpu:19	mut=-
+# allow=0	suite=4519f1a82dc1	own=03cb32dac69f	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T16:40:18	build_s=msvc_vulkan:4,web_webgl:0,web_webgpu:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	rtmaskgi_webgl_f10	pass	0,0	1714,1523	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskgi_webgl_f20	pass	0,0	1714,1523	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskgi_webgl_f30	pass	0,0	1714,1523	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskgi_webgl_f40	pass	0,0	1714,1523	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgl	rtmaskgi_webgl_f50	pass	0,0	1714,1523	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskgi_webgpu_f10	pass	0,0	2160,2206	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskgi_webgpu_f20	pass	0,0	2160,2206	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskgi_webgpu_f30	pass	0,0	2160,2206	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskgi_webgpu_f40	pass	0,0	2160,2206	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	rtmaskgi_webgpu_f50	pass	0,0	2160,2206	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	192a6d04b3a8	ccf55340feff	2026-11-29
+webgl	rtmaskgi_webgl_f10	pass	0,0	1470,1486	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskgi_webgl_f20	pass	0,0	1470,1486	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskgi_webgl_f30	pass	0,0	1470,1486	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskgi_webgl_f40	pass	0,0	1470,1486	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgl	rtmaskgi_webgl_f50	pass	0,0	1470,1486	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskgi_webgpu_f10	pass	0,0	2134,2102	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskgi_webgpu_f20	pass	0,0	2134,2102	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskgi_webgpu_f30	pass	0,0	2134,2102	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskgi_webgpu_f40	pass	0,0	2134,2102	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	rtmaskgi_webgpu_f50	pass	0,0	2134,2102	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

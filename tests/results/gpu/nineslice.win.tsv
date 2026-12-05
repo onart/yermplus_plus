@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/nineslice	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=7d844dc3e6ef	own=3cca178b9cfa	tree=3084607c8a7abe8400adf9285ed7443fa06bbcad
-# commit=c256ccf84a8bbaab2cb892946e4c9e2708897ecf	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T15:03:06	build_s=msvc_vulkan:188,msvc_d3d11:51,msvc_d3d12:52,msvc_gl3:51	mut=-
+# allow=0	suite=7d844dc3e6ef	own=3cca178b9cfa	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T16:56:05	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	nineslice_vulkan_f10	pass	0,0	207,199	0	same	b410505874d82e1a	ref	-	-	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d11	nineslice_d3d11_f10	pass	0,0	188,194	0	same	b410505874d82e1a	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d12	nineslice_d3d12_f10	pass	0,0	208,196	0	same	b410505874d82e1a	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-gl3	nineslice_opengl3_f10	pass	0,0	186,192	0	same	b410505874d82e1a	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+vulkan	nineslice_vulkan_f10	pass	0,0	190,184	0	same	b410505874d82e1a	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d11	nineslice_d3d11_f10	pass	0,0	172,173	0	same	b410505874d82e1a	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d12	nineslice_d3d12_f10	pass	0,0	174,181	0	same	b410505874d82e1a	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+gl3	nineslice_opengl3_f10	pass	0,0	254,166	0	same	b410505874d82e1a	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

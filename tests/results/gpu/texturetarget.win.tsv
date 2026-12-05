@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/texturetarget	platform=win	config=Debug
 # size=256x64	frames=3	tol=0	depth_tol=0
-# allow=0	suite=644c8e065427	own=9ca63c6942a9	tree=3084607c8a7abe8400adf9285ed7443fa06bbcad
-# commit=c256ccf84a8bbaab2cb892946e4c9e2708897ecf	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T15:08:52	build_s=msvc_vulkan:188,msvc_d3d11:51,msvc_d3d12:52,msvc_gl3:51	mut=11/11,stale 11
+# allow=0	suite=644c8e065427	own=9ca63c6942a9	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T17:01:26	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=11/11,stale 11
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	texturetarget_vulkan_f3	pass	0,0	29,28	0	same	048d410c9657d4c0	ref	-	-	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d11	texturetarget_d3d11_f3	pass	0,0	12,11	0	same	048d410c9657d4c0	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-d3d12	texturetarget_d3d12_f3	pass	0,0	71,49	0	same	048d410c9657d4c0	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
-gl3	texturetarget_opengl3_f3	pass	0,0	12,13	0	same	048d410c9657d4c0	same	0	0	same	3084607c8a7a	c256ccf84a8b+	2026-12-05
+vulkan	texturetarget_vulkan_f3	pass	0,0	25,24	0	same	048d410c9657d4c0	ref	-	-	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d11	texturetarget_d3d11_f3	pass	0,0	11,10	0	same	048d410c9657d4c0	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d12	texturetarget_d3d12_f3	pass	0,0	43,44	0	same	048d410c9657d4c0	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+gl3	texturetarget_opengl3_f3	pass	0,0	13,11	0	same	048d410c9657d4c0	same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05

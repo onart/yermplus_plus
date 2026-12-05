@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/stencilread	platform=win	config=Debug
+# size=256x64	frames=3	tol=0	depth_tol=0
+# allow=0	suite=0783f482eb1e	own=1a45582e2a61	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-05T17:01:37	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=4/6
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	stencilread_vulkan_f3	pass	0,0	21,21	0	same	497d4e5273419d99	ref	-	-	new	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d11	stencilread_d3d11_f3	pass	0,0	14,11	0	same	497d4e5273419d99	same	0	0	new	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+d3d12	stencilread_d3d12_f3	pass	0,0	28,29	0	same	497d4e5273419d99	same	0	0	new	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+gl3	stencilread_opengl3_f3	pass	0,0	12,11	0	same	497d4e5273419d99	same	0	0	new	22ec0b1f31cc	c1b4afeda092+	2026-12-05

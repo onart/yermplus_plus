@@ -1,0 +1,10 @@
+# testrec_mut=1	test=gpu/stencilread	platform=win	total=6
+# killed=4	survived=2	timeout=0	build_fail=0
+# score=0.67	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee	commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	date=2026-12-05T16:23:22
+file	line	op	result	killed_by	blob	tree	commit	date
+src/gfx/vulkan/yr_gfx_vulkan.cpp	6407	V1 stencilStoreOp not forced to STORE (survived: NVIDIA keeps DONT_CARE memory)	survived	-	350017a269c5d250155f813cc0c3dd7973f2c97f	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+src/gfx/vulkan/yr_gfx_vulkan.cpp	6088	V2 drop MSAA refusal	killed	gpu/stencilread(vulkan)	350017a269c5d250155f813cc0c3dd7973f2c97f	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+src/gfx/d3d12/yr_gfx_d3d12.cpp	2290	D1 array stencil SRV PlaneSlice 1 -> 0	killed	gpu/stencilread(d3d12)	39f332d9fe85947f1f7bf7a7ef3459c7b09f4004	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+src/gfx/d3d11/yr_gfx_d3d11.cpp	4829	E1 skip pass-end R8_UINT copy draw	killed	gpu/stencilread(d3d11)	adcaf864543da6b02ef40323ef33e8948225c311	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+src/gfx/gl/yr_gfx_gl.cpp	959	G1 drop GL_DEPTH_STENCIL_TEXTURE_MODE	killed	gpu/stencilread(gl3)	22948f2c7186b1931d8c485af97d43d93078f3ed	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+src/gfx/gl/yr_gfx_gl.cpp	4262	G2 DISCARD invalidates stencil too (survived: NVIDIA ignores invalidate)	survived	-	22948f2c7186b1931d8c485af97d43d93078f3ed	22ec0b1f31cc	c1b4afeda092+	2026-12-05

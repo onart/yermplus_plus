@@ -129,6 +129,9 @@ namespace yr {
         /// sampledAfter 로 만든 색 타깃 i·깊이 타깃을 텍스처로 꺼냅니다(세트에 넣어 읽음). 아니면 빈 핸들.
         Texture colorTarget(uint32_t i) const;
         Texture depthTarget() const;
+        /// stencilSampledAfter 로 만든 깊이 타깃의 스텐실 면(spec-38 GB④ — utexture2D, texelFetch(...).r 이 스텐실). 깊이 텍스처 타깃이면
+        /// 그 텍스처의 Texture::stencil(). 아니면 빈 핸들.
+        Texture stencilTarget() const;
 
         // ---- 원시 함수(기록 중에만) ----
         /// 기본은 타깃 전체. 깊이 범위는 0~1 고정입니다. 사각형은 width()·height() 의 논리(회전 전) 좌표이고, 화면 패스가 프리로테이션
@@ -253,6 +256,11 @@ namespace yr {
             uint32_t clearStencil = 0;
             StoreOp store = StoreOp::DISCARD;
             bool sampledAfter = false;
+            /// 스텐실 면도 패스가 끝난 뒤 셰이더가 읽음(spec-38 GB④, 준고급 GfxFeature::STENCIL_SAMPLING — 없으면 UNSUPPORTED·STENCIL_SAMPLING).
+            /// sampledAfter 와 따로이고 RenderPass::stencilTarget() 으로 꺼냅니다. D24_UNORM_S8_UINT 만(아니면 INVALID_ARGUMENT), 표본 수 1 만,
+            /// 사슬 첨부에는 못 씀(UNSUPPORTED·STENCIL_SAMPLING). 깊이 텍스처 타깃(texture)이면 그 텍스처가 stencilSampledAfter 로 만들어졌어야
+            /// 합니다(INVALID_ARGUMENT·TEXTURE_TARGET). shareFrom 으로 빌리면 원본도 이 표시로 만들었어야 합니다(SHARED_TARGET). 화면 패스는 무시하고 알립니다.
+            bool stencilSampledAfter = false;
             bool copySource = false;
             /// 표본 수 > 1 에서 깊이 결과(store STORE·sampledAfter·copySource 가운데 하나가 있을 때)로 resolve 하는 법. 스텐실은 resolve 하지
             /// 않습니다(결과의 스텐실은 정해지지 않음). NEAREST·FARTHEST 는 GfxFeature::DEPTH_RESOLVE_MODES 가 참이어야 합니다(아니면

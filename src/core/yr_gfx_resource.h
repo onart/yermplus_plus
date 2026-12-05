@@ -238,6 +238,10 @@ namespace yr {
         /// UNSUPPORTED: 밉 생성(spec-38 GB②, TextureCreationOptions::generateMips)을 못 함 — 압축·정수·깊이 포맷, 3D 텍스처, 장치가 그 포맷으로
         /// 밉을 못 만듦(Graphics::supportsFormat(f, GENERATE_MIPS) 거짓).
         MIP_GENERATION,
+        /// UNSUPPORTED: 스텐실 읽기(spec-38 GB④, DepthTarget::stencilSampledAfter·TextureCreationOptions::stencilSampledAfter)를 못 함 —
+        /// GfxFeature::STENCIL_SAMPLING 거짓(GLES 3.0·WebGL2), 표본 수 > 1(스텐실은 resolve 하지 않음), 사슬 첨부.
+        /// 스텐실이 없는 포맷(D32_FLOAT)에 표시하면 이것이 아니라 INVALID_ARGUMENT 입니다.
+        STENCIL_SAMPLING,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
@@ -339,6 +343,11 @@ namespace yr {
         /// descriptorBindingVariableDescriptorCount)·D3D12(바인딩 Tier 2 이상)만 참이 될 수 있습니다. 거짓이면 표·그 셰이더 모듈 생성이
         /// UNSUPPORTED 이고 lastReason 이 DEVICE_FEATURE(Vulkan·D3D12) 또는 NOT_IMPLEMENTED(그 밖의 백엔드 — 윗단은 세트 판 셰이더로)입니다.
         TEXTURE_TABLE,
+        /// 스텐실 읽기(spec-38 GB④): D24_UNORM_S8_UINT 깊이 타깃의 스텐실 면을 셰이더가 utexture2D(set) 로 texelFetch(...).r 해 읽음
+        /// (RenderPassCreationOptions::DepthTarget::stencilSampledAfter → RenderPass::stencilTarget(), 깊이 텍스처 타깃은
+        /// TextureCreationOptions::stencilSampledAfter → Texture::stencil()). Vulkan·D3D11·D3D12·GL·WebGPU 참, GLES 3.0·WebGL2 거짓.
+        /// D3D11 은 보기가 스텐실을 .g 에 두므로 패스 끝에 엔진이 R8_UINT 텍스처로 옮겨 그것을 돌려줍니다(그 패스마다 작은 그리기 하나).
+        STENCIL_SAMPLING,
     };
 
     // =====================================================================
@@ -1021,6 +1030,10 @@ namespace yr {
         /// 부분 갱신(spec-38 GB③): Texture::updateRegion 으로 (층, 밉) 의 사각형을 바꿀 수 있음. 모든 타입·색 포맷(압축은 블록 경계)이고,
         /// renderTarget·storage·generateMips 와 함께 써도 됩니다. 깊이 포맷은 받지 않습니다(UNSUPPORTED, DEPTH_TEXTURE). 기본은 불변(false).
         bool updatable = false;
+        /// 스텐실 읽기(spec-38 GB④, 준고급 GfxFeature::STENCIL_SAMPLING): renderTarget 인 D24_UNORM_S8_UINT 텍스처의 스텐실 면도 셰이더가 읽음 —
+        /// Texture::stencil() 이 그 보기(utexture2D, .r 이 스텐실)를 돌려줍니다. 패스 밖 상태는 깊이 면과 같습니다(늘 셰이더 읽기).
+        /// renderTarget 이 아니거나 스텐실이 없는 포맷이면 INVALID_ARGUMENT, 기능이 없으면 UNSUPPORTED·STENCIL_SAMPLING.
+        bool stencilSampledAfter = false;
     };
 
     class Texture : public detail::GfxHandle<Texture> {
@@ -1037,6 +1050,9 @@ namespace yr {
         /// 텍스처는 TransferPass::generateMips 로). 스트림(매 프레임 통째 갈기)도 이 함수로 밉 전체 사각형을 줍니다.
         /// 갱신 불가 텍스처·범위 밖·정렬 어긋남·data nullptr·width 나 height 0 은 false(아무것도 바꾸지 않음). tick 스레드에서 부릅니다(병렬 기록 콜백 안 금지).
         bool updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes = 0);
+        /// stencilSampledAfter 로 만든 깊이 텍스처의 스텐실 보기(spec-38 GB④). 같은 리소스의 모든 층·밉이고, 세트에 2D 면 utexture2D,
+        /// 2D 배열·큐브면 utexture2DArray(큐브는 면 6 층 — 정수 텍스처는 HLSL·WGSL 에서 큐브로 읽을 길이 없음)로 넣어 texelFetch(...).r 로 읽습니다. 그 표시가 없으면 빈 핸들. 쥐고 있는 동안 원래 텍스처도 살아 있습니다.
+        Texture stencil() const;
     };
 
     // =====================================================================

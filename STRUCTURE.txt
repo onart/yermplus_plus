@@ -452,6 +452,15 @@ node TEXTURE_UPDATE
   sym   src/gfx/*/yr_gfx_*.cpp Texture::updateRegion
   test  gpu/texupdate
 
+node STENCIL_SAMPLING
+  what  스텐실 읽기(spec-38 GB④): D24S8 깊이 타깃·깊이 텍스처의 스텐실 면을 셰이더가 utexture2D 류로 읽음(큐브는 면 6 층의 2D 배열) — 스텐실 면 보기, D3D11 은 패스 끝 R8_UINT 사본
+  needs GFX MSAA
+  sym   src/core/yr_gfx_pass.h RenderPass::stencilTarget
+  sym   src/core/yr_gfx_resource.h Texture::stencil
+  sym   src/gfx/*/yr_gfx_*.cpp RenderPass::stencilTarget Texture::stencil createStencilView createStencilCopy
+  file  src/shaders/gfx/stencil_copy.frag
+  test  gpu/stencilread
+
 node SUBPASS_CHAIN
   what  렌더 패스 사슬(RenderPassChain·SubpassGraph·입력 첨부)
   needs GFX

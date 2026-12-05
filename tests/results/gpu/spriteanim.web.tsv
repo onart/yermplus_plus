@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/spriteanim	platform=web	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=3a51c8b48f5e	own=28f26bea7905	tree=192a6d04b3a87f98ed3560c4d1f9155a66ed0b0f
-# commit=ccf55340feffa344c63f0af4e25bc71f746fcbe1	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-11-29T12:55:22	build_s=msvc_vulkan:0,web_webgl:43,web_webgpu:19	mut=-
+# allow=0	suite=3a51c8b48f5e	own=28f26bea7905	tree=22ec0b1f31cc2883c5448063d719e596d4c533ee
+# commit=c1b4afeda09261b64594bb9a39d67a8ef62177b3	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-05T16:27:02	build_s=msvc_vulkan:4,web_webgl:0,web_webgpu:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	spriteanim_webgl_f10	pass	0,0	870,863	0	same	8404c5a9f68cf60d	vulkan:same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
-webgpu	spriteanim_webgpu_f10	pass	0,0	1467,1448	0	same	8404c5a9f68cf60d	vulkan:same	0	0	same	192a6d04b3a8	ccf55340feff	2026-11-29
+webgl	spriteanim_webgl_f10	pass	0,0	883,912	0	same	8404c5a9f68cf60d	vulkan:same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
+webgpu	spriteanim_webgpu_f10	pass	0,0	1528,1553	0	same	8404c5a9f68cf60d	vulkan:same	0	0	same	22ec0b1f31cc	c1b4afeda092+	2026-12-05
