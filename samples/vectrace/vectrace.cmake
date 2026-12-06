@@ -62,7 +62,7 @@ configure_file(${_vt_dir}/ui/main.xml.in ${_vt_font_cfg}/main.xml @ONLY)
 yr_add_pack(vectrace OUTPUT vectrace.yrpack EMBED
     ROOT ${_vt_dir} DEPENDS vectrace_fonts
     ENTRIES
-        "vt none FONT vt/font ${vectrace_fonts_INCLUDE_DIR}/${_vt_font_stem}.yrfont"
+        "vt zstd FONT vt/font ${vectrace_fonts_INCLUDE_DIR}/${_vt_font_stem}.yrfont"
         "vt none UI_DOCUMENT vt/ui/main ${_vt_font_cfg}/main.xml"
         "vt none UI_STYLE vt/style ui/style.xml"
 )
