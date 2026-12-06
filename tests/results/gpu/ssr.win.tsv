@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/ssr	platform=win	config=Debug
 # size=256x144	frames=1,8	tol=0.001	depth_tol=0
-# allow=0	suite=311125bebe91	own=c4b6d23aad12	tree=ba114732051f253221744a47fe6c2328680aa426
-# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T18:24:15	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=-
+# allow=0	suite=311125bebe91	own=463c953ae77f	tree=03adb21b4a84f4833cf39fa5105916ea5dcc588e
+# commit=7537c9496ec5bb0169904784d50a8384f9754721	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-06T12:18:31	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:58,cov_d3d11:27,cov_d3d12:28,cov_gl3:28	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ssr_vulkan_f1	pass	0,0	103,98	0	same	2e7277ed67e79a74	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
-vulkan	ssr_vulkan_f8	pass	0,0	103,98	0	same	2e7277ed67e79a74	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d11	ssr_d3d11_f1	pass	0,0	86,77	0	same	69f297683d339d2e	within	0.00048828125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d11	ssr_d3d11_f8	pass	0,0	86,77	0	same	69f297683d339d2e	within	0.00048828125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d12	ssr_d3d12_f1	pass	0,0	119,117	0	same	2e7277ed67e79a74	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d12	ssr_d3d12_f8	pass	0,0	119,117	0	same	2e7277ed67e79a74	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-gl3	ssr_opengl3_f1	pass	0,0	84,84	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-gl3	ssr_opengl3_f8	pass	0,0	84,84	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+vulkan	ssr_vulkan_f1	pass	0,0	104,107	0	same	2e7277ed67e79a74	ref	-	-	same	03adb21b4a84	7537c9496ec5	2026-12-06
+vulkan	ssr_vulkan_f8	pass	0,0	104,107	0	same	2e7277ed67e79a74	ref	-	-	same	03adb21b4a84	7537c9496ec5	2026-12-06
+d3d11	ssr_d3d11_f1	pass	0,0	83,82	0	same	69f297683d339d2e	within	0.00048828125	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
+d3d11	ssr_d3d11_f8	pass	0,0	83,82	0	same	69f297683d339d2e	within	0.00048828125	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
+d3d12	ssr_d3d12_f1	pass	0,0	117,118	0	same	2e7277ed67e79a74	same	0	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
+d3d12	ssr_d3d12_f8	pass	0,0	117,118	0	same	2e7277ed67e79a74	same	0	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
+gl3	ssr_opengl3_f1	pass	0,0	91,84	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
+gl3	ssr_opengl3_f8	pass	0,0	91,84	0	same	095a86cea8a61aa8	within	0.00048828125	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
