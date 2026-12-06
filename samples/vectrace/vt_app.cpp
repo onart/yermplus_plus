@@ -54,10 +54,13 @@
 
 // 벡터 트레이스 앱(spec-43 VT2). 한 Updatee(렌더 트리거 앞)가 입력·UI·다시 따기·미리보기를 맞추고, 화면 노드의 기록(2D 장면 → UI)을 맡습니다.
 //
-// 미리보기: 따 낸 윤곽을 flatten(원본 픽셀 0.1 안)으로 펴서 PolygonBatch 하나에 넣습니다 — 맨 앞에 그림 크기의 흰 바탕, 그다음 윤곽을
-//   넓이 큰 차례로(바깥은 검정, 구멍은 흰색 — 안에 든 것이 늘 뒤에 와서 덮음). 묶음은 다각형 하나라도 삼각화에 실패하면 통째로 실패하므로
-//   윤곽마다 먼저 삼각화해 보고, 실패한 윤곽은 같은 문턱의 계단 다각형(curve = LINE 으로 다시 딴 같은 번호 윤곽)을 붉은 색으로 대신 넣습니다
-//   (그것도 실패하면 뺌). 둘 다 상태 줄에 셉니다.
+// 미리보기: 장면에 층 셋 — 바탕(그림 크기의 흰 사각), 연한 층(FADED_ALPHA), 지금 층. 따는 동안 윤곽이 맞춰지는 대로(따는 차례 = 위 줄부터라
+//   바깥 윤곽이 그 안의 구멍·섬보다 늘 먼저) 펴서(원본 픽셀 0.1 안) 삼각화하고, 프레임마다 그 프레임에 끝난 윤곽을 작은 묶음(조각) 하나로
+//   지금 층에 덧그립니다(바깥 검정, 구멍 흰색). 삼각화에 실패한 윤곽은 같은 문턱의 계단 다각형(curve = LINE 으로 따로 딴 같은 번호 윤곽)을
+//   붉은 색으로 대신 넣고(그것도 실패하면 뺌) 상태 줄에 셉니다.
+// 다시 따기(게이지를 움직이면, 사용자 2026-12-06 「버벅임」 → 「하나씩 보여 주고, 바뀌면 하던 일은 버리고 기존 건 연하게, 연한 층은 하나」):
+//   값이 바뀌면 지금 층(완성본이든 그리던 중이든)을 연한 층에 합치고 새 값으로 나눠 따기를 (다시) 시작 — VectorTracer 는 바뀌지 않은 단계를
+//   다시 씁니다. 일은 프레임마다 FRAME_BUDGET_US 만큼(단위 사이에서 시간을 봄). 최신 값이 끝까지 완성되면 연한 층을 지웁니다.
 // 좌표: 장면의 월드 = 원본 픽셀, 카메라가 확대·옮김(화면 = 월드 × zoom + offset, 패스 픽셀). UI 루트는 안전 영역(패스 픽셀로 비율 맞춤).
 // 원본 보기: 원본 RGBA 텍스처를 스프라이트로 미리보기 위에 덮음(끄면 스프라이트 0 개).
 
@@ -70,6 +73,8 @@ namespace yr::vt {
             uint32_t frames = 0;   // 0 = 손으로 닫을 때까지
             String input;          // --input
             float smooth = -1.0f;  // --smooth(음수면 UI 처음 값)
+            uint32_t budget = 0;   // --budget US: 프레임마다 다시 따기에 쓰는 시간(0 이면 FRAME_BUDGET_US)
+            uint32_t bench = 0;    // --bench N: 첫 따기 뒤 매끄러움을 N 번 바꿔(게이지 끌기 흉내, 프레임마다 한 번) 단계별 시간을 로그로
             String error;
         };
         Args gArgs;
@@ -81,6 +86,9 @@ namespace yr::vt {
         constexpr uint32_t COLOR_STAIRS = 0xFF2020C0u;        // 계단으로 대신한 윤곽(붉은 색)
         constexpr uint32_t COLOR_STAIRS_HOLE = 0xFFD0D0F0u;   // 그 구멍(옅은 붉은 색)
         constexpr float CLEAR_GRAY = 0.30f;
+        constexpr uint32_t FRAME_BUDGET_US = 4000;            // 프레임마다 다시 따기에 쓰는 시간(마이크로초)
+        constexpr float FADED_ALPHA = 0.3f;                    // 연한 층의 불투명도
+        constexpr uint32_t MAX_FADED_CHUNKS = 512;             // 연한 층 조각이 이보다 많으면 오래된 것부터 지움(오래 끌 때)
 
         class VtApp final : public Updatee, public PassRecorder {
         public:
@@ -119,38 +127,63 @@ namespace yr::vt {
             // ---- 장면 ----
             UniquePtr<PresentGraph> present;
             SpritePipeline pipe;
-            PolygonMaterial polyMat;
+            PolygonMaterial polyMat;            /// 바탕·지금 층
+            PolygonMaterial fadedMat;           /// 연한 층
             SpriteMaterial spriteMat;
-            PolygonBatch shapes;
+            PolygonBatch paperBatch;
             SpriteBatch originalBatch;
-            RenderItem2D<> shapeItem, originalItem;
+            RenderItem2D<> paperItem, originalItem;
+            /// 미리보기 조각: 다각형 묶음 하나와 그 항목. 지금 층·연한 층·남는 것(다시 씀) 셋 중 하나에 있습니다.
+            struct Chunk {
+                PolygonBatch batch;
+                RenderItem2D<> item;
+                bool inScene = false;
+            };
+            Array<UniquePtr<Chunk>> liveChunks, fadedChunks, spareChunks;
+            uint32_t livePolygons = 0;
             Scene2D<> scene;
             View2D view;
             Transform2D<> cameraT;
             bool viewAdded = false;
             /// 항목은 경계가 생긴 뒤에야 장면에 넣을 수 있어(빈 AABB 는 거절) 처음 기하를 줄 때 넣습니다.
-            bool shapeAdded = false, originalAdded = false;
+            bool paperAdded = false, originalAdded = false;
             Texture sourceTexture;
             Sampler nearest;
             // ---- 그림·따기 ----
             Array<uint8_t> rgba;
             uint32_t imageWidth = 0, imageHeight = 0;
             String imageName;   // 표시 이름(확장자 뺀 것은 저장 이름에)
-            VectorTracer tracer;
-            TraceResult result;
+            VectorTracer tracer;                /// 본 따기(나눠서)
+            VectorTracer stairsTracer;          /// 계단 따기(삼각화 실패 윤곽 대신, 나눠서)
+            TraceResult result;                 /// 보이는 결과(저장·상태 줄도 이것)
+            TraceResult building;               /// 만드는 중(끝나면 result 와 맞바꿈)
             TraceResult stairs;
-            bool stairsValid = false;
+            bool stairsTried = false, stairsReady = false, contourUseStairs = false;
             bool traced = false;
             bool dirty = false;
-            TraceParams lastParams;
-            double traceMs = 0;
-            Array<TracePoint> flat, stairFlat;
-            Array<uint32_t> ends, stairEnds;
-            Array<vec2> points;                 // 다각형 꼭짓점(모든 윤곽을 이어 둠 — 다각형은 그 안을 가리킴)
+            TraceParams lastParams;             /// result 의 매개변수
+            /// 다시 따기 일: TRACE(나눠 따기 + 맞춰진 윤곽 덧그리기, 삼각화 실패면 STAIRS 를 거쳐 돌아옴) → 끝나면 IDLE.
+            enum class Job : uint8_t { IDLE, TRACE, STAIRS };
+            Job job = Job::IDLE;
+            TraceParams jobParams;
+            uint32_t shownContours = 0;         /// building 에서 덧그리기를 마친 윤곽 수
+            /// 재기: 일 하나의 일한 시간 합·프레임 수·가장 긴 프레임(ms)·가장 긴 조각 올리기(ms). 상태 줄·--bench.
+            double jobWorkMs = 0, jobMaxFrameMs = 0, jobMaxUploadMs = 0, jobUploadMs = 0;
+            uint32_t jobFrames = 0;
+            double traceMs = 0;                 /// result 를 만든 일한 시간 합
+            uint32_t benchDone = 0;
+            double benchSum[5] = {}, benchMax[5] = {};
+            Array<TracePoint> flat;
+            Array<uint32_t> ends;
+            /// 이번 프레임 조각에 넣을 것: 꼭짓점(모든 다각형을 이어 둠)과 삼각형(다각형마다 점 번호 셋씩)의 자리, 색.
+            struct Pending { uint32_t first, count, color, triFirst, triCount; };
+            Array<vec2> points;
+            Array<uint32_t> triangles;
+            Array<Pending> pending;
             Array<Polygon> polygons;
-            Array<uint32_t> order;              // 윤곽 번호(넓이 큰 차례)
-            Array<uint32_t> triWork, triOut;    // 삼각화 시험
+            Array<uint32_t> triWork;
             uint32_t fallbackCount = 0, skippedCount = 0;
+            uint32_t buildFallback = 0, buildSkipped = 0;
             String saveNote;                    // 마지막 저장 결과(상태 줄)
             // ---- 보기·입력 ----
             float zoom = 1.0f;
@@ -287,10 +320,12 @@ namespace yr::vt {
                 so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
                 nearest = Graphics::createSampler(so);
                 if (!nearest) { fail("sampler"); return false; }
-                shapeItem.setMaterial(&polyMat);
-                shapeItem.setSortPriority(0);
+                if (!fadedMat.create(pipe) || !fadedMat.setColor(vec4(1, 1, 1, FADED_ALPHA))) { fail("faded material"); return false; }
+                // 그리는 차례: 바탕 0 → 연한 층 1 → 지금 층 2 → 원본 3.
+                paperItem.setMaterial(&polyMat);
+                paperItem.setSortPriority(0);
                 originalItem.setMaterial(&spriteMat);
-                originalItem.setSortPriority(1);
+                originalItem.setSortPriority(3);
                 view.camera.attachTo(&cameraT);
                 if (!view.addScene(&scene)) { fail("view scene"); return false; }
 
@@ -326,6 +361,29 @@ namespace yr::vt {
                 stbi_image_free(px);
                 imageName = name && *name ? name : "trace";
                 saveNote = String();
+                // 같은 rgba 버퍼에 다른 그림이 들어왔을 수 있어 남긴 단계를 버립니다.
+                tracer.reset();
+                stairsTracer.reset();
+                job = Job::IDLE;
+                for (UniquePtr<Chunk>& c : liveChunks) { releaseChunk(&c); }
+                for (UniquePtr<Chunk>& c : fadedChunks) { releaseChunk(&c); }
+                liveChunks.clear();
+                fadedChunks.clear();
+                livePolygons = 0;
+                pending.clear();
+                {
+                    const vec2 corners[4] = { vec2(0, 0), vec2(float(w), 0), vec2(float(w), float(h)), vec2(0, float(h)) };
+                    Polygon paper;
+                    paper.points = corners;
+                    paper.count = 4;
+                    paper.color = COLOR_PAPER;
+                    if (!paperBatch.update(&paper, 1)) { LOGERROR("[vectrace] paper"); }
+                    paperBatch.apply(&paperItem);
+                    if (!paperAdded) {
+                        paperAdded = scene.add(&paperItem);
+                        if (!paperAdded) { LOGERROR("[vectrace] scene add (paper)"); }
+                    }
+                }
                 {
                     TextureCreationOptions to;
                     to.width = imageWidth;
@@ -360,101 +418,212 @@ namespace yr::vt {
                 return p;
             }
 
-            void retrace() {
-                dirty = false;
-                if (rgba.empty()) { return; }
-                const TraceParams p = readParams();
-                if (traced && std::memcmp(&p, &lastParams, sizeof(p)) == 0) { return; }
-                const TimePoint t0 = TimePoint::now();
-                if (!tracer.trace(rgba.data(), imageWidth, imageHeight, p, &result)) {
-                    LOGERROR("[vectrace] trace failed", imageWidth, imageHeight);
-                    traced = false;
-                    saveNote = "따기 실패";
-                    updateStatus();
-                    return;
+            /// 조각을 장면에서 빼고 남는 것으로.
+            void releaseChunk(UniquePtr<Chunk>* c) {
+                if ((*c)->inScene) {
+                    scene.remove(&(*c)->item);
+                    (*c)->inScene = false;
                 }
-                traceMs = double((TimePoint::now() - t0).nanoseconds()) / 1e6;
-                lastParams = p;
-                traced = true;
-                stairsValid = false;
-                buildPreview();
-                updateStatus();
+                spareChunks.pushBack(static_cast<UniquePtr<Chunk>&&>(*c));
             }
 
-            void buildPreview() {
-                result.flatten(FLATTEN_TOLERANCE, &flat, &ends);
-                const uint32_t n = uint32_t(result.contours.size());
-                order.clear();
-                for (uint32_t i = 0; i < n; ++i) { order.pushBack(i); }
-                const TraceResult* res = &result;
-                yr::sort(order.begin(), order.end(), [res](uint32_t a, uint32_t b) {
-                    const double x = std::fabs(res->contours[a].area), y = std::fabs(res->contours[b].area);
-                    return x > y || (x == y && a < b);
-                });
-                // 꼭짓점을 먼저 다 모은 뒤(points 가 자라며 옮겨질 수 있음) 다각형이 가리키게 합니다. 자리: [첫 꼭짓점, 수, 색].
-                points.clear();
-                struct Pending { uint32_t first, count, color; };
-                Array<Pending> pending;
-                points.pushBack(vec2(0, 0));
-                points.pushBack(vec2(float(imageWidth), 0));
-                points.pushBack(vec2(float(imageWidth), float(imageHeight)));
-                points.pushBack(vec2(0, float(imageHeight)));
-                pending.pushBack({ 0u, 4u, COLOR_PAPER });
-                fallbackCount = 0;
-                skippedCount = 0;
-                for (uint32_t k = 0; k < n; ++k) {
-                    const uint32_t ci = order[k];
-                    const bool hole = result.contours[ci].hole;
-                    const uint32_t b0 = ci == 0 ? 0 : ends[ci - 1];
-                    const uint32_t b1 = ends[ci];
-                    const uint32_t first = uint32_t(points.size());
-                    for (uint32_t i = b0; i < b1; ++i) { points.pushBack(vec2(flat[i].x, flat[i].y)); }
-                    triOut.clear();
-                    if (detail::triangulatePolygon(points.data() + first, b1 - b0, 0, triOut, triWork)) {
-                        pending.pushBack({ first, b1 - b0, hole ? COLOR_PAPER : COLOR_INK });
-                        continue;
-                    }
-                    // 삼각화 실패(펴서 생긴 자기 교차 등): 같은 문턱의 계단 다각형으로.
-                    points.resize(first);
-                    if (!stairsValid) {
-                        TraceParams sp = lastParams;
-                        sp.curve = SegmentKind::LINE;
-                        stairsValid = tracer.trace(rgba.data(), imageWidth, imageHeight, sp, &stairs) && stairs.contours.size() == result.contours.size();
-                        if (stairsValid) { stairs.flatten(FLATTEN_TOLERANCE, &stairFlat, &stairEnds); }
-                        // 다음 윤곽들도 같은 결과를 씀(lastParams 가 바뀌면 retrace 가 지움).
-                    }
-                    if (stairsValid) {
-                        const uint32_t s0 = ci == 0 ? 0 : stairEnds[ci - 1];
-                        const uint32_t s1 = stairEnds[ci];
-                        for (uint32_t i = s0; i < s1; ++i) { points.pushBack(vec2(stairFlat[i].x, stairFlat[i].y)); }
-                        triOut.clear();
-                        if (detail::triangulatePolygon(points.data() + first, s1 - s0, 0, triOut, triWork)) {
-                            pending.pushBack({ first, s1 - s0, hole ? COLOR_STAIRS_HOLE : COLOR_STAIRS });
-                            ++fallbackCount;
-                            continue;
-                        }
-                        points.resize(first);
-                    }
-                    ++skippedCount;
-                }
+            /// 모은 다각형(pending)을 지금 층의 새 조각으로 올립니다(없으면 아무것도 안 함).
+            void flushChunk() {
+                if (pending.empty()) { return; }
                 polygons.clear();
                 for (const Pending& q : pending) {
                     Polygon pg;
                     pg.points = points.data() + q.first;
                     pg.count = q.count;
                     pg.color = q.color;
+                    pg.triangles = triangles.data() + q.triFirst;
+                    pg.triangleCount = q.triCount;
                     polygons.pushBack(pg);
                 }
-                if (!shapes.update(polygons.data(), uint32_t(polygons.size()))) {
-                    LOGERROR("[vectrace] polygon batch update failed", uint32_t(polygons.size()));
+                UniquePtr<Chunk> c;
+                if (!spareChunks.empty()) {
+                    c = static_cast<UniquePtr<Chunk>&&>(spareChunks[spareChunks.size() - 1]);
+                    spareChunks.popBack();
+                }
+                else { c = makeUnique<Chunk>(); }
+                const TimePoint tb = TimePoint::now();
+                const bool ok = c->batch.update(polygons.data(), uint32_t(polygons.size()));
+                const double ms = double((TimePoint::now() - tb).nanoseconds()) / 1e6;
+                jobMaxUploadMs = ms > jobMaxUploadMs ? ms : jobMaxUploadMs;
+                jobUploadMs += ms;
+                livePolygons += uint32_t(polygons.size());
+                points.clear();
+                triangles.clear();
+                pending.clear();
+                if (!ok) {
+                    LOGERROR("[vectrace] polygon chunk update failed", uint32_t(polygons.size()));
+                    spareChunks.pushBack(static_cast<UniquePtr<Chunk>&&>(c));
                     return;
                 }
-                shapes.apply(&shapeItem);
-                if (!shapeAdded) {
-                    shapeAdded = scene.add(&shapeItem);
-                    if (!shapeAdded) { LOGERROR("[vectrace] scene add (shapes)"); }
+                c->batch.apply(&c->item);
+                c->item.setMaterial(&polyMat);
+                c->item.setSortPriority(2);
+                c->inScene = scene.add(&c->item);
+                if (!c->inScene) { LOGERROR("[vectrace] scene add (chunk)"); }
+                liveChunks.pushBack(static_cast<UniquePtr<Chunk>&&>(c));
+            }
+
+            /// 값이 바뀌면: 지금 층을 연한 층에 합치고 새 값으로 나눠 따기를 (다시) 시작합니다. 지금 결과·하는 일과 같은 값이면 그대로.
+            void startJob() {
+                dirty = false;
+                if (rgba.empty()) { return; }
+                const TraceParams p = readParams();
+                if (job != Job::IDLE && std::memcmp(&p, &jobParams, sizeof(p)) == 0) { return; }
+                if (job == Job::IDLE && traced && std::memcmp(&p, &lastParams, sizeof(p)) == 0) { return; }
+                // 지금 층 → 연한 층(항목을 뺐다가 머티리얼·차례를 바꿔 다시 넣음), 모으던 다각형은 버림.
+                for (UniquePtr<Chunk>& c : liveChunks) {
+                    if (c->inScene) { scene.remove(&c->item); }
+                    c->item.setMaterial(&fadedMat);
+                    c->item.setSortPriority(1);
+                    c->inScene = scene.add(&c->item);
+                    fadedChunks.pushBack(static_cast<UniquePtr<Chunk>&&>(c));
                 }
+                liveChunks.clear();
+                livePolygons = 0;
+                points.clear();
+                triangles.clear();
+                pending.clear();
+                if (fadedChunks.size() > MAX_FADED_CHUNKS) {
+                    const size_t drop = fadedChunks.size() - MAX_FADED_CHUNKS;
+                    for (size_t i = 0; i < drop; ++i) { releaseChunk(&fadedChunks[i]); }
+                    Array<UniquePtr<Chunk>> keep;
+                    for (size_t i = drop; i < fadedChunks.size(); ++i) { keep.pushBack(static_cast<UniquePtr<Chunk>&&>(fadedChunks[i])); }
+                    fadedChunks.clear();
+                    for (UniquePtr<Chunk>& c : keep) { fadedChunks.pushBack(static_cast<UniquePtr<Chunk>&&>(c)); }
+                }
+                if (!tracer.begin(rgba.data(), imageWidth, imageHeight, p, &building)) {
+                    LOGERROR("[vectrace] trace begin failed", imageWidth, imageHeight);
+                    job = Job::IDLE;
+                    saveNote = "따기 실패";
+                    updateStatus();
+                    return;
+                }
+                jobParams = p;
+                job = Job::TRACE;
+                shownContours = 0;
+                buildFallback = 0;
+                buildSkipped = 0;
+                stairsTried = false;
+                stairsReady = false;
+                contourUseStairs = false;
+                jobWorkMs = 0;
+                jobMaxFrameMs = 0;
+                jobMaxUploadMs = 0;
+                jobUploadMs = 0;
+                jobFrames = 0;
+            }
+
+            /// 프레임마다: 예산 안에서 따기를 나아가게 하고 맞춰진 윤곽을 차례로 삼각화해, 끝에 그 프레임의 조각 하나를 올립니다.
+            void advanceJob() {
+                if (job == Job::IDLE) { return; }
+                const TimePoint t0 = TimePoint::now();
+                const int64_t budgetNs = int64_t(gArgs.budget ? gArgs.budget : FRAME_BUDGET_US) * 1000;
+                bool finished = false;
+                for (;;) {
+                    const int64_t used = (TimePoint::now() - t0).nanoseconds();
+                    if (used >= budgetNs) { break; }
+                    const uint32_t left = uint32_t((budgetNs - used + 999) / 1000);
+                    if (job == Job::STAIRS) {
+                        const bool ok = stairsTracer.step(left);
+                        if (ok && !stairsTracer.done()) { continue; }
+                        // 두 따기는 같은 걸음·같은 최소 면적이라 윤곽 번호가 맞습니다(본 따기는 아직 덜 끝났을 수 있어 수로 견주지 않고 번호마다 봄).
+                        stairsReady = ok;
+                        job = Job::TRACE;
+                        continue;
+                    }
+                    // 맞춰진 윤곽이 남았으면 하나 덧그리기, 아니면 따기를 나아가게, 따기가 끝났으면 완성.
+                    if (shownContours < building.contours.size()) {
+                        // 곡선이 실패한 윤곽은 계단으로(계단 따기는 한 번만 — 처음 실패 때 STAIRS 로 갔다 돌아옴), 계단도 없거나 실패하면 뺌.
+                        const uint32_t ci = shownContours;
+                        const bool hole = building.contours[ci].hole;
+                        const bool useStairs = contourUseStairs;
+                        if (useStairs && !(stairsReady && ci < stairs.contours.size())) {
+                            ++buildSkipped;
+                            ++shownContours;
+                            contourUseStairs = false;
+                            continue;
+                        }
+                        (useStairs ? stairs : building).flatten(FLATTEN_TOLERANCE, ci, 1, &flat, &ends);
+                        // 이웃한 같은 점·처음과 같은 끝 점을 빼고(삼각형을 줄 때 묶음이 요구) 삼각화.
+                        const uint32_t first = uint32_t(points.size());
+                        for (const TracePoint& t : flat) {
+                            const vec2 v(t.x, t.y);
+                            if (points.size() > first && points[points.size() - 1].x == v.x && points[points.size() - 1].y == v.y) { continue; }
+                            points.pushBack(v);
+                        }
+                        if (points.size() - first > 2 && points[first].x == points[points.size() - 1].x && points[first].y == points[points.size() - 1].y) {
+                            points.popBack();
+                        }
+                        const uint32_t count = uint32_t(points.size()) - first;
+                        const uint32_t triFirst = uint32_t(triangles.size());
+                        if (count >= 3 && detail::triangulatePolygon(points.data() + first, count, 0, triangles, triWork)) {
+                            const uint32_t color = useStairs ? (hole ? COLOR_STAIRS_HOLE : COLOR_STAIRS) : (hole ? COLOR_PAPER : COLOR_INK);
+                            pending.pushBack({ first, count, color, triFirst, (uint32_t(triangles.size()) - triFirst) / 3 });
+                            buildFallback += useStairs ? 1u : 0u;
+                            ++shownContours;
+                            contourUseStairs = false;
+                            continue;
+                        }
+                        triangles.resize(triFirst);
+                        points.resize(first);
+                        if (useStairs) {
+                            ++buildSkipped;
+                            ++shownContours;
+                            contourUseStairs = false;
+                            continue;
+                        }
+                        // 곡선 삼각화 실패: 이 윤곽은 계단으로 다시(계단을 아직 안 땄으면 먼저 땀).
+                        contourUseStairs = true;
+                        if (!stairsTried) {
+                            stairsTried = true;
+                            TraceParams sp = jobParams;
+                            sp.curve = SegmentKind::LINE;
+                            if (stairsTracer.begin(rgba.data(), imageWidth, imageHeight, sp, &stairs)) { job = Job::STAIRS; }
+                        }
+                        continue;
+                    }
+                    if (!tracer.done()) {
+                        if (!tracer.step(left)) {
+                            LOGERROR("[vectrace] trace failed", imageWidth, imageHeight);
+                            job = Job::IDLE;
+                            saveNote = "따기 실패";
+                            updateStatus();
+                            break;
+                        }
+                        continue;
+                    }
+                    finished = true;
+                    break;
+                }
+                flushChunk();
+                if (finished) { complete(); }
+                const double ms = double((TimePoint::now() - t0).nanoseconds()) / 1e6;
+                jobWorkMs += ms;
+                jobMaxFrameMs = ms > jobMaxFrameMs ? ms : jobMaxFrameMs;
+                ++jobFrames;
+            }
+
+            /// 최신 값이 완성됨: 연한 층을 지우고 만든 결과를 보이는 결과로.
+            void complete() {
+                for (UniquePtr<Chunk>& c : fadedChunks) { releaseChunk(&c); }
+                fadedChunks.clear();
+                job = Job::IDLE;
+                result.contours.swap(building.contours);
+                result.width = building.width;
+                result.height = building.height;
+                result.threshold = building.threshold;
+                lastParams = jobParams;
+                traced = true;
+                fallbackCount = buildFallback;
+                skippedCount = buildSkipped;
+                traceMs = jobWorkMs;
                 if (fallbackCount || skippedCount) { LOGWITH("[vectrace] preview: stairs", fallbackCount, "skipped", skippedCount); }
+                updateStatus();
             }
 
             void showOriginal(bool on) {
@@ -761,7 +930,32 @@ namespace yr::vt {
                 root.update();
                 input.feed(w);
                 root.update();
-                if (dirty) { retrace(); }
+                if (dirty) { startJob(); }
+                advanceJob();
+                // --bench: 따기가 한 번 끝난 뒤 매끄러움을 바꾸고(0.30 ~ 0.70 을 0.04 씩 오감) 그 일이 끝날 때까지 기다리기를 N 번.
+                // 모으는 것: 일한 시간 합·걸린 프레임 수·가장 긴 프레임·가장 긴 조각 올리기(ms).
+                if (gArgs.bench > 0 && traced && job == Job::IDLE && benchDone <= gArgs.bench) {
+                    if (benchDone > 0) {
+                        const double v[5] = { jobWorkMs, double(jobFrames), jobMaxFrameMs, jobMaxUploadMs, jobUploadMs };
+                        for (int i = 0; i < 5; ++i) {
+                            benchSum[i] += v[i];
+                            benchMax[i] = v[i] > benchMax[i] ? v[i] : benchMax[i];
+                        }
+                    }
+                    if (benchDone == gArgs.bench) {
+                        const double n = double(gArgs.bench);
+                        LOGWITH("[vectrace] bench", gArgs.bench, "image", imageWidth, imageHeight, "contours", uint32_t(result.contours.size()),
+                                "work avg/max ms", benchSum[0] / n, benchMax[0], "frames", benchSum[1] / n, benchMax[1], "frame max ms", benchSum[2] / n,
+                                benchMax[2], "chunk upload max ms", benchSum[3] / n, benchMax[3], "upload sum ms", benchSum[4] / n, benchMax[4], "stairs", fallbackCount, "skipped", skippedCount);
+                        ++benchDone;
+                    }
+                    else {
+                        const uint32_t i = benchDone % 20;
+                        smoothSlider->setValue(0.30f + 0.04f * float(i < 10 ? i : 20 - i));
+                        ++benchDone;
+                        dirty = true;
+                    }
+                }
                 viewInput(w, k);
                 placeCamera();
                 root.buildDrawList(&list);
@@ -769,7 +963,7 @@ namespace yr::vt {
                 if (gArgs.frames > 0 && frame >= gArgs.frames) {
                     const ui::Rect r = viewBox->rect();
                     LOGWITH("[vectrace] frames", frame, "backend", backendName(), "traced", traced, "contours", uint32_t(result.contours.size()),
-                            "polygons", uint32_t(polygons.size()), "stairs", fallbackCount, "skipped", skippedCount,
+                            "polygons", livePolygons, "chunks", uint32_t(liveChunks.size()), "stairs", fallbackCount, "skipped", skippedCount,
                             "view", r.x, r.y, r.width, r.height, "zoom", zoom, "alerts", debugAlertCount());
                     if (!gArgs.input.empty() && !traced) { gExit = 1; }
                     w.close();
@@ -804,6 +998,18 @@ namespace yr::vt {
                 else { a.frames = uint32_t(n); }
             }
             else if (s == "--input" && i + 1 < argc) { a.input = argv[++i]; }
+            else if (s == "--budget" && i + 1 < argc) {
+                char* end = nullptr;
+                const unsigned long n = std::strtoul(argv[++i], &end, 10);
+                if (end == argv[i] || *end || n == 0 || n > 1000000) { a.error = String("bad --budget ") + argv[i]; }
+                else { a.budget = uint32_t(n); }
+            }
+            else if (s == "--bench" && i + 1 < argc) {
+                char* end = nullptr;
+                const unsigned long n = std::strtoul(argv[++i], &end, 10);
+                if (end == argv[i] || *end || n == 0 || n > 100000) { a.error = String("bad --bench ") + argv[i]; }
+                else { a.bench = uint32_t(n); }
+            }
             else if (s == "--smooth" && i + 1 < argc) {
                 char* end = nullptr;
                 const double v = std::strtod(argv[++i], &end);

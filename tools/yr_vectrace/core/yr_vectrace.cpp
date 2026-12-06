@@ -2,6 +2,7 @@
 
 #include "yr_log.h"
 #include "yr_string.h"
+#include "yr_time.h"
 
 #include <cmath>
 #include <cstring>
@@ -43,84 +44,190 @@ namespace {
 }
 
 namespace yr {
+    void VectorTracer::reset() noexcept {
+        stage_ = Stage::IDLE;
+        lumaDone_ = false;
+        maskDone_ = false;
+        walkDone_ = false;
+        rgba_ = nullptr;
+        width_ = 0;
+        height_ = 0;
+        out_ = nullptr;
+        row_ = 0;
+        walkIndex_ = 0;
+    }
+
     bool VectorTracer::trace(const uint8_t* rgba, uint32_t width, uint32_t height, const TraceParams& params, TraceResult* out) {
+        reset();
+        if(!begin(rgba, width, height, params, out)) { return false; }
+        while(!done()) {
+            if(!step(UINT32_MAX)) { return false; }
+        }
+        return true;
+    }
+
+    bool VectorTracer::begin(const uint8_t* rgba, uint32_t width, uint32_t height, const TraceParams& params, TraceResult* out) {
         out->width = width;
         out->height = height;
         out->threshold = 0;
         out->contours.clear();
         if(rgba == nullptr || width == 0 || height == 0) {
             LOGWITH("빈 비트맵:", width, 'x', height);
+            reset();
             return false;
         }
         // 꼭짓점 좌표를 int32 로, 꼭짓점 수(×방향 비트)를 size_t 로 다룹니다. 2^14 = 16384 변, 2^28 픽셀까지.
         if(width > 16384 || height > 16384 || uint64_t(width) * height > (uint64_t(1) << 28)) {
             LOGWITH("비트맵이 너무 큼:", width, 'x', height);
+            reset();
             return false;
         }
+        const bool keepLuma = stage_ != Stage::IDLE && rgba == rgba_ && width == width_ && height == height_ && params.invert == lumaInvert_;
+        rgba_ = rgba;
+        width_ = width;
+        height_ = height;
+        params_ = params;
+        out_ = out;
+        if(!keepLuma) {
+            // 밝기부터. lum_ 테두리 한 칸은 배경 쪽 끝값, mask_ 테두리는 늘 0(가르기는 안쪽만 씀).
+            lumaDone_ = false;
+            maskDone_ = false;
+            walkDone_ = false;
+            lumaInvert_ = params.invert;
+            stage_ = Stage::LUMA;
+            row_ = 0;
+            std::memset(histogram_, 0, sizeof(histogram_));
+            const size_t stride = size_t(width) + 2;
+            mask_.clear();
+            mask_.resize(stride * (size_t(height) + 2), uint8_t(0));
+            lum_.clear();
+            lum_.resize(stride * (size_t(height) + 2), uint8_t(params.invert ? 0 : 255));
+            return true;
+        }
+        if(!lumaDone_) { return true; }   // 밝기 단계를 멈춘 줄에서 잇습니다.
+        int32_t threshold = params.threshold >= 0 ? params.threshold : otsu_;
+        if(threshold > 256) { threshold = 256; }
+        out->threshold = threshold;
+        if(threshold != maskThreshold_) {
+            maskDone_ = false;
+            walkDone_ = false;
+            maskThreshold_ = threshold;
+            stage_ = Stage::MASK;
+            row_ = 0;
+        }
+        else if(walkDone_) {
+            stage_ = Stage::FIT;
+            walkIndex_ = 0;
+        }
+        // 그 밖(가르기·걷기가 안 끝남)은 멈춘 자리에서 잇습니다.
+        return true;
+    }
+
+    bool VectorTracer::step(uint32_t budgetMicros) {
+        if(done()) { return true; }
+        const TimePoint startTime = TimePoint::now();
+        uint32_t units = 0;
+        // 단위 사이에서: 한 단위라도 했고 예산이 다 됐으면(0 이면 한 단위로 끝) 멈춥니다.
+        const auto spent = [&]() {
+            if(units == 0) { return false; }
+            if(budgetMicros == 0) { return true; }
+            return (TimePoint::now() - startTime).nanoseconds() >= int64_t(budgetMicros) * 1000;
+        };
+        const uint8_t* rgba = rgba_;
+        const uint32_t width = width_;
+        const uint32_t height = height_;
+        const TraceParams& params = params_;
+        TraceResult* out = out_;
         const size_t pixelCount = size_t(width) * height;
+        const size_t stride = size_t(width) + 2;
+        // 밝기·가르기는 이만큼의 줄이 한 단위.
+        const uint32_t rowsPerUnit = 16;
 
         // ---------------------------------------------------------------- 밝기·문턱
         // 밝기 = (299 R + 587 G + 114 B) / 1000, 알파는 흰 바탕에 얹음. lum_ 에 두고(테두리 한 칸은 배경 쪽 끝값) 문턱을 정한 뒤 mask_ 를 0/1 로.
         // lum_ 은 윤곽 표본을 픽셀 아래 자리까지 옮길 때 다시 씁니다(아래 「표본점」).
-        const size_t stride = size_t(width) + 2;
-        mask_.clear();
-        mask_.resize(stride * (size_t(height) + 2), uint8_t(0));
-        lum_.clear();
-        lum_.resize(stride * (size_t(height) + 2), uint8_t(params.invert ? 0 : 255));
-        uint32_t histogram[256];
-        std::memset(histogram, 0, sizeof(histogram));
-        for(uint32_t y = 0; y < height; ++y) {
-            const uint8_t* src = rgba + size_t(y) * width * 4;
-            uint8_t* dst = lum_.data() + (size_t(y) + 1) * stride + 1;
-            for(uint32_t x = 0; x < width; ++x) {
-                const uint32_t lum = (299u * src[0] + 587u * src[1] + 114u * src[2] + 500u) / 1000u;
-                const uint32_t a = src[3];
-                const uint32_t onWhite = (lum * a + 255u * (255u - a) + 127u) / 255u;
-                dst[x] = uint8_t(onWhite);
-                ++histogram[onWhite];
-                src += 4;
-            }
-        }
-
-        int32_t threshold = params.threshold;
-        if(threshold < 0) {
-            // Otsu: 두 무리(어두운 쪽 < t ≤ 밝은 쪽)의 무리 사이 분산이 가장 큰 t. 같은 값이 이어지면(가운데가 빈 히스토그램 —
-            // 흑백 두 값만 있는 그림 등) 그 평지의 가운데를 고릅니다(끝을 고르면 안티에일리어싱 가장자리가 한쪽으로 쏠림).
-            double sumAll = 0;
-            for(int i = 0; i < 256; ++i) { sumAll += double(i) * histogram[i]; }
-            double sumDark = 0;
-            double countDark = 0;
-            double best = -1;
-            int32_t bestLast = 128;
-            threshold = 128;
-            for(int t = 1; t < 256; ++t) {
-                countDark += histogram[t - 1];
-                sumDark += double(t - 1) * histogram[t - 1];
-                const double countLight = double(pixelCount) - countDark;
-                if(countDark == 0 || countLight == 0) { continue; }
-                const double meanDark = sumDark / countDark;
-                const double meanLight = (sumAll - sumDark) / countLight;
-                const double between = countDark * countLight * (meanDark - meanLight) * (meanDark - meanLight);
-                if(between > best) {
-                    best = between;
-                    threshold = t;
-                    bestLast = t;
+        if(stage_ == Stage::LUMA) {
+            uint32_t* histogram = histogram_;
+            while(row_ < height) {
+                if(spent()) { return true; }
+                ++units;
+                const uint32_t rowEnd = height - row_ > rowsPerUnit ? row_ + rowsPerUnit : height;
+                for(uint32_t y = row_; y < rowEnd; ++y) {
+                    const uint8_t* src = rgba + size_t(y) * width * 4;
+                    uint8_t* dst = lum_.data() + (size_t(y) + 1) * stride + 1;
+                    for(uint32_t x = 0; x < width; ++x) {
+                        const uint32_t lum = (299u * src[0] + 587u * src[1] + 114u * src[2] + 500u) / 1000u;
+                        const uint32_t a = src[3];
+                        const uint32_t onWhite = (lum * a + 255u * (255u - a) + 127u) / 255u;
+                        dst[x] = uint8_t(onWhite);
+                        ++histogram[onWhite];
+                        src += 4;
+                    }
                 }
-                else if(between == best) { bestLast = t; }
+                row_ = rowEnd;
             }
-            threshold = (threshold + bestLast + 1) / 2;
+            int32_t threshold = 128;
+            {
+                // Otsu: 두 무리(어두운 쪽 < t ≤ 밝은 쪽)의 무리 사이 분산이 가장 큰 t. 같은 값이 이어지면(가운데가 빈 히스토그램 —
+                // 흑백 두 값만 있는 그림 등) 그 평지의 가운데를 고릅니다(끝을 고르면 안티에일리어싱 가장자리가 한쪽으로 쏠림).
+                double sumAll = 0;
+                for(int i = 0; i < 256; ++i) { sumAll += double(i) * histogram[i]; }
+                double sumDark = 0;
+                double countDark = 0;
+                double best = -1;
+                int32_t bestLast = 128;
+                threshold = 128;
+                for(int t = 1; t < 256; ++t) {
+                    countDark += histogram[t - 1];
+                    sumDark += double(t - 1) * histogram[t - 1];
+                    const double countLight = double(pixelCount) - countDark;
+                    if(countDark == 0 || countLight == 0) { continue; }
+                    const double meanDark = sumDark / countDark;
+                    const double meanLight = (sumAll - sumDark) / countLight;
+                    const double between = countDark * countLight * (meanDark - meanLight) * (meanDark - meanLight);
+                    if(between > best) {
+                        best = between;
+                        threshold = t;
+                        bestLast = t;
+                    }
+                    else if(between == best) { bestLast = t; }
+                }
+                threshold = (threshold + bestLast + 1) / 2;
+            }
+            otsu_ = threshold;
+            threshold = params.threshold >= 0 ? params.threshold : otsu_;
+            if(threshold > 256) { threshold = 256; }
+            out->threshold = threshold;
+            maskThreshold_ = threshold;
+            lumaDone_ = true;
+            stage_ = Stage::MASK;
+            row_ = 0;
         }
-        if(threshold > 256) { threshold = 256; }
-        out->threshold = threshold;
 
-        const uint32_t cut = uint32_t(threshold);
-        const uint8_t fgDark = params.invert ? 0 : 1;
-        for(uint32_t y = 0; y < height; ++y) {
-            const uint8_t* src = lum_.data() + (size_t(y) + 1) * stride + 1;
-            uint8_t* row = mask_.data() + (size_t(y) + 1) * stride + 1;
-            for(uint32_t x = 0; x < width; ++x) {
-                row[x] = src[x] < cut ? fgDark : uint8_t(1 - fgDark);
+        const uint32_t cut = uint32_t(maskThreshold_);
+        if(stage_ == Stage::MASK) {
+            const uint8_t fgDark = params.invert ? 0 : 1;
+            while(row_ < height) {
+                if(spent()) { return true; }
+                ++units;
+                const uint32_t rowEnd = height - row_ > rowsPerUnit ? row_ + rowsPerUnit : height;
+                for(uint32_t y = row_; y < rowEnd; ++y) {
+                    const uint8_t* src = lum_.data() + (size_t(y) + 1) * stride + 1;
+                    uint8_t* row = mask_.data() + (size_t(y) + 1) * stride + 1;
+                    for(uint32_t x = 0; x < width; ++x) {
+                        row[x] = src[x] < cut ? fgDark : uint8_t(1 - fgDark);
+                    }
+                }
+                row_ = rowEnd;
             }
+            maskDone_ = true;
+            visited_.clear();
+            visited_.resize((size_t(width) + 1) * (size_t(height) + 1), uint8_t(0));
+            walks_.clear();
+            walkEnds_.clear();
+            walkArea_.clear();
+            stage_ = Stage::WALK;
+            row_ = 0;
         }
 
         // 세부 값: 음수면 매끄러움에서.
@@ -149,78 +256,103 @@ namespace yr {
         // 앞 왼쪽(AL)·앞 오른쪽(AR) 픽셀: 오른쪽 NE·SE, 아래 SE·SW, 왼쪽 SW·NW, 위 NW·NE.
         //   AL 배경·AR 전경 → 곧장, 둘 다 배경 → 오른쪽으로 꺾음, 둘 다 전경 → 왼쪽으로, AL 전경·AR 배경(대각) → 왼쪽(전경 8-연결).
         // 모든 닫힌 윤곽에는 오른쪽으로 가는 변(= 위가 배경인 전경 픽셀의 윗변)이 있으므로 그것만 훑어 시작점을 찾습니다.
+        // 걷기 단계는 윤곽을 꼭짓점째 walks_ 에 남기고(줄 하나가 한 단위), 맞춤 단계가 그것을 차례로 맞춥니다(윤곽 하나가 한 단위) —
+        // 맞춤에만 쓰는 매개변수가 바뀌면 걷기를 다시 하지 않습니다.
         const size_t vstride = size_t(width) + 1;
-        visited_.clear();
-        visited_.resize(vstride * (size_t(height) + 1), uint8_t(0));
         const int32_t dxs[4] = { 1, 0, -1, 0 };
         const int32_t dys[4] = { 0, 1, 0, -1 };
         const uint8_t* mk = mask_.data();
         const size_t edgeLimit = pixelCount * 4 + 4;
 
-        for(uint32_t sy = 0; sy < height; ++sy) {
-            for(uint32_t sx = 0; sx < width; ++sx) {
-                const size_t mi = (size_t(sy) + 1) * stride + sx + 1;
-                if(mk[mi] == 0 || mk[mi - stride] != 0) { continue; }
-                if((visited_[size_t(sy) * vstride + sx] & 1u) != 0) { continue; }
+        if(stage_ == Stage::WALK) {
+            while(row_ < height) {
+                if(spent()) { return true; }
+                ++units;
+                const uint32_t sy = row_++;
+                for(uint32_t sx = 0; sx < width; ++sx) {
+                    const size_t mi = (size_t(sy) + 1) * stride + sx + 1;
+                    if(mk[mi] == 0 || mk[mi - stride] != 0) { continue; }
+                    if((visited_[size_t(sy) * vstride + sx] & 1u) != 0) { continue; }
 
-                walk_.clear();
-                int32_t vx = int32_t(sx);
-                int32_t vy = int32_t(sy);
-                int dir = 0;
-                size_t steps = 0;
-                for(;;) {
-                    visited_[size_t(vy) * vstride + size_t(vx)] |= uint8_t(1u << dir);
-                    vx += dxs[dir];
-                    vy += dys[dir];
-                    const size_t c = (size_t(vy) + 1) * stride + size_t(vx) + 1;   // SE 의 mask_ 자리
-                    const uint8_t nw = mk[c - stride - 1];
-                    const uint8_t ne = mk[c - stride];
-                    const uint8_t sw = mk[c - 1];
-                    const uint8_t se = mk[c];
-                    uint8_t al = 0;
-                    uint8_t ar = 0;
-                    if(dir == 0) { al = ne; ar = se; }
-                    else if(dir == 1) { al = se; ar = sw; }
-                    else if(dir == 2) { al = sw; ar = nw; }
-                    else if(dir == 3) { al = nw; ar = ne; }
-                    int next = dir;
-                    if(al == 0 && ar == 0) { next = (dir + 1) & 3; }
-                    else if(al != 0) { next = (dir + 3) & 3; }
-                    if(next != dir) {
-                        walk_.pushBack(vx);
-                        walk_.pushBack(vy);
+                    walk_.clear();
+                    int32_t vx = int32_t(sx);
+                    int32_t vy = int32_t(sy);
+                    int dir = 0;
+                    size_t steps = 0;
+                    for(;;) {
+                        visited_[size_t(vy) * vstride + size_t(vx)] |= uint8_t(1u << dir);
+                        vx += dxs[dir];
+                        vy += dys[dir];
+                        const size_t c = (size_t(vy) + 1) * stride + size_t(vx) + 1;   // SE 의 mask_ 자리
+                        const uint8_t nw = mk[c - stride - 1];
+                        const uint8_t ne = mk[c - stride];
+                        const uint8_t sw = mk[c - 1];
+                        const uint8_t se = mk[c];
+                        uint8_t al = 0;
+                        uint8_t ar = 0;
+                        if(dir == 0) { al = ne; ar = se; }
+                        else if(dir == 1) { al = se; ar = sw; }
+                        else if(dir == 2) { al = sw; ar = nw; }
+                        else if(dir == 3) { al = nw; ar = ne; }
+                        int next = dir;
+                        if(al == 0 && ar == 0) { next = (dir + 1) & 3; }
+                        else if(al != 0) { next = (dir + 3) & 3; }
+                        if(next != dir) {
+                            walk_.pushBack(vx);
+                            walk_.pushBack(vy);
+                        }
+                        dir = next;
+                        if(vx == int32_t(sx) && vy == int32_t(sy) && dir == 0) { break; }
+                        if(++steps > edgeLimit) {
+                            YR_DEBUG_ALERT("윤곽이 닫히지 않음:", sx, sy);
+                            reset();
+                            return false;
+                        }
                     }
-                    dir = next;
-                    if(vx == int32_t(sx) && vy == int32_t(sy) && dir == 0) { break; }
-                    if(++steps > edgeLimit) {
-                        YR_DEBUG_ALERT("윤곽이 닫히지 않음:", sx, sy);
-                        return false;
-                    }
-                }
 
-                // 부호 면적(신발끈, 정수라 정확). 바깥 +, 구멍 −.
-                const size_t corners = walk_.size() / 2;
-                int64_t twiceArea = 0;
-                for(size_t i = 0; i < corners; ++i) {
-                    const size_t j = i + 1 == corners ? 0 : i + 1;
-                    twiceArea += int64_t(walk_[i * 2]) * walk_[j * 2 + 1] - int64_t(walk_[j * 2]) * walk_[i * 2 + 1];
+                    // 부호 면적(신발끈, 정수라 정확). 바깥 +, 구멍 −.
+                    const size_t corners = walk_.size() / 2;
+                    int64_t twiceArea = 0;
+                    for(size_t i = 0; i < corners; ++i) {
+                        const size_t j = i + 1 == corners ? 0 : i + 1;
+                        twiceArea += int64_t(walk_[i * 2]) * walk_[j * 2 + 1] - int64_t(walk_[j * 2]) * walk_[i * 2 + 1];
+                    }
+                    const double area = double(twiceArea) * 0.5;
+                    walkArea_.pushBack(area);
+                    for(size_t i = 0; i < corners * 2; ++i) { walks_.pushBack(walk_[i]); }
+                    walkEnds_.pushBack(uint32_t(walks_.size() / 2));
                 }
-                const double area = double(twiceArea) * 0.5;
+            }
+            walkDone_ = true;
+            stage_ = Stage::FIT;
+            walkIndex_ = 0;
+        }
+
+        if(stage_ == Stage::FIT) {
+            const uint32_t walkCount = uint32_t(walkEnds_.size());
+            while(walkIndex_ < walkCount) {
+                if(spent()) { return true; }
+                ++units;
+                const uint32_t wi = walkIndex_++;
+                const uint32_t w0 = wi == 0 ? 0 : walkEnds_[wi - 1];
+                const int32_t* wv = walks_.data() + size_t(w0) * 2;
+                const size_t corners = walkEnds_[wi] - w0;
+                const double area = walkArea_[wi];
                 if((area < 0 ? -area : area) < minArea) { continue; }
 
                 TraceContour& contour = out->contours.emplaceBack();
                 contour.area = area;
                 contour.hole = area < 0;
                 if(params.curve == SegmentKind::LINE) {
-                    contour.start.x = float(walk_[0]);
-                    contour.start.y = float(walk_[1]);
+                    contour.start.x = float(wv[0]);
+                    contour.start.y = float(wv[1]);
                     contour.segments.reserve(corners);
                     for(size_t i = 1; i <= corners; ++i) {
                         const size_t k = i == corners ? 0 : i;
                         TraceSegment& seg = contour.segments.emplaceBack();
                         seg.kind = SegmentKind::LINE;
-                        seg.end.x = float(walk_[k * 2]);
-                        seg.end.y = float(walk_[k * 2 + 1]);
+                        seg.end.x = float(wv[k * 2]);
+                        seg.end.y = float(wv[k * 2 + 1]);
                     }
                     continue;
                 }
@@ -237,10 +369,10 @@ namespace yr {
                 const uint8_t* lum = lum_.data();
                 for(size_t i = 0; i < corners; ++i) {
                     const size_t in = i + 1 == corners ? 0 : i + 1;
-                    const int32_t x0 = walk_[i * 2];
-                    const int32_t y0 = walk_[i * 2 + 1];
-                    const int32_t ddx = walk_[in * 2] - x0;
-                    const int32_t ddy = walk_[in * 2 + 1] - y0;
+                    const int32_t x0 = wv[i * 2];
+                    const int32_t y0 = wv[i * 2 + 1];
+                    const int32_t ddx = wv[in * 2] - x0;
+                    const int32_t ddy = wv[in * 2 + 1] - y0;
                     const int32_t ux = ddx > 0 ? 1 : (ddx < 0 ? -1 : 0);
                     const int32_t uy = ddy > 0 ? 1 : (ddy < 0 ? -1 : 0);
                     const int32_t len = (ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy);
@@ -266,12 +398,12 @@ namespace yr {
                 for(size_t i = 0; i < corners; ++i) {
                     const size_t ip = i == 0 ? corners - 1 : i - 1;
                     const size_t in = i + 1 == corners ? 0 : i + 1;
-                    const int32_t x = walk_[i * 2];
-                    const int32_t y = walk_[i * 2 + 1];
-                    const int32_t prevDx = x - walk_[ip * 2];
-                    const int32_t prevDy = y - walk_[ip * 2 + 1];
-                    const int32_t nextDx = walk_[in * 2] - x;
-                    const int32_t nextDy = walk_[in * 2 + 1] - y;
+                    const int32_t x = wv[i * 2];
+                    const int32_t y = wv[i * 2 + 1];
+                    const int32_t prevDx = x - wv[ip * 2];
+                    const int32_t prevDy = y - wv[ip * 2 + 1];
+                    const int32_t nextDx = wv[in * 2] - x;
+                    const int32_t nextDy = wv[in * 2 + 1] - y;
                     const int32_t absPrev = (prevDx < 0 ? -prevDx : prevDx) + (prevDy < 0 ? -prevDy : prevDy);
                     const int32_t absNext = (nextDx < 0 ? -nextDx : nextDx) + (nextDy < 0 ? -nextDy : nextDy);
                     // 법선(단위): 앞 줄 (−uy, ux), 이 줄 (−uy, ux).
@@ -284,10 +416,10 @@ namespace yr {
                     // 비탈 계단(4·1·3·1…)과 원의 꼭대기(평평한 줄 다음 1·3…)는 C > B 라 해당 없음.
                     const size_t ipp = ip == 0 ? corners - 1 : ip - 1;
                     const size_t inn = in + 1 == corners ? 0 : in + 1;
-                    const int32_t beforeDx = walk_[ip * 2] - walk_[ipp * 2];
-                    const int32_t beforeDy = walk_[ip * 2 + 1] - walk_[ipp * 2 + 1];
-                    const int32_t afterDx = walk_[inn * 2] - walk_[in * 2];
-                    const int32_t afterDy = walk_[inn * 2 + 1] - walk_[in * 2 + 1];
+                    const int32_t beforeDx = wv[ip * 2] - wv[ipp * 2];
+                    const int32_t beforeDy = wv[ip * 2 + 1] - wv[ipp * 2 + 1];
+                    const int32_t afterDx = wv[inn * 2] - wv[in * 2];
+                    const int32_t afterDy = wv[inn * 2 + 1] - wv[in * 2 + 1];
                     const int32_t absBefore = (beforeDx < 0 ? -beforeDx : beforeDx) + (beforeDy < 0 ? -beforeDy : beforeDy);
                     const int32_t absAfter = (afterDx < 0 ? -afterDx : afterDx) + (afterDy < 0 ? -afterDy : afterDy);
                     const bool longShort = absPrev >= keepRun && absNext < keepRun && absAfter <= absNext && absPrev >= 3 * absAfter + keepRun;
@@ -296,8 +428,8 @@ namespace yr {
                         pts_.pushBack(double(x) + pnx * runOff_[ip] + cnx * runOff_[i]);
                         pts_.pushBack(double(y) + pny * runOff_[ip] + cny * runOff_[i]);
                     }
-                    pts_.pushBack((double(x) + walk_[in * 2]) * 0.5 + cnx * runOff_[i]);
-                    pts_.pushBack((double(y) + walk_[in * 2 + 1]) * 0.5 + cny * runOff_[i]);
+                    pts_.pushBack((double(x) + wv[in * 2]) * 0.5 + cnx * runOff_[i]);
+                    pts_.pushBack((double(y) + wv[in * 2 + 1]) * 0.5 + cny * runOff_[i]);
                 }
                 const size_t n = pts_.size() / 2;
 
@@ -869,12 +1001,14 @@ namespace yr {
                         }
                         else {
                             YR_DEBUG_ALERT("모르는 곡선 꼴:", int(params.curve));
+                            reset();
                             return false;
                         }
                     }
                     a = b;
                 }
             }
+            stage_ = Stage::DONE;
         }
         return true;
     }
@@ -926,10 +1060,16 @@ namespace yr {
     }
 
     void TraceResult::flatten(float tolerance, Array<TracePoint>* points, Array<uint32_t>* contourEnds) const {
+        flatten(tolerance, 0, uint32_t(contours.size()), points, contourEnds);
+    }
+
+    void TraceResult::flatten(float tolerance, uint32_t first, uint32_t count, Array<TracePoint>* points, Array<uint32_t>* contourEnds) const {
         points->clear();
         contourEnds->clear();
         const double flatTol = tolerance > 1e-4f ? double(tolerance) : 1e-4;
-        for(size_t ci = 0; ci < contours.size(); ++ci) {
+        const size_t begin = first < contours.size() ? first : contours.size();
+        const size_t end = contours.size() - begin > count ? begin + count : contours.size();
+        for(size_t ci = begin; ci < end; ++ci) {
             const TraceContour& contour = contours[ci];
             double px = double(contour.start.x);
             double py = double(contour.start.y);

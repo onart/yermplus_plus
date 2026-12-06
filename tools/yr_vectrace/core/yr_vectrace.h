@@ -84,15 +84,59 @@ namespace yr {
         /// points 에 윤곽마다 꼭짓점을 이어 붙이고(닫는 점 — start 와 같은 끝 — 은 넣지 않음), contourEnds 에 윤곽마다 끝 다음 첨자를 둡니다
         /// (윤곽 i 는 [i == 0 ? 0 : contourEnds[i − 1], contourEnds[i])). 둘 다 덮어씀. 윤곽 방향·순서는 contours 와 같습니다.
         void flatten(float tolerance, Array<TracePoint>* points, Array<uint32_t>* contourEnds) const;
+        /// 윤곽 [first, first + count) 만 폅니다(contours 끝에서 잘림, 나머지는 위와 같고 contourEnds 는 이 범위 안 차례 — 나눠 따는 동안 새로 맞춘
+        /// 윤곽만 펼 때, spec-43 VT2 미리보기).
+        void flatten(float tolerance, uint32_t first, uint32_t count, Array<TracePoint>* points, Array<uint32_t>* contourEnds) const;
     };
 
     /// 비트맵을 윤곽으로 땁니다. 안쪽 작업 버퍼를 다음 호출에 다시 씁니다(매개변수를 바꿔 가며 다시 딸 때 할당을 줄임).
+    ///
+    /// 한 번에(trace) 또는 나눠서(begin → step … → done) 땁니다. 나눠 따기는 단계 밝기 → 가르기 → 윤곽 걷기 → 맞춤 차례이고
+    /// 일 한 단위는 줄 몇 개(밝기·가르기)·줄 하나(걷기)·윤곽 하나(맞춤)입니다. 두 길의 결과는 같은 바이트입니다.
     class VectorTracer {
     public:
-        /// rgba 는 width × height × 4 바이트(행 패딩 없음, 위 행부터). 크기가 0 이거나 너무 크면 false.
+        /// rgba 는 width × height × 4 바이트(행 패딩 없음, 위 행부터). 크기가 0 이거나 너무 크면 false. 남긴 단계를 쓰지 않습니다(reset 뒤 끝까지).
         bool trace(const uint8_t* rgba, uint32_t width, uint32_t height, const TraceParams& params, TraceResult* out);
 
+        /// 나눠 따기를 시작합니다(하던 것은 버림). out 은 지우고 맞춘 윤곽을 차례로 덧붙이며, done 이 될 때까지 rgba·out 을 그대로 두어야 합니다.
+        /// 앞서 같은 rgba 포인터·크기로 begin 했으면 바뀌지 않은 단계를 다시 씁니다 — 뒤집기가 바뀌면 밝기부터, 문턱(자동이면 Otsu 값)이
+        /// 바뀌면 가르기부터, 나머지(매끄러움·최소 면적·맞춤·모서리·다듬기·곡선 꼴)만 바뀌면 맞춤부터. 안 끝난 단계는 멈춘 자리에서 잇습니다.
+        /// 그림 내용만 바꿨으면(같은 포인터) 먼저 reset. 크기가 0 이거나 너무 크면 false(done 이 됨).
+        bool begin(const uint8_t* rgba, uint32_t width, uint32_t height, const TraceParams& params, TraceResult* out);
+        /// 일을 budgetMicros 마이크로초만큼(단위 사이에서 시간을 봄, 0 이면 한 단위만) 합니다. 실패(윤곽이 닫히지 않음 등 — 알림)면 false 이고 done 이 됨.
+        bool step(uint32_t budgetMicros);
+        /// 끝났는지(성공·실패 모두, begin 전에도 true).
+        bool done() const noexcept { return stage_ == Stage::DONE || stage_ == Stage::IDLE; }
+        /// 남긴 단계를 모두 버립니다(다음 begin 은 밝기부터).
+        void reset() noexcept;
+
     private:
+        enum class Stage : uint8_t { IDLE, LUMA, MASK, WALK, FIT, DONE };
+        Stage stage_ = Stage::IDLE;
+        /// 단계마다 끝났는지(남긴 것을 다시 쓸 수 있는지).
+        bool lumaDone_ = false;
+        bool maskDone_ = false;
+        bool walkDone_ = false;
+        /// 지금 일의 입력·출력.
+        const uint8_t* rgba_ = nullptr;
+        uint32_t width_ = 0;
+        uint32_t height_ = 0;
+        TraceParams params_;
+        TraceResult* out_ = nullptr;
+        /// 밝기를 만든 뒤집기, 가르기에 쓴 문턱.
+        bool lumaInvert_ = false;
+        int32_t maskThreshold_ = 0;
+        /// 밝기 히스토그램의 Otsu 문턱(자동 문턱일 때 씀).
+        int32_t otsu_ = 0;
+        /// 밝기·가르기·걷기 단계의 다음 줄, 맞춤 단계의 다음 걸음.
+        uint32_t row_ = 0;
+        uint32_t walkIndex_ = 0;
+        uint32_t histogram_[256] = {};
+        /// 걸은 윤곽(모든 윤곽의 꼭짓점 x, y 를 이어 둠)과 윤곽마다 끝 다음 첨자(int32 두 개를 하나로 셈), 부호 면적.
+        Array<int32_t> walks_;
+        Array<uint32_t> walkEnds_;
+        Array<double> walkArea_;
+
         /// 전경 1·배경 0, (width+2) × (height+2) — 테두리 한 칸은 늘 배경이라 이웃을 볼 때 범위 검사가 없습니다.
         Array<uint8_t> mask_;
         /// 밝기(알파를 흰 바탕에 얹음), mask_ 와 같은 꼴. 테두리는 배경 쪽 끝값(뒤집지 않으면 255, 뒤집으면 0).

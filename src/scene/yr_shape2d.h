@@ -353,6 +353,11 @@ namespace yr {
         uint32_t count = 0;
         /// 색 RGBA8(0xAABBGGRR, 곱하지 않은 알파).
         uint32_t color = 0xFFFFFFFFu;
+        /// 이미 나눈 삼각형(선택): 점 번호(0 ~ count − 1) 셋씩 triangleCount 개. 주면 update 가 삼각화와 같은 점 합치기를 건너뜁니다 —
+        /// 이웃한 같은 점·처음과 같은 끝 점이 없어야 하고(있으면 알린 뒤 false), 삼각형 감김은 아무쪽. 프레임마다 나눠 삼각화해 두고
+        /// update 를 가볍게 할 때(spec-43 VT2 미리보기). nullptr 이면 update 가 나눕니다.
+        const uint32_t* triangles = nullptr;
+        uint32_t triangleCount = 0;
     };
 
     /// 다각형 머티리얼. ShapeMaterial 과 같은 꼴입니다.

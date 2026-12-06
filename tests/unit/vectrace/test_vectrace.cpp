@@ -15,6 +15,7 @@
 #include <cstring>
 
 using yr::Array;
+using yr::String;
 using yr::SegmentKind;
 using yr::TraceContour;
 using yr::TraceParams;
@@ -793,6 +794,170 @@ static void compositeScene(Scene* s) {
     s->bx0 = 118; s->by0 = 84; s->bx1 = 150; s->by1 = 18; s->bHalf = 5.5;
 }
 
+/// 나눠 따기(begin·step·done): 한 단위씩 나눈 결과가 trace 와 같은 바이트, 매개변수를 바꿔(끝난 뒤·중간에 멈춘 뒤) 다시 begin 해 남긴 단계를
+/// 다시 써도 처음부터 딴 것과 같고, 같은 포인터의 그림 내용을 바꾸면 reset 뒤 같음.
+/// flatten 범위: 이어 붙이면 전체와 같고, 범위 밖은 잘림.
+static void testFlattenRange() {
+    Scene s;
+    compositeScene(&s);
+    Canvas c(160, 100);
+    drawScene(s, 1.0, &c);
+    VectorTracer t;
+    TraceResult r;
+    TraceParams p;
+    CHECK(t.trace(c.rgba.data(), c.w, c.h, p, &r));
+    const uint32_t n = uint32_t(r.contours.size());
+    CHECK(n >= 3);
+    Array<TracePoint> all, part;
+    Array<uint32_t> allEnds, partEnds;
+    r.flatten(0.1f, &all, &allEnds);
+    for (uint32_t first = 0; first <= n; ++first) {
+        for (uint32_t count = 0; count <= n + 1; ++count) {
+            r.flatten(0.1f, first, count, &part, &partEnds);
+            const uint32_t last = first + count < n ? first + count : n;
+            CHECK(partEnds.size() == last - first);
+            const uint32_t a0 = first == 0 ? 0 : allEnds[first - 1];
+            const uint32_t a1 = last == 0 ? 0 : allEnds[last - 1];
+            CHECK(part.size() == a1 - a0);
+            bool same = part.size() == a1 - a0;
+            for (uint32_t i = 0; same && i < part.size(); ++i) { same = part[i].x == all[a0 + i].x && part[i].y == all[a0 + i].y; }
+            CHECK(same);
+            bool endsOk = true;
+            for (uint32_t i = 0; i < partEnds.size(); ++i) { endsOk = endsOk && partEnds[i] == allEnds[first + i] - a0; }
+            CHECK(endsOk);
+        }
+    }
+    r.flatten(0.1f, n + 5, 3, &part, &partEnds);
+    CHECK(part.empty() && partEnds.empty());
+}
+
+static void testSteps() {
+    Scene s;
+    compositeScene(&s);
+    Canvas c(160, 100);
+    drawScene(s, 1.0, &c);
+    Canvas big(320, 200);
+    drawScene(s, 2.0, &big);
+
+    // 같은 매개변수 묶음: 문턱·뒤집기·매끄러움·곡선 꼴을 섞음(앞뒤로 이으면 다시 쓰는 단계가 모두 나옴).
+    TraceParams ps[7];
+    ps[1].smooth = 0.9f;
+    ps[2].curve = SegmentKind::QUAD;
+    ps[3].curve = SegmentKind::LINE;
+    ps[3].smooth = 0.2f;
+    ps[4].threshold = 90;
+    ps[5].invert = true;
+    ps[6].minArea = 400;
+    ps[6].fitTolerance = 1.5f;
+    const uint32_t P = 7;
+
+    String want[2][7];
+    const Canvas* imgs[2] = { &c, &big };
+    for (uint32_t im = 0; im < 2; ++im) {
+        for (uint32_t i = 0; i < P; ++i) {
+            VectorTracer t;
+            TraceResult r;
+            CHECK(t.trace(imgs[im]->rgba.data(), imgs[im]->w, imgs[im]->h, ps[i], &r));
+            r.writeSvg(&want[im][i]);
+        }
+    }
+
+    // 1. 한 단위씩 끝까지: 같은 바이트, 단계가 실제로 나뉨(걸음 수 > 윤곽 수 + 줄 수).
+    for (uint32_t im = 0; im < 2; ++im) {
+        for (uint32_t i = 0; i < P; ++i) {
+            VectorTracer t;
+            TraceResult r;
+            CHECK(t.begin(imgs[im]->rgba.data(), imgs[im]->w, imgs[im]->h, ps[i], &r));
+            CHECK(!t.done());
+            uint32_t steps = 0;
+            while (!t.done() && steps < 100000) {
+                CHECK(t.step(0));
+                ++steps;
+            }
+            CHECK(t.done());
+            CHECK(steps > imgs[im]->h);
+            String got;
+            r.writeSvg(&got);
+            CHECK(got == want[im][i]);
+        }
+    }
+
+    // 2. 한 tracer 로 매개변수를 차례로 바꿈: 끝난 뒤 다시 begin(남긴 단계), 그리고 k 단위에서 멈춘 뒤 다음 매개변수로 begin.
+    const uint32_t stops[] = { 0, 1, 3, 7, 12, 20, 40, 80, 150, 400 };
+    for (uint32_t im = 0; im < 2; ++im) {
+        const Canvas& g = *imgs[im];
+        for (uint32_t stop : stops) {
+            VectorTracer t;
+            TraceResult r;
+            for (uint32_t round = 0; round < 2; ++round) {
+                for (uint32_t i = 0; i < P; ++i) {
+                    CHECK(t.begin(g.rgba.data(), g.w, g.h, ps[i], &r));
+                    // 다음 매개변수로 넘어가기 전 stop 단위만 하고 멈춤(round 1) — round 0 은 끝까지.
+                    if (round == 1) {
+                        for (uint32_t k = 0; k < stop && !t.done(); ++k) { CHECK(t.step(0)); }
+                        const uint32_t j = (i + 1) % P;
+                        CHECK(t.begin(g.rgba.data(), g.w, g.h, ps[j], &r));
+                        while (!t.done()) { CHECK(t.step(0)); }
+                        String got;
+                        r.writeSvg(&got);
+                        CHECK(got == want[im][j]);
+                        continue;
+                    }
+                    while (!t.done()) { CHECK(t.step(stop % 2 ? 0u : UINT32_MAX)); }   // 한 단위씩 또는 한 번에(시간에 매이지 않게 — 검사 수가 늘 같음)
+                    String got;
+                    r.writeSvg(&got);
+                    CHECK(got == want[im][i]);
+                }
+            }
+        }
+    }
+
+    // 3. 다른 그림(다른 포인터·크기)으로 넘어가면 처음부터, 같은 포인터의 내용을 바꾸면 reset 뒤 같음.
+    {
+        VectorTracer t;
+        TraceResult r;
+        CHECK(t.begin(c.rgba.data(), c.w, c.h, ps[0], &r));
+        for (uint32_t k = 0; k < 30; ++k) { CHECK(t.step(0)); }
+        CHECK(t.begin(big.rgba.data(), big.w, big.h, ps[0], &r));
+        while (!t.done()) { CHECK(t.step(0)); }
+        String got;
+        r.writeSvg(&got);
+        CHECK(got == want[1][0]);
+
+        Canvas same(160, 100);
+        drawScene(s, 1.0, &same);
+        CHECK(t.begin(same.rgba.data(), same.w, same.h, ps[1], &r));
+        while (!t.done()) { CHECK(t.step(0)); }
+        r.writeSvg(&got);
+        CHECK(got == want[0][1]);
+        // 같은 버퍼에 큰 그림의 왼쪽 위만 옮겨 그림 → reset 없이는 낡은 단계를 쓸 수 있으니 reset.
+        Canvas other(160, 100);
+        other.rect(10, 10, 70, 60);
+        std::memcpy(same.rgba.data(), other.rgba.data(), other.rgba.size());
+        VectorTracer fresh;
+        TraceResult want2;
+        CHECK(fresh.trace(other.rgba.data(), other.w, other.h, ps[1], &want2));
+        String w2;
+        want2.writeSvg(&w2);
+        t.reset();
+        CHECK(t.done());
+        CHECK(t.begin(same.rgba.data(), same.w, same.h, ps[1], &r));
+        while (!t.done()) { CHECK(t.step(0)); }
+        r.writeSvg(&got);
+        CHECK(got == w2);
+    }
+
+    // 4. 잘못된 크기: begin false, 곧 done.
+    {
+        VectorTracer t;
+        TraceResult r;
+        CHECK(!t.begin(c.rgba.data(), 0, c.h, ps[0], &r));
+        CHECK(t.done());
+        CHECK(t.step(0));
+        CHECK(r.contours.empty());
+    }
+}
+
 static void testDeterminismAndDiff() {
     Scene s;
     compositeScene(&s);
@@ -936,6 +1101,8 @@ int main(int argc, char** argv) {
     testRotatedRectSweep();
     testRasterArea();
     testFlatten();
+    testFlattenRange();
+    testSteps();
     testDeterminismAndDiff();
     testErrors();
     std::printf("%s: %ld checks, %ld failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);

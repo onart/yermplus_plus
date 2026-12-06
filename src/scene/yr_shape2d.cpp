@@ -738,7 +738,7 @@ namespace yr {
     bool PolygonBatch::update(const Polygon* polygons, uint32_t count) {
         if (count && !polygons) { YR_DEBUG_ALERT("PolygonBatch::update: nullptr", count); return false; }
 
-        // 1. 다각형마다 같은 점을 하나로 치고 삼각화합니다. 점 i 는 정점 둘: 안쪽(base + 2i, 밀 거리 −0.5)·프린지 바깥(base + 2i + 1, +0.5).
+        // 1. 다각형마다 같은 점을 하나로 치고 삼각화합니다(이미 나눈 삼각형을 받았으면 둘 다 건너뛰고 그 삼각형을 검사만). 점 i 는 정점 둘: 안쪽(base + 2i, 밀 거리 −0.5)·프린지 바깥(base + 2i + 1, +0.5).
         //    삼각형은 안쪽 정점끼리, 프린지는 가장자리마다 사각형 하나(삼각형 둘).
         vertexStaging.clear();
         indexStaging.clear();
@@ -747,14 +747,22 @@ namespace yr {
         for (uint32_t pi = 0; pi < count; ++pi) {
             const Polygon& P = polygons[pi];
             if (P.count && !P.points) { YR_DEBUG_ALERT("PolygonBatch::update: 점 nullptr", pi); return false; }
+            if (P.triangleCount && !P.triangles) { YR_DEBUG_ALERT("PolygonBatch::update: 삼각형 nullptr", pi); return false; }
+            const bool given = P.triangles != nullptr;
             points.clear();
             for (uint32_t i = 0; i < P.count; ++i) {
                 const vec2& p = P.points[i];
                 if (!std::isfinite(p.x) || !std::isfinite(p.y)) { YR_DEBUG_ALERT("PolygonBatch::update: 유한하지 않은 점", pi, i); return false; }
-                if (points.size() && points[points.size() - 1].x == p.x && points[points.size() - 1].y == p.y) { continue; }
+                if (points.size() && points[points.size() - 1].x == p.x && points[points.size() - 1].y == p.y) {
+                    if (given) { YR_DEBUG_ALERT("PolygonBatch::update: 삼각형을 준 다각형에 이웃한 같은 점", pi, i); return false; }
+                    continue;
+                }
                 points.pushBack(p);
             }
-            if (points.size() > 2 && points[0].x == points[points.size() - 1].x && points[0].y == points[points.size() - 1].y) { points.popBack(); }
+            if (points.size() > 2 && points[0].x == points[points.size() - 1].x && points[0].y == points[points.size() - 1].y) {
+                if (given) { YR_DEBUG_ALERT("PolygonBatch::update: 삼각형을 준 다각형의 끝 점이 처음과 같음", pi); return false; }
+                points.popBack();
+            }
             const uint32_t n = uint32_t(points.size());
             if (n < 3) { continue; }
             float area2 = 0.0f;
@@ -766,7 +774,13 @@ namespace yr {
             if (area2 == 0.0f) { continue; }
             if (uint64_t(vertices) + 2ull * n > UINT32_MAX / VERTEX_STRIDE) { YR_DEBUG_ALERT("PolygonBatch::update: 너무 많음", pi); return false; }
             const size_t firstIndex = indexStaging.size();
-            if (!detail::triangulatePolygon(points.data(), n, 0, indexStaging, work)) {
+            if (given) {
+                for (size_t k = 0; k < size_t(P.triangleCount) * 3u; ++k) {
+                    if (P.triangles[k] >= n) { YR_DEBUG_ALERT("PolygonBatch::update: 삼각형 점 번호가 범위 밖", pi, uint64_t(k), P.triangles[k]); return false; }
+                    indexStaging.pushBack(P.triangles[k]);
+                }
+            }
+            else if (!detail::triangulatePolygon(points.data(), n, 0, indexStaging, work)) {
                 YR_DEBUG_ALERT("PolygonBatch::update: 삼각화 실패(자기 교차?)", pi, n);
                 return false;
             }
