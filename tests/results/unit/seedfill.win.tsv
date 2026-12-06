@@ -1,0 +1,5 @@
+# testrec=1	test=unit/seedfill	platform=win	suite=7ce4667eb373
+# own=fea8f0194c25	tree=b70ad07ad2b433a1c1549bb430f502ef21c081af	commit=85c8e5a7a476ebe817517f30e4dd9f1027e58c03	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-06T16:06:43	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	9089	b70ad07ad2b4	85c8e5a7a476	2026-12-06
