@@ -1411,7 +1411,14 @@ namespace yr::ui {
         emit(ev);
     }
 
-    CursorShape TextField::cursorAt(vec2) const { return CursorShape::IBEAM; }
+    CursorShape TextInput::cursorAt(vec2) const { return CursorShape::IBEAM; }
+
+    void TextField::textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const {
+        *chars = chars_.data();
+        *count = chars_.size();
+        *anchor = anchor_;
+        *caret = caret_;
+    }
 
     bool TextField::onEvent(const Event& event) {
         const bool mine = event.target == this;

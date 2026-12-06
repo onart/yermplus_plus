@@ -160,9 +160,9 @@ namespace yr::ui {
 
         // ---- 입력칸(P6): 글을 받는 루트의 입력칸이 바뀌었는지 ----
         Root* fieldRoot = nullptr;
-        TextField* field = nullptr;
+        TextInput* field = nullptr;
         for (Root* r : order) {
-            if (TextField* f = dynamic_cast<TextField*>(r->focus())) {
+            if (TextInput* f = dynamic_cast<TextInput*>(r->focus())) {
                 fieldRoot = r;
                 field = f;
                 break;
@@ -189,7 +189,7 @@ namespace yr::ui {
         if (paste_ && paste_->ready) {
             const SharedPtrMT<Paste> p = std::move(paste_);
             if (yr::find(roots_.begin(), roots_.end(), p->root) != roots_.end() && p->root->focus() == p->field) {
-                static_cast<TextField*>(p->root->focus())->pasteText(p->text);
+                static_cast<TextInput*>(p->root->focus())->pasteText(p->text);
             }
         }
         if (field) {
@@ -214,7 +214,11 @@ namespace yr::ui {
             const Rect c = field->caretRect();
             window.setTextCaret(vec2{ c.x, c.y }, vec2{ c.width, c.height });
             // IME 버퍼를 입력칸 글로(android R2 — 이미 있던 글을 소프트 키보드로 지울 수 있게)
-            window.setTextContext(field->chars_.data(), field->chars_.size(), field->anchor_, field->caret_);
+            const char32_t* ctx = nullptr;
+            size_t ctxCount = 0;
+            uint32_t ctxAnchor = 0, ctxCaret = 0;
+            field->textContext(&ctx, &ctxCount, &ctxAnchor, &ctxCaret);
+            window.setTextContext(ctx, ctxCount, ctxAnchor, ctxCaret);
         }
     }
 }

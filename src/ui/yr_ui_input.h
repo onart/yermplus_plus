@@ -19,10 +19,10 @@
 //   - 휠은 커서 자리로. 키와 문자는 들어온 차례대로(KeyInput::textIndex) key·text 를 주고, 아무도 먹지 않은 누름(반복 뺌) 가운데
 //     방향키는 LEFT·RIGHT·UP·DOWN, Enter·숫자판 Enter 는 CONFIRM, Escape·android 뒤로 가기는 CANCEL 로 navigate 를 줍니다.
 //     OS 반복은 key 의 repeat 로 줍니다.
-//   - 입력칸(P6, ui::TextField): 키·문자 뒤에, 글을 받는 루트(높은 층부터 포커스가 TextField 인 첫 루트)의 입력칸이 바뀌었으면
+//   - 입력칸(P6, 글을 받는 성분 ui::TextInput — TextField): 키·문자 뒤에, 글을 받는 루트(높은 층부터 포커스가 TextInput 인 첫 루트)의 입력칸이 바뀌었으면
 //     창에 cancelComposition(옛 입력칸의 조합 버림 — 입력칸이 BLUR 때 보이던 조합을 확정으로 넣음)과 showSoftKeyboard·hideSoftKeyboard 를
 //     부릅니다. 그다음 창의 조합 중 글(Window::composingText)이 지난번과 다르면 compose 를 주고, 입력칸이 있으면 setTextCaret(caretRect)
-//     를 부릅니다. 입력칸의 복사는 setClipboardText, 붙이기는 requestClipboardText 로 받아 그 뒤 feed 에서 같은 입력칸이 아직 포커스면 넣습니다.
+//     와 setTextContext(textContext)를 부릅니다. 입력칸의 복사는 setClipboardText, 붙이기는 requestClipboardText 로 받아 그 뒤 feed 에서 같은 입력칸이 아직 포커스면 넣습니다.
 
 #include <cstdint>
 #include "../core/yr_shared_ptr.h"

@@ -352,20 +352,39 @@ namespace yr::ui {
 
     class Input;
 
-    class TextField : public Text {
+    /// 글을 받는 성분(input·textarea)의 공통 바탕(spec-48 ME 축 6). ui::Input 은 포커스가 이것이면 창의 소프트 키보드·조합·캐럿 자리·
+    /// 클립보드를 잇습니다(yr_ui_input.h). 마크업 이름은 없습니다.
+    class TextInput : public Text {
         friend class Input;
+    public:
+        /// 캐럿 사각형(대상 좌표 픽셀, 성분의 변환 전 — 조합 중이면 조합 안 커서 자리). update 뒤에 맞습니다.
+        virtual Rect caretRect() const = 0;
+        /// 늘 IBEAM.
+        CursorShape cursorAt(vec2 pos) const override;
+
+    protected:
+        /// 붙이기(ui::Input 이 클립보드 글을 받아 부름).
+        virtual void pasteText(StringView textu8) = 0;
+        /// IME 버퍼에 줄 글과 선택(android R2 — 이미 있던 글을 소프트 키보드로 지울 수 있게). 글은 다음 편집까지 삽니다.
+        virtual void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const = 0;
+
+        // 키 처리가 남기고 ui::Input 이 창에 잇는 것
+        String clipboardOut_;
+        bool hasClipboardOut_ = false, pasteWanted_ = false;
+    };
+
+    class TextField : public TextInput {
     public:
         /// 지금 글(UTF-8, 조합 중 글은 뺌). 요소의 글(Element::text)을 가립니다.
         StringView text() const noexcept { return value_; }
-        /// 캐럿 사각형(대상 좌표 픽셀, 성분의 변환 전 — 조합 중이면 조합 안 커서 자리). update 뒤에 맞습니다.
-        Rect caretRect() const;
-        /// 늘 IBEAM.
-        CursorShape cursorAt(vec2 pos) const override;
+        Rect caretRect() const override;
 
     protected:
         void onPropertiesResolved() override;
         void drawContent(DrawList* list) const override;
         bool onEvent(const Event& event) override;
+        void pasteText(StringView textu8) override;
+        void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const override;
 
     private:
         /// 선택을 지우고 캐럿 자리에 넣음(사용자 조작). 바뀌었으면 true.
@@ -376,8 +395,6 @@ namespace yr::ui {
         bool place(float* x, float* y, float* width) const;
         /// 보이는 글의 코드 포인트 경계 i 의 펜 x(배치 기준, place 뒤).
         float caretX(uint32_t i) const;
-        /// 붙이기(ui::Input 이 클립보드 글을 받아 부름).
-        void pasteText(StringView textu8);
 
         Array<char32_t> chars_;     // 확정 글
         String value_;               // chars_ 의 UTF-8
@@ -391,9 +408,6 @@ namespace yr::ui {
         uint32_t caretColor_ = 0xFFFFFFFFu, selectionColor_ = 0x80CC6633u;
         bool hasCaretColor_ = false;
         mutable float scroll_ = 0;        // 가로 밀기(픽셀)
-        // ui::Input 이 창에 잇는 것
-        String clipboardOut_;
-        bool hasClipboardOut_ = false, pasteWanted_ = false;
     };
 
     class Split : public Element {

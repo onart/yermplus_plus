@@ -1080,13 +1080,13 @@ node UI_TOOL_COMPONENTS
   work  C
 
 node UI_TEXT_INPUT
-  what  입력칸(TextField)과 창 입력 잇기(소프트 키보드·조합·캐럿·클립보드, P6)
+  what  글 받는 성분 바탕(TextInput)·입력칸(TextField)과 창 입력 잇기(소프트 키보드·조합·캐럿·클립보드, P6·ME)
   needs UI_COMPONENTS TEXT_INPUT WINDOW ALGORITHM
   file  src/ui/yr_ui_input.h src/ui/yr_ui_input.cpp
-  sym   src/ui/yr_ui_components.h TextField Input
-  sym   src/ui/yr_ui_components.cpp TextField::*
+  sym   src/ui/yr_ui_components.h TextInput TextField Input
+  sym   src/ui/yr_ui_components.cpp TextInput::* TextField::*
   test  gpu/inputgen   # 합성 입력(spec-42 IG-0)으로 입력칸이 받는 쪽 — 손조합기·한/영 키·android 입력칸은 손 확인으로 남음(P 남은 것)
-  work  P
+  work  P ME
 
 node UI_RENDERER
   what  UI 그리기(9-slice·클립·글리프, ui 셰이더)
