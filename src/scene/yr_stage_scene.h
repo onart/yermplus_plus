@@ -41,7 +41,9 @@
 //   yr:plane hx hz       XZ 판, 법선 +Y
 //   yr:quad hx hy        XY 판, 법선 −Z
 //   yr:sphere r 경도 위도  UV 구(경도 ≥ 3, 위도 ≥ 2)
-// 정점은 48B(위치·법선·uv·접선 (0, 0, 0, 1)), 인덱스 u16 입니다. 상자·판은 GPU 시험 블록(lighting·deferred·shadow)이 손으로 만드는
+//   yr:quad4 x0 y0 z0 x1 y1 z1 x2 y2 z2 x3 y3 z3 nx ny nz   준 네 꼭짓점·법선 그대로의 사각형(J4, 인덱스 0 1 2 0 2 3, 수는 유한하면 됨) —
+//                        꼭짓점에 월드 좌표를 넣던 손 사각형을 항등 Transform 노드에 놓아 위치 바이트를 그대로 지킴(가운데 도형 + 이동은 끝자리가 달라짐)
+// 정점은 48B(위치·법선·uv·접선 (0, 0, 0, 1)), 인덱스 u16 입니다. 사각형 면의 uv 는 꼭짓점 차례로 (0,0)·(1,0)·(1,1)·(0,1) 입니다. 상자·판은 GPU 시험 블록(lighting·deferred·shadow)이 손으로 만드는
 // 배열과 같은 바이트입니다(J3 의 전후 이미지 차 0).
 //
 // 수명: 풀은 맥락과 참조 컴포넌트가 함께 쥡니다(공유). 엔티티는 죽은 뒤 다음 수거 패스에서야 컴포넌트가 떨어지므로, 장을 내리고 바로
@@ -102,11 +104,11 @@ namespace yr {
             float u, v;
             float tx, ty, tz, tw;
         };
-        enum class Kind : uint8_t { BOX, PLANE, QUAD, SPHERE };
+        enum class Kind : uint8_t { BOX, PLANE, QUAD, SPHERE, QUAD4 };
 
         /// 예약 경로(PREFIX 로 시작)인가.
         static bool isReserved(StringView path);
-        /// 예약 경로를 읽습니다. 도형 이름·수의 개수·범위(크기 > 0, 유한, 구 분할 경도 3~255·위도 2~255)가 맞지 않으면 false.
+        /// 예약 경로를 읽습니다. 도형 이름·수의 개수·범위(크기 > 0, 유한, 구 분할 경도 3~255·위도 2~255, quad4 는 유한)가 맞지 않으면 false.
         static bool parse(const String& path, BuiltinShape* out);
         /// 정점·인덱스를 만듭니다(덮어씀).
         void build(Array<Vertex>* vertices, Array<uint16_t>* indices) const;
@@ -119,6 +121,8 @@ namespace yr {
         /// 구의 경도·위도 분할.
         uint32_t slices = 0;
         uint32_t stacks = 0;
+        /// quad4 의 네 꼭짓점(x y z × 4) + 법선(x y z). 다른 도형은 0.
+        float quad[15] = {};
     };
 
     /// Transform 부품. 풀의 Transform3D<> 를 가리킵니다.

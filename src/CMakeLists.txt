@@ -298,7 +298,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "include ${yr_gputest_mesh_f_LIST}"
             "include ${yr_gputest_mesh_q_LIST}"
     )
-    # 장 블록(spec-12 J3): lighting·deferred·shadow 의 장면 배치(장 파일)와 시험 머티리얼 글, mesh_flat·mesh_expand 의 모델 장. android 는 파일 팩이 APK 에 없어 EMBED.
+    # 장 블록(spec-12 J3): lighting·deferred·shadow 의 장면 배치(장 파일)와 시험 머티리얼 글, mesh_flat·mesh_expand 의 모델 장. J4: motionvec·ssr·ssao·probe 장면. android 는 파일 팩이 APK 에 없어 EMBED.
     yr_add_pack(yr_gputest_stages OUTPUT gputest_stages.yrpack EMBED
         ROOT ${_gputest_dir}/stages
         ENTRIES
@@ -310,6 +310,12 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none STAGE stages/mesh_f_expand.yrstage mesh_f_expand.yrstage"
             "stages none STAGE stages/mesh_q_flat.yrstage mesh_q_flat.yrstage"
             "stages none STAGE stages/mesh_q_expand.yrstage mesh_q_expand.yrstage"
+            "stages none STAGE stages/motionvec.yrstage motionvec.yrstage"
+            "stages none STAGE stages/ssr.yrstage ssr.yrstage"
+            "stages none STAGE stages/ssr_plate.yrstage ssr_plate.yrstage"
+            "stages none STAGE stages/ssao.yrstage ssao.yrstage"
+            "stages none STAGE stages/probegi.yrstage probegi.yrstage"
+            "stages none STAGE stages/probeconv.yrstage probeconv.yrstage"
             "stages none MATERIAL stages/mats/floor mats/floor.txt"
             "stages none MATERIAL stages/mats/red mats/red.txt"
             "stages none MATERIAL stages/mats/gold mats/gold.txt"
@@ -318,6 +324,13 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none MATERIAL stages/mats/custom mats/custom.txt"
             "stages none MATERIAL stages/mats/glass mats/glass.txt"
             "stages none MATERIAL stages/mats/gray mats/gray.txt"
+            "stages none MATERIAL stages/mats/white_ds mats/white_ds.txt"
+            "stages none MATERIAL stages/mats/ssr_r0 mats/ssr_r0.txt"
+            "stages none MATERIAL stages/mats/ssr_r35 mats/ssr_r35.txt"
+            "stages none MATERIAL stages/mats/ssr_r80 mats/ssr_r80.txt"
+            "stages none MATERIAL stages/mats/black_ds mats/black_ds.txt"
+            "stages none MATERIAL stages/mats/gray50_ds mats/gray50_ds.txt"
+            "stages none MATERIAL stages/mats/gray80_ds mats/gray80_ds.txt"
     )
     # script 블록(spec-37 JIe): 굽기 단위 gputest(tests/gpu/scripts) — 앱마다 같은 산출을 함께 씀(대상 이름 yerm_gputest)
     _yr_hard_scripts(yerm_gputest _gputest_yrs_sources _gputest_yrs_includes _gputest_yrs_target PROJECT ${_gputest_dir}/scripts/project.yrproject)

@@ -13,6 +13,10 @@
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_ambient_occlusion.h"
 #include "subpass_full_vert_yrsh.h"
 #include "ssao_show_frag_yrsh.h"
@@ -54,21 +58,19 @@ namespace yr {
         constexpr float PI = 3.14159265358979f;
         constexpr float FOV = 60.0f * PI / 180.0f, NEAR_Z = 0.1f, FAR_Z = 100.0f, EYE_Y = 1.6f;
         constexpr float RADIUS = 0.5f, BLEND = 0.1f;
-        constexpr uint32_t STEPS = 4, QUADS = 10;
+        constexpr uint32_t STEPS = 4;
         constexpr uint32_t CAPTURES[4] = { 1, 5, 6, 7 };
 
         class SsaoBlock final : public GpuTestBlock, public PassRecorder {
         public:
             SsaoBlock() {
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setPerspective(FOV, NEAR_Z, FAR_Z);
-                cam.setLocalPosition(vec3(0.0f, EYE_Y, 0.0f));
             }
             ~SsaoBlock() override {
                 view.setAmbientOcclusion(nullptr);
                 if (prepassNode) { view.removeTarget(prepassNode.get()); }
                 if (node) { node->setRecorder(nullptr); }
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -87,19 +89,37 @@ namespace yr {
                     YR_LOG("[ssao] LitPipeline::create\n");
                     return false;
                 }
-                if (!material.create(lit, LitMode::SOLID) || !material.setDoubleSided(true)) { YR_LOG("[ssao] material\n"); return false; }
-                // 바닥·벽·상자 둘(머리말 "장면")
-                const float b1[6] = { -1.5f, 0.0f, 3.0f, 0.5f, 0.6f, 4.0f }, b2[6] = { 1.5f, 0.0f, 5.0f, 3.0f, 1.2f, 6.0f };
-                uint32_t q = 0;
-                bool ok = addQuad(q++, V3(-20, 0, 0.2f), V3(-20, 0, 30), V3(20, 0, 30), V3(20, 0, 0.2f), V3(0, 1, 0))
-                    && addQuad(q++, V3(-20, 0, 6), V3(-20, 20, 6), V3(20, 20, 6), V3(20, 0, 6), V3(0, 0, -1));
-                for (const float* b : { b1, b2 }) {
-                    ok = ok && addQuad(q++, V3(b[0], b[4], b[2]), V3(b[0], b[4], b[5]), V3(b[3], b[4], b[5]), V3(b[3], b[4], b[2]), V3(0, 1, 0))
-                        && addQuad(q++, V3(b[0], b[1], b[2]), V3(b[0], b[4], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[1], b[2]), V3(0, 0, -1))
-                        && addQuad(q++, V3(b[0], b[1], b[2]), V3(b[0], b[1], b[5]), V3(b[0], b[4], b[5]), V3(b[0], b[4], b[2]), V3(-1, 0, 0))
-                        && addQuad(q++, V3(b[3], b[1], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[4], b[5]), V3(b[3], b[1], b[5]), V3(1, 0, 0));
+                // 장면(바닥·벽·상자 면 — 꼭짓점 지정 사각형 yr:quad4)·카메라는 장 파일(spec-12 J4)
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[ssao] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
                 }
-                if (!ok || q != QUADS) { YR_LOG("[ssao] meshes\n"); return false; }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[ssao] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/ssao.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[ssao] stage ssao state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !camC->applyTo(view)) { YR_LOG("[ssao] stage camera\n"); return false; }
+                camT = camC->transform;
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 10) { YR_LOG("[ssao] stage items %u\n", stats.itemsRegistered); return false; }
                 // 선행
                 RenderPassCreationOptions po;
                 po.width = W;
@@ -279,12 +299,14 @@ namespace yr {
             uint32_t W = 0, H = 0, frameNow = 0, pending = 0;
             View3D view;
             Scene3D<> scene;
-            Transform3D<> cam;
-            Transform3D<> places[QUADS];
             LitPipeline lit;
-            LitMaterial material;
-            Mesh meshes[QUADS];
-            RenderItem3D<> items[QUADS];
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* camT = nullptr;
             UniquePtr<PassGraph> prepassNode;
             CopyTarget normalCopy, depthCopy;
             AmbientOcclusion ao;
@@ -307,33 +329,6 @@ namespace yr {
             static float rectDistance(float x, float z, float x0, float z0, float x1, float z1) {
                 const float dx = maxf(maxf(x0 - x, 0.0f), x - x1), dz = maxf(maxf(z0 - z, 0.0f), z - z1);
                 return std::sqrt(dx * dx + dz * dz);
-            }
-
-            bool addQuad(uint32_t i, const V3& a, const V3& b, const V3& c, const V3& d, const V3& n) {
-                struct Vtx { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                const V3 ps[4] = { a, b, c, d };
-                Vtx vtx[4];
-                float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-                for (int k = 0; k < 4; ++k) {
-                    vtx[k] = { ps[k].x, ps[k].y, ps[k].z, n.x, n.y, n.z, 0, 0, 0, 0, 0, 0 };
-                    const float c3[3] = { ps[k].x, ps[k].y, ps[k].z };
-                    for (int j = 0; j < 3; ++j) { lo[j] = minf(lo[j], c3[j]); hi[j] = maxf(hi[j], c3[j]); }
-                }
-                const uint16_t idx[6] = { 0, 1, 2, 0, 2, 3 };
-                MeshCreationOptions mo;
-                mo.vertices = vtx; mo.vertexCount = 4; mo.vertexStride = sizeof(Vtx);
-                mo.indices = idx; mo.indexCount = 6; mo.indexSize = 2;
-                meshes[i] = Graphics::createMesh(mo);
-                if (!meshes[i]) { return false; }
-                RenderItem3D<>& it = items[i];
-                it.setLocalAABB(AABB3D(vec4(lo[0] - 0.1f, lo[1] - 0.1f, lo[2] - 0.1f, 0), vec4(hi[0] + 0.1f, hi[1] + 0.1f, hi[2] + 0.1f, 0)));
-                it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(&material);
-                SceneGeometry g; g.mesh = meshes[i]; g.count = 6;
-                it.setGeometry(g);
-                it.source.attachTo(&places[i]);
-                scene.add(&it);
-                return true;
             }
 
             static void onNormal(const ReadbackResult& r, void* user) {

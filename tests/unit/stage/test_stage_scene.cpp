@@ -329,6 +329,40 @@ static void testShapeBytes() {
         blockQuads(&c, &u, &v, &n, 1, &bv, &bi);
         CHECK(sameBytes("yr:quad 0.9 0.7", bv, bi));
     }
+    // 꼭짓점 지정 사각형(J4): 준 꼭짓점·법선이 그대로(위치·법선 바이트), 인덱스 0 1 2 0 2 3, uv·접선은 quads 꼴
+    {
+        BuiltinShape s;
+        CHECK(BuiltinShape::parse("yr:quad4 -20 0 0.2 -20 0 30 0 0 30 0 0 0.2 0 1 0", &s) && s.kind == BuiltinShape::Kind::QUAD4);
+        Array<BuiltinShape::Vertex> v;
+        Array<uint16_t> i;
+        s.build(&v, &i);
+        const float want[4][3] = { { -20.0f, 0.0f, 0.2f }, { -20.0f, 0.0f, 30.0f }, { 0.0f, 0.0f, 30.0f }, { 0.0f, 0.0f, 0.2f } };
+        bool same = v.size() == 4 && i.size() == 6;
+        for (size_t k = 0; same && k < 4; ++k) {
+            same = std::memcmp(&v[k].px, want[k], 12) == 0 && v[k].nx == 0 && v[k].ny == 1 && v[k].nz == 0 && v[k].u == float(k == 1 || k == 2) &&
+                   v[k].v == float(k >= 2) && v[k].tx == 0 && v[k].ty == 0 && v[k].tz == 0 && v[k].tw == 1;
+        }
+        const uint16_t wantIdx[6] = { 0, 1, 2, 0, 2, 3 };
+        same = same && std::memcmp(i.data(), wantIdx, sizeof(wantIdx)) == 0;
+        CHECK(same);
+        const AABB3D b = s.bounds();
+        CHECK(b.min.x == -20 && b.max.x == 0 && b.min.y == 0 && b.max.y == 0 && b.min.z == 0.2f && b.max.z == 30);
+        CHECK(s.size[0] == 0 && s.size[1] == 0 && s.size[2] == 0);
+        CHECK(BuiltinShape::parse("yr:quad4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", &s));   // 퇴화도 읽음(수는 유한하기만)
+        CHECK(!BuiltinShape::parse("yr:quad4 0 0 0 0 0 0 0 0 0 0 0 0 0 0", &s));     // 14
+        CHECK(!BuiltinShape::parse("yr:quad4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", &s)); // 16
+        CHECK(!BuiltinShape::parse("yr:quad4 0 0 0 0 0 0 0 0 0 0 0 0 0 nan 0", &s));
+        CHECK(!BuiltinShape::parse("yr:quad4 0 0 0 0 0 0 0 0 0 0 0 0 0 1e39 0", &s)); // float 넘침
+        CHECK(!BuiltinShape::parse("yr:quad4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 nan", &s));  // 마지막 수도 봄
+        // 꼭짓점 1 만 끝인 축(경계가 네 꼭짓점을 다 봄)과 법선의 마지막 수
+        CHECK(BuiltinShape::parse("yr:quad4 0 0 0 5 -3 7 1 1 1 2 2 2 0 0 1", &s));
+        const AABB3D b1 = s.bounds();
+        CHECK(b1.min.x == 0 && b1.max.x == 5 && b1.min.y == -3 && b1.max.y == 2 && b1.min.z == 0 && b1.max.z == 7);
+        v.clear();
+        i.clear();
+        s.build(&v, &i);
+        CHECK(v.size() == 4 && v[0].nx == 0 && v[0].ny == 0 && v[0].nz == 1 && v[3].nz == 1);
+    }
     // 구: 개수, 단위 법선, 바깥 감김
     {
         BuiltinShape s;

@@ -15,11 +15,17 @@
 //         이번 픽셀. 깨끗한 픽셀(3×3 이웃이 모두 그려졌고 같은 물체)에서 |GPU − CPU| ≤ 0.01 + 0.002·|CPU| 를 넘는 수가 0. 먼 면(깊이 0)은 모션 정확히 0.
 //   뜻    2: STATIC 픽셀 최대 |모션| > 1 px, 3·6: STATIC 픽셀 최대 |모션| < 0.001·상자 픽셀 중 |모션| > 0.5 px 가 300 이상, 7: 모든 픽셀 < 0.001.
 //   알려진 빈틈 SEMI(다시 쓸 때만 지난 값을 옮김)는 보지 않음.
+// 장면은 장 파일 tests/gpu/stages/motionvec.yrstage(spec-12 J4, 팩 yr_gputest_stages)를 놓아 만들고, 프레임마다 장의 cam·box Transform 을 옮깁니다
+// (옮기기 전 손 사각형 배치와 이미지 차 0).
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "subpass_full_vert_yrsh.h"
 #include "ssaolit_blit_frag_yrsh.h"
 
@@ -42,7 +48,7 @@ namespace yr {
 
         constexpr float PI = 3.14159265358979f;
         constexpr float FOV = 60.0f * PI / 180.0f, NEAR_Z = 0.1f, FAR_Z = 100.0f, HALF = 0.6f;
-        constexpr uint32_t FLOOR_WALL = 2, BOX_FACES = 6, FRAMES = 7, JITTER_FROM = 4, CUT_FRAME = 6;
+        constexpr uint32_t FRAMES = 7, JITTER_FROM = 4, CUT_FRAME = 6;
 
         /// 프레임 1~7 의 자세: 카메라 (x, y, z, Y 축 각), 상자 (x, y, z, 비스듬한 축 각).
         struct Pose { float cx, cy, cz, yaw, bx, by, bz, angle; };
@@ -60,13 +66,11 @@ namespace yr {
         public:
             MotionVecBlock() {
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setPerspective(FOV, NEAR_Z, FAR_Z);
-                pose(1);
             }
             ~MotionVecBlock() override {
                 if (prepassNode) { view.removeTarget(prepassNode.get()); }
                 if (node) { node->setRecorder(nullptr); }
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -85,19 +89,40 @@ namespace yr {
                     YR_LOG("[motionvec] LitPipeline::create\n");
                     return false;
                 }
-                if (!material.create(lit, LitMode::SOLID) || !material.setDoubleSided(true)) { YR_LOG("[motionvec] material\n"); return false; }
-                // 바닥·벽(STATIC, 월드 좌표) + 상자 면 여섯(DYNAMIC, 상자 지역 좌표)
-                uint32_t q = 0;
-                bool ok = addQuad(q++, V3(-30, 0, 0.2f), V3(-30, 0, 40), V3(30, 0, 40), V3(30, 0, 0.2f), V3(0, 1, 0), &places[0], SceneMotion::STATIC)
-                    && addQuad(q++, V3(-30, 0, 8), V3(-30, 30, 8), V3(30, 30, 8), V3(30, 0, 8), V3(0, 0, -1), &places[1], SceneMotion::STATIC);
-                const float h = HALF;
-                ok = ok && addQuad(q++, V3(-h, h, -h), V3(-h, h, h), V3(h, h, h), V3(h, h, -h), V3(0, 1, 0), &boxT, SceneMotion::DYNAMIC)
-                    && addQuad(q++, V3(-h, -h, -h), V3(h, -h, -h), V3(h, -h, h), V3(-h, -h, h), V3(0, -1, 0), &boxT, SceneMotion::DYNAMIC)
-                    && addQuad(q++, V3(-h, -h, -h), V3(-h, h, -h), V3(h, h, -h), V3(h, -h, -h), V3(0, 0, -1), &boxT, SceneMotion::DYNAMIC)
-                    && addQuad(q++, V3(-h, -h, h), V3(h, -h, h), V3(h, h, h), V3(-h, h, h), V3(0, 0, 1), &boxT, SceneMotion::DYNAMIC)
-                    && addQuad(q++, V3(-h, -h, -h), V3(-h, -h, h), V3(-h, h, h), V3(-h, h, -h), V3(-1, 0, 0), &boxT, SceneMotion::DYNAMIC)
-                    && addQuad(q++, V3(h, -h, -h), V3(h, h, -h), V3(h, h, h), V3(h, -h, h), V3(1, 0, 0), &boxT, SceneMotion::DYNAMIC);
-                if (!ok || q != FLOOR_WALL + BOX_FACES) { YR_LOG("[motionvec] meshes\n"); return false; }
+                // 바닥·벽(STATIC)과 상자 면 여섯(DYNAMIC, 반 크기 0.6, box 아래)·카메라는 장 파일
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[motionvec] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[motionvec] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/motionvec.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[motionvec] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                const auto boxC = stage.find(StageKey("box")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !boxC || !camC->applyTo(view)) { YR_LOG("[motionvec] stage camera or box\n"); return false; }
+                camT = camC->transform;
+                boxT = boxC->transform;
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 8) { YR_LOG("[motionvec] stage items %u\n", stats.itemsRegistered); return false; }
+                pose(1);
                 // 선행(색 0 법선·색 1 모션·깊이)
                 RenderPassCreationOptions po;
                 po.width = W;
@@ -213,10 +238,10 @@ namespace yr {
 
             void pose(uint32_t frame) {
                 const Pose& p = POSES[frame - 1];
-                cam.setLocalPosition(vec3(p.cx, p.cy, p.cz));
-                cam.setLocalRotation(camRot(p));
-                boxT.setLocalPosition(vec3(p.bx, p.by, p.bz));
-                boxT.setLocalRotation(boxRot(p));
+                camT->setLocalPosition(vec3(p.cx, p.cy, p.cz));
+                camT->setLocalRotation(camRot(p));
+                boxT->setLocalPosition(vec3(p.bx, p.by, p.bz));
+                boxT->setLocalRotation(boxRot(p));
             }
 
             /// 지터 없는 카메라로 월드 → 픽셀(연속, 읽은 행 — 행 0 = 위). 카메라 뒤면 거짓.
@@ -321,37 +346,6 @@ namespace yr {
                 return s ? -v : v;
             }
 
-            bool addQuad(uint32_t i, const V3& a, const V3& b, const V3& c, const V3& d, const V3& n, Transform3D<>* place, SceneMotion motionKind) {
-                struct Vtx { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                const V3 ps[4] = { a, b, c, d };
-                Vtx vtx[4];
-                float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-                for (int k = 0; k < 4; ++k) {
-                    vtx[k] = { ps[k].x, ps[k].y, ps[k].z, n.x, n.y, n.z, 0, 0, 0, 0, 0, 0 };
-                    const float c3[3] = { ps[k].x, ps[k].y, ps[k].z };
-                    for (int j = 0; j < 3; ++j) {
-                        lo[j] = c3[j] < lo[j] ? c3[j] : lo[j];
-                        hi[j] = c3[j] > hi[j] ? c3[j] : hi[j];
-                    }
-                }
-                const uint16_t idx[6] = { 0, 1, 2, 0, 2, 3 };
-                MeshCreationOptions mo;
-                mo.vertices = vtx; mo.vertexCount = 4; mo.vertexStride = sizeof(Vtx);
-                mo.indices = idx; mo.indexCount = 6; mo.indexSize = 2;
-                meshes[i] = Graphics::createMesh(mo);
-                if (!meshes[i]) { return false; }
-                RenderItem3D<>& it = items[i];
-                it.setLocalAABB(AABB3D(vec4(lo[0] - 0.1f, lo[1] - 0.1f, lo[2] - 0.1f, 0), vec4(hi[0] + 0.1f, hi[1] + 0.1f, hi[2] + 0.1f, 0)));
-                it.setMotion(motionKind);
-                it.setMaterial(&material);
-                it.setRepresentativeColor(vec3(1, 1, 1), vec3(0, 0, 0));
-                SceneGeometry g; g.mesh = meshes[i]; g.count = 6;
-                it.setGeometry(g);
-                it.source.attachTo(place);
-                scene.add(&it);
-                return true;
-            }
-
             static void onReadback(const ReadbackResult& r, void* user) {
                 const Reader* rd = static_cast<const Reader*>(user);
                 MotionVecBlock* self = rd->self;
@@ -380,12 +374,15 @@ namespace yr {
             uint32_t W = 0, H = 0, pending = 0;
             View3D view;
             Scene3D<> scene;
-            Transform3D<> cam, boxT;
-            Transform3D<> places[FLOOR_WALL];
             LitPipeline lit;
-            LitMaterial material;
-            Mesh meshes[FLOOR_WALL + BOX_FACES];
-            RenderItem3D<> items[FLOOR_WALL + BOX_FACES];
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* camT = nullptr;
+            Transform3D<>* boxT = nullptr;
             UniquePtr<PassGraph> prepassNode;
             CopyTarget motionCopies[FRAMES], depthCopies[FRAMES];
             Reader readers[FRAMES * 2];

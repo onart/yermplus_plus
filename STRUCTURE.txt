@@ -830,11 +830,11 @@ node DATA_PIPELINE
   work  K6
 
 node STAGE_SCENE
-  what  장 → 씬 부품(StageTransform·RenderItem·Light·Occluder·Camera, J2·J3)
+  what  장 → 씬 부품(StageTransform·RenderItem·Light·Occluder·Camera, J2·J3)·기본 도형(yr:box·plane·quad·sphere, J4 의 꼭짓점 지정 quad4)
   needs STAGE SCENE LIT MESH_ASSET MODEL_ASSET CONTAINERS
   file  src/scene/yr_stage_scene.h src/scene/yr_stage_scene.cpp
-  test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage
-  work  J
+  test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage gpu/motionvec gpu/ssr
+  work  J J4
 
 # ================================================================== 묶음 4: 애셋·장
 # 애셋 시스템(장부 K)과 초기화의 장(장부 J). 형식 헤더(*_format.h)는 굽는 도구(tools/yr_pack·yr_gltf)와 런타임이 같이 씀.
@@ -1131,11 +1131,11 @@ node GPU_TEST_FRAME
   work  G8 GT
 
 node GPU_TEST_STAGE
-  what  장 블록 도우미(yr_gputest_stage_material.h: 시험 머티리얼을 장에서 부름) — shadow·lighting·deferred·script 블록만 씀
+  what  장 블록 도우미(yr_gputest_stage_material.h: 시험 머티리얼을 장에서 부름) — shadow·lighting·deferred·script 블록과 J4 의 motionvec·reproject·ssao·ssr·screenmsaa·probegi·probeconv 가 씀
   needs GPU_TEST_FRAME STAGE_SCENE LIT_ASSET
   file  tests/gpu/yr_gputest_stage_material.h
-  test  gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm gpu/script
-  work  J
+  test  gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm gpu/script gpu/motionvec gpu/reproject gpu/ssao gpu/ssr gpu/screenmsaa gpu/probegi gpu/probeconv
+  work  J J4
 
 node GPUTEST_SCRIPTS
   what  GPU 시험 실행 스크립트(win·android·web·서버)

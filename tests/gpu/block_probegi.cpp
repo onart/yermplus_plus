@@ -19,6 +19,10 @@
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_probe_gi.h"
 #include "../../src/scene/yr_scene.h"
 #include "subpass_full_vert_yrsh.h"
@@ -51,6 +55,7 @@ namespace yr {
                 if (mainNode) { view.removeTarget(mainNode.get()); }
                 view.setProbeGI(nullptr);
                 probe.setAccel(nullptr);
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -101,7 +106,7 @@ namespace yr {
                     Graphics::readback(accel.geometryPool(), 0, 0, onPool, this);
                 }
                 if (frame == VOLUME_START) {   // 방출 장면 + 부피 켬(머리말 "부피")
-                    for (uint32_t k = 0; k < 3; ++k) { items[k].setRepresentativeColor(vec3(0, 0, 0), k == 1 ? vec3(EMIT, EMIT, EMIT) : vec3(0, 0, 0)); }
+                    for (uint32_t k = 0; k < 3; ++k) { items[k]->setRepresentativeColor(vec3(0, 0, 0), k == 1 ? vec3(EMIT, EMIT, EMIT) : vec3(0, 0, 0)); }
                     ProbeGIBudget b = probe.getBudget();
                     b.volumeUpdateFraction = 1.0f;
                     b.volumeRaysPerCell = 256;
@@ -110,7 +115,7 @@ namespace yr {
                     volumeOk = probe.setBudget(b);
                 }
                 if (frame == MOVE_FRAME) {
-                    cam.setLocalPosition(vec3(MOVE_X, 0, -5.0f));
+                    camT->setLocalPosition(vec3(MOVE_X, 0, -5.0f));
                     ProbeGIBudget b = probe.getBudget();
                     b.volumeUpdateFraction = 1.0e-6f;   // 칸 하나(새로 든 칸이 먼저) — 남은 칸은 고리 주소로 그대로
                     volumeOk = volumeOk && probe.setBudget(b);
@@ -308,46 +313,58 @@ namespace yr {
             }
 
             bool buildScene() {
-                // F, W, B — 사각형마다 메시 하나(첫 정점 → (b − a) × (c − a) 가 법선)
-                const float quads[3][4][3] = {
-                    { { -20, -20, 0 }, { 20, -20, 0 }, { -20, 20, 0 }, { 20, 20, 0 } },     // F
-                    { { -20, 2, -20 }, { 20, 2, -20 }, { -20, 2, 0 }, { 20, 2, 0 } },       // W
-                    { { -20, -5, -20 }, { 0, -5, -20 }, { -20, -5, 0 }, { 0, -5, 0 } },     // B
-                };
-                const float normals[3][3] = { { 0, 0, -1 }, { 0, -1, 0 }, { 0, 1, 0 } };
-                const float albedo[3] = { 1.0f, 1.0f, 0.0f };
-                const uint16_t idx[6] = { 0, 2, 1, 1, 2, 3 };
-                std::memcpy(indices, idx, sizeof(idx));
-                for (uint32_t k = 0; k < 3; ++k) {
-                    for (int v = 0; v < 4; ++v) {
-                        LitVtx& q = vertices[k][v];
-                        std::memcpy(q.pos, quads[k][v], sizeof(q.pos));
-                        std::memcpy(q.normal, normals[k], sizeof(q.normal));
-                        q.uv[0] = float(v & 1);
-                        q.uv[1] = float(v >> 1);
-                        q.tangent[0] = q.tangent[1] = q.tangent[2] = q.tangent[3] = 0.0f;
+                // F·W·B(꼭짓점 지정 사각형 yr:quad4 — 손 인덱스 0 2 1 · 1 2 3 과 같은 삼각형이 되게 꼭짓점 차례를 1 0 2 3 으로)·카메라는 장 파일
+                // tests/gpu/stages/probegi.yrstage(spec-12 J4). 빛·환경광은 코드.
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[probegi] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
                     }
-                    MeshCreationOptions mc;
-                    mc.vertices = vertices[k]; mc.vertexCount = 4; mc.vertexStride = sizeof(LitVtx);
-                    mc.indices = idx; mc.indexCount = 6; mc.indexSize = 2;
-                    meshes[k] = Graphics::createMesh(mc);
-                    if (!meshes[k]) { YR_LOG("[probegi] mesh %u\n", k); return false; }
-                    mats[k].create(lit, LitMode::SOLID);
-                    mats[k].setBaseColor(vec4(albedo[k], albedo[k], albedo[k], 1));
-                    mats[k].setDoubleSided(true);
-                    float lo[3], hi[3];
-                    for (int a = 0; a < 3; ++a) {
-                        lo[a] = yr::min(quads[k][0][a], quads[k][3][a]) - 0.01f;
-                        hi[a] = yr::max(quads[k][0][a], quads[k][3][a]) + 0.01f;
-                    }
-                    items[k].setLocalAABB(AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0)));
-                    items[k].setMaterial(&mats[k]);
-                    items[k].setRepresentativeColor(vec3(albedo[k], albedo[k], albedo[k]), vec3(0, 0, 0));
-                    SceneGeometry g; g.mesh = meshes[k]; g.count = 6;
-                    items[k].setGeometry(g);
-                    items[k].source.attachTo(&itemT);
-                    scene.add(&items[k]);
+                    attached = true;
                 }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[probegi] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/probegi.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[probegi] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                if (!camC) { YR_LOG("[probegi] stage camera\n"); return false; }
+                camT = camC->transform;
+                const char* const keys[3] = { "F", "W", "B" };
+                for (uint32_t k = 0; k < 3; ++k) {
+                    const auto ri = stage.find(StageKey(keys[k])).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                    if (!ri || !ri->item) { YR_LOG("[probegi] stage item %s\n", keys[k]); return false; }
+                    items[k] = ri->item;
+                }
+                // 기하 풀 검사의 기대 바이트: 장의 사각형과 같은 기본 도형(경로는 장 파일과 같음)
+                const char* const paths[3] = { "yr:quad4 20 -20 0 -20 -20 0 -20 20 0 20 20 0 0 0 -1", "yr:quad4 20 2 -20 -20 2 -20 -20 2 0 20 2 0 0 -1 0",
+                                               "yr:quad4 0 -5 -20 -20 -5 -20 -20 -5 0 0 -5 0 0 1 0" };
+                for (uint32_t k = 0; k < 3; ++k) {
+                    BuiltinShape shape;
+                    Array<BuiltinShape::Vertex> sv;
+                    Array<uint16_t> si;
+                    if (!BuiltinShape::parse(paths[k], &shape)) { YR_LOG("[probegi] shape %u\n", k); return false; }
+                    shape.build(&sv, &si);
+                    static_assert(sizeof(BuiltinShape::Vertex) == sizeof(LitVtx), "48B");
+                    if (sv.size() != 4 || si.size() != 6) { YR_LOG("[probegi] shape %u size\n", k); return false; }
+                    std::memcpy(vertices[k], sv.data(), sizeof(vertices[k]));
+                    std::memcpy(indices, si.data(), sizeof(indices));
+                }
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 3) { YR_LOG("[probegi] stage items %u\n", stats.itemsRegistered); return false; }
                 scene.setAmbient(vec3(AMBIENT, AMBIENT, AMBIENT), vec3(AMBIENT, AMBIENT, AMBIENT));
                 lightT.setLocalRotation(quat::rotation(vec3(1, 0, 0), -0.5f * PI_F));   // 빛의 +Z(나아가는 쪽) → +Y
                 light.setType(LightType::DIRECTIONAL);
@@ -355,10 +372,8 @@ namespace yr {
                 light.setColor(vec3(1, 1, 1));
                 light.source.attachTo(&lightT);
                 scene.addLight(&light);
-                cam.setLocalPosition(vec3(0, 0, -5.0f));
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setOrthographic(ORTHO_HEIGHT, 0.1f, 100.0f);
+                if (!camC->applyTo(view)) { YR_LOG("[probegi] camera\n"); return false; }
                 if (!accel.setScene(&scene)) { YR_LOG("[probegi] SceneAccelBuilder::setScene\n"); return false; }
                 return true;
             }
@@ -432,12 +447,17 @@ namespace yr {
             uint16_t indices[6]{};
             Scene3D<> scene;
             View3D view;
-            Transform3D<> cam, itemT, lightT;
-            RenderItem3D<> items[3];
+            Transform3D<> lightT;
+            RenderItem3D<>* items[3] = {};   // 장의 F·W·B
             SceneLight<> light;
-            Mesh meshes[3];
             LitPipeline lit;
-            LitMaterial mats[3];
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* camT = nullptr;
             ProbeGI probe;
             SceneAccelBuilder accel;
             UniquePtr<PassGraph> preNode, mainNode;

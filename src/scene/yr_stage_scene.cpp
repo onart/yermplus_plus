@@ -22,11 +22,11 @@ namespace yr {
         const char* nameEnd = p;
         while (*nameEnd && *nameEnd != ' ') { ++nameEnd; }
         const StringView name(p, size_t(nameEnd - p));
-        double v[4] = {};
+        double v[15] = {};
         int n = 0;
         for (const char* q = nameEnd; *q;) {
             if (*q == ' ') { ++q; continue; }
-            if (n == 4) { return false; }
+            if (n == 15) { return false; }
             char* end = nullptr;
             v[n] = std::strtod(q, &end);
             if (end == q || (*end && *end != ' ')) { return false; }
@@ -44,6 +44,15 @@ namespace yr {
             if (v[1] != std::floor(v[1]) || v[2] != std::floor(v[2]) || v[1] < 3 || v[1] > 255 || v[2] < 2 || v[2] > 255) { return false; }
             s.slices = uint32_t(v[1]);
             s.stacks = uint32_t(v[2]);
+        }
+        else if (name == "quad4" && n == 15) {
+            // 네 꼭짓점 + 법선(J4): 수는 유한하기만 하면 됨(크기 칸은 0)
+            s.kind = Kind::QUAD4;
+            for (int i = 0; i < 15; ++i) {
+                const float f = float(v[i]);
+                if (!std::isfinite(f)) { return false; }
+                s.quad[i] = f;
+            }
         }
         else { return false; }
         for (int i = 0; i < 3; ++i) { s.size[i] = 0.0f; }
@@ -88,6 +97,14 @@ namespace yr {
             const vec3 c(0, 0, 0), u(0, size[1], 0), v(size[0], 0, 0), n(0, 0, -1);
             quads(&c, &u, &v, &n, 1);
         }
+        else if (kind == Kind::QUAD4) {
+            // 준 꼭짓점을 그대로(셈 없음 — 손으로 월드 좌표를 넣던 사각형과 위치·법선·인덱스 바이트가 같음). uv·접선은 quads 와 같은 꼴.
+            for (int i = 0; i < 4; ++i) {
+                vertices->pushBack({ quad[i * 3], quad[i * 3 + 1], quad[i * 3 + 2], quad[12], quad[13], quad[14], float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 });
+            }
+            const uint16_t q[6] = { 0, 1, 2, 0, 2, 3 };
+            indices->insert(indices->end(), q, q + 6);
+        }
         else {
             // UV 구: 위도 i(0 = +Y 극), 경도 j. 칸 (i, j) 의 사각형은 a(i, j)·b(i, j + 1)·c(i + 1, j + 1)·d(i + 1, j) 이고
             // (b − a) × (c − a) 가 바깥쪽입니다(경도 증가 × 위도 증가 = 바깥).
@@ -118,6 +135,17 @@ namespace yr {
         if (kind == Kind::BOX) { return AABB3D(vec4(-size[0], -size[1], -size[2], 0), vec4(size[0], size[1], size[2], 0)); }
         if (kind == Kind::PLANE) { return AABB3D(vec4(-size[0], 0, -size[1], 0), vec4(size[0], 0, size[1], 0)); }
         if (kind == Kind::QUAD) { return AABB3D(vec4(-size[0], -size[1], 0, 0), vec4(size[0], size[1], 0, 0)); }
+        if (kind == Kind::QUAD4) {
+            float lo[3] = { quad[0], quad[1], quad[2] }, hi[3] = { quad[0], quad[1], quad[2] };
+            for (int i = 1; i < 4; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    const float c = quad[i * 3 + j];
+                    lo[j] = c < lo[j] ? c : lo[j];
+                    hi[j] = c > hi[j] ? c : hi[j];
+                }
+            }
+            return AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0));
+        }
         return AABB3D(vec4(-size[0], -size[0], -size[0], 0), vec4(size[0], size[0], size[0], 0));
     }
 

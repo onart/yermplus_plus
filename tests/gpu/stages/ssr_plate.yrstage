@@ -1,0 +1,5 @@
+{ "stage": 1, "nodes": [
+  { "key": "plate", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 -4 0.05 3.2 -4 0.05 3.8 -3.2 0.05 3.8 -3.2 0.05 3.2 0 1 0", "material": "stages/mats/ssr_r0", "motion": "STATIC",
+        "boundsMin": [-4.1, -0.05, 3.1000001], "boundsMax": [-3.1000001, 0.15, 3.8999999] } ] }
+] }

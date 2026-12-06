@@ -24,6 +24,10 @@
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_ambient_occlusion.h"
 #include "../../src/scene/yr_screen_reflection.h"
 #include "../../src/scene/yr_depth_pyramid.h"
@@ -69,7 +73,7 @@ namespace yr {
         constexpr float PI = 3.14159265358979f;
         constexpr float FOV = 60.0f * PI / 180.0f, NEAR_Z = 0.1f, FAR_Z = 100.0f;
         constexpr float RADIUS = 0.5f, BLEND = 0.1f;
-        constexpr uint32_t STEPS = 4, QUADS = 11, FRAMES = 8, RESIZE_FRAME = 7, SSR_CHECKS[2] = { 6, 8 };
+        constexpr uint32_t STEPS = 4, FRAMES = 8, RESIZE_FRAME = 7, SSR_CHECKS[2] = { 6, 8 };
         constexpr uint32_t SIZES[2][2] = { { 256, 144 }, { 192, 108 } };
         constexpr float BOX1[6] = { -1.5f, 0.0f, 3.0f, 0.5f, 0.6f, 4.0f }, BOX2[6] = { 1.5f, 0.0f, 5.0f, 3.0f, 1.2f, 6.0f };
         constexpr int SMOOTH_FLOOR = 1, ROUGH_FLOOR = 2, WALL = 3;
@@ -89,9 +93,6 @@ namespace yr {
         public:
             ReprojectBlock() {
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setPerspective(FOV, NEAR_Z, FAR_Z);
-                cam.setLocalPosition(vec3(EYES[0][0], EYES[0][1], EYES[0][2]));
             }
             ~ReprojectBlock() override {
                 view.setAmbientOcclusion(nullptr);
@@ -107,6 +108,7 @@ namespace yr {
                 }
                 if (node) { node->setRecorder(nullptr); }
                 if (fillNode) { fillNode->setRecorder(nullptr); }
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -123,23 +125,38 @@ namespace yr {
                     YR_LOG("[reproject] LitPipeline::create\n");
                     return false;
                 }
-                const float roughness[3] = { 0.0f, 0.35f, 0.8f };
-                for (uint32_t i = 0; i < 3; ++i) {
-                    if (!materials[i].create(lit, LitMode::SOLID) || !materials[i].setDoubleSided(true) || !materials[i].setRoughness(roughness[i])) { YR_LOG("[reproject] material %u\n", i); return false; }
+                // 장면(바닥·벽·상자 면 — 꼭짓점 지정 사각형 yr:quad4)·카메라는 장 파일(spec-12 J4)
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[reproject] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
                 }
-                uint32_t q = 0;
-                bool ok = addQuad(q++, 0, V3(-20, 0, 0.2f), V3(-20, 0, 30), V3(0, 0, 30), V3(0, 0, 0.2f), V3(0, 1, 0))
-                    && addQuad(q++, 1, V3(0, 0, 0.2f), V3(0, 0, 30), V3(20, 0, 30), V3(20, 0, 0.2f), V3(0, 1, 0))
-                    && addQuad(q++, 0, V3(-20, 0, 6), V3(-20, 20, 6), V3(20, 20, 6), V3(20, 0, 6), V3(0, 0, -1));
-                for (int k = 0; k < 2; ++k) {
-                    const float* b = k == 0 ? BOX1 : BOX2;
-                    const uint32_t m = k == 0 ? 2u : 0u;
-                    ok = ok && addQuad(q++, m, V3(b[0], b[4], b[2]), V3(b[0], b[4], b[5]), V3(b[3], b[4], b[5]), V3(b[3], b[4], b[2]), V3(0, 1, 0))
-                        && addQuad(q++, m, V3(b[0], b[1], b[2]), V3(b[0], b[4], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[1], b[2]), V3(0, 0, -1))
-                        && addQuad(q++, m, V3(b[0], b[1], b[2]), V3(b[0], b[1], b[5]), V3(b[0], b[4], b[5]), V3(b[0], b[4], b[2]), V3(-1, 0, 0))
-                        && addQuad(q++, m, V3(b[3], b[1], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[4], b[5]), V3(b[3], b[1], b[5]), V3(1, 0, 0));
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[reproject] stage loaders\n");
+                    return false;
                 }
-                if (!ok || q != QUADS) { YR_LOG("[reproject] meshes %u\n", q); return false; }
+                if (!stage.loadSync(*assets, "stages/ssr.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[reproject] stage ssr state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !camC->applyTo(view)) { YR_LOG("[reproject] stage camera\n"); return false; }
+                camT = camC->transform;
+                camT->setLocalPosition(vec3(EYES[0][0], EYES[0][1], EYES[0][2]));
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 11) { YR_LOG("[reproject] stage items %u\n", stats.itemsRegistered); return false; }
                 // 찍는 셰이더·샘플러
                 ShaderModuleCreationOptions vo{ subpass_full_vert_yrsh, subpass_full_vert_yrsh_size };
                 vert = Graphics::createShaderModule(vo);
@@ -211,7 +228,7 @@ namespace yr {
                     if (f == SSR_CHECKS[1]) { Graphics::readback(ph.ssrCopy, onSsr, this); }
                 }
                 if (frame > FRAMES) { return; }
-                cam.setLocalPosition(vec3(EYES[frame - 1][0], EYES[frame - 1][1], EYES[frame - 1][2]));
+                camT->setLocalPosition(vec3(EYES[frame - 1][0], EYES[frame - 1][1], EYES[frame - 1][2]));
                 if (frame == RESIZE_FRAME) {
                     detach(0);
                     if (!attach(1)) { resizeOk = false; }
@@ -524,33 +541,6 @@ namespace yr {
                 return s ? -v : v;
             }
 
-            bool addQuad(uint32_t i, uint32_t material, const V3& a, const V3& b, const V3& c, const V3& d, const V3& n) {
-                struct Vtx { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                const V3 ps[4] = { a, b, c, d };
-                Vtx vtx[4];
-                float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-                for (int k = 0; k < 4; ++k) {
-                    vtx[k] = { ps[k].x, ps[k].y, ps[k].z, n.x, n.y, n.z, 0, 0, 0, 0, 0, 0 };
-                    const float c3[3] = { ps[k].x, ps[k].y, ps[k].z };
-                    for (int j = 0; j < 3; ++j) { lo[j] = minf(lo[j], c3[j]); hi[j] = maxf(hi[j], c3[j]); }
-                }
-                const uint16_t idx[6] = { 0, 1, 2, 0, 2, 3 };
-                MeshCreationOptions mo;
-                mo.vertices = vtx; mo.vertexCount = 4; mo.vertexStride = sizeof(Vtx);
-                mo.indices = idx; mo.indexCount = 6; mo.indexSize = 2;
-                meshes[i] = Graphics::createMesh(mo);
-                if (!meshes[i]) { return false; }
-                RenderItem3D<>& it = items[i];
-                it.setLocalAABB(AABB3D(vec4(lo[0] - 0.1f, lo[1] - 0.1f, lo[2] - 0.1f, 0), vec4(hi[0] + 0.1f, hi[1] + 0.1f, hi[2] + 0.1f, 0)));
-                it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(&materials[material]);
-                SceneGeometry g; g.mesh = meshes[i]; g.count = 6;
-                it.setGeometry(g);
-                it.source.attachTo(&places[i]);
-                scene.add(&it);
-                return true;
-            }
-
             // ---------------------------------------------------------------- CPU(읽은 행 좌표 — 행 0 = 위, 카메라는 옮김만)
 
             /// 픽셀 좌표(연속)·저장 깊이 → 월드.
@@ -853,12 +843,14 @@ namespace yr {
             bool resizeOk = true, metaB = false, ssrPending = true;
             View3D view;
             Scene3D<> scene;
-            Transform3D<> cam;
-            Transform3D<> places[QUADS];
             LitPipeline lit;
-            LitMaterial materials[3];
-            Mesh meshes[QUADS];
-            RenderItem3D<> items[QUADS];
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* camT = nullptr;
             ShaderModule vert, blitFrag, aoFrag, fillFrag;
             Sampler pointSampler;
             Pipeline fill, showA;
