@@ -1,0 +1,31 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) 이웃 라벨 모으기(C): 1-NN JFA 목록(칸 하나)에서 자기와 3×3 이웃의 시드 번호를
+// 후보로 모아 (거리 제곱, 번호) 차례로 가까운 cap(= k + 1) 개를 남깁니다(같은 번호는 하나).
+// 세트 0 = 1-NN 목록(읽기, 픽셀당 칸 하나), 세트 1 = 후보 목록(쓰기). push.info: x = 너비, y = 높이, z = cap.
+#include "seed_fill_list.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Nearest { uint ids[]; } nearest;
+layout(set = 1, binding = 0, std430) writeonly buffer ListOut { uint ids[]; } listOut;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int width = pc.info.x;
+    if (p.x >= width || p.y >= pc.info.y) { return; }
+    int cap = pc.info.z;
+    seedFillCount = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 q = p + ivec2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= width || q.y >= pc.info.y) { continue; }
+            uint id = nearest.ids[uint(q.y * width + q.x)];
+            if (id == SEED_FILL_EMPTY) { continue; }
+            seedFillInsert(seedFillDistance2(p, id, width), id, cap);
+        }
+    }
+    uint base = uint(p.y * width + p.x) * uint(cap);
+    for (int j = 0; j < cap; ++j) { listOut.ids[base + uint(j)] = j < seedFillCount ? seedFillId[j] : SEED_FILL_EMPTY; }
+}

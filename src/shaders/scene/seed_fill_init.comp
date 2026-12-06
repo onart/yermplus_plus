@@ -1,0 +1,4 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, spec-47 SI) 시드 심기, 마스크 = 픽셀 값의 한 성분. 본문 seed_fill_init_main.glsl.
+#include "seed_fill_init_main.glsl"

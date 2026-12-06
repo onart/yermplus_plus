@@ -16,6 +16,8 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_rtmaskperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_storagearray.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_storagecopy.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_seedfill.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_seedfillperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_setdisturb.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_drawindirect.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_dispatchindirect.cpp

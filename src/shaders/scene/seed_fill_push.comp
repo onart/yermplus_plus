@@ -1,0 +1,31 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) D 의 push(Gortler 꼴): 위 수준을 쌍선형으로 올려 이 수준의 빈 곳을 메움.
+//   값 = 가중·값 + (1 − 가중)·올린 값. 올린 값은 위 수준 좌표 (p + 0.5) / 2 − 0.5 의 쌍선형(가장자리는 붙듦). 가중은 그대로 둡니다
+//   (수준 0 의 가중 = 시드 여부 — 뒤 패스가 시드 덮어쓰기에 씀).
+// 세트 0 = 피라미드 값, 세트 1 = 피라미드 정보. push.size: xy = 이 수준 크기, zw = 위 수준 크기. push.offset: x = 이 수준 시작, y = 위 수준 시작.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer PyrValues { vec4 values[]; } pyrValues;
+layout(set = 1, binding = 0, std430) readonly buffer PyrInfo { vec4 values[]; } pyrInfo;
+layout(push_constant) uniform Push { ivec4 size; ivec4 offset; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.size.x || p.y >= pc.size.y) { return; }
+    uint o = uint(pc.offset.x + p.y * pc.size.x + p.x);
+    float w = pyrInfo.values[o].x;
+    if (w >= 1.0) { return; }
+    vec2 c = (vec2(p) + 0.5) * 0.5 - 0.5;
+    vec2 f = c - floor(c);
+    ivec2 a = ivec2(floor(c));
+    ivec2 lastC = pc.size.zw - 1;
+    ivec2 a0 = clamp(a, ivec2(0), lastC);
+    ivec2 a1 = clamp(a + 1, ivec2(0), lastC);
+    vec4 v00 = pyrValues.values[uint(pc.offset.y + a0.y * pc.size.z + a0.x)];
+    vec4 v10 = pyrValues.values[uint(pc.offset.y + a0.y * pc.size.z + a1.x)];
+    vec4 v01 = pyrValues.values[uint(pc.offset.y + a1.y * pc.size.z + a0.x)];
+    vec4 v11 = pyrValues.values[uint(pc.offset.y + a1.y * pc.size.z + a1.x)];
+    vec4 up = mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+    pyrValues.values[o] = w * pyrValues.values[o] + (1.0 - w) * up;
+}

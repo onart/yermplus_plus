@@ -659,6 +659,20 @@ node SHAPE2D
   test  gpu/shape2d gpu/polyline2d unit/triangulate gpu/os2dperf gpu/gradient2d unit/gradient2d
   work  OS
 
+node SEED_FILL
+  what  산재 시드 보간 CPU 정답(spec-47 SI): modified Shepard(가까운 k 개, R = k+1 번째 거리)·격자 버킷 k-NN·폴백 — seedFillReference·SeedFillParams·방식 열거형, 그래픽스 없음
+  needs CONTAINERS LOG
+  file  src/scene/yr_seed_fill.h src/scene/yr_seed_fill.cpp
+  test  unit/seedfill
+  work  SI
+
+node SEED_FILL_GPU
+  what  산재 시드 보간 GPU 노드 SeedFill(spec-47 SI): TOPK_JFA(B)·NEIGHBOR_GATHER(C)·NORMALIZED_CONV(D — 가우시안·Franke–Little·pull-push), 저장 버퍼 입출력, 컴퓨트 셰이더
+  needs SEED_FILL GFX LOG
+  file  src/scene/yr_seed_fill_gpu.h src/scene/yr_seed_fill_gpu.cpp src/shaders/scene/seed_fill_*
+  test  gpu/seedfill gpu/seedfill_gather gpu/seedfill_gauss gpu/seedfill_fl gpu/seedfill_pullpush gpu/seedfillperf
+  work  SI
+
 node LIGHT2D
   what  2D 높이 라이팅(spec-32 HL): 타일 목록 LightTiles2D·조명 패스 Lighting2D — 광원 SceneLight2D·등록은 SCENE_2D, LIT 머티리얼 판은 SPRITE 것
   needs SCENE_2D SPRITE SCENE ALGORITHM CONTAINERS   # SCENE: 조명 패스 정점 셰이더(deferred_lighting.vert)를 같이 씀

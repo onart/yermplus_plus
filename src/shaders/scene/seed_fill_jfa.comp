@@ -1,0 +1,34 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) JFA 한 단계: 자기와 폭 step 만큼 떨어진 이웃 8 곳의 목록을 (거리 제곱, 번호)
+// 차례로 합쳐 가까운 cap 개를 남깁니다(같은 번호는 하나). cap = k + 1 이면 Top-k JFA(B), 1 이면 1-NN JFA(C 의 앞 단계).
+// 세트 0 = 앞 목록(읽기), 세트 1 = 새 목록(쓰기). push.info: x = 너비, y = 높이, z = cap, w = step.
+#include "seed_fill_list.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer ListIn { uint ids[]; } listIn;
+layout(set = 1, binding = 0, std430) writeonly buffer ListOut { uint ids[]; } listOut;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int width = pc.info.x;
+    if (p.x >= width || p.y >= pc.info.y) { return; }
+    int cap = pc.info.z;
+    seedFillCount = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 q = p + ivec2(dx, dy) * pc.info.w;
+            if (q.x < 0 || q.y < 0 || q.x >= width || q.y >= pc.info.y) { continue; }
+            uint qb = uint(q.y * width + q.x) * uint(cap);
+            for (int j = 0; j < cap; ++j) {
+                uint id = listIn.ids[qb + uint(j)];
+                if (id == SEED_FILL_EMPTY) { break; }
+                seedFillInsert(seedFillDistance2(p, id, width), id, cap);
+            }
+        }
+    }
+    uint base = uint(p.y * width + p.x) * uint(cap);
+    for (int j = 0; j < cap; ++j) { listOut.ids[base + uint(j)] = j < seedFillCount ? seedFillId[j] : SEED_FILL_EMPTY; }
+}

@@ -1,0 +1,18 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) D 바탕 채우기 둘째(따로 준 마스크 판): 피라미드 수준 0 의 값 = 정보 .x 가 1(시드)이면
+// 픽셀 값, 아니면 0. 정보는 앞 seed_fill_conv_init_mask.comp 가 씀(seed_fill_conv_init_main.glsl 머리말 — WebGPU 세트 셋 한도로 나눔).
+// 세트 0 = 픽셀, 세트 1 = 피라미드 값, 세트 2 = 피라미드 정보. push.info: x = 너비, y = 높이.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Pixels { vec4 values[]; } pixels;
+layout(set = 1, binding = 0, std430) writeonly buffer PyrValues { vec4 values[]; } pyrValues;
+layout(set = 2, binding = 0, std430) readonly buffer PyrInfo { vec4 values[]; } pyrInfo;
+layout(push_constant) uniform Push { ivec4 info; vec4 param; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.info.x || p.y >= pc.info.y) { return; }
+    uint own = uint(p.y * pc.info.x + p.x);
+    pyrValues.values[own] = pyrInfo.values[own].x >= 1.0 ? pixels.values[own] : vec4(0.0);
+}

@@ -53,6 +53,8 @@ namespace yr {
     GpuTestBlock* createSetDisturbBlock();
     GpuTestBlock* createSafeAreaBlock();
     GpuTestBlock* createStorageCopyBlock();
+    GpuTestBlock* createSeedFillBlock();
+    GpuTestBlock* createSeedFillPerfBlock();
     GpuTestBlock* createDrawIndirectBlock();
     GpuTestBlock* createDispatchIndirectBlock();
     GpuTestBlock* createIndirectCullBlock();
@@ -143,6 +145,8 @@ namespace yr {
         { "setdisturb", "Vulkan descriptor-set disturbance: layout A (set 0 storage) -> layout B (set 0 empty, set 1) -> A again, in a compute node and a draw pass; three bands red/green/blue + counts Vulkan validation errors (must be 0; STORAGE_BUFFER backends)", createSetDisturbBlock },
         { "safearea", "SA Window::getSafeArea self-check every frame: PC/web equal the whole window (0, 0, getSize), android inside the window and not empty (values logged); clear color only", createSafeAreaBlock },
         { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
+        { "seedfill", "spec-47 SI scattered seed fill on the GPU (SeedFill TOPK_JFA; YR_SEEDFILL=gather NEIGHBOR_GATHER, gauss/fl/pullpush NORMALIZED_CONV kernels) against the CPU reference: 13 cases (densities, layouts, k, mask buffer, few/no seeds, JFA pass orders); seeds bit-exact, finite, convex hull, default value; error vs reference logged; capture 3 (COMPUTE backends; GLES/WebGL check the refusal)", createSeedFillBlock },
+        { "seedfillperf", "spec-47 SI measurement (no pass criterion, Release + YERM_GPU_PROFILE=ON): 27 scenes (side 512/1024/2048 x density 0.1/5/50% x uniform/cluster/lines) x 5 GPU methods (topk, gather, gauss, fl, pullpush) x 2 value fields (noise, smooth); GPU ms median of 10 (node seedfill), CPU reference ms median of 3, error vs reference and vs the smooth field, gradient/Laplacian, 1-NN boundary continuity; tab rows [seedfillperf] A/M (YR_SEEDFILLPERF_DUMP=<dir> writes channel-0 planes; --frames 5000)", createSeedFillPerfBlock },
         { "drawindirect", "IBa indirect draw from CPU-written args equals the direct draw byte for byte (left half direct, right half indirect): null mesh, indexed mesh with firstIndex/vertexOffset, instance mesh, dynamic updatable args slot; refusals (non-indirect buffer, stride smaller than the struct) draw nothing; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDrawIndirectBlock },
         { "dispatchindirect", "IBa GPU-written indirect args across nodes: compute node writes dispatch and draw args, next compute node dispatchIndirect marks a 64x64 grid, capture pass shows the grid and drawIndirect bars; exact expected image; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDispatchIndirectBlock },
         { "indirectcull", "IBb compute culling into indirect args (clear, memoryBarrier, atomicAdd compaction), drawIndirectCount (stride 16) and multi drawIndirect with zeroed unused slots (stride 32), per-instance record index attribute picked by firstInstance reads an object storage buffer; exact expected image; size 640x360; YR_INDIRECT_FALLBACK=1 must match (STORAGE_BUFFER + INDIRECT_FIRST_INSTANCE backends)", createIndirectCullBlock },

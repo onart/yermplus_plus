@@ -1,0 +1,5 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간 D 바탕 채우기, 마스크 = 따로 준 버퍼. 본문 seed_fill_conv_init_main.glsl.
+#define YR_SEED_FILL_MASK_BUFFER
+#include "seed_fill_conv_init_main.glsl"

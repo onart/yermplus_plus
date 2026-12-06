@@ -1,0 +1,40 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) D 가우시안 세로 + 마무리: 가로 합을 세로로 같은 g 로 합해 f = Σ g·m·v / Σ g·m.
+// 결과는 먼저 seed_fill_conv_out.comp(mode 0 — pull-push 결과, 시드는 원래 값, 시드가 없으면 기본값)가 채워 두고, 이 패스는
+// 시드 아닌 픽셀에서 Σ g·m ≥ minWeight(커널 꼭대기 1 기준)일 때만 덮어씀(그 밖은 pull-push 그대로). WebGPU 세트 셋 한도로
+// 피라미드 값을 여기서 읽지 않으려고 이렇게 나눔(seed_fill_conv_init_main.glsl 머리말).
+// 세트 0 = 가로 값 합, 세트 1 = 피라미드 정보(.x = 시드, .z = 가로 가중 합), 세트 2 = 결과(읽고 씀).
+// push.info: x = 너비, y = 높이, z = 맨 위 정보 칸. push.param: x = sigmaScale, y = minWeight.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Sum { vec4 values[]; } sum;
+layout(set = 1, binding = 0, std430) readonly buffer PyrInfo { vec4 values[]; } pyrInfo;
+layout(set = 2, binding = 0, std430) buffer Result { vec4 values[]; } result;
+layout(push_constant) uniform Push { ivec4 info; vec4 param; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int width = pc.info.x;
+    int height = pc.info.y;
+    if (p.x >= width || p.y >= height) { return; }
+    uint own = uint(p.y * width + p.x);
+    float seeds = pyrInfo.values[uint(pc.info.z)].y;
+    if (seeds <= 0.0 || pyrInfo.values[own].x >= 1.0) { return; }
+    float sigma = pc.param.x * sqrt(float(width) * float(height) / seeds);
+    int r = min(int(ceil(3.0 * sigma)), height);
+    float inv = -0.5 / (sigma * sigma);
+    vec4 v = vec4(0.0);
+    float w = 0.0;
+    int y0 = max(p.y - r, 0), y1 = min(p.y + r, height - 1);
+    for (int y = y0; y <= y1; ++y) {
+        uint i = uint(y * width + p.x);
+        float wh = pyrInfo.values[i].z;
+        if (wh <= 0.0) { continue; }
+        float dy = float(y - p.y);
+        float g = exp(dy * dy * inv);
+        v += g * sum.values[i];
+        w += g * wh;
+    }
+    if (w >= pc.param.y) { result.values[own] = v / w; }
+}

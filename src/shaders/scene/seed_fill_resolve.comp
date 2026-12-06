@@ -1,0 +1,52 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) 가중 합: 후보 목록(cap = k + 1 칸)으로 modified Shepard 식을 셈합니다
+// (식·폴백·Σw = 0 규칙은 yr_seed_fill.h 머리말 — CPU 정답과 같은 차례로 합함, 부동소수는 float).
+//   목록 첫 칸이 자기 번호(거리 0)면 시드: 원래 값. 목록이 비면 기본값. 차 있으면 앞 k 개, R = k+1 번째 거리.
+//   덜 차면(후보 < k + 1 — 시드가 적거나 JFA 가 못 가져옴) 가진 것 전부, R = 가장 먼 후보 거리 × 배수.
+// 세트 0 = 픽셀 값(읽기), 세트 1 = 후보 목록(읽기), 세트 2 = 결과(픽셀당 vec4).
+// push.info: x = 너비, y = 높이, z = cap, w = k. push.param.x = 폴백 배수. push.fallback = 시드가 없을 때 값.
+#include "seed_fill_list.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Pixels { vec4 values[]; } pixels;
+layout(set = 1, binding = 0, std430) readonly buffer List { uint ids[]; } list;
+layout(set = 2, binding = 0, std430) writeonly buffer Result { vec4 values[]; } result;
+layout(push_constant) uniform Push { ivec4 info; vec4 param; vec4 fallback; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int width = pc.info.x;
+    if (p.x >= width || p.y >= pc.info.y) { return; }
+    int cap = pc.info.z;
+    int k = pc.info.w;
+    uint own = uint(p.y * width + p.x);
+    uint base = own * uint(cap);
+    int n = 0;
+    for (int j = 0; j < cap; ++j) {
+        uint id = list.ids[base + uint(j)];
+        if (id == SEED_FILL_EMPTY) { break; }
+        seedFillId[j] = id;
+        seedFillD2[j] = seedFillDistance2(p, id, width);
+        n = j + 1;
+    }
+    if (n == 0) { result.values[own] = pc.fallback; return; }
+    if (seedFillId[0] == own) { result.values[own] = pixels.values[own]; return; }
+    int used = n == cap ? k : n;
+    float R = n == cap ? sqrt(float(seedFillD2[k])) : sqrt(float(seedFillD2[n - 1])) * pc.param.x;
+    vec4 acc = vec4(0.0);
+    float wsum = 0.0;
+    for (int j = 0; j < used; ++j) {
+        float d = sqrt(float(seedFillD2[j]));
+        if (d >= R) { continue; }
+        float t = (R - d) / (R * d);
+        float w = t * t;
+        acc += w * pixels.values[seedFillId[j]];
+        wsum += w;
+    }
+    if (wsum > 0.0) { result.values[own] = acc / wsum; return; }
+    // 가까운 k 개가 모두 R 과 같은 거리: 산술 평균.
+    for (int j = 0; j < used; ++j) { acc += pixels.values[seedFillId[j]]; }
+    result.values[own] = acc / float(used);
+}

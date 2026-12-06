@@ -1,0 +1,33 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 산재 시드 보간(SeedFill, yr_seed_fill_gpu.h, spec-47 SI) D 의 pull(Gortler 꼴): 앞 수준의 2×2(밖은 뺌)를 가중 평균해 한 수준 위로.
+//   가중 = min(1, Σ 자식 가중), 값 = Σ 자식 가중·값 / Σ 자식 가중(0 이면 0), 시드 수 = Σ 자식 시드 수(맨 위 = 시드 전부 — 평균 간격 s 의 바탕).
+// 세트 0 = 피라미드 값, 세트 1 = 피라미드 정보(한 버퍼 안 다른 수준을 읽고 씀).
+// push.size: xy = 이 수준 크기, zw = 앞 수준 크기. push.offset: x = 앞 수준 시작, y = 이 수준 시작(픽셀 칸).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer PyrValues { vec4 values[]; } pyrValues;
+layout(set = 1, binding = 0, std430) buffer PyrInfo { vec4 values[]; } pyrInfo;
+layout(push_constant) uniform Push { ivec4 size; ivec4 offset; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.size.x || p.y >= pc.size.y) { return; }
+    vec4 v = vec4(0.0);
+    float w = 0.0;
+    float count = 0.0;
+    for (int dy = 0; dy < 2; ++dy) {
+        for (int dx = 0; dx < 2; ++dx) {
+            ivec2 c = p * 2 + ivec2(dx, dy);
+            if (c.x >= pc.size.z || c.y >= pc.size.w) { continue; }
+            uint i = uint(pc.offset.x + c.y * pc.size.z + c.x);
+            vec4 info = pyrInfo.values[i];
+            v += info.x * pyrValues.values[i];
+            w += info.x;
+            count += info.y;
+        }
+    }
+    uint o = uint(pc.offset.y + p.y * pc.size.x + p.x);
+    pyrValues.values[o] = w > 0.0 ? v / w : vec4(0.0);
+    pyrInfo.values[o] = vec4(min(1.0, w), count, 0.0, 0.0);
+}
