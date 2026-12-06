@@ -18,6 +18,8 @@
 #include "../../src/scene/yr_line_warp_blend.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 
@@ -296,6 +298,28 @@ namespace yr {
                     }
                     if (pe > errMax) { errMax = pe; worst = p; }
                     errSum += pe;
+                }
+                const char* dumpDir = std::getenv("YR_LINEWARP_DUMP");   // 진단: 출력·장을 <dir>/<경우>.bin 으로(너비·높이 uint32, 색 float 4, 장 float 4)
+                if (dumpDir) {
+                    char path[512];
+                    std::snprintf(path, sizeof(path), "%s/%s.bin", dumpDir, c.name);
+                    FILE* fp = std::fopen(path, "wb");
+                    if (fp) {
+                        const uint32_t wh[2] = { c.width, c.height };
+                        std::fwrite(wh, 4, 2, fp);
+                        std::fwrite(r.color.data(), 16, n, fp);
+                        std::fwrite(r.field.data(), 16, n, fp);
+                        std::fclose(fp);
+                    }
+                    if (r.index == 0) {
+                        std::snprintf(path, sizeof(path), "%s/sources.bin", dumpDir);
+                        fp = std::fopen(path, "wb");
+                        if (fp) {
+                            std::fwrite(sourceA.data(), 1, sourceA.size(), fp);
+                            std::fwrite(sourceB.data(), 1, sourceB.size(), fp);
+                            std::fclose(fp);
+                        }
+                    }
                 }
                 uint32_t foldsA = 0, foldsB = 0;
                 lineWarpCountFolds(r.field.data(), c.width, c.height, &foldsA, &foldsB);
