@@ -316,6 +316,15 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none STAGE stages/ssao.yrstage ssao.yrstage"
             "stages none STAGE stages/probegi.yrstage probegi.yrstage"
             "stages none STAGE stages/probeconv.yrstage probeconv.yrstage"
+            "stages none STAGE stages/room_gray80.yrstage room_gray80.yrstage"
+            "stages none STAGE stages/room_metal.yrstage room_metal.yrstage"
+            "stages none STAGE stages/sun_x135.yrstage sun_x135.yrstage"
+            "stages none STAGE stages/sun_x60.yrstage sun_x60.yrstage"
+            "stages none STAGE stages/contactshadow_lights.yrstage contactshadow_lights.yrstage"
+            "stages none STAGE stages/rtshadow.yrstage rtshadow.yrstage"
+            "stages none STAGE stages/rtmask.yrstage rtmask.yrstage"
+            "stages none STAGE stages/rtmaskpath.yrstage rtmaskpath.yrstage"
+            "stages none STAGE stages/rtmaskgi.yrstage rtmaskgi.yrstage"
             "stages none MATERIAL stages/mats/floor mats/floor.txt"
             "stages none MATERIAL stages/mats/red mats/red.txt"
             "stages none MATERIAL stages/mats/gold mats/gold.txt"
@@ -331,6 +340,12 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none MATERIAL stages/mats/black_ds mats/black_ds.txt"
             "stages none MATERIAL stages/mats/gray50_ds mats/gray50_ds.txt"
             "stages none MATERIAL stages/mats/gray80_ds mats/gray80_ds.txt"
+            "stages none MATERIAL stages/mats/glow_dim mats/glow_dim.txt"
+            "stages none MATERIAL stages/mats/smooth_r40 mats/smooth_r40.txt"
+            "stages none MATERIAL stages/mats/glass_cyan mats/glass_cyan.txt"
+            "stages none MATERIAL stages/mats/metal_ds mats/metal_ds.txt"
+            "stages none MATERIAL stages/mats/matte_ds mats/matte_ds.txt"
+            "stages none MATERIAL stages/mats/glass_ds mats/glass_ds.txt"
     )
     # script 블록(spec-37 JIe): 굽기 단위 gputest(tests/gpu/scripts) — 앱마다 같은 산출을 함께 씀(대상 이름 yerm_gputest)
     _yr_hard_scripts(yerm_gputest _gputest_yrs_sources _gputest_yrs_includes _gputest_yrs_target PROJECT ${_gputest_dir}/scripts/project.yrproject)

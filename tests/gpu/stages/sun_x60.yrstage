@@ -1,0 +1,5 @@
+{ "stage": 1, "nodes": [
+  { "key": "sun", "parts": [
+      { "type": "Transform", "rotation": [0.5, 0, 0, 0.866025388] },
+      { "type": "Light", "kind": "DIRECTIONAL", "intensity": 1.5 } ] }
+] }

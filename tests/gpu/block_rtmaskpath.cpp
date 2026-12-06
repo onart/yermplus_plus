@@ -17,16 +17,22 @@
 //      1114·1110 = 0.97%, 마스크 단어를 덮어쓰면 0.45%), 어두운 픽셀 ≤ 0.02%, forward 는 7 과 다른 픽셀 ≤ 0.02%(블록 밖 빛은 forward 평범 판에 없음).
 //   9  7 과 같고 마스크 셋 다 HALF. forward+·deferred 칸이 7 과 다른 픽셀 ≤ 1%(G 버퍼 법선 안내의 업샘플, 실측 0.3%).
 // RAY_QUERY 가 없는 백엔드는 LitPipeline::create(…, RAY_MASK)·DeferredLighting::create 가 실패하는 길을 적고 그리지 않은 채 통과합니다.
+// 장면 배치는 장 파일 stages/rtmaskpath.yrstage(spec-12 J4). 둘째 LitPipeline 의 머티리얼·그림자 칸·환경광·프레임마다 바꾸는 값은 코드.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_ray_shadow_mask.h"
 #include "../../src/math/yr_projection.h"
 #include "subpass_full_vert_yrsh.h"
 #include "rtmaskpath_blit_frag_yrsh.h"
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
@@ -44,40 +50,9 @@ namespace yr {
                 for (View3D& view : views) {
                     View3D* v = &view;
                     v->addScene(&scene);
-                    v->camera.attachTo(&cam);
-                    v->setPerspective(fovY, zNear, 100.0f);
                     v->setExposure(0.8f);
                 }
-                cam.setLocalPosition(vec3(0, 2.2f, -1.0f));
-                cam.setLocalRotation(quat::rotation(vec3(1, 0, 0), 0.3f));
                 scene.setAmbient(vec3(0.05f, 0.06f, 0.08f), vec3(0.02f, 0.015f, 0.01f));
-                vec3 d(0.6f, -0.5f, 0.5f);
-                d = d / d.length();
-                dirT.setLocalRotation(fromZ(d));
-                dir.setType(LightType::DIRECTIONAL); dir.setIntensity(0.6f); dir.setColor(vec3(1.0f, 0.95f, 0.85f));
-                dir.source.attachTo(&dirT);
-                dir.setRayShadow(true);
-                scene.addLight(&dir);
-                for (uint32_t i = 0; i < LIGHTS; ++i) {
-                    const bool back = i >= FRONT;
-                    vec3 at;
-                    if (!back) {   // 앞 무리: x −3.4~3.4, z 4.5~9.5 격자, 높이 1.2
-                        at = vec3(-3.4f + 6.8f * float(i % 7) / 6.0f, 1.2f, 4.5f + 5.0f * float(i / 7) / 4.0f);
-                    }
-                    else {         // 뒤 무리: 오른쪽 멀리 두 줄, 낮게
-                        const uint32_t k = i - FRONT;
-                        at = vec3(3.0f + 0.8f * float(k % 3), 0.9f, 15.0f + 1.2f * float(k / 3));
-                    }
-                    pointT[i].setLocalPosition(at);
-                    SceneLight<>& p = points[i];
-                    p.setType(LightType::POINT);
-                    p.setRange(back ? 5.0f : 3.0f);
-                    p.setColor(back ? vec3(1.0f, 0.7f, 0.4f) : vec3(0.4f + 0.6f * float(i % 3) / 2.0f, 0.6f, 1.0f - 0.5f * float(i % 2)));
-                    p.setIntensity(intensity(i));
-                    p.source.attachTo(&pointT[i]);
-                    p.setRayShadow(true);
-                    scene.addLight(&p);
-                }
                 views[1].setLightClustersEnabled(true);
                 views[2].setLightClustersEnabled(true);
             }
@@ -94,6 +69,7 @@ namespace yr {
                     views[i].setRayShadowMask(nullptr);
                     masks[i].setAccel(nullptr);
                 }
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -239,8 +215,8 @@ namespace yr {
             void update(uint32_t frame) override {
                 if (skipped) { return; }
                 for (uint32_t i = 0; i < LIGHTS; ++i) {
-                    points[i].setIntensity(frame == 6 && i >= 3 ? 0.0f : intensity(i));
-                    points[i].setRayShadow(!(frame == 8 && i >= FRONT));
+                    points[i]->setIntensity(frame == 6 && i >= 3 ? 0.0f : intensity(i));
+                    points[i]->setRayShadow(!(frame == 8 && i >= FRONT));
                 }
                 for (RayShadowMask& m : masks) { m.setResolution(frame == 9 ? RayShadowMaskResolution::HALF : RayShadowMaskResolution::FULL); }
             }
@@ -336,7 +312,6 @@ namespace yr {
             }
 
         private:
-            const float fovY = 0.9f, zNear = 0.1f;
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0, pw = 0;
             bool skipped = false;
@@ -345,13 +320,14 @@ namespace yr {
             SceneAccelBuilder accel;
             RayShadowMask masks[3];
             DeferredLighting lighting;
-            Transform3D<> cam, dirT, pointT[LIGHTS];
-            SceneLight<> dir, points[LIGHTS];
             LitPipeline lit;
-            LitMaterial mats[6];   // 5 = 반투명
-            Mesh floorMesh, boxMesh;
-            Transform3D<> floorT, boxT[7];
-            RenderItem3D<> floorItem, boxItem[7];
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            SceneLight<>* points[LIGHTS] = {};   // 장의 p0~p39(앞 무리 34·뒤 무리 6)
             UniquePtr<PassGraph> preNodes[2], mainNodes[2], gNode, lightNode, fwdNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
@@ -360,85 +336,58 @@ namespace yr {
 
             static float intensity(uint32_t i) { return i >= FRONT ? 2.5f : 1.6f; }
 
-            static quat fromZ(const vec3& d) {
-                const vec3 z(0, 0, 1);
-                const vec3 axis(z.y * d.z - z.z * d.y, z.z * d.x - z.x * d.z, z.x * d.y - z.y * d.x);
-                const float s = axis.length(), c = z.dot(d);
-                if (s < 1e-6f) { return quat(); }
-                return quat::rotation(axis / s, std::atan2(s, c));
-            }
-
-            static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
-                struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                Array<V> vtx;
-                Array<uint16_t> idx;
-                for (int f = 0; f < faces; ++f) {
-                    const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
-                    const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
-                    const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
-                    const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
-                    idx.insert(idx.end(), q, q + 6);
-                }
-                MeshCreationOptions mo;
-                mo.vertices = vtx.data(); mo.vertexCount = uint32_t(vtx.size()); mo.vertexStride = sizeof(V);
-                mo.indices = idx.data(); mo.indexCount = uint32_t(idx.size()); mo.indexSize = 2;
-                return Graphics::createMesh(mo);
-            }
-
-            void place(RenderItem3D<>& it, Transform3D<>& t, const Mesh& m, uint32_t count, const vec3& at, const vec3& half_, int material) {
-                t.setLocalPosition(at);
-                it.setLocalAABB(AABB3D(vec4(-half_.x, -half_.y, -half_.z, 0), vec4(half_.x, half_.y, half_.z, 0)));
-                it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(&mats[material]);
-                SceneGeometry g; g.mesh = m; g.count = count;
-                it.setGeometry(g);
-                it.source.attachTo(&t);
-                scene.add(&it);
-            }
-
             bool buildScene() {
-                struct M { vec4 base; float metal, rough; vec3 emissive; };
-                const M ms[6] = {
-                    { vec4(0.7f, 0.7f, 0.65f, 1), 0.0f, 0.8f, vec3(0, 0, 0) },        // 바닥
-                    { vec4(0.9f, 0.2f, 0.15f, 1), 0.0f, 0.35f, vec3(0, 0, 0) },
-                    { vec4(0.95f, 0.8f, 0.4f, 1), 1.0f, 0.25f, vec3(0, 0, 0) },        // 금속
-                    { vec4(0.2f, 0.5f, 0.9f, 1), 0.3f, 0.6f, vec3(0.3f, 0.15f, 0.05f) },
-                    { vec4(0.6f, 0.9f, 0.5f, 1), 0.0f, 0.4f, vec3(0, 0, 0) },
-                    { vec4(0.3f, 0.9f, 0.9f, 0.4f), 0.0f, 0.5f, vec3(0, 0, 0) },       // 반투명
-                };
-                bool ok = true;
-                for (int i = 0; i < 6; ++i) {
-                    ok = ok && mats[i].create(lit, i == 5 ? LitMode::BLENDED : LitMode::SOLID) && mats[i].setBaseColor(ms[i].base) && mats[i].setMetallic(ms[i].metal)
-                        && mats[i].setRoughness(ms[i].rough) && mats[i].setEmissive(ms[i].emissive);
+                // 바닥·상자 일곱(4 = 반투명, 5·6 = 뒤 무리 사이)·방향광·점광 40(앞 무리 34 — x −3.4~3.4·z 4.5~9.5 격자, 높이 1.2 / 뒤 무리 6 —
+                // 오른쪽 멀리 두 줄, 낮게, 모두 광선 그림자 표시)·카메라는 장 파일(spec-12 J4). 점광 세기·표시는 update 가 프레임마다 정함
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[rtmaskpath] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
                 }
-                // forward+ 변형이 마스크 판에도 붙음(불투명·반투명)
-                if (ok && (!mats[0].hasLightClusterShaders(lit.opaque()) || !mats[5].hasLightClusterShaders(lit.transparent())
-                           || !mats[0].usesRayShadowMaskViewSet(lit.opaque()) || !mats[0].hasPass(lit.gbuffer()))) {
-                    YR_LOG("[rtmaskpath] cluster variant / mask flag / G buffer recipe\n");
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[rtmaskpath] stage loaders\n");
                     return false;
                 }
-                {
-                    const vec3 c(0, 0, 0), u(0, 0, 20), v(10, 0, 0), n(0, 1, 0);
-                    floorMesh = makeQuads(&c, &u, &v, &n, 1);
+                if (!stage.loadSync(*assets, "stages/rtmaskpath.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[rtmaskpath] stage rtmaskpath state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
                 }
-                {
-                    const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1), h(0.6f, 0.6f, 0.6f);
-                    const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
-                    const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
-                    const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
-                    const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
-                    boxMesh = makeQuads(cs, us, vs, ns, 6);
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                if (!camC) { YR_LOG("[rtmaskpath] stage camera\n"); return false; }
+                for (View3D& v : views) {
+                    if (!camC->applyTo(v)) { YR_LOG("[rtmaskpath] stage camera\n"); return false; }
                 }
-                if (!ok || !floorMesh || !boxMesh) { YR_LOG("[rtmaskpath] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                place(floorItem, floorT, floorMesh, 6, vec3(0, -0.6f, 14.0f), vec3(10, 0.01f, 20), 0);
-                // 4 = 반투명(앞 무리 가운데), 5·6 = 뒤 무리 사이(점광 그림자)
-                const vec3 at[7] = { vec3(-1.6f, 0.0f, 6.0f), vec3(0.4f, 0.0f, 7.5f), vec3(2.0f, 0.0f, 5.5f), vec3(-0.6f, 0.0f, 9.0f), vec3(1.0f, 0.4f, 5.0f),
-                                     vec3(3.8f, 0.0f, 16.2f), vec3(2.6f, 0.0f, 14.2f) };
-                const int material[7] = { 1, 2, 3, 4, 5, 1, 4 };
-                for (int i = 0; i < 7; ++i) {
-                    boxT[i].setLocalRotation(quat::rotation(vec3(0, 1, 0), 0.4f * float(i + 1)));
-                    place(boxItem[i], boxT[i], boxMesh, 36, at[i], vec3(0.9f, 0.9f, 0.9f), material[i]);
+                for (uint32_t i = 0; i < LIGHTS; ++i) {
+                    char key[8];
+                    std::snprintf(key, sizeof(key), "p%u", i);
+                    const auto lc = stage.find(StageKey(key)).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                    if (!lc) { YR_LOG("[rtmaskpath] stage light %s\n", key); return false; }
+                    points[i] = lc->light;
+                }
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 8) { YR_LOG("[rtmaskpath] stage items %u\n", stats.itemsRegistered); return false; }
+                // forward+ 변형이 마스크 판에도 붙음(불투명·반투명) — 바닥과 반투명 상자(box4)의 머티리얼
+                const auto floorC = stage.find(StageKey("floor")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                const auto glassC = stage.find(StageKey("box4")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                if (!floorC || !glassC || !floorC->item || !glassC->item) { YR_LOG("[rtmaskpath] stage floor or box4\n"); return false; }
+                const LitMaterial* floorMat = static_cast<const LitMaterial*>(floorC->item->getMaterial());
+                const LitMaterial* glassMat = static_cast<const LitMaterial*>(glassC->item->getMaterial());
+                if (!floorMat->hasLightClusterShaders(lit.opaque()) || !glassMat->hasLightClusterShaders(lit.transparent())
+                    || !floorMat->usesRayShadowMaskViewSet(lit.opaque()) || !floorMat->hasPass(lit.gbuffer())) {
+                    YR_LOG("[rtmaskpath] cluster variant / mask flag / G buffer recipe\n");
+                    return false;
                 }
                 return true;
             }

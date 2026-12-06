@@ -12,10 +12,15 @@
 // TLAS 를 매 프레임 다시 모으고 빌드합니다(기본 static — 첫 빌드 뒤 그대로). YR_RTSHADOW_UNIQUE=1 이면 상자마다 메시가 따로(BLAS N 개,
 // 기본은 메시 하나 — BLAS 하나). YR_RTSHADOW_NOACCEL=1 이면 빌더를 씬에 붙이지 않습니다(같은 장면의 기준 시간, 오른쪽은 그리지 않아
 // 검사를 건너뜀). 마지막 찍는 프레임에서 프레임 1·2 시간과 프레임 11 부터의 평균 프레임 시간(tick 사이 벽시계), 가속 구조 메모리를 적습니다.
+// 장면 배치는 장 파일 stages/rtshadow.yrstage(spec-12 J4). 둘째 LitPipeline 의 머티리얼·그림자 칸·환경광·프레임마다 바꾸는 값은 코드.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/math/yr_projection.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
@@ -33,23 +38,11 @@ namespace yr {
             RtShadowBlock() {
                 for (View3D* v : { &mapView, &rayView }) {
                     v->addScene(&scene);
-                    v->camera.attachTo(&cam);
-                    v->setPerspective(fovY, zNear, 100.0f);
                     v->setExposure(0.8f);
                 }
-                cam.setLocalPosition(vec3(0, 2.0f, -1.0f));
-                cam.setLocalRotation(quat::rotation(vec3(1, 0, 0), 0.3f));
                 scene.setAmbient(vec3(0.08f, 0.09f, 0.12f), vec3(0.03f, 0.02f, 0.015f));
                 dirDir = vec3(0.6f, -0.4f, 0.5f);   // 낮은 해(그림자가 길어 화면의 큰 몫)
-                dirDir = dirDir / dirDir.length();
-                dirT.setLocalRotation(fromZ(dirDir));
-                dir.setType(LightType::DIRECTIONAL); dir.setIntensity(1.6f); dir.setColor(vec3(1.0f, 0.95f, 0.85f));
-                dir.source.attachTo(&dirT);
-                pointT.setLocalPosition(vec3(1.8f, 1.0f, 9.0f));
-                point.setType(LightType::POINT); point.setRange(6.0f); point.setIntensity(5.0f); point.setColor(vec3(0.3f, 0.6f, 1.0f));
-                point.source.attachTo(&pointT);
-                scene.addLight(&dir);
-                scene.addLight(&point);
+                dirDir = dirDir / dirDir.length();   // 캐스케이드(csmCascade)의 빛 방향. 장의 sun 회전은 fromZ(dirDir) 값
                 cascadeView.addScene(&scene);
                 cascadeView.setLightsEnabled(false);
                 cascadeView.camera.attachTo(&cascadeT);
@@ -59,6 +52,7 @@ namespace yr {
                 if (mapNode) { mapView.removeTarget(mapNode.get()); }   // 건너뛴 길(RAY_QUERY 없음)에서는 노드가 없음
                 if (rayNode) { rayView.removeTarget(rayNode.get()); }
                 atlas.clearTarget();
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -149,7 +143,7 @@ namespace yr {
                     }
                 }
                 if (frame < 3) { return; }
-                boxT[0].setLocalPosition(vec3(-1.4f - 0.12f * float(frame - 2), 0.0f, 6.5f));
+                box0T->setLocalPosition(vec3(-1.4f - 0.12f * float(frame - 2), 0.0f, 6.5f));
             }
 
             void record(RenderPass& pass) override {
@@ -214,21 +208,28 @@ namespace yr {
 
         private:
             static constexpr uint32_t ATLAS = 2048;
-            const float fovY = 0.9f, zNear = 0.1f, splitFar = 40.0f;
+            const float splitFar = 40.0f;
+            float fovY = 0.0f, zNear = 0.0f;   // 장 카메라의 값(캐스케이드)
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0, half = 0;
             bool skipped = false;
             View3D mapView, rayView, cascadeView;
             Scene3D<> scene;
             SceneAccelBuilder accel;
-            Transform3D<> cam, dirT, pointT, cascadeT;
-            SceneLight<> dir, point;
+            Transform3D<> cascadeT;
             vec3 dirDir;
             LitPipeline mapLit, rayLit;
-            LitMaterial mapMats[5], rayMats[5];
-            Mesh floorMesh, boxMesh;
-            Transform3D<> floorT, boxT[4];
-            RenderItem3D<> floorItem, boxItem[4];
+            LitMaterial rayMats[5];   // ray query 판(둘째 LitPipeline — 코드). 그림자 맵 판은 장의 머티리얼
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* camT = nullptr;
+            Transform3D<>* box0T = nullptr;   // 앞 상자(DYNAMIC, 프레임마다 옮김)
+            SceneLight<>* dir = nullptr;
+            Material* scatterMat = nullptr;   // 흩은 상자의 그림자 맵 판(장 box0 의 머티리얼 red)
             UniquePtr<PassGraph> mapNode, rayNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
@@ -276,7 +277,7 @@ namespace yr {
                     scatterT[i].setLocalRotation(quat::rotation(vec3(0, 1, 0), 6.28f * rnd()));
                     it.setLocalAABB(AABB3D(vec4(-0.35f, -0.35f, -0.35f, 0), vec4(0.35f, 0.35f, 0.35f, 0)));
                     it.setMotion(scatterDynamic ? SceneMotion::DYNAMIC : SceneMotion::STATIC);
-                    it.setMaterial(&mapMats[1]);
+                    it.setMaterial(scatterMat);
                     it.setPassMaterial(rayLit.depthPrepass(), &rayMats[1]);
                     it.setPassMaterial(rayLit.opaque(), &rayMats[1]);
                     SceneGeometry g; g.mesh = scatterMeshes[scatterUnique ? i : 0]; g.count = 36;
@@ -286,14 +287,6 @@ namespace yr {
                 }
                 if (scatterDynamic) { scene.reserve(SceneMotion::DYNAMIC, scatterCount + 1); }
                 return true;
-            }
-
-            static quat fromZ(const vec3& d) {
-                const vec3 z(0, 0, 1);
-                const vec3 axis(z.y * d.z - z.z * d.y, z.z * d.x - z.x * d.z, z.x * d.y - z.y * d.x);
-                const float s = axis.length(), c = z.dot(d);
-                if (s < 1e-6f) { return quat(); }
-                return quat::rotation(axis / s, std::atan2(s, c));
             }
 
             static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
@@ -312,19 +305,6 @@ namespace yr {
                 mo.vertices = vtx.data(); mo.vertexCount = uint32_t(vtx.size()); mo.vertexStride = sizeof(V);
                 mo.indices = idx.data(); mo.indexCount = uint32_t(idx.size()); mo.indexSize = 2;
                 return Graphics::createMesh(mo);
-            }
-
-            void place(RenderItem3D<>& it, Transform3D<>& t, const Mesh& m, uint32_t count, const vec3& at, const vec3& half_, int material, SceneMotion motion) {
-                t.setLocalPosition(at);
-                it.setLocalAABB(AABB3D(vec4(-half_.x, -half_.y, -half_.z, 0), vec4(half_.x, half_.y, half_.z, 0)));
-                it.setMotion(motion);
-                it.setMaterial(&mapMats[material]);
-                it.setPassMaterial(rayLit.depthPrepass(), &rayMats[material]);
-                it.setPassMaterial(rayLit.opaque(), &rayMats[material]);
-                SceneGeometry g; g.mesh = m; g.count = count;
-                it.setGeometry(g);
-                it.source.attachTo(&t);
-                scene.add(&it);
             }
 
             /// 방향광 캐스케이드 하나(아틀라스 전체).
@@ -350,7 +330,7 @@ namespace yr {
 
             bool cascade() {
                 CsmCascade c;
-                if (!csmCascade(cam.getGlobalTransform(), fovY, float(half) / float(H), dirDir, zNear, splitFar, ATLAS, &c)) { YR_LOG("[rtshadow] csmCascade\n"); return false; }
+                if (!csmCascade(camT->getGlobalTransform(), fovY, float(half) / float(H), dirDir, zNear, splitFar, ATLAS, &c)) { YR_LOG("[rtshadow] csmCascade\n"); return false; }
                 cascadeT.setLocalPosition(c.position);
                 cascadeT.setLocalRotation(c.rotation);
                 cascadeView.setProjectionMatrix(c.projection);
@@ -358,51 +338,77 @@ namespace yr {
                 slot.viewProj = c.viewProj;
                 slot.rect = vec4(0.0f, 0.0f, 1.0f, 1.0f);
                 slot.splitFar = splitFar;
-                if (!dir.setShadow(&slot, 1, 0.03f, 0.0f)) { YR_LOG("[rtshadow] dir setShadow\n"); return false; }
+                if (!dir->setShadow(&slot, 1, 0.03f, 0.0f)) { YR_LOG("[rtshadow] dir setShadow\n"); return false; }
                 return true;
             }
 
             bool buildScene() {
+                // 바닥·상자 넷(lighting 블록과 같은 배치, 앞 상자 box0 만 DYNAMIC)·방향광·점광·카메라는 장 파일(spec-12 J4). 그림자 맵 판
+                // 머티리얼은 장(materialContext.lit = mapLit), ray query 판은 둘째 LitPipeline 이라 코드에서 만들어 setPassMaterial
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[rtshadow] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &mapLit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[rtshadow] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/rtshadow.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[rtshadow] stage rtshadow state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                const auto boxC = stage.find(StageKey("box0")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                const auto sunC = stage.find(StageKey("sun")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !boxC || !sunC || !camC->applyTo(mapView) || !camC->applyTo(rayView)) { YR_LOG("[rtshadow] stage camera, box0 or sun\n"); return false; }
+                camT = camC->transform;
+                fovY = camC->fovY;
+                zNear = camC->zNear;
+                box0T = boxC->transform;
+                dir = sunC->light;
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 5) { YR_LOG("[rtshadow] stage items %u\n", stats.itemsRegistered); return false; }
                 struct M { vec4 base; float metal, rough; vec3 emissive; };
-                const M ms[5] = {
+                const M ms[5] = {   // 장의 머티리얼과 같은 값(floor·red·gold·glow·smooth)
                     { vec4(0.7f, 0.7f, 0.65f, 1), 0.0f, 0.8f, vec3(0, 0, 0) },        // 바닥
                     { vec4(0.9f, 0.2f, 0.15f, 1), 0.0f, 0.35f, vec3(0, 0, 0) },
                     { vec4(0.95f, 0.8f, 0.4f, 1), 1.0f, 0.25f, vec3(0, 0, 0) },        // 금속
                     { vec4(0.2f, 0.5f, 0.9f, 1), 0.3f, 0.6f, vec3(0.6f, 0.3f, 0.1f) }, // 방출
                     { vec4(0.6f, 0.9f, 0.5f, 1), 0.0f, 0.1f, vec3(0, 0, 0) },          // 매끈
                 };
+                const char* keys[5] = { "floor", "box0", "box1", "box2", "box3" };
+                LitMaterial* mapMats[5] = {};
                 bool ok = true;
                 for (int i = 0; i < 5; ++i) {
-                    for (LitMaterial* m : { &mapMats[i], &rayMats[i] }) {
-                        ok = ok && m->create(m == &mapMats[i] ? mapLit : rayLit, LitMode::SOLID) && m->setBaseColor(ms[i].base) && m->setMetallic(ms[i].metal)
-                            && m->setRoughness(ms[i].rough) && m->setEmissive(ms[i].emissive);
-                    }
+                    const auto ri = stage.find(StageKey(keys[i])).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                    if (!ri || !ri->item) { YR_LOG("[rtshadow] stage item %s\n", keys[i]); return false; }
+                    mapMats[i] = static_cast<LitMaterial*>(ri->item->getMaterial());
+                    ok = ok && rayMats[i].create(rayLit, LitMode::SOLID) && rayMats[i].setBaseColor(ms[i].base) && rayMats[i].setMetallic(ms[i].metal)
+                        && rayMats[i].setRoughness(ms[i].rough) && rayMats[i].setEmissive(ms[i].emissive);
+                    ri->item->setPassMaterial(rayLit.depthPrepass(), &rayMats[i]);
+                    ri->item->setPassMaterial(rayLit.opaque(), &rayMats[i]);
                 }
+                scatterMat = mapMats[1];
                 // ray query 판 표시: 불투명만(깊이 선행·그림자·G 버퍼는 보통 판)
                 if (ok && (!rayMats[0].usesRayQueryViewSet(rayLit.opaque()) || rayMats[0].usesRayQueryViewSet(rayLit.depthPrepass())
-                           || mapMats[0].usesRayQueryViewSet(mapLit.opaque()))) {
+                           || mapMats[0]->usesRayQueryViewSet(mapLit.opaque()))) {
                     YR_LOG("[rtshadow] ray query view set flags\n");
                     return false;
                 }
-                {
-                    const vec3 c(0, 0, 0), u(0, 0, 15), v(10, 0, 0), n(0, 1, 0);
-                    floorMesh = makeQuads(&c, &u, &v, &n, 1);
-                }
-                {
-                    const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1), h(0.6f, 0.6f, 0.6f);
-                    const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
-                    const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
-                    const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
-                    const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
-                    boxMesh = makeQuads(cs, us, vs, ns, 6);
-                }
-                if (!ok || !floorMesh || !boxMesh) { YR_LOG("[rtshadow] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                place(floorItem, floorT, floorMesh, 6, vec3(0, -0.6f, 10.0f), vec3(10, 0.01f, 15), 0, SceneMotion::STATIC);
-                const vec3 at[4] = { vec3(-1.4f, 0.0f, 6.5f), vec3(0.2f, 0.0f, 8.0f), vec3(1.6f, 0.0f, 6.0f), vec3(-0.4f, 0.0f, 10.5f) };
-                for (int i = 0; i < 4; ++i) {
-                    boxT[i].setLocalRotation(quat::rotation(vec3(0, 1, 0), 0.4f * float(i + 1)));
-                    place(boxItem[i], boxT[i], boxMesh, 36, at[i], vec3(0.9f, 0.9f, 0.9f), 1 + i, i == 0 ? SceneMotion::DYNAMIC : SceneMotion::STATIC);
-                }
+                if (!ok) { YR_LOG("[rtshadow] materials (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 return true;
             }
         };

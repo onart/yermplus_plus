@@ -30,7 +30,8 @@
 //             밑에 잇고(미리 곱하지 않음 — 손으로 펼친 것과 같은 곱), 메시 노드의 LOD 0 부분마다 항목 하나(items)를 그 칸에 붙입니다.
 //     EXPAND  모델 노드 트리를 장 노드로 펼칩니다(Part::expand): 열쇠 "노드 경로/모델 노드 이름", 아이마다 StageTransform(지역 = 모델 노드
 //             값)과 메시 노드면 StageRenderItem(items, 같은 해석 데이터). 펼친 노드는 write 가 쓰지 않습니다(모델 경로 + form 만).
-//   Light       kind(DIRECTIONAL·POINT·SPOT)·color(vec3)·intensity·range·spotAngles(vec2 안쪽·바깥 반각)·motion. 그림자는 윗단 코드.
+//   Light       kind(DIRECTIONAL·POINT·SPOT)·color(vec3)·intensity·range·spotAngles(vec2 안쪽·바깥 반각)·motion·rayShadow(bool, setRayShadow)·
+//               contactShadow(BY_TYPE·ON·OFF, setContactShadow — J4). 그림자 칸(setShadow)은 윗단 코드.
 //   Occluder    shape(BOX·QUAD·SPHERE)·center(vec3)·extent(vec3 반 크기, 구는 x 가 반지름)·motion.
 //   Camera      projection(PERSPECTIVE·ORTHOGRAPHIC)·fovY·near·far(0 이면 무한 원근)·height(직교 세로 높이). 노드에 Transform 이
 //               있어야 합니다(없으면 칸 오류). 보기에 거는 것은 윗단이 applyTo 로 합니다.

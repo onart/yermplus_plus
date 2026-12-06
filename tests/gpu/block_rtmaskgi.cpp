@@ -14,10 +14,15 @@
 //     50  B 만, 모든 항목의 대표 알베도 0(프로브 0): 왼쪽(프로브 마스크 판)과 오른쪽(마스크 판)이 같아야 함 — 다른 픽셀 ≤ 0.05%, 상자 그림자가
 //         있음(오른쪽에서 B 가 닿는 픽셀 중 어두운 픽셀 ≥ 1%). 프로브 마스크 판이 합친 값·저장 버퍼 배열로 마스크를 바르게 읽는지 봅니다.
 // RAY_QUERY 가 없는 백엔드는 LitPipeline::create(…, RAY_MASK, …, PROBES) 가 실패하는 길을 적고 그리지 않은 채 통과합니다.
+// 장면 배치는 장 파일 stages/rtmaskgi.yrstage(+ 반투명 벽 stages/mats/glass_ds)(spec-12 J4). 둘째 LitPipeline 의 머티리얼·그림자 칸·환경광·프레임마다 바꾸는 값은 코드.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_probe_gi.h"
 #include "../../src/scene/yr_ray_shadow_mask.h"
 #include "subpass_full_vert_yrsh.h"
@@ -36,28 +41,8 @@ namespace yr {
         class RtMaskGiBlock final : public GpuTestBlock, public PassRecorder {
         public:
             RtMaskGiBlock() {
-                for (View3D* v : { &probeView, &refView }) {
-                    v->addScene(&scene);
-                    v->camera.attachTo(&cam);
-                    v->setPerspective(0.9f, 0.1f, 100.0f);
-                }
-                cam.setLocalPosition(vec3(0, 2.6f, -3.0f));
-                cam.setLocalRotation(quat::rotation(vec3(1, 0, 0), 1.25f));   // 거의 아래(+Z 가 앞, x 축으로 숙임)
+                for (View3D* v : { &probeView, &refView }) { v->addScene(&scene); }
                 scene.setAmbient(vec3(0, 0, 0), vec3(0, 0, 0));
-                lightA.setType(LightType::POINT);
-                lightA.setRange(8.0f);
-                lightA.setColor(vec3(1.0f, 0.9f, 0.8f));
-                lightAT.setLocalPosition(vec3(0, 1.5f, 2.5f));
-                lightA.source.attachTo(&lightAT);
-                lightB.setType(LightType::POINT);
-                lightB.setRange(5.0f);
-                lightB.setColor(vec3(0.6f, 0.8f, 1.0f));
-                lightBT.setLocalPosition(vec3(1.6f, 1.4f, -2.6f));
-                lightB.source.attachTo(&lightBT);
-                for (SceneLight<>* l : { &lightA, &lightB }) {
-                    l->setRayShadow(true);
-                    scene.addLight(l);
-                }
             }
             ~RtMaskGiBlock() override {
                 if (target) { target->setRecorder(nullptr); }
@@ -70,6 +55,8 @@ namespace yr {
                 }
                 probeView.setProbeGI(nullptr);
                 probe.setAccel(nullptr);
+                stage.unload();   // 벽이 반투명 머티리얼을 쥔 채일 수 있어 항목을 먼저 놓음
+                glass.reset();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -192,14 +179,14 @@ namespace yr {
                 if (skipped) { return; }
                 const uint32_t segment = segmentOf(frame);
                 const bool translucent = segment == 2 || segment == 3;
-                wallItem.setMaterial(translucent ? &glassMat : &mats[1]);
-                wallItem.setPassMaterial((SURFACE_PREPASS ? refLit.depthSurfacePrepass() : refLit.depthNormalPrepass()), translucent ? nullptr : &refMats[1]);
-                wallItem.setPassMaterial(refLit.opaque(), translucent ? nullptr : &refMats[1]);
-                wallItem.setPassMaterial(refLit.transparent(), translucent ? &refGlass : nullptr);
-                lightA.setIntensity(segment == 4 ? 0.0f : 12.0f);
-                lightB.setIntensity(segment == 4 ? 6.0f : 0.0f);
+                wallItem->setMaterial(translucent ? static_cast<Material*>(glass.get()) : wallMat);
+                wallItem->setPassMaterial((SURFACE_PREPASS ? refLit.depthSurfacePrepass() : refLit.depthNormalPrepass()), translucent ? nullptr : &refMats[1]);
+                wallItem->setPassMaterial(refLit.opaque(), translucent ? nullptr : &refMats[1]);
+                wallItem->setPassMaterial(refLit.transparent(), translucent ? &refGlass : nullptr);
+                lightA->setIntensity(segment == 4 ? 0.0f : 12.0f);
+                lightB->setIntensity(segment == 4 ? 6.0f : 0.0f);
                 const float albedo = segment == 4 ? 0.0f : 0.8f;
-                for (RenderItem3D<>* it : { &floorItem, &wallItem, &ceilingItem, &boxItem }) { it->setRepresentativeColor(vec3(albedo, albedo, albedo), vec3(0, 0, 0)); }
+                for (RenderItem3D<>* it : items) { it->setRepresentativeColor(vec3(albedo, albedo, albedo), vec3(0, 0, 0)); }
                 ProbeGIBudget b = probe.getBudget();
                 b.localShadow = segment == 0 || segment == 2 || segment == 4;
                 probe.setBudget(b);
@@ -291,12 +278,20 @@ namespace yr {
             SceneAccelBuilder accel;
             ProbeGI probe;
             RayShadowMask masks[2];
-            Transform3D<> cam, lightAT, lightBT, itemT, boxT;
-            SceneLight<> lightA, lightB;
             LitPipeline lit, refLit;
-            LitMaterial mats[3], glassMat, refMats[3], refGlass;   // 바닥, 벽, 천장 · 반투명 벽(프로브 마스크 판 / 마스크 판)
-            Mesh meshes[3], boxMesh;
-            RenderItem3D<> floorItem, wallItem, ceilingItem, boxItem;
+            LitMaterial refMats[3], refGlass;   // 마스크 판(둘째 LitPipeline — 코드): 바닥, 벽, 천장 · 반투명 벽
+            // 장(소멸 차례: 반투명 벽 → 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            AssetRef<StageTestMaterial> glass;   // 프로브 마스크 판 반투명 벽(stages/mats/glass_ds — 구간 2·3 에 벽에 끼움)
+            RenderItem3D<>* items[4] = {};        // 바닥, 벽, 천장, 상자(장 차례)
+            RenderItem3D<>* wallItem = nullptr;
+            Material* wallMat = nullptr;          // 장의 불투명 벽 머티리얼(matte_ds)
+            SceneLight<>* lightA = nullptr;
+            SceneLight<>* lightB = nullptr;
             UniquePtr<PassGraph> preNodes[2], mainNodes[2];
             ShaderModule blitVs, blitFs;
             Pipeline blit;
@@ -306,79 +301,76 @@ namespace yr {
 
             static uint32_t segmentOf(uint32_t frame) { return frame == 0 ? 0 : yr::min((frame - 1) / 10, 4u); }
 
-            static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
-                struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                Array<V> vtx;
-                Array<uint16_t> idx;
-                for (int f = 0; f < faces; ++f) {
-                    const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
-                    const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
-                    const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
-                    const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
-                    idx.insert(idx.end(), q, q + 6);
-                }
-                MeshCreationOptions mo;
-                mo.vertices = vtx.data(); mo.vertexCount = uint32_t(vtx.size()); mo.vertexStride = sizeof(V);
-                mo.indices = idx.data(); mo.indexCount = uint32_t(idx.size()); mo.indexSize = 2;
-                return Graphics::createMesh(mo);
-            }
-
-            void place(RenderItem3D<>& it, Transform3D<>& t, const Mesh& m, uint32_t count, const AABB3D& box, int material) {
-                it.setLocalAABB(box);
-                it.setMotion(SceneMotion::DYNAMIC);   // 대표 알베도를 구간마다 바꿈(STATIC 은 첫 값에 머묾)
-                it.setMaterial(&mats[material]);
-                for (const ScenePass k : { (SURFACE_PREPASS ? refLit.depthSurfacePrepass() : refLit.depthNormalPrepass()), refLit.opaque(), refLit.transparent() }) { it.setPassMaterial(k, &refMats[material]); }
-                SceneGeometry g; g.mesh = m; g.count = count;
-                it.setGeometry(g);
-                it.source.attachTo(&t);
-                scene.add(&it);
-            }
-
             bool buildScene() {
+                // 바닥(위를 봄)·벽(z = 0, −Z 쪽을 봄 — 양면)·천장(아래를 봄, 모두 x ±20)·상자(B 와 바닥 사이)·점광 A·B(광선 그림자 표시, 세기는
+                // update)·카메라는 장 파일(spec-12 J4). 모든 항목 DYNAMIC(대표 알베도를 구간마다 바꿈 — STATIC 은 첫 값에 머묾). 프로브 마스크 판
+                // 머티리얼은 장(materialContext.lit = lit), 반투명 벽도 같은 로더(glass_ds), 마스크 판은 둘째 LitPipeline 이라 코드에서 만들어 setPassMaterial
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[rtmaskgi] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[rtmaskgi] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/rtmaskgi.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[rtmaskgi] stage rtmaskgi state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                {
+                    AssetReceipt<StageTestMaterial> r;
+                    assets->order<StageTestMaterial>("stages/mats/glass_ds", &r);
+                    if (!assets->wait(r.order()) || r.status() != AssetReceipt<StageTestMaterial>::Status::RECEIVED) {
+                        YR_LOG("[rtmaskgi] glass_ds result %u detail %u\n", unsigned(r.result()), r.detail());
+                        return false;
+                    }
+                    glass = r.ref();
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                const auto aC = stage.find(StageKey("lampA")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                const auto bC = stage.find(StageKey("lampB")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !aC || !bC || !camC->applyTo(probeView) || !camC->applyTo(refView)) { YR_LOG("[rtmaskgi] stage camera or lights\n"); return false; }
+                lightA = aC->light;
+                lightB = bC->light;
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != 4) { YR_LOG("[rtmaskgi] stage items %u\n", stats.itemsRegistered); return false; }
                 bool ok = true;
                 for (int k = 0; k < 3; ++k) {
-                    for (LitMaterial* m : { &mats[k], &refMats[k] }) {
-                        ok = ok && m->create(m == &mats[k] ? lit : refLit, LitMode::SOLID) && m->setBaseColor(vec4(0.8f, 0.8f, 0.8f, 1)) && m->setRoughness(0.9f)
-                            && m->setDoubleSided(true);
-                    }
+                    ok = ok && refMats[k].create(refLit, LitMode::SOLID) && refMats[k].setBaseColor(vec4(0.8f, 0.8f, 0.8f, 1)) && refMats[k].setRoughness(0.9f)
+                        && refMats[k].setDoubleSided(true);
                 }
-                for (LitMaterial* m : { &glassMat, &refGlass }) {
-                    ok = ok && m->create(m == &glassMat ? lit : refLit, LitMode::BLENDED) && m->setBaseColor(vec4(0.8f, 0.8f, 0.8f, 0.3f)) && m->setDoubleSided(true);
+                ok = ok && refGlass.create(refLit, LitMode::BLENDED) && refGlass.setBaseColor(vec4(0.8f, 0.8f, 0.8f, 0.3f)) && refGlass.setDoubleSided(true);
+                const char* keys[4] = { "floor", "wall", "ceiling", "box" };
+                const int material[4] = { 0, 1, 2, 0 };
+                for (int i = 0; i < 4; ++i) {
+                    const auto ri = stage.find(StageKey(keys[i])).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                    if (!ri || !ri->item) { YR_LOG("[rtmaskgi] stage item %s\n", keys[i]); return false; }
+                    items[i] = ri->item;
+                    for (const ScenePass k : { (SURFACE_PREPASS ? refLit.depthSurfacePrepass() : refLit.depthNormalPrepass()), refLit.opaque(), refLit.transparent() }) { items[i]->setPassMaterial(k, &refMats[material[i]]); }
                 }
-                if (ok && (!mats[0].usesProbeViewSet(lit.opaque()) || !mats[0].usesRayShadowMaskViewSet(lit.opaque())
-                           || !glassMat.usesProbeViewSet(lit.transparent()) || !glassMat.usesRayShadowMaskViewSet(lit.transparent())
+                wallItem = items[1];
+                wallMat = wallItem->getMaterial();
+                const LitMaterial* matte = static_cast<const LitMaterial*>(items[0]->getMaterial());
+                if (ok && (!matte->usesProbeViewSet(lit.opaque()) || !matte->usesRayShadowMaskViewSet(lit.opaque())
+                           || !glass->usesProbeViewSet(lit.transparent()) || !glass->usesRayShadowMaskViewSet(lit.transparent())
                            || refMats[0].usesProbeViewSet(refLit.opaque()))) {
                     YR_LOG("[rtmaskgi] probe + mask view set flags\n");
                     return false;
                 }
-                // 바닥(위를 봄)·벽(z = 0, −Z 쪽을 봄 — 양면)·천장(아래를 봄), 모두 x ±20. 상자는 B 와 바닥 사이.
-                {
-                    const vec3 c(0, 0, 0), u(0, 0, 20), v(20, 0, 0), n(0, 1, 0);
-                    meshes[0] = makeQuads(&c, &u, &v, &n, 1);
-                }
-                {
-                    const vec3 c(0, 1.5f, 0), u(20, 0, 0), v(0, 1.5f, 0), n(0, 0, -1);
-                    meshes[1] = makeQuads(&c, &u, &v, &n, 1);
-                }
-                {
-                    const vec3 c(0, 3.0f, 0), u(20, 0, 0), v(0, 0, 20), n(0, -1, 0);
-                    meshes[2] = makeQuads(&c, &u, &v, &n, 1);
-                }
-                {
-                    const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1), h(0.2f, 0.2f, 0.2f);
-                    const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
-                    const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
-                    const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
-                    const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
-                    boxMesh = makeQuads(cs, us, vs, ns, 6);
-                }
-                if (!ok || !meshes[0] || !meshes[1] || !meshes[2] || !boxMesh) { YR_LOG("[rtmaskgi] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                place(floorItem, itemT, meshes[0], 6, AABB3D(vec4(-20, -0.01f, -20, 0), vec4(20, 0.01f, 20, 0)), 0);
-                place(wallItem, itemT, meshes[1], 6, AABB3D(vec4(-20, 0, -0.01f, 0), vec4(20, 3.0f, 0.01f, 0)), 1);
-                place(ceilingItem, itemT, meshes[2], 6, AABB3D(vec4(-20, 2.99f, -20, 0), vec4(20, 3.01f, 20, 0)), 2);
-                boxT.setLocalPosition(vec3(0.8f, 0.2f, -2.7f));
-                place(boxItem, boxT, boxMesh, 36, AABB3D(vec4(-0.2f, -0.2f, -0.2f, 0), vec4(0.2f, 0.2f, 0.2f, 0)), 0);
+                if (!ok) { YR_LOG("[rtmaskgi] materials (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 return true;
             }
         };

@@ -435,7 +435,7 @@ static const char* const SCENE = R"({ "stage": 1, "nodes": [
             { "type": "Transform", "position": [0, 0, 2] },
             { "type": "RenderItem", "mesh": "meshes/tri", "material": "mats/red", "motion": "SEMI" } ] } ] },
     { "key": "sun", "parts": [ { "type": "Transform", "rotation": [0.38268343, 0, 0, 0.92387953] },
-        { "type": "Light", "kind": "DIRECTIONAL", "color": [1, 0.95, 0.85], "intensity": 1.2 } ] },
+        { "type": "Light", "kind": "DIRECTIONAL", "color": [1, 0.95, 0.85], "intensity": 1.2, "rayShadow": true, "contactShadow": "OFF" } ] },
     { "key": "spot", "parts": [ { "type": "Transform", "position": [-4, 3.5, 4] },
         { "type": "Light", "kind": "SPOT", "range": 16, "intensity": 45, "spotAngles": [0.35, 0.55], "motion": "STATIC" } ] },
     { "key": "wall", "parts": [ { "type": "Transform", "position": [0, 0, 3] },
@@ -497,6 +497,9 @@ static void testPlaceAndUnload(AssetManager& assets, const StageRegistry& reg, S
         CHECK(sun && sun->light->getType() == LightType::DIRECTIONAL && near(sun->light->getIntensity(), 1.2f) && near(sun->light->getColor().y, 0.95f));
         const auto spot = s.find(StageKey("spot")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
         CHECK(spot && spot->light->getType() == LightType::SPOT && near(spot->light->getOuterAngle(), 0.55f) && spot->light->getMotion() == SceneMotion::STATIC);
+        // 그림자 칸(J4): 적은 값, 안 적으면 엔진 기본(끔·BY_TYPE)
+        CHECK(sun && sun->light->hasRayShadow() && sun->light->getContactShadow() == LightContactShadow::OFF);
+        CHECK(!spot->light->hasRayShadow() && spot->light->getContactShadow() == LightContactShadow::BY_TYPE);
         CHECK(near(spot->light->source.getGlobalTransform().col(3).y, 3.5f));
         const auto wall = s.find(StageKey("wall")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
         CHECK(wall && wall->occluder->getShape() == OccluderShape::SPHERE && wall->occluder->getRadius() == 2.0f && wall->occluder->getCenter().y == 1.0f);
@@ -597,19 +600,21 @@ static void testFieldErrors(const StageRegistry& reg, StageSceneContext& ctx) {
         { "key": "o", "parts": [ { "type": "Occluder", "extent": [0, 1, 1], "center": [1, 1, 1] } ] },
         { "key": "e", "parts": [ { "type": "RenderItem" } ] },
         { "key": "c", "parts": [ { "type": "Camera" } ] },
-        { "key": "m", "parts": [ { "type": "Light", "motion": "SLOW" } ] },
+        { "key": "m", "parts": [ { "type": "Light", "motion": "SLOW", "contactShadow": "SOMETIMES", "rayShadow": true } ] },
         { "key": "s", "parts": [ { "type": "Occluder", "extent": [2, 3, 1], "shape": "SPHERE" } ] },
         { "key": "f", "parts": [ { "type": "RenderItem", "mesh": "yr:box 1 1 1", "first": 6 } ] }
     ] })");
     {
         Stage s;
         CHECK(s.place(r, reg));
-        // 회전·색·세기·범위·각·반 크기(6) + 경계 없는 항목·Transform 없는 카메라(2, 마무리) + 모르는 enum 이름(1)
-        CHECK(s.failures() == 9);
+        // 회전·색·세기·범위·각·반 크기(6) + 경계 없는 항목·Transform 없는 카메라(2, 마무리) + 모르는 enum 이름(2)
+        CHECK(s.failures() == 10);
         const auto t = s.find(StageKey("t")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
         CHECK(t && t->transform->getLocalRotation().w == 1.0f && t->transform->getLocalPosition().z == 3.0f && t->transform->getLocalScale().x == 2.0f);
         const auto l = s.find(StageKey("l")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
         CHECK(l && l->light->getColor().x == 1.0f && l->light->getIntensity() == 1.0f && l->light->getRange() == 10.0f && l->light->getType() == LightType::POINT);
+        const auto m = s.find(StageKey("m")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        CHECK(m && m->light->getContactShadow() == LightContactShadow::BY_TYPE && m->light->hasRayShadow());   // 틀린 칸만 그대로
         const auto o = s.find(StageKey("o")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
         CHECK(o && o->occluder->getHalfExtent().x == 0.5f && o->occluder->getCenter().x == 1.0f);
         CHECK(ctx.stats().items == 2 && ctx.stats().itemsRegistered == 1);   // e 는 경계가 없어 등록 안 됨
@@ -631,7 +636,7 @@ static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
           "children": [
             { "key": "item", "parts": [ { "type": "Transform", "position": [0, 1, 0], "rotation": [0, 0.6, 0, 0.8] },
                 { "type": "RenderItem", "mesh": "yr:box 0.5 1 2", "motion": "SEMI", "first": 6, "count": 12 } ] },
-            { "key": "lamp", "parts": [ { "type": "Light", "kind": "SPOT", "color": [0.5, 0.25, 1], "intensity": 3, "range": 7, "spotAngles": [0.25, 0.5], "motion": "STATIC" } ] },
+            { "key": "lamp", "parts": [ { "type": "Light", "kind": "SPOT", "color": [0.5, 0.25, 1], "intensity": 3, "range": 7, "spotAngles": [0.25, 0.5], "motion": "STATIC", "rayShadow": true, "contactShadow": "ON" } ] },
             { "key": "occ", "parts": [ { "type": "Occluder", "shape": "QUAD", "center": [0, 0, 1], "extent": [2, 3, 0], "motion": "SEMI" } ] },
             { "key": "eye", "parts": [ { "type": "Transform" }, { "type": "Camera", "projection": "ORTHOGRAPHIC", "height": 6, "near": 0.5, "far": 40 } ] }
           ] }
@@ -657,6 +662,7 @@ static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
         b = s.write(reg);
         const auto lamp = s.find(StageKey("lamp")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
         CHECK(lamp && lamp->light->getType() == LightType::SPOT && lamp->light->getRange() == 7.0f && lamp->light->getMotion() == SceneMotion::STATIC);
+        CHECK(lamp->light->hasRayShadow() && lamp->light->getContactShadow() == LightContactShadow::ON);
         const auto occ = s.find(StageKey("occ")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
         CHECK(occ && occ->occluder->getShape() == OccluderShape::QUAD && occ->occluder->getHalfExtent().y == 3.0f && occ->occluder->getMotion() == SceneMotion::SEMI);
         const auto eye = s.find(StageKey("eye")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
@@ -668,6 +674,7 @@ static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
     CHECK(a == b);
     if (a != b) { std::printf("--- a\n%s--- b\n%s", a.cStr(), b.cStr()); }
     CHECK(a.find("\"mesh\": \"yr:box 0.5 1 2\"") != String::NPOS && a.find("\"kind\": \"SPOT\"") != String::NPOS);
+    CHECK(a.find("\"rayShadow\": true") != String::NPOS && a.find("\"contactShadow\": \"ON\"") != String::NPOS);
     reap();
 }
 

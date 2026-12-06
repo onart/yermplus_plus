@@ -16,11 +16,16 @@
 //           프로브 길  a ≥ 0.999 인 픽셀은 켬 = 끔 + F × 반사 rgb(대체 항이 0 — 프로브 대체는 CPU 가 모름), 그 밖은 켬 ≥ 끔.
 //         차 > 0.006 + 0.004 × max(|끔|, |기준|) 인 픽셀이 0.1 % 이하면 맞음. 뜻: a > 0.5 이고 켬 − 끔 > 0.05(G) 인 픽셀이 500 이상.
 //   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서(ssaolit 과 같음).
+// 장면 배치는 장 파일 stages/room_metal.yrstage(방·카메라)·sun_x60.yrstage(방향광 — 프로브 길이 아닐 때만)(spec-12 J4). 둘째 LitPipeline 의 머티리얼·그림자 칸·환경광·프레임마다 바꾸는 값은 코드.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_ambient_occlusion.h"
 #include "../../src/scene/yr_depth_pyramid.h"
 #include "../../src/scene/yr_screen_reflection.h"
@@ -58,9 +63,6 @@ namespace yr {
         public:
             SsrLitBlock() {
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setPerspective(FOV, NEAR_Z, FAR_Z);
-                cam.setLocalPosition(vec3(0.0f, EYE_Y, 0.0f));
             }
             ~SsrLitBlock() override {
                 view.setScreenSpaceReflection(nullptr);
@@ -78,6 +80,8 @@ namespace yr {
                 if (ssrShowNode) { ssrShowNode->setRecorder(nullptr); }
                 if (aoShowNode) { aoShowNode->setRecorder(nullptr); }
                 if (node) { node->setRecorder(nullptr); }
+                stage1.unload();
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -117,37 +121,62 @@ namespace yr {
                     YR_LOG("[ssrlit] LitPipeline::create (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     return false;
                 }
-                for (LitMaterial* mat : { &matOn, &matOff }) {
-                    if (!mat->create(mat == &matOn ? litOn : litOff, LitMode::SOLID) || !mat->setDoubleSided(true) || !mat->setBaseColor(vec4(BASE, BASE, BASE, 1))
+                // 바닥·벽·상자 둘(ssao 블록의 장, 머티리얼만 다름)·카메라는 장 파일(spec-12 J4). 끔 판 머티리얼은 둘째 LitPipeline 이라 코드
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[ssrlit] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &litOn;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[ssrlit] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/room_metal.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[ssrlit] stage room_metal state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !camC->applyTo(view)) { YR_LOG("[ssrlit] stage camera\n"); return false; }
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != QUADS) { YR_LOG("[ssrlit] stage items %u\n", stats.itemsRegistered); return false; }
+                const char* itemKeys[QUADS] = { "floor", "wall", "box1_top", "box1_front", "box1_left", "box1_right", "box2_top", "box2_front", "box2_left", "box2_right" };
+                for (uint32_t i = 0; i < QUADS; ++i) {
+                    const auto ri = stage.find(StageKey(itemKeys[i])).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                    if (!ri || !ri->item) { YR_LOG("[ssrlit] stage item %s\n", itemKeys[i]); return false; }
+                    items[i] = ri->item;
+                }
+                matOn = static_cast<LitMaterial*>(items[0]->getMaterial());
+                {
+                    LitMaterial* mat = &matOff;
+                    if (!mat->create(litOff, LitMode::SOLID) || !mat->setDoubleSided(true) || !mat->setBaseColor(vec4(BASE, BASE, BASE, 1))
                         || !mat->setMetallic(METALLIC) || !mat->setRoughness(ROUGHNESS)) {
                         YR_LOG("[ssrlit] material\n");
                         return false;
                     }
                 }
-                flagOk = litOn.getScreenSpace() == effects && matOn.usesScreenSpaceViewSet(litOn.opaque()) == effects
-                    && !matOn.usesScreenSpaceViewSet(litOn.depthSurfaceMotionPrepass()).any()
-                    && !matOn.usesScreenSpaceViewSet(litOn.gbuffer()).any() && !matOff.usesScreenSpaceViewSet(litOff.opaque()).any()
-                    && matOn.usesProbeViewSet(litOn.opaque()) == probes;
-                // 바닥·벽·상자 둘(ssaolit 블록과 같음)
-                const float b1[6] = { -1.5f, 0.0f, 3.0f, 0.5f, 0.6f, 4.0f }, b2[6] = { 1.5f, 0.0f, 5.0f, 3.0f, 1.2f, 6.0f };
-                uint32_t q = 0;
-                bool ok = addQuad(q++, V3(-20, 0, 0.2f), V3(-20, 0, 30), V3(20, 0, 30), V3(20, 0, 0.2f), V3(0, 1, 0))
-                    && addQuad(q++, V3(-20, 0, 6), V3(-20, 20, 6), V3(20, 20, 6), V3(20, 0, 6), V3(0, 0, -1));
-                for (const float* b : { b1, b2 }) {
-                    ok = ok && addQuad(q++, V3(b[0], b[4], b[2]), V3(b[0], b[4], b[5]), V3(b[3], b[4], b[5]), V3(b[3], b[4], b[2]), V3(0, 1, 0))
-                        && addQuad(q++, V3(b[0], b[1], b[2]), V3(b[0], b[4], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[1], b[2]), V3(0, 0, -1))
-                        && addQuad(q++, V3(b[0], b[1], b[2]), V3(b[0], b[1], b[5]), V3(b[0], b[4], b[5]), V3(b[0], b[4], b[2]), V3(-1, 0, 0))
-                        && addQuad(q++, V3(b[3], b[1], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[4], b[5]), V3(b[3], b[1], b[5]), V3(1, 0, 0));
-                }
-                if (!ok || q != QUADS) { YR_LOG("[ssrlit] meshes\n"); return false; }
+                flagOk = litOn.getScreenSpace() == effects && matOn->usesScreenSpaceViewSet(litOn.opaque()) == effects
+                    && !matOn->usesScreenSpaceViewSet(litOn.depthSurfaceMotionPrepass()).any()
+                    && !matOn->usesScreenSpaceViewSet(litOn.gbuffer()).any() && !matOff.usesScreenSpaceViewSet(litOff.opaque()).any()
+                    && matOn->usesProbeViewSet(litOn.opaque()) == probes;
                 scene.setAmbient(vec3(SKY[0], SKY[1], SKY[2]), vec3(GROUND[0], GROUND[1], GROUND[2]));
                 if (!probes) {
-                    lightT.setLocalRotation(quat::rotation(vec3(1, 0, 0), PI / 3.0f));
-                    light.setType(LightType::DIRECTIONAL);
-                    light.setIntensity(1.5f);
-                    light.setColor(vec3(1, 1, 1));
-                    light.source.attachTo(&lightT);
-                    scene.addLight(&light);
+                    if (!stage1.loadSync(*assets, "stages/sun_x60.yrstage", registry) || stage1.failures() != 0) {
+                        YR_LOG("[ssrlit] stage sun_x60 state %u failures %u reason %u result %u detail %u\n", unsigned(stage1.state()), stage1.failures(),
+                               unsigned(stage1.lastReason()), unsigned(stage1.loadResult()), stage1.loadDetail());
+                        return false;
+                    }
                 }
                 // 선행(표면·모션)
                 RenderPassCreationOptions po;
@@ -418,7 +447,7 @@ namespace yr {
                 offNode = makeUnique<PassGraph>(offPass);
                 const ScenePass onKind = litOn.opaque(), offKinds[2] = { litOff.depthPrepass(), litOff.opaque() };
                 for (uint32_t i = 0; i < QUADS; ++i) {
-                    if (!items[i].setPassMaterial(offKinds[0], &matOff) || !items[i].setPassMaterial(offKinds[1], &matOff)) { YR_LOG("[ssrlit] setPassMaterial\n"); return false; }
+                    if (!items[i]->setPassMaterial(offKinds[0], &matOff) || !items[i]->setPassMaterial(offKinds[1], &matOff)) { YR_LOG("[ssrlit] setPassMaterial\n"); return false; }
                 }
                 if (!view.addTarget(onNode.get(), 0, &onKind, 1) || !view.addTarget(offNode.get(), 0, offKinds, 2)) { YR_LOG("[ssrlit] addTarget main\n"); return false; }
                 if (withAo) { onNode->setPredecessor(1, &ao); }
@@ -510,37 +539,6 @@ namespace yr {
                 return s ? -v : v;
             }
 
-            bool addQuad(uint32_t i, const V3& a, const V3& b, const V3& c, const V3& d, const V3& n) {
-                struct Vtx { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                const V3 ps[4] = { a, b, c, d };
-                Vtx vtx[4];
-                float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-                for (int k = 0; k < 4; ++k) {
-                    vtx[k] = { ps[k].x, ps[k].y, ps[k].z, n.x, n.y, n.z, 0, 0, 0, 0, 0, 0 };
-                    const float c3[3] = { ps[k].x, ps[k].y, ps[k].z };
-                    for (int j = 0; j < 3; ++j) {
-                        lo[j] = c3[j] < lo[j] ? c3[j] : lo[j];
-                        hi[j] = c3[j] > hi[j] ? c3[j] : hi[j];
-                    }
-                }
-                const uint16_t idx[6] = { 0, 1, 2, 0, 2, 3 };
-                MeshCreationOptions mo;
-                mo.vertices = vtx; mo.vertexCount = 4; mo.vertexStride = sizeof(Vtx);
-                mo.indices = idx; mo.indexCount = 6; mo.indexSize = 2;
-                meshes[i] = Graphics::createMesh(mo);
-                if (!meshes[i]) { return false; }
-                RenderItem3D<>& it = items[i];
-                it.setLocalAABB(AABB3D(vec4(lo[0] - 0.1f, lo[1] - 0.1f, lo[2] - 0.1f, 0), vec4(hi[0] + 0.1f, hi[1] + 0.1f, hi[2] + 0.1f, 0)));
-                it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(&matOn);
-                it.setRepresentativeColor(vec3(BASE, BASE, BASE), vec3(0, 0, 0));
-                SceneGeometry g; g.mesh = meshes[i]; g.count = 6;
-                it.setGeometry(g);
-                it.source.attachTo(&places[i]);
-                scene.add(&it);
-                return true;
-            }
-
             /// RGBA16F 읽기 → out(RGBA float, 읽은 행 순서).
             static bool readRgba16(const ReadbackResult& r, uint32_t W, uint32_t H, Array<float>* out, const char* what) {
                 if (r.result != GfxResult::OK || !r.data || r.width != W || r.height != H || r.format != TextureFormat::RGBA16_FLOAT) {
@@ -605,13 +603,17 @@ namespace yr {
             bool deferred = false, probes = false, withAo = false, skipped = false, flagOk = false;
             View3D view;
             Scene3D<> scene;
-            Transform3D<> cam, lightT;
-            Transform3D<> places[QUADS];
-            SceneLight<> light;
             LitPipeline litOn, litOff;
-            LitMaterial matOn, matOff;
-            Mesh meshes[QUADS];
-            RenderItem3D<> items[QUADS];
+            LitMaterial matOff;
+            LitMaterial* matOn = nullptr;                // 장의 머티리얼(켬 판)
+            RenderItem3D<>* items[QUADS] = {};
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음). stage1 은 해(프로브 길이 아닐 때)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Stage stage1;
             UniquePtr<PassGraph> prepassNode, onNode, offNode, ssrShowNode, aoShowNode;
             CopyTarget surfaceCopy, depthCopy, onCopy, offCopy, ssrCopy, aoCopy;
             AmbientOcclusion ao;

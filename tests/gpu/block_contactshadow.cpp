@@ -14,11 +14,16 @@
 //   그 밖 조합 거절(CONTACT_SHADOW + RAY_QUERY·RAY_MASK → 조용히 false·CONTACT_RAY_SHADOW), setInput 빈 입력(놓기) → 다시 입력, memorySize,
 //         손잡이·빛 설정 읽기.
 //   알려진 빈틈 점광·스폿이 모두 면에서 길이(0.5)보다 멀어 걷기 길이를 빛까지 거리로 자르는 갈래는 보지 않음(돌연변이 C4, 사용자 2026-11-20).
+// 장면 배치는 장 파일 stages/ssao.yrstage(방·카메라)·contactshadow_lights.yrstage(빛 다섯)(spec-12 J4). 둘째 LitPipeline 의 머티리얼·그림자 칸·환경광·프레임마다 바꾸는 값은 코드.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "../../src/scene/yr_contact_shadow.h"
 #include "subpass_full_vert_yrsh.h"
 #include "ssaolit_blit_frag_yrsh.h"
@@ -49,14 +54,13 @@ namespace yr {
         public:
             ContactShadowBlock() {
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setPerspective(FOV, NEAR_Z, FAR_Z);
-                cam.setLocalPosition(vec3(0.0f, EYE_Y, 0.0f));
             }
             ~ContactShadowBlock() override {
                 view.setContactShadow(nullptr);
                 if (prepassNode) { view.removeTarget(prepassNode.get()); }
                 if (node) { node->setRecorder(nullptr); }
+                stage1.unload();
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -82,41 +86,55 @@ namespace yr {
                     YR_LOG("[contactshadow] reject RAY_QUERY %d RAY_MASK %d\n", rqRejected, rmRejected);
                 }
                 if (!lit.create(LitOutput::HDR, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT)) { YR_LOG("[contactshadow] LitPipeline::create\n"); return false; }
-                if (!material.create(lit, LitMode::SOLID) || !material.setDoubleSided(true)) { YR_LOG("[contactshadow] material\n"); return false; }
-                // 바닥·벽·상자 둘(ssao 블록과 같음)
-                const float b1[6] = { -1.5f, 0.0f, 3.0f, 0.5f, 0.6f, 4.0f }, b2[6] = { 1.5f, 0.0f, 5.0f, 3.0f, 1.2f, 6.0f };
-                uint32_t q = 0;
-                bool ok = addQuad(q++, V3(-20, 0, 0.2f), V3(-20, 0, 30), V3(20, 0, 30), V3(20, 0, 0.2f), V3(0, 1, 0))
-                    && addQuad(q++, V3(-20, 0, 6), V3(-20, 20, 6), V3(20, 20, 6), V3(20, 0, 6), V3(0, 0, -1));
-                for (const float* b : { b1, b2 }) {
-                    ok = ok && addQuad(q++, V3(b[0], b[4], b[2]), V3(b[0], b[4], b[5]), V3(b[3], b[4], b[5]), V3(b[3], b[4], b[2]), V3(0, 1, 0))
-                        && addQuad(q++, V3(b[0], b[1], b[2]), V3(b[0], b[4], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[1], b[2]), V3(0, 0, -1))
-                        && addQuad(q++, V3(b[0], b[1], b[2]), V3(b[0], b[1], b[5]), V3(b[0], b[4], b[5]), V3(b[0], b[4], b[2]), V3(-1, 0, 0))
-                        && addQuad(q++, V3(b[3], b[1], b[2]), V3(b[3], b[4], b[2]), V3(b[3], b[4], b[5]), V3(b[3], b[1], b[5]), V3(1, 0, 0));
+                // 바닥·벽·상자 둘(ssao 블록의 장 그대로)·카메라와 빛 다섯(머리말 "장면", 등록 순서 = 파일 순서)은 장 파일(spec-12 J4)
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[contactshadow] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
                 }
-                if (!ok || q != QUADS) { YR_LOG("[contactshadow] meshes\n"); return false; }
-                // 빛 다섯(머리말 "장면")
-                const LightType types[LIGHTS] = { LightType::DIRECTIONAL, LightType::POINT, LightType::DIRECTIONAL, LightType::POINT, LightType::SPOT };
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[contactshadow] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/ssao.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[contactshadow] stage ssao state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                if (!stage1.loadSync(*assets, "stages/contactshadow_lights.yrstage", registry) || stage1.failures() != 0) {
+                    YR_LOG("[contactshadow] stage contactshadow_lights state %u failures %u reason %u result %u detail %u\n", unsigned(stage1.state()), stage1.failures(),
+                           unsigned(stage1.lastReason()), unsigned(stage1.loadResult()), stage1.loadDetail());
+                    return false;
+                }
+                const auto camC = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                if (!camC || !camC->applyTo(view)) { YR_LOG("[contactshadow] stage camera\n"); return false; }
+                const StageSceneContext::Stats stats = stageContext.stats();
+                if (stats.itemsRegistered != QUADS) { YR_LOG("[contactshadow] stage items %u\n", stats.itemsRegistered); return false; }
+                // 빛(장이 정한 접촉 그림자 방식이 머리말과 같은지 — CPU 기준은 빛의 Transform 에서)
                 const LightContactShadow modes[LIGHTS] = { LightContactShadow::BY_TYPE, LightContactShadow::ON, LightContactShadow::OFF,
                                                            LightContactShadow::BY_TYPE, LightContactShadow::ON };
-                const float intensity[LIGHTS] = { 1.0f, 5.0f, 1.0f, 1.0f, 2.0f };
-                const V3 pos[LIGHTS] = { V3(), V3(-0.5f, 1.5f, 5.0f), V3(), V3(0.0f, 3.0f, 1.0f), V3(2.25f, 2.5f, 5.8f) };
-                const quat rot[LIGHTS] = { quat::rotation(vec3(1, 0, 0), PI * 0.75f), quat(), quat::rotation(vec3(1, 0, 0), PI / 3.0f), quat(),
-                                           quat::rotation(vec3(1, 0, 0), PI * 0.5f) };
+                const char* lightKeys[LIGHTS] = { "light0", "light1", "light2", "light3", "light4" };
                 lightOk = true;
                 for (uint32_t i = 0; i < LIGHTS; ++i) {
-                    lightT[i].setLocalPosition(vec3(pos[i].x, pos[i].y, pos[i].z));
-                    lightT[i].setLocalRotation(rot[i]);
-                    lights[i].setType(types[i]);
-                    lights[i].setIntensity(intensity[i]);
-                    lights[i].setRange(10.0f);
-                    lightOk = lightOk && lights[i].getContactShadow() == LightContactShadow::BY_TYPE && lights[i].setContactShadow(modes[i])
-                        && lights[i].getContactShadow() == modes[i];
-                    lights[i].source.attachTo(&lightT[i]);
-                    scene.addLight(&lights[i]);
-                    const vec3 d = rot[i].rotate(vec3(0, 0, 1));
+                    const Entity e = stage1.find(StageKey(lightKeys[i]));
+                    const auto lc = e.getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                    const auto tc = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                    if (!lc || !tc) { YR_LOG("[contactshadow] stage light %u\n", i); return false; }
+                    lightOk = lightOk && lc->light->getContactShadow() == modes[i];
+                    const vec3 d = tc->transform->getLocalRotation().rotate(vec3(0, 0, 1)), p = tc->transform->getLocalPosition();
                     lightDir[i] = V3(d.x, d.y, d.z);
-                    lightPos[i] = pos[i];
+                    lightPos[i] = V3(p.x, p.y, p.z);
                 }
                 // 선행
                 RenderPassCreationOptions po;
@@ -319,37 +337,6 @@ namespace yr {
                 *py = (1.0f - ny) * 0.5f * float(H);
             }
 
-            bool addQuad(uint32_t i, const V3& a, const V3& b, const V3& c, const V3& d, const V3& n) {
-                struct Vtx { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                const V3 ps[4] = { a, b, c, d };
-                Vtx vtx[4];
-                float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-                for (int k = 0; k < 4; ++k) {
-                    vtx[k] = { ps[k].x, ps[k].y, ps[k].z, n.x, n.y, n.z, 0, 0, 0, 0, 0, 0 };
-                    const float c3[3] = { ps[k].x, ps[k].y, ps[k].z };
-                    for (int j = 0; j < 3; ++j) {
-                        lo[j] = c3[j] < lo[j] ? c3[j] : lo[j];
-                        hi[j] = c3[j] > hi[j] ? c3[j] : hi[j];
-                    }
-                }
-                const uint16_t idx[6] = { 0, 1, 2, 0, 2, 3 };
-                MeshCreationOptions mo;
-                mo.vertices = vtx; mo.vertexCount = 4; mo.vertexStride = sizeof(Vtx);
-                mo.indices = idx; mo.indexCount = 6; mo.indexSize = 2;
-                meshes[i] = Graphics::createMesh(mo);
-                if (!meshes[i]) { return false; }
-                RenderItem3D<>& it = items[i];
-                it.setLocalAABB(AABB3D(vec4(lo[0] - 0.1f, lo[1] - 0.1f, lo[2] - 0.1f, 0), vec4(hi[0] + 0.1f, hi[1] + 0.1f, hi[2] + 0.1f, 0)));
-                it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(&material);
-                it.setRepresentativeColor(vec3(1, 1, 1), vec3(0, 0, 0));
-                SceneGeometry g; g.mesh = meshes[i]; g.count = 6;
-                it.setGeometry(g);
-                it.source.attachTo(&places[i]);
-                scene.add(&it);
-                return true;
-            }
-
             static void onNormal(const ReadbackResult& r, void* user) {
                 ContactShadowBlock* self = static_cast<ContactShadowBlock*>(user);
                 --self->pending;
@@ -381,15 +368,15 @@ namespace yr {
             bool metaOk = false, rejectOk = false, lightOk = false;
             View3D view;
             Scene3D<> scene;
-            Transform3D<> cam;
-            Transform3D<> places[QUADS];
-            Transform3D<> lightT[LIGHTS];
-            SceneLight<> lights[LIGHTS];
             V3 lightDir[LIGHTS], lightPos[LIGHTS];
             LitPipeline lit;
-            LitMaterial material;
-            Mesh meshes[QUADS];
-            RenderItem3D<> items[QUADS];
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Stage stage1;
             UniquePtr<PassGraph> prepassNode;
             CopyTarget normalCopy, depthCopy;
             ContactShadow contact;

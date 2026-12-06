@@ -1,0 +1,35 @@
+{ "stage": 1, "nodes": [
+  { "key": "floor", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 -20 0 0.2 -20 0 30 20 0 30 20 0 0.2 0 1 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [-20.1, -0.1, 0.1], "boundsMax": [20.1, 0.1, 30.1] } ] },
+  { "key": "wall", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 -20 0 6 -20 20 6 20 20 6 20 0 6 0 0 -1", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [-20.1, -0.1, 5.9], "boundsMax": [20.1, 20.1, 6.1] } ] },
+  { "key": "box1_top", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 -1.5 0.6 3 -1.5 0.6 4 0.5 0.6 4 0.5 0.6 3 0 1 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [-1.6, 0.5, 2.9], "boundsMax": [0.6, 0.70000005, 4.1] } ] },
+  { "key": "box1_front", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 -1.5 0 3 -1.5 0.6 3 0.5 0.6 3 0.5 0 3 0 0 -1", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [-1.6, -0.1, 2.9], "boundsMax": [0.6, 0.70000005, 3.1] } ] },
+  { "key": "box1_left", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 -1.5 0 3 -1.5 0 4 -1.5 0.6 4 -1.5 0.6 3 -1 0 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [-1.6, -0.1, 2.9], "boundsMax": [-1.4, 0.70000005, 4.1] } ] },
+  { "key": "box1_right", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 0.5 0 3 0.5 0.6 3 0.5 0.6 4 0.5 0 4 1 0 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [0.4, -0.1, 2.9], "boundsMax": [0.6, 0.70000005, 4.1] } ] },
+  { "key": "box2_top", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 1.5 1.2 5 1.5 1.2 6 3 1.2 6 3 1.2 5 0 1 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [1.4, 1.1, 4.9], "boundsMax": [3.1, 1.3000001, 6.1] } ] },
+  { "key": "box2_front", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 1.5 0 5 1.5 1.2 5 3 1.2 5 3 0 5 0 0 -1", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [1.4, -0.1, 4.9], "boundsMax": [3.1, 1.3000001, 5.1] } ] },
+  { "key": "box2_left", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 1.5 0 5 1.5 0 6 1.5 1.2 6 1.5 1.2 5 -1 0 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [1.4, -0.1, 4.9], "boundsMax": [1.6, 1.3000001, 6.1] } ] },
+  { "key": "box2_right", "parts": [
+      { "type": "RenderItem", "mesh": "yr:quad4 3 0 5 3 1.2 5 3 1.2 6 3 0 6 1 0 0", "material": "stages/mats/metal_ds", "motion": "STATIC",
+        "boundsMin": [2.9, -0.1, 4.9], "boundsMax": [3.1, 1.3000001, 6.1] } ] },
+  { "key": "cam", "parts": [
+      { "type": "Transform", "position": [0, 1.6, 0] },
+      { "type": "Camera", "fovY": 1.0471975803375244, "near": 0.1, "far": 100 } ] }
+] }

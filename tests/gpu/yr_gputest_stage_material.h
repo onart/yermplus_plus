@@ -1,7 +1,8 @@
 #ifndef YR_GPUTEST_STAGE_MATERIAL_H_
 #define YR_GPUTEST_STAGE_MATERIAL_H_
 
-// 장 파일로 옮긴 블록(spec-12 J3: lighting·deferred·shadow, J4: motionvec·reproject·ssao·ssr·screenmsaa·probegi·probeconv)의 시험 머티리얼.
+// 장 파일로 옮긴 블록(spec-12 J3: lighting·deferred·shadow, J4: motionvec·reproject·ssao·ssr·screenmsaa·probegi·probeconv,
+// J4 묶음 2: contactshadow·contactlit·ssaolit·ssrlit·rtshadow·rtmask·rtmaskpath·rtmaskgi)의 시험 머티리얼.
 // 애셋 글(tests/gpu/stages/mats/*)을 LitMaterial 로 만듭니다.
 // 글: 수 아홉(바탕색 r g b a, 금속도, 거칠기, 방출 r g b) 뒤에 낱말을 빈칸으로 나눠 둘 수 있습니다(BLENDED 와 CUSTOM 은 함께 못 씀).
 //   BLENDED       LitMode::BLENDED

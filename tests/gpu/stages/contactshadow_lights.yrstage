@@ -1,0 +1,17 @@
+{ "stage": 1, "nodes": [
+  { "key": "light0", "parts": [
+      { "type": "Transform", "rotation": [0.923879504, 0, 0, 0.382683426] },
+      { "type": "Light", "kind": "DIRECTIONAL", "range": 10, "intensity": 1 } ] },
+  { "key": "light1", "parts": [
+      { "type": "Transform", "position": [-0.5, 1.5, 5] },
+      { "type": "Light", "kind": "POINT", "range": 10, "intensity": 5, "contactShadow": "ON" } ] },
+  { "key": "light2", "parts": [
+      { "type": "Transform", "rotation": [0.5, 0, 0, 0.866025388] },
+      { "type": "Light", "kind": "DIRECTIONAL", "range": 10, "intensity": 1, "contactShadow": "OFF" } ] },
+  { "key": "light3", "parts": [
+      { "type": "Transform", "position": [0, 3, 1] },
+      { "type": "Light", "kind": "POINT", "range": 10, "intensity": 1 } ] },
+  { "key": "light4", "parts": [
+      { "type": "Transform", "position": [2.25, 2.5, 5.8], "rotation": [0.707106769, 0, 0, 0.707106769] },
+      { "type": "Light", "kind": "SPOT", "range": 10, "intensity": 2, "contactShadow": "ON" } ] }
+] }

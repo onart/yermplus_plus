@@ -247,6 +247,13 @@ namespace yr {
         vec2 getSpotAngles(const StageLight& l) { return vec2(l.light->getInnerAngle(), l.light->getOuterAngle()); }
         bool setMotionLight(StageLight& l, const SceneMotion& m) { return uint32_t(m) < SCENE_MOTION_COUNT && l.light->setMotion(m); }
         SceneMotion getMotionLight(const StageLight& l) { return l.light->getMotion(); }
+        bool setLightRayShadow(StageLight& l, const bool& on) {
+            l.light->setRayShadow(on);
+            return true;
+        }
+        bool getLightRayShadow(const StageLight& l) { return l.light->hasRayShadow(); }
+        bool setLightContactShadow(StageLight& l, const LightContactShadow& m) { return uint32_t(m) <= uint32_t(LightContactShadow::OFF) && l.light->setContactShadow(m); }
+        LightContactShadow getLightContactShadow(const StageLight& l) { return l.light->getContactShadow(); }
 
         // 가리개의 모양·중심·반 크기는 setter 하나(setBox·setQuad·setSphere)가 함께 받으므로, 하나를 바꾸면 나머지 지금 값으로 다시 부릅니다.
         bool setShape(StageOccluder& o, const OccluderShape& s) {
@@ -651,6 +658,8 @@ namespace yr {
         {
             static const StageEnumName TYPE_NAMES[] = { { "DIRECTIONAL", int64_t(LightType::DIRECTIONAL) }, { "POINT", int64_t(LightType::POINT) },
                                                         { "SPOT", int64_t(LightType::SPOT) } };
+            static const StageEnumName CONTACT_NAMES[] = { { "BY_TYPE", int64_t(LightContactShadow::BY_TYPE) }, { "ON", int64_t(LightContactShadow::ON) },
+                                                           { "OFF", int64_t(LightContactShadow::OFF) } };
             StageRegistry::Part p;
             p.name = "Light";
             p.typeId = typeId<StageLight>();
@@ -662,6 +671,8 @@ namespace yr {
                 StageRegistry::property<&setRange, &getRange>("range"),
                 StageRegistry::property<&setSpotAngles, &getSpotAngles>("spotAngles"),
                 [&] { StageFieldDesc d = StageRegistry::enumProperty<&setMotionLight, &getMotionLight>("motion", motionNames); d.reinsertOnEdit = true; return d; }(),
+                StageRegistry::property<&setLightRayShadow, &getLightRayShadow>("rayShadow"),
+                StageRegistry::enumProperty<&setLightContactShadow, &getLightContactShadow>("contactShadow", { CONTACT_NAMES[0], CONTACT_NAMES[1], CONTACT_NAMES[2] }),
             };
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
