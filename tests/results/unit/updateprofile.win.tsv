@@ -1,0 +1,5 @@
+# testrec=1	test=unit/updateprofile	platform=win	suite=3ccde894c67a
+# own=e0a43d2498e4	tree=6abebef2219cf7355e820f41cf5ef568ed728d99	commit=94a8f31c06487176ec63d0cd36ed2005fbb54bdd	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-06T12:13:40	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	27018	6abebef2219c	94a8f31c0648	2026-12-06
