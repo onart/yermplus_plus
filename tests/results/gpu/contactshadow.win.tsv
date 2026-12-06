@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/contactshadow	platform=win	config=Debug
 # size=256x144	frames=2	tol=0	depth_tol=0
-# allow=0	suite=d5963b53ee06	own=df5f8b69135e	tree=ba114732051f253221744a47fe6c2328680aa426
-# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T18:25:32	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=-
+# allow=0	suite=d5963b53ee06	own=e50847a31b4b	tree=31f9b0eea6cd8de715c35f1879b91645a1de9b20
+# commit=c17ea714b262c33f6ce1a335f7f8d85c97833863	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-06T15:44:23	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:70,cov_d3d11:32,cov_d3d12:31,cov_gl3:29	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	contactshadow_vulkan_f2	pass	0,0	131,126	0	same	891a417f16b77ffb	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d11	contactshadow_d3d11_f2	pass	0,0	114,114	0	same	891a417f16b77ffb	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d12	contactshadow_d3d12_f2	pass	0,0	137,134	0	same	891a417f16b77ffb	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-gl3	contactshadow_opengl3_f2	pass	0,0	115,113	0	same	891a417f16b77ffb	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+vulkan	contactshadow_vulkan_f2	pass	0,0	130,130	0	same	891a417f16b77ffb	ref	-	-	same	31f9b0eea6cd	c17ea714b262+	2026-12-06
+d3d11	contactshadow_d3d11_f2	pass	0,0	119,118	0	same	891a417f16b77ffb	same	0	0	same	31f9b0eea6cd	c17ea714b262+	2026-12-06
+d3d12	contactshadow_d3d12_f2	pass	0,0	137,138	0	same	891a417f16b77ffb	same	0	0	same	31f9b0eea6cd	c17ea714b262+	2026-12-06
+gl3	contactshadow_opengl3_f2	pass	0,0	121,119	0	same	891a417f16b77ffb	same	0	0	same	31f9b0eea6cd	c17ea714b262+	2026-12-06

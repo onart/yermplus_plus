@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/stage	tree=03adb21b4a84f4833cf39fa5105916ea5dcc588e	commit=7537c9496ec5bb0169904784d50a8384f9754721
-# files=66
+# testrec_cov=1	test=unit/stage	tree=31f9b0eea6cd8de715c35f1879b91645a1de9b20	commit=c17ea714b262c33f6ce1a335f7f8d85c97833863
+# files=67
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -10,7 +10,7 @@ src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_exec_graph.h	whole	31869138592e87bdce939e6dde5c39ec7496e4ac	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
-src/core/yr_generic_update.h	whole	50f62d31bdc1a8d254ae5a2913bc17c0bca8a95c	-	-
+src/core/yr_generic_update.h	whole	469b3cd37c83cc87446da55d8e88618a006cf350	-	-
 src/core/yr_gfx.h	whole	5b6cd4de0b8f926a42cda3d95b662725f6e71ae9	-	-
 src/core/yr_gfx_pass.h	whole	7bc26df53e58777efb49bb26249d96281335dd18	-	-
 src/core/yr_gfx_resource.h	whole	1a5737c78fdf3966dafc158a26c042a2b8662bd6	-	-
@@ -31,7 +31,7 @@ src/core/yr_piecewise.h	whole	de8f66adefd78f78b0cef9d9f667712bdae61b6a	-	-
 src/core/yr_ptrmap.h	whole	efc510df37e08fe602a2699c854195a9d986b260	-	-
 src/core/yr_shared.h	whole	0acb76a65ce73d082b997a246ef060a81d731870	-	-
 src/core/yr_shared_ptr.h	whole	e0baaf45b46d6a630311f71c9b5806e81607501c	-	-
-src/core/yr_stage.cpp	whole	a6f7c6231c66dfb56ca6941bbdcc6ea2b3e87193	-	-
+src/core/yr_stage.cpp	whole	bdd5815dd930cfb0fdf1c35a1fa440a07ecfa7cb	-	-
 src/core/yr_stage.h	whole	43f176562d3b6d4c9296a772802e00496cb35fed	-	-
 src/core/yr_stage_record.cpp	whole	a0b0da4bbb9ded55c4c78cf6cf07304dfc86f60e	-	-
 src/core/yr_stage_record.h	whole	395e10e32c8577a6844fa519b8c87c37e99ce9aa	-	-
@@ -48,6 +48,7 @@ src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 src/core/yr_update.h	whole	833fa9591556753bab6ff3afad3125f320d1c940	-	-
 src/core/yr_update_priority.h	whole	604f116109454e8fe46ebdb63b4598f297a907a4	-	-
+src/core/yr_update_profile.h	whole	a0d1460d62f216efed7a0e105991f064dc1f6ee7	-	-
 src/core/yr_vertex_layout.h	whole	bfe48d2dc8378a175c5d877babc8243ad2b66fd6	-	-
 src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
 src/math/yr_math.h	whole	c224e9fa215b8f3af590000a0667bc352dda84be	-	-
@@ -59,11 +60,11 @@ src/platform/yr_file.h	whole	9c6e063435a901c22f9ca200823e63d9a2c7ff57	-	-
 src/scene/yr_material.h	whole	e52d61830cb7f6c8f76f1c79665d87cd052c5f73	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
 src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
-src/scene/yr_stage_scene.cpp	whole	fbfcbd111ea32a84510608cfb0e16093d809ca24	-	-
-src/scene/yr_stage_scene.h	whole	c07a86124b1b65403fe00214f5c1601ca3de18c3	-	-
+src/scene/yr_stage_scene.cpp	whole	70eaafef7d4c470fb40832a28390b78d671a29bc	-	-
+src/scene/yr_stage_scene.h	whole	f446a54efbfb8b704c001e82816e1c704c255abb	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/stage/build.bat	whole	294a9f85963929c4b805df0945d506812e4ed0c9	-	-
 tests/unit/stage/fake_gfx.cpp	whole	7d734bfe9fc75475166ab7aca3a3619f374852a7	-	-
 tests/unit/stage/test_stage.cpp	whole	15321ba63267443d037be694261eef3f2acc1927	-	-
 tests/unit/stage/test_stage_edit.cpp	whole	d2a24a732eb3be3d3a757a7d95dcd5754deccc0a	-	-
-tests/unit/stage/test_stage_scene.cpp	whole	7138454437817d8d7c69122dff03bf3412323e36	-	-
+tests/unit/stage/test_stage_scene.cpp	whole	5e7980305aed13a4be0a326612d6675566638477	-	-
