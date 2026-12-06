@@ -27,6 +27,10 @@
 #include "../../src/ui/yr_ui_renderer.h"
 #include "../../src/ui/yr_ui_root.h"
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/em_asm.h>
+#endif
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -312,6 +316,30 @@ namespace yr::vt {
                     savePng();
                     return true;
                 });
+#if defined(__EMSCRIPTEN__)
+                // 라이선스 고지(웹만 — 버튼은 cmake 가 웹에서만 보이게): 팩의 vt/licenses 글을 브라우저 새 탭에.
+                // 누름은 다음 프레임에 처리되지만 사용자 활성화(transient activation)가 남아 있어 팝업으로 막히지 않음.
+                root.find("licenses")->setEventHandler([](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CLICK) { return false; }
+                    const Array<uint8_t> text = readAsset(AssetType::BLOB, "vt/licenses");
+                    if (text.empty()) {
+                        LOGERROR("[vectrace] licenses reason", unsigned(lastAssetReason()));
+                        return true;
+                    }
+                    // blob URL 을 열면 브라우저에 따라 글을 보이지 않고 내려받기로 넘기므로, 빈 탭을 열어 <pre> 에 글을 넣음.
+                    EM_ASM({
+                        const body = new TextDecoder('utf-8').decode(HEAPU8.subarray($0, $0 + $1));
+                        const w = window.open('', '_blank');
+                        if (!w) { console.warn('[vectrace] licenses: new tab blocked'); return; }
+                        w.document.title = 'Licenses';
+                        const pre = w.document.createElement('pre');
+                        pre.style.whiteSpace = 'pre-wrap';
+                        pre.textContent = body;
+                        w.document.body.appendChild(pre);
+                    }, text.data(), int(text.size()));
+                    return true;
+                });
+#endif
 
                 // 2D 장면: 다각형(바탕·윤곽) 위에 원본 스프라이트.
                 if (!pipe.create()) { fail("sprite pipeline"); return false; }

@@ -60,6 +60,11 @@
         </panel>
       </panel>
       <text id="status" class="info" width="fill" wrap="true"/>
+      <!-- 라이선스 고지(웹만 — cmake 가 VT_LICENSES_VISIBLE 로): 판 맨 아래, 누르면 브라우저 새 탭에 글로. -->
+      <panel width="fill" height="fill" layout="column" visible="@VT_LICENSES_VISIBLE@">
+        <panel width="fill" height="fill"/>
+        <button id="licenses" class="btn" focusable="true">라이선스</button>
+      </panel>
     </panel>
     <panel id="view" width="fill" height="fill" hit="none"/>
   </panel>

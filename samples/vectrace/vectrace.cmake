@@ -56,6 +56,53 @@ if(VECTRACE_UI_FONT_BAKE STREQUAL "bitmap")
 else()
     set(VT_FONT_MODE sdf)
 endif()
+# 라이선스 고지(웹만 — 사용자 2026-12-06: 앱 버튼 → 새 탭에 글로). 웹 바이너리에 실제로 실리는 것만 모읍니다: 엔진·런타임에 연결되는
+# externals(stb·miniaudio·basisu 트랜스코더·zstd 풀기·lz4)·UI 글꼴·emscripten 런타임(emscripten·libc++·libc++abi·compiler-rt·musl).
+# 항목은 "제목|파일". 설정 때 이어 붙여 <빌드>/vectrace_fontcfg/vectrace_licenses.txt 로 쓰고(내용이 같으면 건드리지 않음),
+# 팩의 vt/licenses(BLOB)로 담습니다. PC·android 는 버튼을 숨기고 팩에도 넣지 않습니다.
+set(VT_LICENSES_VISIBLE false)
+set(_vt_license_entry "")
+if(YR_PLATFORM STREQUAL "web")
+    set(VT_LICENSES_VISIBLE true)
+    set(VECTRACE_LICENSE_FILES
+        "yermplus_plus (Apache-2.0)|${CMAKE_SOURCE_DIR}/LICENSE"
+        "Noto Sans KR (SIL OFL 1.1)|${CMAKE_SOURCE_DIR}/externals/fonts/notosanskr/LICENSE"
+        "stb (MIT / Public Domain)|${CMAKE_SOURCE_DIR}/externals/stb/LICENSE"
+        "miniaudio (MIT-0 / Public Domain)|${CMAKE_SOURCE_DIR}/externals/miniaudio/LICENSE"
+        "Basis Universal transcoder (Apache-2.0) — NOTICE|${CMAKE_SOURCE_DIR}/externals/basisu/NOTICE"
+        "Basis Universal transcoder (Apache-2.0) — LICENSE|${CMAKE_SOURCE_DIR}/externals/basisu/LICENSE"
+        "Zstandard (BSD)|${CMAKE_SOURCE_DIR}/externals/zstd/LICENSE"
+        "LZ4 (BSD-2-Clause)|${CMAKE_SOURCE_DIR}/externals/lz4/LICENSE"
+        "Emscripten (MIT / UIUC)|${EMSCRIPTEN_ROOT_PATH}/LICENSE"
+        "libc++ (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libcxx/LICENSE.TXT"
+        "libc++abi (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libcxxabi/LICENSE.TXT"
+        "compiler-rt (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/compiler-rt/LICENSE.TXT"
+        "musl libc (MIT)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libc/musl/COPYRIGHT")
+    set(_vt_licenses "벡터 트레이스 — 함께 실린 소프트웨어·글꼴의 라이선스 고지
+")
+    foreach(e ${VECTRACE_LICENSE_FILES})
+        string(FIND "${e}" "|" _bar)
+        string(SUBSTRING "${e}" 0 ${_bar} _title)
+        math(EXPR _bar "${_bar} + 1")
+        string(SUBSTRING "${e}" ${_bar} -1 _file)
+        if(NOT EXISTS "${_file}")
+            message(FATAL_ERROR "vectrace 라이선스 고지 파일이 없습니다: ${_file}")
+        endif()
+        file(READ "${_file}" _body)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_file}")
+        string(APPEND _vt_licenses "
+================================================================
+${_title}
+================================================================
+
+${_body}
+")
+    endforeach()
+    # 고지 글에 @이름@ 꼴이 있어도 바꾸지 않게 그대로 쓴 뒤 COPYONLY 로(같으면 시각을 건드리지 않음).
+    file(WRITE ${_vt_font_cfg}/vectrace_licenses.txt.tmp "${_vt_licenses}")
+    configure_file(${_vt_font_cfg}/vectrace_licenses.txt.tmp ${_vt_font_cfg}/vectrace_licenses.txt COPYONLY)
+    set(_vt_license_entry "vt zstd BLOB vt/licenses ${_vt_font_cfg}/vectrace_licenses.txt")
+endif()
 configure_file(${_vt_dir}/ui/main.xml.in ${_vt_font_cfg}/main.xml @ONLY)
 
 # 팩 하나(EMBED — android 는 파일 팩이 APK 에 없음): 글꼴·UI 문서·스타일.
@@ -65,6 +112,7 @@ yr_add_pack(vectrace OUTPUT vectrace.yrpack EMBED
         "vt zstd FONT vt/font ${vectrace_fonts_INCLUDE_DIR}/${_vt_font_stem}.yrfont"
         "vt none UI_DOCUMENT vt/ui/main ${_vt_font_cfg}/main.xml"
         "vt none UI_STYLE vt/style ui/style.xml"
+        ${_vt_license_entry}
 )
 
 foreach(b ${YR_BACKENDS})
