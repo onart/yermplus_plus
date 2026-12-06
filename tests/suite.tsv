@@ -75,6 +75,7 @@ gpu	seedfill_fl	256x144	3	0	0	0	=seedfill	-	block=seedfill,env=YR_SEEDFILL=fl	NO
 gpu	seedfill_pullpush	256x144	3	0	0	0	=seedfill	-	block=seedfill,env=YR_SEEDFILL=pullpush	NORMALIZED_CONV pull-push 판, 검사는 seedfill 과 같음
 gpu	linefill	256x144	4	0	0	0	-	-	-	선 입력 조화 채우기 GPU(SI-H2) — 블록 자체 검사(10 경우: 유한·최대 원리·기본값 비트·안 쓰는 성분 0·CPU 정답 대비 최대 오차 문턱), 그림은 지운 색
 gpu	linefillperf	-	5000	0	0	0	-	-	perf,noref	측정(SI-H3, Release + YERM_GPU_PROFILE=ON) — 1024² 장면 셋 × 시작·사이클 아홉, GPU ms·기준(40 사이클) 대비 오차는 블록 로그 [linefillperf] M 줄
+gpu	linewarp	256x144	4	0	0	0	-	-	-	선 채우기 장으로 두 원본 비틀어 섞기(SI-H4) — 블록 자체 검사(5 경우: 읽어 온 장으로 CPU 쌍선형 섞기 대비 성분 최대 차·접힘 수), 그림은 지운 색
 gpu	seedfillperf	-	5000	0	0	0	-	-	perf,noref	측정(spec-47 SI 축 8, Release + YERM_GPU_PROFILE=ON) — 그림은 지운 색이라 대조하지 않음(noref), 장면·방식·값 장별 GPU·CPU ms·오차·경계 연속성은 블록 로그 [seedfillperf] A/M 줄
 gpu	setdisturb	-	-	0	0	0	-	-	-	-
 gpu	drawindirect	-	-	0	0	0	-	-	-	-

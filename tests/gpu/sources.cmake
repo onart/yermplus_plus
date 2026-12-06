@@ -19,6 +19,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_seedfill.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_linefill.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_linefillperf.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_linewarp.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_seedfillperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_setdisturb.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_drawindirect.cpp
