@@ -797,6 +797,110 @@ namespace yrfb {
                 GlyphImage& im = images[i];
                 if(stbtt_IsGlyphEmpty(&info, g)) { return; }
                 if(sdf) {
+                    // stb_truetype 1.26 의 GetGlyphSDF 는 3차 곡선(CFF 윤곽 — OTF)을 거리·감김 모두에서 건너뛰어 윤곽이 빠집니다(Noto Sans KR OTF 가
+                    // 깨져 나옴, 2026-12-06). 3차가 있는 글리프는 여기서 같은 상자·같은 값 꼴(onedge 128 + 거리 × pixelDistScale, 밖은 음)로 직접 만듭니다:
+                    // 곡선을 픽셀 공간 선분으로 펴고(오차 0.02 px 안), 거리 = 가장 가까운 선분, 안쪽 = 0 아닌 감김(픽셀 가운데에서 +x 로 쏜 반직선).
+                    // 3차가 없는 글리프(TTF)는 stb 그대로라 지금까지 구운 결과와 같은 바이트.
+                    stbtt_vertex* verts = nullptr;
+                    const int vertCount = stbtt_GetGlyphShape(&info, g, &verts);
+                    bool cubic = false;
+                    for(int k = 0; k < vertCount; ++k) {
+                        if(verts[k].type == STBTT_vcubic) { cubic = true; break; }
+                    }
+                    if(cubic) {
+                        int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+                        stbtt_GetGlyphBitmapBoxSubpixel(&info, g, scale, scale, 0.0f, 0.0f, &bx0, &by0, &bx1, &by1);
+                        if(bx0 == bx1 || by0 == by1) { stbtt_FreeShape(&info, verts); return; }
+                        bx0 -= pad; by0 -= pad; bx1 += pad; by1 += pad;
+                        const int w = bx1 - bx0, hh = by1 - by0;
+                        // 선분 (x0, y0, x1, y1) — 픽셀 공간, y 아래.
+                        yr::Array<float> seg;
+                        const float tol = 0.02f;
+                        float cx = 0, cy = 0, startX = 0, startY = 0;
+                        bool open = false;
+                        for(int k = 0; k <= vertCount; ++k) {
+                            const bool end = k == vertCount;
+                            if(end || verts[k].type == STBTT_vmove) {
+                                if(open && (cx != startX || cy != startY)) {
+                                    const float s4[4] = { cx, cy, startX, startY };
+                                    seg.insert(seg.end(), s4, s4 + 4);
+                                }
+                                if(end) { break; }
+                                cx = startX = float(verts[k].x) * scale;
+                                cy = startY = -float(verts[k].y) * scale;
+                                open = true;
+                                continue;
+                            }
+                            const stbtt_vertex& v = verts[k];
+                            const float px = float(v.x) * scale, py = -float(v.y) * scale;
+                            int n = 1;
+                            float ax = 0, ay = 0, bx = 0, by = 0;
+                            if(v.type == STBTT_vcurve) {
+                                ax = float(v.cx) * scale; ay = -float(v.cy) * scale;
+                                const float ddx = cx - 2 * ax + px, ddy = cy - 2 * ay + py;
+                                n = int(std::ceil(std::sqrt(std::sqrt(ddx * ddx + ddy * ddy) / (4.0f * tol))));
+                            }
+                            else if(v.type == STBTT_vcubic) {
+                                ax = float(v.cx) * scale; ay = -float(v.cy) * scale;
+                                bx = float(v.cx1) * scale; by = -float(v.cy1) * scale;
+                                const float d1x = cx - 2 * ax + bx, d1y = cy - 2 * ay + by;
+                                const float d2x = ax - 2 * bx + px, d2y = ay - 2 * by + py;
+                                const float dd = std::sqrt(yr::max(d1x * d1x + d1y * d1y, d2x * d2x + d2y * d2y));
+                                n = int(std::ceil(std::sqrt(0.75f * dd / tol)));
+                            }
+                            n = n < 1 ? 1 : (n > 256 ? 256 : n);
+                            float lx = cx, ly = cy;
+                            for(int s = 1; s <= n; ++s) {
+                                const float tt = float(s) / float(n), it = 1.0f - tt;
+                                float qx = px, qy = py;
+                                if(s < n && v.type == STBTT_vcurve) {
+                                    qx = it * it * cx + 2 * tt * it * ax + tt * tt * px;
+                                    qy = it * it * cy + 2 * tt * it * ay + tt * tt * py;
+                                }
+                                else if(s < n && v.type == STBTT_vcubic) {
+                                    qx = it * it * it * cx + 3 * tt * it * it * ax + 3 * tt * tt * it * bx + tt * tt * tt * px;
+                                    qy = it * it * it * cy + 3 * tt * it * it * ay + 3 * tt * tt * it * by + tt * tt * tt * py;
+                                }
+                                const float s4[4] = { lx, ly, qx, qy };
+                                seg.insert(seg.end(), s4, s4 + 4);
+                                lx = qx; ly = qy;
+                            }
+                            cx = px; cy = py;
+                        }
+                        stbtt_FreeShape(&info, verts);
+                        im.width = w; im.height = hh; im.offsetX = bx0; im.offsetY = by0;
+                        im.pixels.assign(size_t(w) * hh, 0);
+                        const size_t segCount = seg.size() / 4;
+                        for(int y = 0; y < hh; ++y) {
+                            const float sy = float(by0 + y) + 0.5f;
+                            for(int x = 0; x < w; ++x) {
+                                const float sx = float(bx0 + x) + 0.5f;
+                                float best = 1e30f;
+                                int winding = 0;
+                                for(size_t q = 0; q < segCount; ++q) {
+                                    const float x0 = seg[q * 4], y0 = seg[q * 4 + 1], x1 = seg[q * 4 + 2], y1 = seg[q * 4 + 3];
+                                    const float dx = x1 - x0, dy = y1 - y0;
+                                    const float len2 = dx * dx + dy * dy;
+                                    float tt = len2 > 0 ? ((sx - x0) * dx + (sy - y0) * dy) / len2 : 0.0f;
+                                    tt = tt < 0 ? 0 : (tt > 1 ? 1 : tt);
+                                    const float ex = x0 + tt * dx - sx, ey = y0 + tt * dy - sy;
+                                    const float d2 = ex * ex + ey * ey;
+                                    if(d2 < best) { best = d2; }
+                                    if((y0 <= sy) != (y1 <= sy)) {
+                                        const float xc = x0 + (sy - y0) * dx / dy;
+                                        if(xc > sx) { winding += y1 > y0 ? 1 : -1; }
+                                    }
+                                }
+                                float dist = std::sqrt(best);
+                                if(winding == 0) { dist = -dist; }
+                                float val = 128.0f + pixelDistScale * dist;
+                                val = val < 0 ? 0 : (val > 255 ? 255 : val);
+                                im.pixels[size_t(y) * w + x] = uint8_t(val);
+                            }
+                        }
+                        return;
+                    }
+                    stbtt_FreeShape(&info, verts);
                     int w = 0, hh = 0, xo = 0, yo = 0;
                     unsigned char* p = stbtt_GetGlyphSDF(&info, scale, g, pad, 128, pixelDistScale, &w, &hh, &xo, &yo);
                     if(!p) { return; }
