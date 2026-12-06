@@ -1,0 +1,445 @@
+// 선 입력 조화 채우기 GPU 판(SI-H2) — yr_line_fill_gpu.h 머리말.
+#include "yr_line_fill_gpu.h"
+#include "../core/yr_gfx.h"
+#include "../core/yr_log.h"
+#include "scene/line_fill_clear_comp_yrsh.h"
+#include "scene/line_fill_cut_comp_yrsh.h"
+#include "scene/line_fill_assemble_comp_yrsh.h"
+#include "scene/line_fill_smooth_comp_yrsh.h"
+#include "scene/line_fill_restrict_comp_yrsh.h"
+#include "scene/line_fill_prolong_comp_yrsh.h"
+#include "scene/line_fill_coarse_comp_yrsh.h"
+#include "scene/line_fill_copy_comp_yrsh.h"
+
+#include <cmath>
+
+namespace yr {
+    namespace {
+        // 셰이더 push 상수(line_fill_*.comp 의 Push 와 같은 배치, 64 바이트).
+        struct LineFillPush {
+            int32_t a[4];
+            int32_t b[4];
+            float c[4];
+            float d[4];
+        };
+        constexpr uint32_t SEGMENT_FLOATS = 16;
+    }
+
+    LineFill::LineFill() : ComputeGraph(nullptr) {
+        setRecorder(this);
+        setDebugName("linefill");
+    }
+
+    LineFill::~LineFill() = default;
+
+    bool LineFill::create() {
+        if (isCreated()) { return true; }
+        if (!Graphics::supports(GfxFeature::COMPUTE) || !Graphics::supports(GfxFeature::STORAGE_BUFFER)) { return false; }
+        const uint8_t* const code[8] = { line_fill_clear_comp_yrsh, line_fill_cut_comp_yrsh, line_fill_assemble_comp_yrsh, line_fill_smooth_comp_yrsh,
+                                         line_fill_restrict_comp_yrsh, line_fill_prolong_comp_yrsh, line_fill_coarse_comp_yrsh, line_fill_copy_comp_yrsh };
+        const size_t size[8] = { line_fill_clear_comp_yrsh_size, line_fill_cut_comp_yrsh_size, line_fill_assemble_comp_yrsh_size, line_fill_smooth_comp_yrsh_size,
+                                 line_fill_restrict_comp_yrsh_size, line_fill_prolong_comp_yrsh_size, line_fill_coarse_comp_yrsh_size, line_fill_copy_comp_yrsh_size };
+        ShaderModule modules[8];
+        ComputePipeline pipelines[8];
+        bool ok = true;
+        for (int i = 0; i < 8 && ok; ++i) {
+            ShaderModuleCreationOptions so{ code[i], size[i] };
+            modules[i] = Graphics::createShaderModule(so);
+            ComputePipelineCreationOptions cp;
+            cp.computeShader = &modules[i];
+            pipelines[i] = modules[i] ? Graphics::createComputePipeline(cp) : ComputePipeline();
+            ok = static_cast<bool>(pipelines[i]);
+        }
+        if (!ok) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("LineFill::create: 컴퓨트 셰이더·파이프라인", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        clearShader = modules[0]; cutShader = modules[1]; assembleShader = modules[2]; smoothShader = modules[3];
+        restrictShader = modules[4]; prolongShader = modules[5]; coarseShader = modules[6]; copyShader = modules[7];
+        clearPipeline = pipelines[0]; cutPipeline = pipelines[1]; assemblePipeline = pipelines[2]; smoothPipeline = pipelines[3];
+        restrictPipeline = pipelines[4]; prolongPipeline = pipelines[5]; coarsePipeline = pipelines[6]; copyPipeline = pipelines[7];
+        created = true;
+        return true;
+    }
+
+    bool LineFill::setInput(const LineFillInput& in, const LineFillParams& params) {
+        if (!isCreated()) { YR_DEBUG_ALERT("LineFill::setInput: 만들기 전"); return false; }
+        const bool wasRunning = running && constrained;
+        running = false;
+        if (in.width == 0 || in.height == 0) {
+            clearKeys = cutSegments = cutKeys = assembleSegments = assembleKeys = assembleCoeff = ShaderResourceSet();
+            smoothCoeff = smoothSolution = restrictCoeff = restrictSolution = prolongSolution = coarseCoeff = coarseSolution = ShaderResourceSet();
+            copySolution = copyResult = ShaderResourceSet();
+            segments = keys = coeff = solution = result = StorageBuffer();
+            width = height = levels = totalPixels = totalKeys = segmentCapacity = segmentCount = 0;
+            previousValid = false;
+            return true;
+        }
+        // 입력 검사(lineFillRasterize 와 같은 조건 + GPU 매개변수).
+        bool ok = in.width <= 65535u && in.height <= 65535u && in.channels >= 1 && in.channels <= LineFillVertex::MAX_CHANNELS
+                  && (in.vertexCount == 0 || in.vertices) && (in.lineCount == 0 || in.lines)
+                  && params.endTaper >= 0.0f && std::isfinite(params.endTaper)
+                  && params.cycles <= MAX_CYCLES && params.smoothSteps >= 1 && params.smoothSteps <= MAX_SMOOTH_STEPS
+                  && (params.start == LineFillStart::COARSE || params.start == LineFillStart::PREVIOUS);
+        for (uint32_t c = 0; c < LineFillVertex::MAX_CHANNELS && ok; ++c) { ok = std::isfinite(params.defaultValue[c]); }
+        for (uint32_t l = 0; l < in.lineCount && ok; ++l) { ok = uint64_t(in.lines[l].first) + in.lines[l].count <= in.vertexCount; }
+        for (uint32_t v = 0; v < in.vertexCount && ok; ++v) {
+            const LineFillVertex& p = in.vertices[v];
+            ok = std::isfinite(p.x) && std::isfinite(p.y);
+            for (uint32_t c = 0; c < in.channels && ok; ++c) { ok = std::isfinite(p.value[c]); }
+        }
+        if (!ok) {
+            YR_DEBUG_ALERT("LineFill::setInput: 입력·매개변수가 맞지 않음", in.width, in.height, params.cycles);
+            return false;
+        }
+
+        // 선분 표 + 세기 > 0 인 잘림이 수준 0 에 있는지(lineFillRasterize 의 교차 훑기와 같은 식, 하나 찾으면 그만 훑음).
+        const uint32_t W = in.width, H = in.height;
+        staging.clear();
+        uint32_t count = 0;
+        bool anyCut = false;
+        for (uint32_t l = 0; l < in.lineCount; ++l) {
+            const LineFillLine& line = in.lines[l];
+            if (line.count < 2) { continue; }
+            const uint32_t segs = line.closed ? line.count : line.count - 1;
+            double total = 0.0;
+            for (uint32_t s = 0; s < segs; ++s) {
+                const LineFillVertex& va = in.vertices[line.first + s];
+                const LineFillVertex& vb = in.vertices[line.first + (s + 1) % line.count];
+                total += std::sqrt((double(vb.x) - va.x) * (double(vb.x) - va.x) + (double(vb.y) - va.y) * (double(vb.y) - va.y));
+            }
+            double arc = 0.0;
+            for (uint32_t s = 0; s < segs; ++s) {
+                const LineFillVertex& va = in.vertices[line.first + s];
+                const LineFillVertex& vb = in.vertices[line.first + (s + 1) % line.count];
+                const double len = std::sqrt((double(vb.x) - va.x) * (double(vb.x) - va.x) + (double(vb.y) - va.y) * (double(vb.y) - va.y));
+                if (len > 0.0) {
+                    if (count >= MAX_SEGMENTS) {
+                        YR_DEBUG_ALERT("LineFill::setInput: 선분이 너무 많음", count);
+                        return false;
+                    }
+                    const float row[SEGMENT_FLOATS] = { va.x, va.y, vb.x, vb.y, float(arc), float(len), float(total), line.closed ? 1.0f : 0.0f,
+                                                        in.channels > 0 ? va.value[0] : 0.0f, in.channels > 1 ? va.value[1] : 0.0f,
+                                                        in.channels > 2 ? va.value[2] : 0.0f, in.channels > 3 ? va.value[3] : 0.0f,
+                                                        in.channels > 0 ? vb.value[0] : 0.0f, in.channels > 1 ? vb.value[1] : 0.0f,
+                                                        in.channels > 2 ? vb.value[2] : 0.0f, in.channels > 3 ? vb.value[3] : 0.0f };
+                    for (uint32_t i = 0; i < SEGMENT_FLOATS; ++i) { staging.pushBack(row[i]); }
+                    ++count;
+                    for (int axis = 0; axis < 2 && !anyCut; ++axis) {
+                        const double aFix = axis == 0 ? double(va.y) : double(va.x);
+                        const double bFix = axis == 0 ? double(vb.y) : double(vb.x);
+                        const double aMove = axis == 0 ? double(va.x) : double(va.y);
+                        const double bMove = axis == 0 ? double(vb.x) : double(vb.y);
+                        const uint32_t fixCount = axis == 0 ? H : W;
+                        const uint32_t moveCount = axis == 0 ? W : H;
+                        if (bFix == aFix || moveCount < 2) { continue; }
+                        double first = std::ceil((aFix < bFix ? aFix : bFix) - 0.5);
+                        double last = std::floor((aFix < bFix ? bFix : aFix) - 0.5);
+                        if (first < 0.0) { first = 0.0; }
+                        if (last > double(fixCount) - 1.0) { last = double(fixCount) - 1.0; }
+                        for (double f = first; f <= last && !anyCut; f += 1.0) {
+                            const double t = (f + 0.5 - aFix) / (bFix - aFix);
+                            if (t < 0.0 || t > 1.0) { continue; }
+                            const double cell = std::floor(aMove + t * (bMove - aMove) - 0.5);
+                            if (cell < 0.0 || cell > double(moveCount) - 2.0) { continue; }
+                            double beta = 1.0;
+                            if (!line.closed && params.endTaper > 0.0f) {
+                                const double sArc = arc + t * len;
+                                beta = (sArc < total - sArc ? sArc : total - sArc) / double(params.endTaper);
+                            }
+                            anyCut = beta > 0.0;
+                        }
+                    }
+                }
+                arc += len;
+            }
+        }
+
+        // 수준: 반씩(올림) 너비·높이가 모두 2 이하가 될 때까지.
+        uint32_t lw = W, lh = H, n = 0, pixels = 0, keyWords = 0;
+        uint32_t ws[MAX_LEVELS], hs[MAX_LEVELS], po[MAX_LEVELS], ko[MAX_LEVELS];
+        for (;;) {
+            ws[n] = lw; hs[n] = lh; po[n] = pixels; ko[n] = keyWords;
+            pixels += lw * lh;
+            keyWords += 2 * (lw - 1) * lh + 2 * lw * (lh - 1);
+            ++n;
+            if (lw <= 2 && lh <= 2) { break; }
+            lw = (lw + 1) / 2;
+            lh = (lh + 1) / 2;
+        }
+        const uint64_t coeffBytes = uint64_t(pixels) * 32;
+        const uint64_t keyBytes = uint64_t(keyWords > 0 ? keyWords : 1) * 4;
+        const GfxLimits& limits = Graphics::limits();
+        if (coeffBytes > limits.maxStorageBufferBinding || coeffBytes > UINT32_MAX || keyBytes > limits.maxStorageBufferBinding) {
+            YR_DEBUG_ALERT("LineFill::setInput: 버퍼가 장치 한도를 넘음", static_cast<unsigned long long>(coeffBytes),
+                           static_cast<unsigned long long>(limits.maxStorageBufferBinding));
+            return false;
+        }
+        const bool sameSize = result && W == width && H == height;
+        if (!sameSize) {
+            clearKeys = cutKeys = assembleKeys = assembleCoeff = ShaderResourceSet();
+            smoothCoeff = smoothSolution = restrictCoeff = restrictSolution = prolongSolution = coarseCoeff = coarseSolution = ShaderResourceSet();
+            copySolution = copyResult = ShaderResourceSet();
+            keys = coeff = solution = result = StorageBuffer();
+            width = height = levels = 0;
+            previousValid = false;
+            StorageBufferCreationOptions bo;
+            bo.writable = true;
+            bo.fixed = true;
+            bo.size = uint32_t(keyBytes);
+            keys = Graphics::createStorageBuffer(bo);
+            bo.size = uint32_t(coeffBytes);
+            coeff = keys ? Graphics::createStorageBuffer(bo) : StorageBuffer();
+            bo.size = uint32_t(uint64_t(pixels) * 16);
+            solution = coeff ? Graphics::createStorageBuffer(bo) : StorageBuffer();
+            bo.size = uint32_t(uint64_t(W) * H * 16);
+            result = solution ? Graphics::createStorageBuffer(bo) : StorageBuffer();
+            if (!result) {
+                keys = coeff = solution = StorageBuffer();
+                return false;
+            }
+            ShaderResourceSetCreationOptions s;
+            const StorageBuffer* one[1] = { &keys };
+            s.storageBuffers = one;
+            s.storageBufferCount = 1;
+            s.shader = &clearShader; s.set = 0; one[0] = &keys; clearKeys = Graphics::createShaderResourceSet(s);
+            s.shader = &cutShader; s.set = 1; cutKeys = Graphics::createShaderResourceSet(s);
+            s.shader = &assembleShader; s.set = 1; assembleKeys = Graphics::createShaderResourceSet(s);
+            s.set = 2; one[0] = &coeff; assembleCoeff = Graphics::createShaderResourceSet(s);
+            s.shader = &smoothShader; s.set = 0; smoothCoeff = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &solution; smoothSolution = Graphics::createShaderResourceSet(s);
+            s.shader = &restrictShader; s.set = 0; one[0] = &coeff; restrictCoeff = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &solution; restrictSolution = Graphics::createShaderResourceSet(s);
+            s.shader = &prolongShader; s.set = 0; prolongSolution = Graphics::createShaderResourceSet(s);
+            s.shader = &coarseShader; s.set = 0; one[0] = &coeff; coarseCoeff = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &solution; coarseSolution = Graphics::createShaderResourceSet(s);
+            s.shader = &copyShader; s.set = 0; copySolution = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &result; copyResult = Graphics::createShaderResourceSet(s);
+            if (!clearKeys || !cutKeys || !assembleKeys || !assembleCoeff || !smoothCoeff || !smoothSolution || !restrictCoeff || !restrictSolution
+                || !prolongSolution || !coarseCoeff || !coarseSolution || !copySolution || !copyResult) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("LineFill::setInput: 세트", static_cast<uint32_t>(Graphics::lastResult())); }
+                result = StorageBuffer();
+                return false;
+            }
+            width = W;
+            height = H;
+            levels = n;
+            totalPixels = pixels;
+            totalKeys = keyWords;
+            for (uint32_t i = 0; i < n; ++i) { levelWidth[i] = ws[i]; levelHeight[i] = hs[i]; pixelOffset[i] = po[i]; keyOffset[i] = ko[i]; }
+        }
+        else { previousValid = wasRunning; }
+
+        // 선분 버퍼: 용량이 모자라면 새로(자르기·짜기 세트도).
+        if (count > segmentCapacity || !segments) {
+            uint32_t cap = segmentCapacity * 2;
+            cap = cap > count ? cap : count;
+            cap = cap > 64 ? cap : 64;
+            cap = cap < MAX_SEGMENTS ? cap : MAX_SEGMENTS;
+            cutSegments = assembleSegments = ShaderResourceSet();
+            segments = StorageBuffer();
+            segmentCapacity = 0;
+            StorageBufferCreationOptions bo;
+            bo.size = cap * SEGMENT_FLOATS * 4;
+            bo.fixed = false;
+            segments = Graphics::createStorageBuffer(bo);
+            if (!segments) { return false; }
+            ShaderResourceSetCreationOptions s;
+            const StorageBuffer* one[1] = { &segments };
+            s.storageBuffers = one;
+            s.storageBufferCount = 1;
+            s.shader = &cutShader; s.set = 0; cutSegments = Graphics::createShaderResourceSet(s);
+            s.shader = &assembleShader; s.set = 0; assembleSegments = Graphics::createShaderResourceSet(s);
+            if (!cutSegments || !assembleSegments) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("LineFill::setInput: 선분 세트", static_cast<uint32_t>(Graphics::lastResult())); }
+                segments = StorageBuffer();
+                return false;
+            }
+            segmentCapacity = cap;
+        }
+        if (count > 0 && !segments.update(staging.data(), 0, 0, count * SEGMENT_FLOATS * 4)) { return false; }
+        segmentCount = count;
+        fillParams = params;
+        constrained = anyCut;
+        running = true;
+        return true;
+    }
+
+    uint64_t LineFill::memorySize() const noexcept {
+        if (!result) { return 0; }
+        return uint64_t(totalPixels) * (32 + 16) + uint64_t(totalKeys > 0 ? totalKeys : 1) * 4 + uint64_t(width) * height * 16
+               + uint64_t(segmentCapacity) * SEGMENT_FLOATS * 4;
+    }
+
+    void LineFill::record(ComputePass& pass) {
+        if (!running) { return; }
+        const float* dv = fillParams.defaultValue;
+        LineFillPush p{};
+        if (!constrained) {
+            // 선이 그림의 변을 세기 > 0 으로 자르지 않음: 기본값만.
+            p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 1;
+            for (int c = 0; c < 4; ++c) { p.d[c] = dv[c]; }
+            pass.bindPipeline(copyPipeline);
+            pass.bindSet(0, copySolution);
+            pass.bindSet(1, copyResult);
+            pass.push(&p, sizeof(p));
+            pass.dispatch((width + 7) / 8, (height + 7) / 8);
+            return;
+        }
+        const uint32_t last = levels - 1;
+        // 1. 수준마다 열쇠 비우기.
+        pass.bindPipeline(clearPipeline);
+        pass.bindSet(0, clearKeys);
+        for (uint32_t l = 0; l < levels; ++l) {
+            p = LineFillPush{};
+            p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(keyOffset[l]);
+            pass.push(&p, sizeof(p));
+            pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+        }
+        pass.memoryBarrier();
+        // 2. 자르기(선분마다).
+        if (segmentCount > 0) {
+            pass.bindPipeline(cutPipeline);
+            pass.bindSet(0, cutSegments);
+            pass.bindSet(1, cutKeys);
+            for (uint32_t l = 0; l < levels; ++l) {
+                p = LineFillPush{};
+                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(keyOffset[l]); p.a[3] = int32_t(segmentCount);
+                p.c[0] = 1.0f / float(1u << l);
+                pass.push(&p, sizeof(p));
+                pass.dispatch((segmentCount + 63) / 64, 1);
+            }
+            pass.memoryBarrier();
+        }
+        // 3. 짜기(픽셀마다 계수·우변).
+        pass.bindPipeline(assemblePipeline);
+        pass.bindSet(0, assembleSegments);
+        pass.bindSet(1, assembleKeys);
+        pass.bindSet(2, assembleCoeff);
+        for (uint32_t l = 0; l < levels; ++l) {
+            p = LineFillPush{};
+            p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(keyOffset[l]); p.a[3] = int32_t(pixelOffset[l]);
+            p.c[0] = 1.0f / float(1u << l);
+            p.c[1] = fillParams.endTaper;
+            for (int c = 0; c < 4; ++c) { p.d[c] = dv[c]; }
+            pass.push(&p, sizeof(p));
+            pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+        }
+        pass.memoryBarrier();
+
+        // 4. 첫 추정.
+        const bool fromPrevious = fillParams.start == LineFillStart::PREVIOUS && previousValid;
+        if (!fromPrevious) {
+            p = LineFillPush{};
+            p.a[0] = int32_t(levelWidth[last]); p.a[1] = int32_t(levelHeight[last]); p.a[2] = int32_t(pixelOffset[last]); p.a[3] = int32_t(COARSE_SWEEPS);
+            p.b[0] = 1;
+            pass.bindPipeline(coarsePipeline);
+            pass.bindSet(0, coarseCoeff);
+            pass.bindSet(1, coarseSolution);
+            pass.push(&p, sizeof(p));
+            pass.dispatch(1, 1);
+            for (uint32_t l = last; l-- > 0;) {
+                pass.memoryBarrier();
+                p = LineFillPush{};
+                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
+                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = 1;
+                pass.bindPipeline(prolongPipeline);
+                pass.bindSet(0, prolongSolution);
+                pass.push(&p, sizeof(p));
+                pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                pass.bindPipeline(smoothPipeline);
+                pass.bindSet(0, smoothCoeff);
+                pass.bindSet(1, smoothSolution);
+                for (uint32_t k = 0; k < START_SWEEPS * 2; ++k) {
+                    pass.memoryBarrier();
+                    p = LineFillPush{};
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k & 1);
+                    pass.push(&p, sizeof(p));
+                    pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                }
+            }
+        }
+
+        // 5. V 사이클.
+        for (uint32_t cycle = 0; cycle < fillParams.cycles; ++cycle) {
+            if (levels == 1) {
+                // 한 수준(2×2 이하): 가장 거친 수준 풀이가 곧 풀이.
+                pass.memoryBarrier();
+                p = LineFillPush{};
+                p.a[0] = int32_t(levelWidth[0]); p.a[1] = int32_t(levelHeight[0]); p.a[2] = 0; p.a[3] = int32_t(COARSE_SWEEPS);
+                pass.bindPipeline(coarsePipeline);
+                pass.bindSet(0, coarseCoeff);
+                pass.bindSet(1, coarseSolution);
+                pass.push(&p, sizeof(p));
+                pass.dispatch(1, 1);
+                continue;
+            }
+            // 내려감: 수준 l 에서 GS(수준 0 은 지금 해에서, 거친 수준은 0 에서) → 잔차 합을 l + 1 의 우변으로.
+            for (uint32_t l = 0; l < last; ++l) {
+                pass.bindPipeline(smoothPipeline);
+                pass.bindSet(0, smoothCoeff);
+                pass.bindSet(1, smoothSolution);
+                for (uint32_t k = 0; k < fillParams.smoothSteps * 2; ++k) {
+                    pass.memoryBarrier();
+                    p = LineFillPush{};
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k & 1);
+                    p.b[0] = (l > 0 && k == 0) ? 1 : 0;
+                    pass.push(&p, sizeof(p));
+                    pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                }
+                pass.memoryBarrier();
+                p = LineFillPush{};
+                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
+                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]);
+                pass.bindPipeline(restrictPipeline);
+                pass.bindSet(0, restrictCoeff);
+                pass.bindSet(1, restrictSolution);
+                pass.push(&p, sizeof(p));
+                pass.dispatch((levelWidth[l + 1] + 7) / 8, (levelHeight[l + 1] + 7) / 8);
+            }
+            // 가장 거친 수준: 0 에서 풂.
+            pass.memoryBarrier();
+            p = LineFillPush{};
+            p.a[0] = int32_t(levelWidth[last]); p.a[1] = int32_t(levelHeight[last]); p.a[2] = int32_t(pixelOffset[last]); p.a[3] = int32_t(COARSE_SWEEPS);
+            p.b[0] = 1;
+            pass.bindPipeline(coarsePipeline);
+            pass.bindSet(0, coarseCoeff);
+            pass.bindSet(1, coarseSolution);
+            pass.push(&p, sizeof(p));
+            pass.dispatch(1, 1);
+            // 올라옴: 거친 해를 쌍선형으로 더한 뒤 GS.
+            for (uint32_t l = last; l-- > 0;) {
+                pass.memoryBarrier();
+                p = LineFillPush{};
+                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
+                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = 0;
+                pass.bindPipeline(prolongPipeline);
+                pass.bindSet(0, prolongSolution);
+                pass.push(&p, sizeof(p));
+                pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                pass.bindPipeline(smoothPipeline);
+                pass.bindSet(0, smoothCoeff);
+                pass.bindSet(1, smoothSolution);
+                for (uint32_t k = 0; k < fillParams.smoothSteps * 2; ++k) {
+                    pass.memoryBarrier();
+                    p = LineFillPush{};
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k & 1);
+                    pass.push(&p, sizeof(p));
+                    pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                }
+            }
+        }
+
+        // 6. 결과로 옮김.
+        pass.memoryBarrier();
+        p = LineFillPush{};
+        p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0;
+        pass.bindPipeline(copyPipeline);
+        pass.bindSet(0, copySolution);
+        pass.bindSet(1, copyResult);
+        pass.push(&p, sizeof(p));
+        pass.dispatch((width + 7) / 8, (height + 7) / 8);
+    }
+}

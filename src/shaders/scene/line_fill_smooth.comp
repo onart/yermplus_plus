@@ -1,0 +1,27 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H2) 레드블랙 가우스–자이델 반 훑기: (x + y) 홀짝이 color 인 픽셀만 u = (우변 + Σ 결합·이웃 u) / 대각.
+// zeroInit 이면 이웃을 0 으로 읽음(해를 0 에서 시작하는 첫 반 훑기 — 버퍼의 옛 값을 쓰지 않음).
+// 세트 0 = 계수(읽음), 세트 1 = 해. push.a: x = 너비, y = 높이, z = 이 수준 픽셀 시작, w = color. push.b.x = zeroInit.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Coeff { vec4 v[]; } coeff;
+layout(set = 1, binding = 0, std430) buffer U { vec4 v[]; } u;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = pc.a.x, H = pc.a.y;
+    if (p.x >= W || p.y >= H || ((p.x + p.y) & 1) != pc.a.w) { return; }
+    uint i = uint(pc.a.z + p.y * W + p.x);
+    vec4 co = coeff.v[2u * i];
+    vec4 s = coeff.v[2u * i + 1u];
+    if (pc.b.x == 0) {
+        if (p.x < W - 1) { s += co.x * u.v[i + 1u]; }
+        if (p.x > 0) { s += coeff.v[2u * (i - 1u)].x * u.v[i - 1u]; }
+        if (p.y < H - 1) { s += co.y * u.v[i + uint(W)]; }
+        if (p.y > 0) { s += coeff.v[2u * (i - uint(W))].y * u.v[i - uint(W)]; }
+    }
+    u.v[i] = s / co.z;
+}

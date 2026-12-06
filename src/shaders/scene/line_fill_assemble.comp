@@ -1,0 +1,80 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H2) 짜기: 수준 하나의 픽셀마다 둘레 변 넷(오른쪽·왼쪽·아래·위)의 결합·경계를 모아 계수·우변(yr_line_fill.h 「식」).
+//   잘린 변은 열쇠의 선분에서 θ·세기 β·값을 다시 셈(CPU 와 같은 식): c = 1 − max(β_자기 쪽, β_건너 쪽), g = β_자기 쪽 / max(θ, 1e-4),
+//   대각 += c + g, 우변 += g·v. 안 잘린 변은 c = 1. 대각이 0 이면 대각 1·우변 = 기본값. 세기 β: 닫힌 선 1, 열린 선 min(1, 끝까지 길이 / endTaper).
+// 세트 0 = 선분, 세트 1 = 열쇠, 세트 2 = 계수. push.a: x = 너비, y = 높이, z = 이 수준 열쇠 시작, w = 이 수준 픽셀 시작.
+// push.c: x = 1 / 2^수준, y = endTaper(고운 픽셀). push.d = 기본값.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Segments { YrLineSegment s[]; } segments;
+layout(set = 1, binding = 0, std430) readonly buffer Keys { uint k[]; } keys;
+layout(set = 2, binding = 0, std430) writeonly buffer Coeff { vec4 v[]; } coeff;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = pc.a.x, H = pc.a.y;
+    if (p.x >= W || p.y >= H) { return; }
+    uint off = uint(pc.a.z);
+    uint nH = uint((W - 1) * H), nV = uint(W * (H - 1));
+    float taper = pc.c.y;
+    float diag = 0.0;
+    vec4 rhs = vec4(0.0);
+    float couple[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    // 변 d: 0 오른쪽, 1 왼쪽, 2 아래, 3 위. 자기 쪽: 오른쪽·아래 변에서는 앞 쪽(0), 왼쪽·위 변에서는 뒤 쪽(1).
+    for (int d = 0; d < 4; ++d) {
+        bool exists = d == 0 ? p.x < W - 1 : d == 1 ? p.x > 0 : d == 2 ? p.y < H - 1 : p.y > 0;
+        if (!exists) { continue; }
+        int axis = d / 2;
+        int ownSide = d & 1;
+        // 변의 앞 픽셀(왼쪽·위)과 고정 줄 f·앞 칸 cell(CPU 찍기의 f·cell).
+        ivec2 q = d == 1 ? p - ivec2(1, 0) : d == 3 ? p - ivec2(0, 1) : p;
+        uint e = axis == 0 ? uint(q.y * (W - 1) + q.x) : uint(q.y * W + q.x);
+        int f = axis == 0 ? q.y : q.x;
+        float cell = axis == 0 ? float(q.x) : float(q.y);
+        uint base = off + (axis == 0 ? 0u : 2u * nH);
+        uint count = axis == 0 ? nH : nV;
+        float betaOwn = 0.0, betaOther = 0.0, thetaOwn = 1.0;
+        vec4 valueOwn = vec4(0.0);
+        bool cut = false;
+        for (int j = 0; j < 2; ++j) {
+            int side = j == 0 ? ownSide : 1 - ownSide;
+            uint key = keys.k[base + uint(side) * count + e];
+            if (key == YR_LINE_FILL_EMPTY) { continue; }
+            cut = true;
+            YrLineSegment sg = segments.s[key & 0xFFFFu];
+            vec4 ends = sg.ends * pc.c.x;
+            float aFix = axis == 0 ? ends.y : ends.x;
+            float bFix = axis == 0 ? ends.w : ends.z;
+            float aMove = axis == 0 ? ends.x : ends.y;
+            float bMove = axis == 0 ? ends.z : ends.w;
+            float t = (float(f) + 0.5 - aFix) / (bFix - aFix);
+            float theta0 = clamp(aMove + t * (bMove - aMove) - 0.5 - cell, 0.0, 1.0);
+            float beta = 1.0;
+            if (sg.arc.w < 0.5 && taper > 0.0) {
+                float s = sg.arc.x + t * sg.arc.y;
+                beta = clamp(min(s, sg.arc.z - s) / taper, 0.0, 1.0);
+            }
+            if (j == 0) {
+                betaOwn = beta;
+                thetaOwn = side == 0 ? theta0 : 1.0 - theta0;
+                valueOwn = sg.va + t * (sg.vb - sg.va);
+            }
+            else { betaOther = beta; }
+        }
+        float c = cut ? 1.0 - max(betaOwn, betaOther) : 1.0;
+        float g = cut ? betaOwn / max(thetaOwn, 1e-4) : 0.0;
+        couple[d] = c;
+        diag += c + g;
+        rhs += g * valueOwn;
+    }
+    if (!(diag > 0.0)) {
+        diag = 1.0;
+        rhs = pc.d;
+    }
+    uint i = uint(pc.a.w + p.y * W + p.x);
+    coeff.v[2u * i] = vec4(couple[0], couple[2], diag, 0.0);
+    coeff.v[2u * i + 1u] = rhs;
+}

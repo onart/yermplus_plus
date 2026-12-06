@@ -1,0 +1,48 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H2) 자르기: 선분마다 한 스레드가 수준 하나의 변 교차를 훑어(CPU lineFillRasterize 와 같은 차례·식)
+// 변 두 쪽 열쇠에 atomicMin(앞 쪽 거리 θ, 뒤 쪽 1 − θ). 세기·값은 열쇠의 선분에서 짜기(line_fill_assemble.comp)가 다시 셈.
+// 세트 0 = 선분, 세트 1 = 열쇠. push.a: x = 너비, y = 높이, z = 이 수준 열쇠 시작, w = 선분 수. push.c.x = 1 / 2^수준.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Segments { YrLineSegment s[]; } segments;
+layout(set = 1, binding = 0, std430) buffer Keys { uint k[]; } keys;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.a.w)) { return; }
+    int W = pc.a.x, H = pc.a.y;
+    uint off = uint(pc.a.z);
+    uint nH = uint((W - 1) * H), nV = uint(W * (H - 1));
+    vec4 ends = segments.s[i].ends * pc.c.x;
+    for (int axis = 0; axis < 2; ++axis) {
+        // 축 0: 가로 변(고정 y = f + 0.5, 변을 따라 x). 축 1: 세로 변(고정 x = f + 0.5, 변을 따라 y).
+        float aFix = axis == 0 ? ends.y : ends.x;
+        float bFix = axis == 0 ? ends.w : ends.z;
+        float aMove = axis == 0 ? ends.x : ends.y;
+        float bMove = axis == 0 ? ends.z : ends.w;
+        int fixCount = axis == 0 ? H : W;
+        int moveCount = axis == 0 ? W : H;
+        if (bFix == aFix || moveCount < 2) { continue; }
+        float lo = min(aFix, bFix), hi = max(aFix, bFix);
+        float firstF = max(ceil(lo - 0.5), 0.0);
+        float lastF = min(floor(hi - 0.5), float(fixCount - 1));
+        if (firstF > lastF) { continue; }
+        int first = int(firstF), last = int(lastF);
+        uint base = off + (axis == 0 ? 0u : 2u * nH);
+        uint count = axis == 0 ? nH : nV;
+        for (int f = first; f <= last; ++f) {
+            float t = (float(f) + 0.5 - aFix) / (bFix - aFix);
+            if (t < 0.0 || t > 1.0) { continue; }
+            float pos = aMove + t * (bMove - aMove) - 0.5;
+            float cell = floor(pos);
+            if (cell < 0.0 || cell > float(moveCount - 2)) { continue; }
+            float theta = clamp(pos - cell, 0.0, 1.0);
+            uint e = axis == 0 ? uint(f * (W - 1)) + uint(cell) : uint(cell) * uint(W) + uint(f);
+            atomicMin(keys.k[base + e], (uint(theta * 65535.0 + 0.5) << 16) | i);
+            atomicMin(keys.k[base + count + e], (uint((1.0 - theta) * 65535.0 + 0.5) << 16) | i);
+        }
+    }
+}

@@ -53,11 +53,25 @@ namespace yr {
         uint32_t lineCount = 0;
     };
 
+    /// GPU 멀티그리드(LineFill, yr_line_fill_gpu.h)의 첫 추정.
+    enum class LineFillStart : uint32_t {
+        /// 가장 거친 수준부터 풀어 올림(FMG — 그 프레임의 선만으로 정해짐).
+        COARSE,
+        /// 앞 프레임 결과에서 이어감(선이 조금씩 움직일 때 — 크기가 바뀐 첫 프레임·첫 프레임은 COARSE).
+        PREVIOUS,
+    };
+
     struct LineFillParams {
         /// 열린 선 끝에서 잘림 세기를 0 → 1 로 올리는 길이(픽셀, ≥ 0). 머리말 「찍기」.
         float endTaper = 2.0f;
         /// 선이 그림에 하나도 안 닿을 때 채울 값(앞 channels 개).
         float defaultValue[LineFillVertex::MAX_CHANNELS] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        /// GPU 만(CPU 정답은 무시): V 사이클 횟수(0 ~ 64, 임시 기본 4 — SI-H3 측정으로 정함).
+        uint32_t cycles = 4;
+        /// GPU 만: 수준마다 내려갈 때·올라올 때 레드블랙 가우스–자이델 횟수(1 ~ 16).
+        uint32_t smoothSteps = 2;
+        /// GPU 만: 첫 추정.
+        LineFillStart start = LineFillStart::COARSE;
     };
 
     /// 찍기 결과(머리말 「찍기」). 배열 번호 k: 0 = 가로 변의 왼쪽 픽셀 쪽, 1 = 가로 변의 오른쪽 픽셀 쪽, 2 = 세로 변의 위 픽셀 쪽,

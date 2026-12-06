@@ -1,0 +1,17 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H2) 마무리: mode 0 = 수준 0 해를 결과로 옮김, 1 = 결과를 기본값으로 채움(선이 그림에 안 닿음).
+// 세트 0 = 해(읽음), 세트 1 = 결과. push.a: x = 너비, y = 높이, z = mode. push.d = 기본값.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer U { vec4 v[]; } u;
+layout(set = 1, binding = 0, std430) writeonly buffer Result { vec4 v[]; } result;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.a.x || p.y >= pc.a.y) { return; }
+    uint i = uint(p.y * pc.a.x + p.x);
+    result.v[i] = pc.a.z == 0 ? u.v[i] : pc.d;
+}

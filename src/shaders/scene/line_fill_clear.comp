@@ -1,0 +1,27 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H2) 잘림 열쇠 비우기: 수준 하나의 픽셀마다 오른쪽·아래 변의 두 쪽 열쇠를 YR_LINE_FILL_EMPTY 로.
+// 세트 0 = 열쇠. push.a: x = 너비, y = 높이, z = 이 수준 열쇠 시작.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Keys { uint k[]; } keys;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = pc.a.x, H = pc.a.y;
+    if (p.x >= W || p.y >= H) { return; }
+    uint off = uint(pc.a.z);
+    uint nH = uint((W - 1) * H), nV = uint(W * (H - 1));
+    if (p.x < W - 1) {
+        uint e = uint(p.y * (W - 1) + p.x);
+        keys.k[off + e] = YR_LINE_FILL_EMPTY;
+        keys.k[off + nH + e] = YR_LINE_FILL_EMPTY;
+    }
+    if (p.y < H - 1) {
+        uint e = uint(p.y * W + p.x);
+        keys.k[off + 2u * nH + e] = YR_LINE_FILL_EMPTY;
+        keys.k[off + 2u * nH + nV + e] = YR_LINE_FILL_EMPTY;
+    }
+}

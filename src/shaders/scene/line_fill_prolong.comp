@@ -1,0 +1,28 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H2) 올림: 고운 픽셀마다 거친 해를 쌍선형(셀 중심 — 고운 중심의 거친 좌표 (x + 0.5) / 2 − 0.5, 가장자리는
+// 끝 칸 그대로)으로 읽어 mode 0 = 더함(V 사이클 고침), 1 = 놓음(FMG 첫 추정).
+// 세트 0 = 해(한 버퍼 안 두 수준). push.a: x = 고운 너비, y = 고운 높이, z = 고운 픽셀 시작, w = 거친 픽셀 시작.
+// push.b: x = 거친 너비, y = 거친 높이, z = mode.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer U { vec4 v[]; } u;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.a.x || p.y >= pc.a.y) { return; }
+    int Wc = pc.b.x, Hc = pc.b.y;
+    vec2 g = (vec2(p) + 0.5) * 0.5 - 0.5;
+    vec2 a = floor(g);
+    vec2 fr = g - a;
+    ivec2 i0 = clamp(ivec2(a), ivec2(0), ivec2(Wc - 1, Hc - 1));
+    ivec2 i1 = clamp(ivec2(a) + 1, ivec2(0), ivec2(Wc - 1, Hc - 1));
+    uint base = uint(pc.a.w);
+    vec4 top = mix(u.v[base + uint(i0.y * Wc + i0.x)], u.v[base + uint(i0.y * Wc + i1.x)], fr.x);
+    vec4 bottom = mix(u.v[base + uint(i1.y * Wc + i0.x)], u.v[base + uint(i1.y * Wc + i1.x)], fr.x);
+    vec4 e = mix(top, bottom, fr.y);
+    uint i = uint(pc.a.z + p.y * pc.a.x + p.x);
+    u.v[i] = pc.b.z == 0 ? u.v[i] + e : e;
+}

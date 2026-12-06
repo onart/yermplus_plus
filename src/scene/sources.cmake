@@ -18,6 +18,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_seed_fill.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_seed_fill_gpu.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_line_fill.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_line_fill_gpu.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_shape2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite_anim.cpp
