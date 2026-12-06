@@ -15,7 +15,7 @@
 #   error "yr_gui_web.cpp 은 Web (emscripten) 전용입니다. src/gui/sources.cmake 의 플랫폼 선택을 확인하십시오."
 #endif
 
-EM_JS_DEPS(yr_gui_web, "$specialHTMLTargets");
+EM_JS_DEPS(yr_gui_web, "$specialHTMLTargets,$FS");
 
 namespace yr {
     // 모바일의 android_app 자리. 웹은 캔버스 하나면 됩니다(spec-46 WS). html5·WebGL·WebGPU 가 모두 이 특수 이름을
@@ -37,6 +37,7 @@ namespace yr {
         float caret[4] = { -1, -1, -1, -1 };         // 마지막으로 옮긴 숨긴 입력칸 자리(setTextCaret)
         CursorShape cursor = CursorShape::ARROW;     // setCursor 가 놓은 값(캔버스 CSS cursor)
         float pxPerCss[2] = { 1, 1 };                // drawing buffer 픽셀 / 캔버스 CSS 픽셀. 셸 꼴은 늘 1, 모듈 꼴은 devicePixelRatio 근처
+        bool fileOpening = false;                    // 맨 앞 열기 요청의 <input type=file> 을 띄움(Module.yrOpen 에 결과)
 #if defined(YR_WEB_MODULE)
         int sizeVersion = 0;                         // 마지막으로 읽은 Module.yrSizeVer(ResizeObserver 가 늘림)
 #endif
@@ -374,6 +375,44 @@ namespace yr {
             });
             Module.yrTextArea = t;
         });
+
+        // 파일 놓기: 캔버스에 떨군 파일을 MEMFS /yr_drop/<번호>/<원래 이름> 에 쓰고 그 경로를 Module.yrDropped 에 쌓습니다(pollEvents 가 꺼냄).
+        // 읽기는 비동기라 여러 파일이면 끝난 차례로 쌓입니다. 놓은 자리(캔버스 CSS px)는 Module.yrDropPos.
+        EM_ASM({
+            var c = specialHTMLTargets['!canvas'];
+            Module.yrDropped = [];
+            Module.yrDropOld = [];
+            Module.yrDropN = 0;
+            Module.yrDropPos = null;
+            var hasFiles = function(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; };
+            Module.yrDragOver = function(e) {
+                if (!hasFiles(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+            };
+            Module.yrDropFiles = function(e) {
+                if (!hasFiles(e)) return;
+                e.preventDefault();
+                var r = c.getBoundingClientRect();
+                Module.yrDropPos = ([e.clientX - r.left, e.clientY - r.top]);
+                var fs = e.dataTransfer.files;
+                for (var i = 0; i < fs.length; i++) {
+                    var f = fs[i];
+                    var dir = '/yr_drop/' + (Module.yrDropN++);
+                    f.arrayBuffer().then(function(d, path) {
+                        return function(b) {
+                            try { FS.mkdir('/yr_drop'); } catch (err) {}
+                            try { FS.mkdir(d); } catch (err) {}
+                            FS.writeFile(path, new Uint8Array(b));
+                            Module.yrDropped.push(path);
+                        };
+                    }(dir, dir + '/' + f.name.replace(/[\\/]/g, '_')), function() {});
+                }
+            };
+            c.addEventListener('dragover', Module.yrDragOver);
+            c.addEventListener('drop', Module.yrDropFiles);
+            Module.yrDropCanvas = c;
+        });
     }
 
     static void unregisterCallbacks(){
@@ -409,6 +448,19 @@ namespace yr {
             Module.yrText = [];
             Module.yrComp = [];
             Module.yrClip = null;
+            var c = Module.yrDropCanvas;
+            if (c) {
+                c.removeEventListener('dragover', Module.yrDragOver);
+                c.removeEventListener('drop', Module.yrDropFiles);
+            }
+            Module.yrDropCanvas = null;
+            var all = (Module.yrDropOld || []).concat(Module.yrDropped || []);
+            for (var i = 0; i < all.length; i++) { try { FS.unlink(all[i]); FS.rmdir(all[i].substring(0, all[i].lastIndexOf('/'))); } catch (err) {} }
+            Module.yrDropped = [];
+            Module.yrDropOld = [];
+            if (Module.yrOpenInput) Module.yrOpenInput.remove();
+            Module.yrOpenInput = null;
+            Module.yrOpen = null;
         });
     }
 
@@ -603,11 +655,98 @@ namespace yr {
                 else done("");
             });
         }
-        // 파일 고르기는 web 에서 지원하지 않습니다 — 쌓인 요청을 취소로 끝냄(콜백이 다시 요청하면 다음 pollEvents 에서).
-        for(size_t n = gui.input->fileRequests.size(); n > 0 && gui.input && !gui.input->fileRequests.empty(); --n){
-            LOGWITH("web 은 파일 고르기를 지원하지 않음");
-            if(gui.input->fileRequests[0].save) detail::deliverSaveFile(*gui.input, false);
-            else detail::deliverOpenFile(*gui.input, nullptr, 0, "");
+        // 떨군 파일(registerCallbacks 의 drop). 지난번에 내준 MEMFS 파일은 이번 것이 들어올 때 지웁니다(그때까지 fopen 으로 읽을 수 있음).
+        const int droppedCount = EM_ASM_INT({ return Module.yrDropped ? Module.yrDropped.length : 0; });
+        if(droppedCount > 0){
+            float at[2] = { -1, -1 };
+            EM_ASM({
+                var o = Module.yrDropOld || [];
+                for (var i = 0; i < o.length; i++) { try { FS.unlink(o[i]); FS.rmdir(o[i].substring(0, o[i].lastIndexOf('/'))); } catch (err) {} }
+                Module.yrDropOld = Module.yrDropped;
+                Module.yrDropped = [];
+                if (Module.yrDropPos) { HEAPF32[($0 >> 2) + 0] = Module.yrDropPos[0]; HEAPF32[($0 >> 2) + 1] = Module.yrDropPos[1]; }
+            }, at);
+            if(at[0] >= 0 && at[1] >= 0) detail::inputCursor(*gui.input, vec2{ at[0] * gui.pxPerCss[0], at[1] * gui.pxPerCss[1] });
+            for(int i = 0; i < droppedCount; i++){
+                const int len = EM_ASM_INT({ Module.yrTmp = new TextEncoder().encode(Module.yrDropOld[$0]); return Module.yrTmp.length; }, i);
+                String path(size_t(len), '\0');
+                EM_ASM({ HEAPU8.set(Module.yrTmp, $0); Module.yrTmp = null; }, path.data());
+                gui.input->droppedFiles.pushBack(std::move(path));
+            }
+        }
+        // 시스템 파일 고르기. 저장은 내려받기(<a download>)를 시작하고 바로 true 로 끝냅니다(어디에 썼는지·취소는 브라우저 몫이라 알 수 없음).
+        // 열기는 <input type=file> 을 띄우고 고른 파일을 읽은 뒤(Module.yrOpen) 다음 pollEvents 에서 끝냅니다. 브라우저는 사용자 조작 뒤
+        // 잠깐만 고르기 창을 허락합니다(누르기 → 다음 프레임의 요청은 그 안).
+        if(!gui.input->fileRequests.empty()){
+            detail::InputState::FileRequest& req = gui.input->fileRequests[0];
+            if(req.save){
+                EM_ASM({
+                    var b = new Blob([HEAPU8.slice($0, $0 + $1)], { type: UTF8ToString($3) });
+                    var u = URL.createObjectURL(b);
+                    var a = document.createElement('a');
+                    a.href = u;
+                    a.download = UTF8ToString($2);
+                    a.style.display = 'none';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(function() { URL.revokeObjectURL(u); }, 60000);
+                }, req.data.data(), req.data.size(), req.text.cStr(), req.mime.cStr());
+                detail::deliverSaveFile(*gui.input, true);
+            }
+            else if(!gui.fileOpening){
+                gui.fileOpening = true;
+                EM_ASM({
+                    var ext = UTF8ToString($0).split(';');
+                    var accept = [];
+                    for (var i = 0; i < ext.length; i++) { var e = ext[i].trim(); if (e) accept.push('.' + e); }
+                    var inp = document.createElement('input');
+                    inp.type = 'file';
+                    if (accept.length) inp.accept = accept.join(',');
+                    inp.style.display = 'none';
+                    document.body.appendChild(inp);
+                    Module.yrOpen = null;
+                    Module.yrOpenInput = inp;
+                    var done = function(bytes, name) {
+                        if (Module.yrOpenInput !== inp) return;
+                        Module.yrOpenInput = null;
+                        inp.remove();
+                        Module.yrOpen = ({ bytes: bytes, name: name });
+                    };
+                    inp.addEventListener('change', function() {
+                        var f = inp.files && inp.files[0];
+                        if (!f) { done(null, ""); return; }
+                        f.arrayBuffer().then(function(b) { done(new Uint8Array(b), f.name); }, function() { done(null, ""); });
+                    });
+                    inp.addEventListener('cancel', function() { done(null, ""); });
+                    inp.click();
+                }, req.text.cStr());
+            }
+            else{
+                int sizes[2] = { -1, 0 };   // 바이트 수(-1 = 아직, -2 = 취소·실패), 이름 바이트 수
+                EM_ASM({
+                    var o = Module.yrOpen;
+                    if (!o) return;
+                    Module.yrOpenName = new TextEncoder().encode(o.name || "");
+                    HEAP32[($0 >> 2) + 0] = o.bytes ? o.bytes.length : -2;
+                    HEAP32[($0 >> 2) + 1] = Module.yrOpenName.length;
+                }, sizes);
+                if(sizes[0] != -1){
+                    gui.fileOpening = false;
+                    Array<uint8_t> data;
+                    String name(size_t(sizes[1]), '\0');
+                    if(sizes[0] >= 0) data.resize(size_t(sizes[0]));
+                    EM_ASM({
+                        var o = Module.yrOpen;
+                        if (o.bytes && $1) HEAPU8.set(o.bytes, $0);
+                        HEAPU8.set(Module.yrOpenName, $2);
+                        Module.yrOpen = null;
+                        Module.yrOpenName = null;
+                    }, data.data(), data.size(), name.data());
+                    if(sizes[0] >= 0) detail::deliverOpenFile(*gui.input, data.data(), data.size(), name.cStr());
+                    else detail::deliverOpenFile(*gui.input, nullptr, 0, "");
+                }
+            }
         }
         if(!gui.input) return true;   // 콜백이 창을 부순 경우
 #if defined(YR_WEB_MODULE)

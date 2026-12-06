@@ -291,8 +291,9 @@ namespace yr {
             /// 손조합 창이 지금 한글 입력인지. 손조합이 아닌 창은 늘 false.
             bool isHangulMode() const;
             /// 창에 끌어다 놓인 파일 경로(UTF-8)를 들어온 순서대로 out 뒤에 붙이고 비웁니다(지난번 꺼낸 뒤 쌓인 것 — 프레임과 무관).
-            /// 놓은 자리는 그때의 cursorPos 입니다(PC 는 놓기 직전에 커서가 그 자리로 옮겨짐). 파일 놓기는 PC(GLFW)만 오고,
-            /// android·web 은 늘 비어 있습니다.
+            /// 놓은 자리는 그때의 cursorPos 입니다(PC·web 은 놓기 직전에 커서가 그 자리로 옮겨짐). 파일 놓기는 PC(GLFW)·web 만 오고,
+            /// android 는 늘 비어 있습니다. web 은 캔버스에 떨군 파일을 메모리 파일 시스템(/yr_drop/<번호>/<원래 이름>)에 써서 그 경로를 줍니다 —
+            /// fopen 으로 읽고, 다음에 떨군 것이 들어올 때 지워집니다.
             void takeDroppedFiles(Array<String>* out);
         public:
             // ---- 클립보드·소프트 키보드 ----
@@ -312,7 +313,9 @@ namespace yr {
             // 콜백은 **바로 부르지 않고** 뒤의 pollEvents 안에서 부릅니다. 요청이 겹치면 들어온 차례로 하나씩 고릅니다.
             // windows 는 대화상자가 닫힐 때까지 그 pollEvents 가 멈춥니다(대화상자는 이벤트 스레드에서 뜸). android 는 시스템 문서 고르기
             // (ACTION_OPEN_DOCUMENT·ACTION_CREATE_DOCUMENT)가 앞에 뜨고 여러 프레임 뒤에 옵니다(그동안 앱은 멈춤·표면 잃음을 겪을 수 있음).
-            // web·linux 는 지원하지 않아 다음 pollEvents 에서 취소(열기 nullptr, 저장 false)로 옵니다. 그 전에 창이 파괴되면 부르지 않습니다.
+            // web 은 열기가 <input type=file>(브라우저는 누르기 같은 사용자 조작 뒤에만 띄움 — 그 프레임이나 다음 프레임에 요청), 저장은
+            // 내려받기를 시작하고 true(어디에 썼는지·취소는 알 수 없음). linux 는 지원하지 않아 다음 pollEvents 에서 취소(열기 nullptr,
+            // 저장 false)로 옵니다. 그 전에 창이 파괴되면 부르지 않습니다.
             /// 파일 하나를 골라 그 내용을 callback 에 줍니다. extensions 는 ';' 로 가른 확장자(점 없이, 예 "png;jpg") — 빈 글이나
             /// nullptr 이면 모든 파일. android 는 확장자를 MIME 꼴로 바꿔 거릅니다(모르는 확장자는 빠짐).
             void requestOpenFile(const char* extensions, OpenFileCallback callback);
