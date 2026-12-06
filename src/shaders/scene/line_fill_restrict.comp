@@ -1,34 +1,48 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 선 입력 조화 채우기(LineFill, SI-H2) 내림: 거친 픽셀마다 자식 2×2(밖은 뺌)의 잔차 b − A·u 합 → 거친 수준 우변.
-// 거친 수준 연산자는 그 수준에서 다시 짠 식(재이산화)이고, 합 내림이 h² 배율을 맞춤(yr_line_fill_gpu.h 「풀이」).
-// 세트 0 = 계수(고운 수준 읽음·거친 수준 우변 씀), 세트 1 = 해(읽음). push.a: x = 고운 너비, y = 고운 높이, z = 고운 픽셀 시작,
-// w = 거친 픽셀 시작. push.b: x = 거친 너비, y = 거친 높이.
+// 선 입력 조화 채우기(LineFill, SI-H2·H3) 내림(R = Pᵀ): 거친 점 I 마다 받침(2I ± 1)의 고운 점 p 에서 w_I(p)·r(p) 를 모아 거친 우변으로.
+//   mode 0: r = b − A·u(잔차, V 사이클), 1: r = b(우변, FMG 첫 추정).
+//   blackZero(push.c.y): 수준 0 레드블랙 GS 가 검은 칸((x + y) 홀)으로 끝난 직후라 검은 칸 잔차가 0 — 붉은 칸만 셈(셈 절반).
+// 세트 0 = 계수(고운 수준 읽음·거친 우변 씀), 세트 1 = 해(읽음), 세트 2 = 무게. push.a: x = 고운 너비, y = 고운 높이, z = 고운 픽셀 시작,
+// w = 무게 시작. push.b: x = 거친 너비, y = 거친 높이, z = 거친 픽셀 시작, w = mode. push.c: x = 9 점(고운 수준이 거친 수준이면 1),
+// y = blackZero.
+#define YR_LINE_FILL_WEIGHTS
 #include "line_fill_layout.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, std430) buffer Coeff { vec4 v[]; } coeff;
 layout(set = 1, binding = 0, std430) readonly buffer U { vec4 v[]; } u;
+layout(set = 2, binding = 0, std430) readonly buffer Weights { vec4 v[]; } weights;
 layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+#include "line_fill_stencil.glsl"
 
 void main() {
-    ivec2 P = ivec2(gl_GlobalInvocationID.xy);
-    if (P.x >= pc.b.x || P.y >= pc.b.y) { return; }
+    ivec2 I = ivec2(gl_GlobalInvocationID.xy);
+    if (I.x >= pc.b.x || I.y >= pc.b.y) { return; }
     int W = pc.a.x, H = pc.a.y;
+    uint base = uint(pc.a.z), wbase = uint(pc.a.w);
+    bool nine = pc.c.x != 0.0;
     vec4 r = vec4(0.0);
-    for (int dy = 0; dy < 2; ++dy) {
-        for (int dx = 0; dx < 2; ++dx) {
-            ivec2 c = P * 2 + ivec2(dx, dy);
-            if (c.x >= W || c.y >= H) { continue; }
-            uint i = uint(pc.a.z + c.y * W + c.x);
-            vec4 co = coeff.v[2u * i];
-            vec4 au = co.z * u.v[i];
-            if (c.x < W - 1) { au -= co.x * u.v[i + 1u]; }
-            if (c.x > 0) { au -= coeff.v[2u * (i - 1u)].x * u.v[i - 1u]; }
-            if (c.y < H - 1) { au -= co.y * u.v[i + uint(W)]; }
-            if (c.y > 0) { au -= coeff.v[2u * (i - uint(W))].y * u.v[i - uint(W)]; }
-            r += coeff.v[2u * i + 1u] - au;
+    for (int py = -1; py <= 1; ++py) {
+        for (int px = -1; px <= 1; ++px) {
+            ivec2 p = I * 2 + ivec2(px, py);
+            if (pc.b.w == 0 && pc.c.y != 0.0 && ((p.x + p.y) & 1) == 1) { continue; }
+            float wi = yrLineFillWeight(wbase, W, H, p, I);
+            if (wi == 0.0) { continue; }
+            uint i = base + uint(p.y * W + p.x);
+            vec4 rp = coeff.v[4u * i + 2u];
+            if (pc.b.w == 0) {
+                rp -= coeff.v[4u * i + 3u].x * u.v[i];
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if ((dx == 0 && dy == 0) || (!nine && dx != 0 && dy != 0)) { continue; }
+                        float k = yrLineFillCouple(base, W, H, p, dx, dy);
+                        if (k != 0.0) { rp += k * u.v[uint(int(i) + dy * W + dx)]; }
+                    }
+                }
+            }
+            r += wi * rp;
         }
     }
-    coeff.v[2u * uint(pc.a.w + P.y * pc.b.x + P.x) + 1u] = r;
+    coeff.v[4u * uint(pc.b.z + I.y * pc.b.x + I.x) + 2u] = r;
 }

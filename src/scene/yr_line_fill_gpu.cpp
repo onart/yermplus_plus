@@ -1,4 +1,4 @@
-// 선 입력 조화 채우기 GPU 판(SI-H2) — yr_line_fill_gpu.h 머리말.
+// 선 입력 조화 채우기 GPU 판(SI-H2·H3) — yr_line_fill_gpu.h 머리말.
 #include "yr_line_fill_gpu.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
@@ -9,6 +9,9 @@
 #include "scene/line_fill_restrict_comp_yrsh.h"
 #include "scene/line_fill_prolong_comp_yrsh.h"
 #include "scene/line_fill_coarse_comp_yrsh.h"
+#include "scene/line_fill_weights_comp_yrsh.h"
+#include "scene/line_fill_galerkin_comp_yrsh.h"
+#include "scene/line_fill_small_comp_yrsh.h"
 #include "scene/line_fill_copy_comp_yrsh.h"
 
 #include <cmath>
@@ -35,14 +38,16 @@ namespace yr {
     bool LineFill::create() {
         if (isCreated()) { return true; }
         if (!Graphics::supports(GfxFeature::COMPUTE) || !Graphics::supports(GfxFeature::STORAGE_BUFFER)) { return false; }
-        const uint8_t* const code[8] = { line_fill_clear_comp_yrsh, line_fill_cut_comp_yrsh, line_fill_assemble_comp_yrsh, line_fill_smooth_comp_yrsh,
-                                         line_fill_restrict_comp_yrsh, line_fill_prolong_comp_yrsh, line_fill_coarse_comp_yrsh, line_fill_copy_comp_yrsh };
-        const size_t size[8] = { line_fill_clear_comp_yrsh_size, line_fill_cut_comp_yrsh_size, line_fill_assemble_comp_yrsh_size, line_fill_smooth_comp_yrsh_size,
-                                 line_fill_restrict_comp_yrsh_size, line_fill_prolong_comp_yrsh_size, line_fill_coarse_comp_yrsh_size, line_fill_copy_comp_yrsh_size };
-        ShaderModule modules[8];
-        ComputePipeline pipelines[8];
+        const uint8_t* const code[11] = { line_fill_clear_comp_yrsh, line_fill_cut_comp_yrsh, line_fill_assemble_comp_yrsh, line_fill_smooth_comp_yrsh,
+                                          line_fill_restrict_comp_yrsh, line_fill_prolong_comp_yrsh, line_fill_coarse_comp_yrsh, line_fill_copy_comp_yrsh,
+                                          line_fill_weights_comp_yrsh, line_fill_galerkin_comp_yrsh, line_fill_small_comp_yrsh };
+        const size_t size[11] = { line_fill_clear_comp_yrsh_size, line_fill_cut_comp_yrsh_size, line_fill_assemble_comp_yrsh_size, line_fill_smooth_comp_yrsh_size,
+                                  line_fill_restrict_comp_yrsh_size, line_fill_prolong_comp_yrsh_size, line_fill_coarse_comp_yrsh_size, line_fill_copy_comp_yrsh_size,
+                                  line_fill_weights_comp_yrsh_size, line_fill_galerkin_comp_yrsh_size, line_fill_small_comp_yrsh_size };
+        ShaderModule modules[11];
+        ComputePipeline pipelines[11];
         bool ok = true;
-        for (int i = 0; i < 8 && ok; ++i) {
+        for (int i = 0; i < 11 && ok; ++i) {
             ShaderModuleCreationOptions so{ code[i], size[i] };
             modules[i] = Graphics::createShaderModule(so);
             ComputePipelineCreationOptions cp;
@@ -60,6 +65,9 @@ namespace yr {
         restrictShader = modules[4]; prolongShader = modules[5]; coarseShader = modules[6]; copyShader = modules[7];
         clearPipeline = pipelines[0]; cutPipeline = pipelines[1]; assemblePipeline = pipelines[2]; smoothPipeline = pipelines[3];
         restrictPipeline = pipelines[4]; prolongPipeline = pipelines[5]; coarsePipeline = pipelines[6]; copyPipeline = pipelines[7];
+        weightsShader = modules[8]; galerkinShader = modules[9];
+        weightsPipeline = pipelines[8]; galerkinPipeline = pipelines[9];
+        smallShader = modules[10]; smallPipeline = pipelines[10];
         created = true;
         return true;
     }
@@ -72,7 +80,8 @@ namespace yr {
             clearKeys = cutSegments = cutKeys = assembleSegments = assembleKeys = assembleCoeff = ShaderResourceSet();
             smoothCoeff = smoothSolution = restrictCoeff = restrictSolution = prolongSolution = coarseCoeff = coarseSolution = ShaderResourceSet();
             copySolution = copyResult = ShaderResourceSet();
-            segments = keys = coeff = solution = result = StorageBuffer();
+            weightsCoeff = weightsOut = galerkinCoeff = galerkinWeights = restrictWeights = prolongWeights = smallCoeff = smallSolution = smallWeights = ShaderResourceSet();
+            segments = keys = coeff = solution = weights = result = StorageBuffer();
             width = height = levels = totalPixels = totalKeys = segmentCapacity = segmentCount = 0;
             previousValid = false;
             return true;
@@ -157,19 +166,19 @@ namespace yr {
             }
         }
 
-        // 수준: 반씩(올림) 너비·높이가 모두 2 이하가 될 때까지.
-        uint32_t lw = W, lh = H, n = 0, pixels = 0, keyWords = 0;
-        uint32_t ws[MAX_LEVELS], hs[MAX_LEVELS], po[MAX_LEVELS], ko[MAX_LEVELS];
+        // 수준(정점 중심 — 거친 점 I = 고운 점 2I): (n + 1) / 2 씩 너비·높이가 모두 3 이하가 될 때까지. 잘림 열쇠는 수준 0 만.
+        uint32_t lw = W, lh = H, n = 0, pixels = 0;
+        const uint32_t keyWords = 2 * (W - 1) * H + 2 * W * (H - 1);
+        uint32_t ws[MAX_LEVELS], hs[MAX_LEVELS], po[MAX_LEVELS];
         for (;;) {
-            ws[n] = lw; hs[n] = lh; po[n] = pixels; ko[n] = keyWords;
+            ws[n] = lw; hs[n] = lh; po[n] = pixels;
             pixels += lw * lh;
-            keyWords += 2 * (lw - 1) * lh + 2 * lw * (lh - 1);
             ++n;
-            if (lw <= 2 && lh <= 2) { break; }
+            if (lw <= 3 && lh <= 3) { break; }
             lw = (lw + 1) / 2;
             lh = (lh + 1) / 2;
         }
-        const uint64_t coeffBytes = uint64_t(pixels) * 32;
+        const uint64_t coeffBytes = uint64_t(pixels) * 64;
         const uint64_t keyBytes = uint64_t(keyWords > 0 ? keyWords : 1) * 4;
         const GfxLimits& limits = Graphics::limits();
         if (coeffBytes > limits.maxStorageBufferBinding || coeffBytes > UINT32_MAX || keyBytes > limits.maxStorageBufferBinding) {
@@ -182,7 +191,8 @@ namespace yr {
             clearKeys = cutKeys = assembleKeys = assembleCoeff = ShaderResourceSet();
             smoothCoeff = smoothSolution = restrictCoeff = restrictSolution = prolongSolution = coarseCoeff = coarseSolution = ShaderResourceSet();
             copySolution = copyResult = ShaderResourceSet();
-            keys = coeff = solution = result = StorageBuffer();
+            weightsCoeff = weightsOut = galerkinCoeff = galerkinWeights = restrictWeights = prolongWeights = smallCoeff = smallSolution = smallWeights = ShaderResourceSet();
+            keys = coeff = solution = weights = result = StorageBuffer();
             width = height = levels = 0;
             previousValid = false;
             StorageBufferCreationOptions bo;
@@ -194,10 +204,11 @@ namespace yr {
             coeff = keys ? Graphics::createStorageBuffer(bo) : StorageBuffer();
             bo.size = uint32_t(uint64_t(pixels) * 16);
             solution = coeff ? Graphics::createStorageBuffer(bo) : StorageBuffer();
+            weights = solution ? Graphics::createStorageBuffer(bo) : StorageBuffer();
             bo.size = uint32_t(uint64_t(W) * H * 16);
-            result = solution ? Graphics::createStorageBuffer(bo) : StorageBuffer();
+            result = weights ? Graphics::createStorageBuffer(bo) : StorageBuffer();
             if (!result) {
-                keys = coeff = solution = StorageBuffer();
+                keys = coeff = solution = weights = StorageBuffer();
                 return false;
             }
             ShaderResourceSetCreationOptions s;
@@ -217,8 +228,18 @@ namespace yr {
             s.set = 1; one[0] = &solution; coarseSolution = Graphics::createShaderResourceSet(s);
             s.shader = &copyShader; s.set = 0; copySolution = Graphics::createShaderResourceSet(s);
             s.set = 1; one[0] = &result; copyResult = Graphics::createShaderResourceSet(s);
+            s.shader = &weightsShader; s.set = 0; one[0] = &coeff; weightsCoeff = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &weights; weightsOut = Graphics::createShaderResourceSet(s);
+            s.shader = &galerkinShader; s.set = 0; one[0] = &coeff; galerkinCoeff = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &weights; galerkinWeights = Graphics::createShaderResourceSet(s);
+            s.shader = &restrictShader; s.set = 2; restrictWeights = Graphics::createShaderResourceSet(s);
+            s.shader = &prolongShader; s.set = 1; prolongWeights = Graphics::createShaderResourceSet(s);
+            s.shader = &smallShader; s.set = 2; smallWeights = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &solution; smallSolution = Graphics::createShaderResourceSet(s);
+            s.set = 0; one[0] = &coeff; smallCoeff = Graphics::createShaderResourceSet(s);
             if (!clearKeys || !cutKeys || !assembleKeys || !assembleCoeff || !smoothCoeff || !smoothSolution || !restrictCoeff || !restrictSolution
-                || !prolongSolution || !coarseCoeff || !coarseSolution || !copySolution || !copyResult) {
+                || !prolongSolution || !coarseCoeff || !coarseSolution || !copySolution || !copyResult || !weightsCoeff || !weightsOut || !galerkinCoeff
+                || !galerkinWeights || !restrictWeights || !prolongWeights || !smallCoeff || !smallSolution || !smallWeights) {
                 if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("LineFill::setInput: 세트", static_cast<uint32_t>(Graphics::lastResult())); }
                 result = StorageBuffer();
                 return false;
@@ -228,7 +249,11 @@ namespace yr {
             levels = n;
             totalPixels = pixels;
             totalKeys = keyWords;
-            for (uint32_t i = 0; i < n; ++i) { levelWidth[i] = ws[i]; levelHeight[i] = hs[i]; pixelOffset[i] = po[i]; keyOffset[i] = ko[i]; }
+            for (uint32_t i = 0; i < n; ++i) { levelWidth[i] = ws[i]; levelHeight[i] = hs[i]; pixelOffset[i] = po[i]; }
+            smallLevel = n - 1;
+            for (uint32_t i = n; i-- > 1;) {
+                if (ws[i] * hs[i] <= SMALL_PIXELS) { smallLevel = i; }
+            }
         }
         else { previousValid = wasRunning; }
 
@@ -269,7 +294,7 @@ namespace yr {
 
     uint64_t LineFill::memorySize() const noexcept {
         if (!result) { return 0; }
-        return uint64_t(totalPixels) * (32 + 16) + uint64_t(totalKeys > 0 ? totalKeys : 1) * 4 + uint64_t(width) * height * 16
+        return uint64_t(totalPixels) * (64 + 16 + 16) + uint64_t(totalKeys > 0 ? totalKeys : 1) * 4 + uint64_t(width) * height * 16
                + uint64_t(segmentCapacity) * SEGMENT_FLOATS * 4;
     }
 
@@ -289,83 +314,128 @@ namespace yr {
             return;
         }
         const uint32_t last = levels - 1;
-        // 1. 수준마다 열쇠 비우기.
+        // 1. 수준 0 열쇠 비우기 → 자르기(선분마다) → 짜기(픽셀마다 5 점 계수·우변).
+        p = LineFillPush{};
+        p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0;
         pass.bindPipeline(clearPipeline);
         pass.bindSet(0, clearKeys);
-        for (uint32_t l = 0; l < levels; ++l) {
-            p = LineFillPush{};
-            p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(keyOffset[l]);
-            pass.push(&p, sizeof(p));
-            pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
-        }
+        pass.push(&p, sizeof(p));
+        pass.dispatch((width + 7) / 8, (height + 7) / 8);
         pass.memoryBarrier();
-        // 2. 자르기(선분마다).
         if (segmentCount > 0) {
+            p = LineFillPush{};
+            p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0; p.a[3] = int32_t(segmentCount);
+            p.c[0] = 1.0f;
             pass.bindPipeline(cutPipeline);
             pass.bindSet(0, cutSegments);
             pass.bindSet(1, cutKeys);
-            for (uint32_t l = 0; l < levels; ++l) {
-                p = LineFillPush{};
-                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(keyOffset[l]); p.a[3] = int32_t(segmentCount);
-                p.c[0] = 1.0f / float(1u << l);
-                pass.push(&p, sizeof(p));
-                pass.dispatch((segmentCount + 63) / 64, 1);
-            }
+            pass.push(&p, sizeof(p));
+            pass.dispatch((segmentCount + 63) / 64, 1);
             pass.memoryBarrier();
         }
-        // 3. 짜기(픽셀마다 계수·우변).
+        p = LineFillPush{};
+        p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0; p.a[3] = 0;
+        p.c[0] = 1.0f;
+        p.c[1] = fillParams.endTaper;
+        for (int c = 0; c < 4; ++c) { p.d[c] = dv[c]; }
         pass.bindPipeline(assemblePipeline);
         pass.bindSet(0, assembleSegments);
         pass.bindSet(1, assembleKeys);
         pass.bindSet(2, assembleCoeff);
-        for (uint32_t l = 0; l < levels; ++l) {
+        pass.push(&p, sizeof(p));
+        pass.dispatch((width + 7) / 8, (height + 7) / 8);
+
+        // 2. 거친 수준 차리기: 수준마다 넘김 무게(BoxMG) → 거친 연산자 Pᵀ·A·P.
+        for (uint32_t l = 0; l < last; ++l) {
+            pass.memoryBarrier();
             p = LineFillPush{};
-            p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(keyOffset[l]); p.a[3] = int32_t(pixelOffset[l]);
-            p.c[0] = 1.0f / float(1u << l);
-            p.c[1] = fillParams.endTaper;
-            for (int c = 0; c < 4; ++c) { p.d[c] = dv[c]; }
+            p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l]);
+            p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]);
+            pass.bindPipeline(weightsPipeline);
+            pass.bindSet(0, weightsCoeff);
+            pass.bindSet(1, weightsOut);
             pass.push(&p, sizeof(p));
             pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+            pass.memoryBarrier();
+            p.b[2] = int32_t(pixelOffset[l + 1]);
+            pass.bindPipeline(galerkinPipeline);
+            pass.bindSet(0, galerkinCoeff);
+            pass.bindSet(1, galerkinWeights);
+            pass.push(&p, sizeof(p));
+            pass.dispatch((levelWidth[l + 1] + 7) / 8, (levelHeight[l + 1] + 7) / 8);
         }
-        pass.memoryBarrier();
 
-        // 4. 첫 추정.
+        // 3. 첫 추정.
+        const uint32_t small = smallLevel;
         const bool fromPrevious = fillParams.start == LineFillStart::PREVIOUS && previousValid;
         if (!fromPrevious) {
-            p = LineFillPush{};
-            p.a[0] = int32_t(levelWidth[last]); p.a[1] = int32_t(levelHeight[last]); p.a[2] = int32_t(pixelOffset[last]); p.a[3] = int32_t(COARSE_SWEEPS);
-            p.b[0] = 1;
-            pass.bindPipeline(coarsePipeline);
-            pass.bindSet(0, coarseCoeff);
-            pass.bindSet(1, coarseSolution);
-            pass.push(&p, sizeof(p));
-            pass.dispatch(1, 1);
-            for (uint32_t l = last; l-- > 0;) {
+            if (levels == 1) {
+                // 한 수준(3×3 이하): 가장 거친 수준 풀이가 곧 첫 추정.
                 pass.memoryBarrier();
                 p = LineFillPush{};
-                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
-                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = 1;
-                pass.bindPipeline(prolongPipeline);
-                pass.bindSet(0, prolongSolution);
+                p.a[0] = int32_t(levelWidth[0]); p.a[1] = int32_t(levelHeight[0]); p.a[2] = 0; p.a[3] = int32_t(COARSE_SWEEPS);
+                p.b[0] = 1;
+                pass.bindPipeline(coarsePipeline);
+                pass.bindSet(0, coarseCoeff);
+                pass.bindSet(1, coarseSolution);
                 pass.push(&p, sizeof(p));
-                pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
-                pass.bindPipeline(smoothPipeline);
-                pass.bindSet(0, smoothCoeff);
-                pass.bindSet(1, smoothSolution);
-                for (uint32_t k = 0; k < START_SWEEPS * 2; ++k) {
+                pass.dispatch(1, 1);
+            }
+            else {
+                // FMG: 우변을 작은 수준 묶음까지 내림 → 묶음이 가장 거친 수준까지 내려 풀고 올라옴 → 수준마다 올려 놓고 GS.
+                for (uint32_t l = 0; l < small; ++l) {
                     pass.memoryBarrier();
                     p = LineFillPush{};
-                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k & 1);
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l]);
+                    p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = int32_t(pixelOffset[l + 1]); p.b[3] = 1;
+                    p.c[0] = l > 0 ? 1.0f : 0.0f;
+                    pass.bindPipeline(restrictPipeline);
+                    pass.bindSet(0, restrictCoeff);
+                    pass.bindSet(1, restrictSolution);
+                    pass.bindSet(2, restrictWeights);
+                    pass.push(&p, sizeof(p));
+                    pass.dispatch((levelWidth[l + 1] + 7) / 8, (levelHeight[l + 1] + 7) / 8);
+                }
+                pass.memoryBarrier();
+                p = LineFillPush{};
+                p.a[0] = int32_t(levelWidth[small]); p.a[1] = int32_t(levelHeight[small]); p.a[2] = int32_t(pixelOffset[small]); p.a[3] = 1;
+                p.b[0] = int32_t(COARSE_SMOOTH_STEPS); p.b[1] = int32_t(COARSE_SWEEPS); p.b[2] = int32_t(START_SWEEPS);
+                pass.bindPipeline(smallPipeline);
+                pass.bindSet(0, smallCoeff);
+                pass.bindSet(1, smallSolution);
+                pass.bindSet(2, smallWeights);
+                pass.push(&p, sizeof(p));
+                pass.dispatch(1, 1);
+                for (uint32_t l = small; l-- > 0;) {
+                    pass.memoryBarrier();
+                    p = LineFillPush{};
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
+                    p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = 1; p.b[3] = int32_t(pixelOffset[l]);
+                    pass.bindPipeline(prolongPipeline);
+                    pass.bindSet(0, prolongSolution);
+                    pass.bindSet(1, prolongWeights);
                     pass.push(&p, sizeof(p));
                     pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                    const uint32_t colors = l == 0 ? 2 : 4;
+                    pass.bindPipeline(smoothPipeline);
+                    pass.bindSet(0, smoothCoeff);
+                    pass.bindSet(1, smoothSolution);
+                    for (uint32_t k = 0; k < START_SWEEPS * colors; ++k) {
+                        pass.memoryBarrier();
+                        p = LineFillPush{};
+                        p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k % colors);
+                        p.b[1] = l > 0 ? 1 : 0;
+                        pass.push(&p, sizeof(p));
+                        pass.dispatch(((levelWidth[l] + 1) / 2 + 7) / 8, ((l == 0 ? levelHeight[l] : (levelHeight[l] + 1) / 2) + 7) / 8);
+                    }
                 }
             }
         }
 
-        // 5. V 사이클.
+        // 4. V 사이클(대칭: 올라올 때 색 차례를 거꾸로). 수준 small 부터 아래는 묶음 셰이더 하나.
         for (uint32_t cycle = 0; cycle < fillParams.cycles; ++cycle) {
             if (levels == 1) {
-                // 한 수준(2×2 이하): 가장 거친 수준 풀이가 곧 풀이.
+                // 한 수준(3×3 이하): 가장 거친 수준 풀이가 곧 풀이.
                 pass.memoryBarrier();
                 p = LineFillPush{};
                 p.a[0] = int32_t(levelWidth[0]); p.a[1] = int32_t(levelHeight[0]); p.a[2] = 0; p.a[3] = int32_t(COARSE_SWEEPS);
@@ -376,63 +446,75 @@ namespace yr {
                 pass.dispatch(1, 1);
                 continue;
             }
-            // 내려감: 수준 l 에서 GS(수준 0 은 지금 해에서, 거친 수준은 0 에서) → 잔차 합을 l + 1 의 우변으로.
-            for (uint32_t l = 0; l < last; ++l) {
+            // 내려감: 수준 l 에서 GS(수준 0 은 지금 해에서, 거친 수준은 0 에서) → 무게 잔차를 l + 1 의 우변으로.
+            for (uint32_t l = 0; l < small; ++l) {
+                const uint32_t colors = l == 0 ? 2 : 4;
+                const uint32_t steps = l == 0 ? fillParams.smoothSteps : COARSE_SMOOTH_STEPS;
                 pass.bindPipeline(smoothPipeline);
                 pass.bindSet(0, smoothCoeff);
                 pass.bindSet(1, smoothSolution);
-                for (uint32_t k = 0; k < fillParams.smoothSteps * 2; ++k) {
+                for (uint32_t k = 0; k < steps * colors; ++k) {
                     pass.memoryBarrier();
                     p = LineFillPush{};
-                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k & 1);
-                    p.b[0] = (l > 0 && k == 0) ? 1 : 0;
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k % colors);
+                    p.b[0] = (l > 0 && k < colors) ? 1 : 0;
+                    p.b[1] = l > 0 ? 1 : 0;
                     pass.push(&p, sizeof(p));
-                    pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                    pass.dispatch(((levelWidth[l] + 1) / 2 + 7) / 8, ((l == 0 ? levelHeight[l] : (levelHeight[l] + 1) / 2) + 7) / 8);
                 }
                 pass.memoryBarrier();
                 p = LineFillPush{};
-                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
-                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]);
+                p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l]);
+                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = int32_t(pixelOffset[l + 1]); p.b[3] = 0;
+                p.c[0] = l > 0 ? 1.0f : 0.0f;
+                p.c[1] = l == 0 ? 1.0f : 0.0f;   // 수준 0 GS 가 검은 칸으로 끝남 → 검은 칸 잔차 0
                 pass.bindPipeline(restrictPipeline);
                 pass.bindSet(0, restrictCoeff);
                 pass.bindSet(1, restrictSolution);
+                pass.bindSet(2, restrictWeights);
                 pass.push(&p, sizeof(p));
                 pass.dispatch((levelWidth[l + 1] + 7) / 8, (levelHeight[l + 1] + 7) / 8);
             }
-            // 가장 거친 수준: 0 에서 풂.
+            // 작은 수준 묶음: 수준 small 부터 가장 거친 수준까지 V 사이클 아랫부분(해 0 에서).
             pass.memoryBarrier();
             p = LineFillPush{};
-            p.a[0] = int32_t(levelWidth[last]); p.a[1] = int32_t(levelHeight[last]); p.a[2] = int32_t(pixelOffset[last]); p.a[3] = int32_t(COARSE_SWEEPS);
-            p.b[0] = 1;
-            pass.bindPipeline(coarsePipeline);
-            pass.bindSet(0, coarseCoeff);
-            pass.bindSet(1, coarseSolution);
+            p.a[0] = int32_t(levelWidth[small]); p.a[1] = int32_t(levelHeight[small]); p.a[2] = int32_t(pixelOffset[small]); p.a[3] = 0;
+            p.b[0] = int32_t(COARSE_SMOOTH_STEPS); p.b[1] = int32_t(COARSE_SWEEPS); p.b[2] = int32_t(START_SWEEPS);
+            pass.bindPipeline(smallPipeline);
+            pass.bindSet(0, smallCoeff);
+            pass.bindSet(1, smallSolution);
+            pass.bindSet(2, smallWeights);
             pass.push(&p, sizeof(p));
             pass.dispatch(1, 1);
-            // 올라옴: 거친 해를 쌍선형으로 더한 뒤 GS.
-            for (uint32_t l = last; l-- > 0;) {
+            // 올라옴: 거친 해를 넘김 무게로 더한 뒤 GS(색 거꾸로).
+            for (uint32_t l = small; l-- > 0;) {
                 pass.memoryBarrier();
                 p = LineFillPush{};
                 p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(pixelOffset[l + 1]);
-                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = 0;
+                p.b[0] = int32_t(levelWidth[l + 1]); p.b[1] = int32_t(levelHeight[l + 1]); p.b[2] = 0; p.b[3] = int32_t(pixelOffset[l]);
                 pass.bindPipeline(prolongPipeline);
                 pass.bindSet(0, prolongSolution);
+                pass.bindSet(1, prolongWeights);
                 pass.push(&p, sizeof(p));
                 pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                const uint32_t colors = l == 0 ? 2 : 4;
+                const uint32_t steps = l == 0 ? fillParams.smoothSteps : COARSE_SMOOTH_STEPS;
                 pass.bindPipeline(smoothPipeline);
                 pass.bindSet(0, smoothCoeff);
                 pass.bindSet(1, smoothSolution);
-                for (uint32_t k = 0; k < fillParams.smoothSteps * 2; ++k) {
+                for (uint32_t k = 0; k < steps * colors; ++k) {
                     pass.memoryBarrier();
                     p = LineFillPush{};
-                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]); p.a[3] = int32_t(k & 1);
+                    p.a[0] = int32_t(levelWidth[l]); p.a[1] = int32_t(levelHeight[l]); p.a[2] = int32_t(pixelOffset[l]);
+                    p.a[3] = int32_t(colors - 1 - k % colors);
+                    p.b[1] = l > 0 ? 1 : 0;
                     pass.push(&p, sizeof(p));
-                    pass.dispatch((levelWidth[l] + 7) / 8, (levelHeight[l] + 7) / 8);
+                    pass.dispatch(((levelWidth[l] + 1) / 2 + 7) / 8, ((l == 0 ? levelHeight[l] : (levelHeight[l] + 1) / 2) + 7) / 8);
                 }
             }
         }
 
-        // 6. 결과로 옮김.
+        // 5. 결과로 옮김.
         pass.memoryBarrier();
         p = LineFillPush{};
         p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0;

@@ -1,0 +1,155 @@
+#version 450
+#extension GL_KHR_memory_scope_semantics : require
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H3) 작은 수준 묶음: 작업 묶음 하나(256 스레드)가 수준 s(거친 수준, 픽셀 SMALL_PIXELS 이하)부터 가장 거친
+// 수준까지를 한 디스패치에서 풂(수준마다 디스패치·배리어를 걸면 그 몫이 셈보다 커서). 수준 크기·시작은 (n + 1) / 2 씩 이어 셈(노드와 같음).
+// 해·계수는 전역 버퍼 그대로(같은 묶음 안이라 저장 버퍼 의미의 controlBarrier 로 보임).
+//   mode 0(V 사이클 아랫부분): 수준 s 의 우변은 위에서 내린 잔차, 해는 0 에서. 내려가며 4 색 GS steps 번 + 무게 잔차 내림, 가장 거친 수준
+//          GS coarseSweeps 번(0 에서), 올라오며 넘김 무게로 더함 + 색 거꾸로 GS steps 번.
+//   mode 1(FMG 아랫부분): 수준 s 의 우변은 위에서 내린 원래 우변. 가장 거친 수준까지 우변을 내려 0 에서 풀고, 올라오며 넘김 무게로 놓음 + GS
+//          startSweeps 번.
+// 세트 0 = 계수(거친 우변 씀), 세트 1 = 해, 세트 2 = 무게. push.a: x = 수준 s 너비, y = 높이, z = 픽셀 시작, w = mode.
+// push.b: x = steps, y = coarseSweeps, z = startSweeps.
+#define YR_LINE_FILL_WEIGHTS
+#include "line_fill_layout.glsl"
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0, std430) buffer Coeff { vec4 v[]; } coeff;
+layout(set = 1, binding = 0, std430) buffer U { vec4 v[]; } u;
+layout(set = 2, binding = 0, std430) readonly buffer Weights { vec4 v[]; } weights;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+#include "line_fill_stencil.glsl"
+
+#define MAX_SMALL_LEVELS 16
+int LW[MAX_SMALL_LEVELS], LH[MAX_SMALL_LEVELS], LO[MAX_SMALL_LEVELS];
+
+// 묶음 안 동기화 + 저장 버퍼 쓰기 보이기(SPIR-V OpControlBarrier 하나 — WGSL storageBarrier).
+void sync() {
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeWorkgroup, gl_StorageSemanticsBuffer, gl_SemanticsAcquireRelease);
+}
+
+// 수준 l 의 한 색(0 ~ 3) GS. zero 면 이 색보다 뒤 색 이웃을 0 으로 읽음(해를 0 에서 시작하는 첫 훑기).
+void smoothColor(int l, int color, bool zero) {
+    int W = LW[l], H = LH[l];
+    int gw = (W + 1) / 2, gh = (H + 1) / 2;
+    uint wd = uint(W);
+    bool hx = !zero || (color ^ 1) < color;
+    bool hy = !zero || (color ^ 2) < color;
+    bool hd = !zero || (color ^ 3) < color;
+    for (int n = int(gl_LocalInvocationIndex); n < gw * gh; n += 256) {
+        ivec2 p = ivec2(n % gw, n / gw) * 2 + ivec2(color & 1, color >> 1);
+        if (p.x >= W || p.y >= H) { continue; }
+        uint i = uint(LO[l] + p.y * W + p.x);
+        vec4 k0 = coeff.v[4u * i];
+        vec4 k1 = coeff.v[4u * i + 1u];
+        vec4 s = coeff.v[4u * i + 2u];
+        if (hx) {
+            if (k0.x != 0.0) { s += k0.x * u.v[i + 1u]; }
+            if (k0.y != 0.0) { s += k0.y * u.v[i - 1u]; }
+        }
+        if (hy) {
+            if (k0.z != 0.0) { s += k0.z * u.v[i + wd]; }
+            if (k0.w != 0.0) { s += k0.w * u.v[i - wd]; }
+        }
+        if (hd) {
+            if (k1.x != 0.0) { s += k1.x * u.v[i + wd + 1u]; }
+            if (k1.y != 0.0) { s += k1.y * u.v[i + wd - 1u]; }
+            if (k1.z != 0.0) { s += k1.z * u.v[i - wd + 1u]; }
+            if (k1.w != 0.0) { s += k1.w * u.v[i - wd - 1u]; }
+        }
+        u.v[i] = s / coeff.v[4u * i + 3u].x;
+    }
+    sync();
+}
+
+// 수준 l → l + 1 내림(Pᵀ): residual 이면 b − A·u, 아니면 b.
+void restrictLevel(int l, bool residual) {
+    int W = LW[l], H = LH[l], Wc = LW[l + 1], Hc = LH[l + 1];
+    uint base = uint(LO[l]);
+    for (int n = int(gl_LocalInvocationIndex); n < Wc * Hc; n += 256) {
+        ivec2 I = ivec2(n % Wc, n / Wc);
+        vec4 r = vec4(0.0);
+        for (int py = -1; py <= 1; ++py) {
+            for (int px = -1; px <= 1; ++px) {
+                ivec2 p = I * 2 + ivec2(px, py);
+                float wi = yrLineFillWeight(base, W, H, p, I);
+                if (wi == 0.0) { continue; }
+                uint i = base + uint(p.y * W + p.x);
+                vec4 rp = coeff.v[4u * i + 2u];
+                if (residual) {
+                    rp -= coeff.v[4u * i + 3u].x * u.v[i];
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            if (dx == 0 && dy == 0) { continue; }
+                            float k = yrLineFillCouple(base, W, H, p, dx, dy);
+                            if (k != 0.0) { rp += k * u.v[uint(int(i) + dy * W + dx)]; }
+                        }
+                    }
+                }
+                r += wi * rp;
+            }
+        }
+        coeff.v[4u * uint(LO[l + 1] + n) + 2u] = r;
+    }
+    sync();
+}
+
+// 수준 l + 1 → l 올림(P): add 면 더함, 아니면 놓음.
+void prolongLevel(int l, bool add) {
+    int W = LW[l], H = LH[l], Wc = LW[l + 1];
+    for (int n = int(gl_LocalInvocationIndex); n < W * H; n += 256) {
+        ivec2 p = ivec2(n % W, n / W);
+        uint i = uint(LO[l] + n);
+        vec4 w = weights.v[i];
+        ivec2 c0 = p >> 1;
+        uint cb = uint(LO[l + 1] + c0.y * Wc + c0.x);
+        vec4 e = w.x * u.v[cb];
+        if (w.y != 0.0) { e += w.y * u.v[cb + 1u]; }
+        if (w.z != 0.0) { e += w.z * u.v[cb + uint(Wc)]; }
+        if (w.w != 0.0) { e += w.w * u.v[cb + uint(Wc) + 1u]; }
+        u.v[i] = add ? u.v[i] + e : e;
+    }
+    sync();
+}
+
+void main() {
+    int count = 0;
+    int w = pc.a.x, h = pc.a.y, o = pc.a.z;
+    for (;;) {
+        LW[count] = w; LH[count] = h; LO[count] = o;
+        ++count;
+        if ((w <= 3 && h <= 3) || count == MAX_SMALL_LEVELS) { break; }
+        o += w * h;
+        w = (w + 1) / 2;
+        h = (h + 1) / 2;
+    }
+    int last = count - 1;
+    if (pc.a.w == 1) {
+        for (int l = 0; l < last; ++l) { restrictLevel(l, false); }
+        for (int k = 0; k < pc.b.y; ++k) {
+            for (int c = 0; c < 4; ++c) { smoothColor(last, c, k == 0); }
+        }
+        for (int l = last - 1; l >= 0; --l) {
+            prolongLevel(l, false);
+            for (int k = 0; k < pc.b.z; ++k) {
+                for (int c = 0; c < 4; ++c) { smoothColor(l, c, false); }
+            }
+        }
+        return;
+    }
+    for (int l = 0; l < last; ++l) {
+        for (int k = 0; k < pc.b.x; ++k) {
+            for (int c = 0; c < 4; ++c) { smoothColor(l, c, k == 0); }
+        }
+        restrictLevel(l, true);
+    }
+    for (int k = 0; k < pc.b.y; ++k) {
+        for (int c = 0; c < 4; ++c) { smoothColor(last, c, k == 0); }
+    }
+    for (int l = last - 1; l >= 0; --l) {
+        prolongLevel(l, true);
+        for (int k = 0; k < pc.b.x; ++k) {
+            for (int c = 3; c >= 0; --c) { smoothColor(l, c, false); }
+        }
+    }
+}

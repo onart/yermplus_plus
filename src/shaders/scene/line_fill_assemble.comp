@@ -75,6 +75,8 @@ void main() {
         rhs = pc.d;
     }
     uint i = uint(pc.a.w + p.y * W + p.x);
-    coeff.v[2u * i] = vec4(couple[0], couple[2], diag, 0.0);
-    coeff.v[2u * i + 1u] = rhs;
+    coeff.v[4u * i] = vec4(couple[0], couple[1], couple[2], couple[3]);
+    coeff.v[4u * i + 1u] = vec4(0.0);
+    coeff.v[4u * i + 2u] = rhs;
+    coeff.v[4u * i + 3u] = vec4(diag, 0.0, 0.0, 0.0);
 }

@@ -1,22 +1,27 @@
 #ifndef YR_LINE_FILL_GPU_H_
 #define YR_LINE_FILL_GPU_H_
 
-// 선 입력 조화 채우기 GPU 판(SI-H2): LineFill 노드가 컴퓨트 멀티그리드로 yr_line_fill.h 의 식(Shortley–Weller 변 잘림 + 열린 끝 테이퍼)을 풉니다.
+// 선 입력 조화 채우기 GPU 판(SI-H2·H3): LineFill 노드가 컴퓨트 멀티그리드로 yr_line_fill.h 의 식(Shortley–Weller 변 잘림 + 열린 끝 테이퍼)을 풉니다.
 // 식·좌표·세기는 yr_line_fill.h 머리말. 준고급 GfxFeature::COMPUTE·STORAGE_BUFFER 가 있어야 합니다(Vulkan·D3D11·D3D12·GL·WebGPU —
 // GLES3·WebGL2 는 create 가 false).
 //
 //   입력   setInput: CPU 의 선 목록(LineFillInput)을 프레임마다 받아 선분 표(선분마다 64 바이트: 양 끝 좌표·선 길이 자리·닫힘·양 끝 값)를
 //          저장 버퍼에 올립니다. 길이 0 인 선분은 뺍니다. 선분은 65535 개 이하.
-//   수준   0 = 원본 크기, 반씩(올림) 너비·높이가 모두 2 이하가 될 때까지. 수준 l 의 좌표 = 고운 좌표 / 2^l. 수준마다 선을 다시 잘라 식을 다시
-//          짭니다(재이산화 — 끝 세기 β 는 고운 픽셀 길이로 재어 수준과 무관). 원형(SI-H2) 비교에서 뭉침 Galerkin(수렴률 0.93 ~ 0.99)보다
-//          훨씬 빨라(0.31 ~ 0.39) 고른 꼴.
-//   차례   (record) 수준마다 잘림 열쇠 비우기 → 선분마다 자르기(atomicMin 열쇠) → 픽셀마다 짜기(계수·우변 — 열쇠의 선분에서 θ·β·값을 다시
-//          셈) → 첫 추정(COARSE: 가장 거친 수준 풀이 후 수준마다 쌍선형 올림·놓음 + 가우스–자이델 4 번 / PREVIOUS: 앞 프레임 해) →
-//          V 사이클 cycles 번(내려가며 레드블랙 GS smoothSteps 번 + 잔차 합 내림, 가장 거친 수준은 묶음 하나 공유 메모리 GS
-//          COARSE_SWEEPS 번, 올라오며 쌍선형 올림·더함 + GS smoothSteps 번) → 결과로 옮김.
+//   수준   정점 중심: 수준 l + 1 의 점 I 는 수준 l 의 점 2I, 너비·높이 (n + 1) / 2 씩 모두 3 이하가 될 때까지. 선을 자르고 식을 짜는 것은
+//          수준 0 만이고, 거친 수준 연산자는 Pᵀ·A·P(Galerkin, 9 점 대칭)이며 넘김 P 는 연산자 의존 보간(BoxMG, Dendy)입니다.
+//          SI-H3 에서 수준마다 다시 짜던 꼴(재이산화)이 거친 수준에서 획이 사라지면 발산해(그림 가장자리 6 px 안 획: 사이클마다 ×3)
+//          바꿈. 원형 비교(256², 장면 넷)에서 수렴률 0.14 ~ 0.19 — 재이산화 0.22 ~ 0.35(발산 장면 3.2)·쌍선형 Galerkin 0.47 ~ 0.58.
+//   차례   (record) 수준 0 잘림 열쇠 비우기 → 선분마다 자르기(atomicMin 열쇠) → 픽셀마다 짜기(5 점 계수·우변 — 열쇠의 선분에서 θ·β·값을
+//          다시 셈) → 수준마다 넘김 무게 → 거친 연산자 → 첫 추정(COARSE: 우변을 가장 거친 수준까지 내려 풀고 수준마다 올려 놓음 +
+//          가우스–자이델 START_SWEEPS 번 / PREVIOUS: 앞 프레임 해) → V 사이클 cycles 번(내려가며 GS — 수준 0 레드블랙 smoothSteps 번,
+//          거친 수준 4 색 COARSE_SMOOTH_STEPS 번 — + 무게 잔차 내림 Pᵀ, 올라오며 P 로 더함 + 색 거꾸로 GS) → 결과로 옮김.
+//          SMALL_PIXELS 이하인 거친 수준부터 가장 거친 수준(GS COARSE_SWEEPS 번)까지는 작업 묶음 하나가 한 디스패치에서 풂(수준마다
+//          디스패치·배리어를 걸면 그 몫이 셈보다 큼). 한 수준(3×3 이하)이면 그 수준을 묶음 하나 공유 메모리 GS 로.
 //          선이 그림의 변을 하나도 세기 > 0 으로 자르지 않으면(CPU 가 setInput 에서 같은 교차를 훑어 판정) 결과를 기본값으로만 채웁니다.
 //   결과   output(): 픽셀마다 vec4(앞 channels 성분이 값, 남는 성분은 꼭짓점 값 0 의 조화 채우기 — 기본값만 채울 때는 기본값)인 저장 버퍼.
-//   메모리 픽셀(모든 수준 합 ≈ 4/3 × 픽셀) × (계수 32 + 해 16 + 열쇠 ≤ 16) + 결과 픽셀 × 16 + 선분 용량 × 64.
+//   메모리 픽셀(모든 수준 합 ≈ 4/3 × 픽셀) × (계수 64 + 해 16 + 무게 16) + 수준 0 픽셀 × (열쇠 ≤ 16 + 결과 16) + 선분 용량 × 64.
+//   성능   SI-H3(RTX 4070 SUPER vulkan, 1024², 장면 셋): 차리기 ≈ 1.0 ms, COARSE 첫 추정 ≈ 0.8 ms, 사이클 ≈ 1.56 ms —
+//          COARSE + 4 사이클 ≈ 8.0 ms(기준 대비 최대 오차 1e-3 ~ 3e-3), PREVIOUS + 1 사이클 ≈ 2.5 ms.
 //   노드   이 노드(ComputeGraph)를 결과를 읽는 노드 앞에 윗단이 겁니다. 선이 바뀌면 그 프레임 tick 에서 setInput 을 다시 부릅니다(크기가
 //          같으면 버퍼를 그대로 둠 — PREVIOUS 가 앞 해를 씀).
 //   스레드 tick 스레드 전용(record 는 기록 콜백).
@@ -35,10 +40,14 @@ namespace yr {
         static constexpr uint32_t MAX_SEGMENTS = 65535;
         static constexpr uint32_t MAX_CYCLES = 64;
         static constexpr uint32_t MAX_SMOOTH_STEPS = 16;
-        /// 가장 거친 수준(2×2 이하)의 GS 횟수.
+        /// 가장 거친 수준(3×3 이하)의 GS 횟수.
         static constexpr uint32_t COARSE_SWEEPS = 64;
-        /// COARSE 첫 추정에서 수준마다 올린 뒤 GS 횟수.
-        static constexpr uint32_t START_SWEEPS = 4;
+        /// COARSE 첫 추정에서 수준마다 올린 뒤 GS 횟수(SI-H3 측정: 2 ~ 8 이 오차에 거의 차이 없음 — 가장 싼 1).
+        static constexpr uint32_t START_SWEEPS = 1;
+        /// 거친 수준(1 이상)에서 내려갈 때·올라올 때 4 색 GS 횟수(SI-H3 측정: 1 이면 사이클 수렴이 크게 나빠짐).
+        static constexpr uint32_t COARSE_SMOOTH_STEPS = 2;
+        /// 이 픽셀 수 이하인 거친 수준부터는 작업 묶음 하나가 한 디스패치에서 풂(line_fill_small.comp).
+        static constexpr uint32_t SMALL_PIXELS = 4096;
 
         LineFill();
         ~LineFill() override;
@@ -65,22 +74,27 @@ namespace yr {
         void record(ComputePass& pass) override;
 
         static constexpr uint32_t MAX_LEVELS = 20;
-        ShaderModule clearShader, cutShader, assembleShader, smoothShader, restrictShader, prolongShader, coarseShader, copyShader;
-        ComputePipeline clearPipeline, cutPipeline, assemblePipeline, smoothPipeline, restrictPipeline, prolongPipeline, coarsePipeline, copyPipeline;
+        ShaderModule clearShader, cutShader, assembleShader, smoothShader, restrictShader, prolongShader, coarseShader, copyShader, weightsShader, galerkinShader, smallShader;
+        ComputePipeline clearPipeline, cutPipeline, assemblePipeline, smoothPipeline, restrictPipeline, prolongPipeline, coarsePipeline, copyPipeline,
+                        weightsPipeline, galerkinPipeline, smallPipeline;
         // 자원(setInput)
         uint32_t width = 0, height = 0, levels = 0;
-        uint32_t levelWidth[MAX_LEVELS] = {}, levelHeight[MAX_LEVELS] = {}, pixelOffset[MAX_LEVELS] = {}, keyOffset[MAX_LEVELS] = {};
+        uint32_t levelWidth[MAX_LEVELS] = {}, levelHeight[MAX_LEVELS] = {}, pixelOffset[MAX_LEVELS] = {};
+        uint32_t smallLevel = 0;     // 작은 수준 묶음이 맡는 첫 수준(수준이 둘 이상일 때 1 이상)
         uint32_t totalPixels = 0, totalKeys = 0, segmentCapacity = 0, segmentCount = 0;
         StorageBuffer segments;      // CPU 가 올림(fixed = false)
-        StorageBuffer keys, coeff, solution, result;
+        StorageBuffer keys, coeff, solution, weights, result;   // weights: 넘김 무게(수준 픽셀 시작과 같은 자리)
         Array<float> staging;        // 선분 표(선분마다 float 16)
         // 세트(셰이더마다 0 ~ 2 — WebGPU 는 push 상수가 그룹 3)
         ShaderResourceSet clearKeys;
         ShaderResourceSet cutSegments, cutKeys;
         ShaderResourceSet assembleSegments, assembleKeys, assembleCoeff;
         ShaderResourceSet smoothCoeff, smoothSolution;
-        ShaderResourceSet restrictCoeff, restrictSolution;
-        ShaderResourceSet prolongSolution;
+        ShaderResourceSet restrictCoeff, restrictSolution, restrictWeights;
+        ShaderResourceSet prolongSolution, prolongWeights;
+        ShaderResourceSet weightsCoeff, weightsOut;
+        ShaderResourceSet galerkinCoeff, galerkinWeights;
+        ShaderResourceSet smallCoeff, smallSolution, smallWeights;
         ShaderResourceSet coarseCoeff, coarseSolution;
         ShaderResourceSet copySolution, copyResult;
         LineFillParams fillParams;

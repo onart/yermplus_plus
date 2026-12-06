@@ -1,0 +1,69 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H3) 넘김 무게: 고운 수준 픽셀마다 연산자 의존 보간(BoxMG, Dendy) 무게를 거친 점 넷에 대해.
+//   짝·짝(거친 점 위) 1. 가로 사이(x 홀·y 짝): 스텐실을 세로로 접어 w = (왼 열 결합 합) / (C − 위·아래 결합), 오른쪽도 같게.
+//   세로 사이: 가로로 접어 같게. 홀·홀: 이웃 여덟의 무게(가로·세로 사이 이웃은 이 자리에서 다시 셈)를 결합으로 모아 / C.
+//   거친 점이 그림 밖(마지막 짝수 줄 다음)이면 그 무게 0.
+// 세트 0 = 계수(읽음), 세트 1 = 무게(씀). push.a: x = 고운 너비, y = 고운 높이, z = 고운 픽셀 시작, w = 무게 시작.
+// push.b: x = 거친 너비, y = 거친 높이.
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Coeff { vec4 v[]; } coeff;
+layout(set = 1, binding = 0, std430) writeonly buffer Weights { vec4 v[]; } weights;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+#include "line_fill_stencil.glsl"
+
+// 짝·짝, 가로 사이, 세로 사이 점 q 의 무게(q 의 거친 점 넷 기준, 밖 거친 점 무게는 0).
+vec4 edgeWeights(ivec2 q) {
+    int W = pc.a.x, H = pc.a.y;
+    uint base = uint(pc.a.z);
+    bool ox = (q.x & 1) == 1, oy = (q.y & 1) == 1;
+    bool hasE = (q.x >> 1) + 1 < pc.b.x, hasS = (q.y >> 1) + 1 < pc.b.y;
+    if (!ox && !oy) { return vec4(1.0, 0.0, 0.0, 0.0); }
+    float C = coeff.v[4u * (base + uint(q.y * W + q.x)) + 3u].x;
+    if (ox) {
+        float den = C - yrLineFillCouple(base, W, H, q, 0, -1) - yrLineFillCouple(base, W, H, q, 0, 1);
+        den = abs(den) > 1e-30 ? den : 1.0;
+        float wl = yrLineFillCouple(base, W, H, q, -1, -1) + yrLineFillCouple(base, W, H, q, -1, 0) + yrLineFillCouple(base, W, H, q, -1, 1);
+        float wr = yrLineFillCouple(base, W, H, q, 1, -1) + yrLineFillCouple(base, W, H, q, 1, 0) + yrLineFillCouple(base, W, H, q, 1, 1);
+        return vec4(wl / den, hasE ? wr / den : 0.0, 0.0, 0.0);
+    }
+    float den = C - yrLineFillCouple(base, W, H, q, -1, 0) - yrLineFillCouple(base, W, H, q, 1, 0);
+    den = abs(den) > 1e-30 ? den : 1.0;
+    float wu = yrLineFillCouple(base, W, H, q, -1, -1) + yrLineFillCouple(base, W, H, q, 0, -1) + yrLineFillCouple(base, W, H, q, 1, -1);
+    float wd = yrLineFillCouple(base, W, H, q, -1, 1) + yrLineFillCouple(base, W, H, q, 0, 1) + yrLineFillCouple(base, W, H, q, 1, 1);
+    return vec4(wu / den, 0.0, hasS ? wd / den : 0.0, 0.0);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = pc.a.x, H = pc.a.y;
+    if (p.x >= W || p.y >= H) { return; }
+    uint base = uint(pc.a.z);
+    vec4 w;
+    if ((p.x & 1) == 1 && (p.y & 1) == 1) {
+        float s[4] = float[4](0.0, 0.0, 0.0, 0.0);
+        ivec2 c0 = p >> 1;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0) { continue; }
+                float k = yrLineFillCouple(base, W, H, p, dx, dy);
+                if (k == 0.0) { continue; }
+                ivec2 q = p + ivec2(dx, dy);
+                vec4 wq = edgeWeights(q);
+                ivec2 q0 = q >> 1;
+                for (int a = 0; a < 4; ++a) {
+                    ivec2 t = q0 + ivec2(a & 1, a >> 1) - c0;
+                    if (t.x >= 0 && t.x <= 1 && t.y >= 0 && t.y <= 1) { s[t.x + 2 * t.y] += k * wq[a]; }
+                }
+            }
+        }
+        float C = coeff.v[4u * (base + uint(p.y * W + p.x)) + 3u].x;
+        C = abs(C) > 1e-30 ? C : 1.0;
+        bool hasE = c0.x + 1 < pc.b.x, hasS = c0.y + 1 < pc.b.y;
+        w = vec4(s[0], hasE ? s[1] : 0.0, hasS ? s[2] : 0.0, hasE && hasS ? s[3] : 0.0) / C;
+    }
+    else { w = edgeWeights(p); }
+    weights.v[uint(pc.a.w + p.y * W + p.x)] = w;
+}

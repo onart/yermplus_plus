@@ -681,10 +681,10 @@ node LINE_FILL
   work  SI
 
 node LINE_FILL_GPU
-  what  선 입력 조화 채우기 GPU 노드 LineFill(SI-H2): 수준마다 선분 자르기(atomicMin 열쇠)·짜기 → 재이산화 멀티그리드 V 사이클(레드블랙 GS·합 내림·쌍선형 올림·공유 메모리 거친 풀이), 첫 추정 COARSE·PREVIOUS
+  what  선 입력 조화 채우기 GPU 노드 LineFill(SI-H2·H3): 수준 0 선분 자르기(atomicMin 열쇠)·짜기 → BoxMG 넘김 무게·Galerkin 거친 연산자(정점 중심, 9 점) → 멀티그리드 V 사이클(수준 0 레드블랙·거친 수준 4 색 GS, 무게 내림·올림, 작은 수준은 작업 묶음 하나), 첫 추정 COARSE(FMG)·PREVIOUS
   needs LINE_FILL GFX LOG
   file  src/scene/yr_line_fill_gpu.h src/scene/yr_line_fill_gpu.cpp src/shaders/scene/line_fill_*
-  test  gpu/linefill
+  test  gpu/linefill gpu/linefillperf
   work  SI
 
 node LIGHT2D

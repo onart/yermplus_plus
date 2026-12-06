@@ -1,6 +1,6 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 선 입력 조화 채우기(LineFill, SI-H2) 가장 거친 수준 풀이: 작업 묶음 하나(8×8 — 수준은 8×8 이하)가 공유 메모리에서 레드블랙
+// 선 입력 조화 채우기(LineFill, SI-H2·H3) 가장 거친 수준 풀이: 작업 묶음 하나(8×8 — 수준은 8×8 이하)가 공유 메모리에서 9 점 4 색
 // 가우스–자이델을 sweeps 번. zeroInit 이면 해를 0 에서, 아니면 버퍼의 해에서 시작.
 // 세트 0 = 계수(읽음), 세트 1 = 해. push.a: x = 너비, y = 높이, z = 이 수준 픽셀 시작, w = sweeps. push.b.x = zeroInit.
 #include "line_fill_layout.glsl"
@@ -9,6 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0, std430) readonly buffer Coeff { vec4 v[]; } coeff;
 layout(set = 1, binding = 0, std430) buffer U { vec4 v[]; } u;
 layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+#include "line_fill_stencil.glsl"
 
 shared vec4 su[64];
 
@@ -17,29 +18,31 @@ void main() {
     int W = pc.a.x, H = pc.a.y;
     bool inside = p.x < W && p.y < H;
     int own = p.y * 8 + p.x;
-    uint i = uint(pc.a.z + p.y * W + p.x);
-    vec4 co = vec4(0.0, 0.0, 1.0, 0.0);
+    uint base = uint(pc.a.z);
+    uint i = base + uint(p.y * W + p.x);
+    float C = 1.0;
+    float k[9] = float[9](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     vec4 b = vec4(0.0);
-    float left = 0.0, up = 0.0;
     vec4 start = vec4(0.0);
     if (inside) {
-        co = coeff.v[2u * i];
-        b = coeff.v[2u * i + 1u];
-        if (p.x > 0) { left = coeff.v[2u * (i - 1u)].x; }
-        if (p.y > 0) { up = coeff.v[2u * (i - uint(W))].y; }
+        C = coeff.v[4u * i + 3u].x;
+        b = coeff.v[4u * i + 2u];
+        for (int n = 0; n < 9; ++n) {
+            if (n != 4) { k[n] = yrLineFillCouple(base, W, H, p, n % 3 - 1, n / 3 - 1); }
+        }
         if (pc.b.x == 0) { start = u.v[i]; }
     }
     su[own] = start;
     barrier();
-    for (int k = 0; k < pc.a.w; ++k) {
-        for (int color = 0; color < 2; ++color) {
-            if (inside && ((p.x + p.y) & 1) == color) {
-                vec4 s = b;
-                if (p.x < W - 1) { s += co.x * su[own + 1]; }
-                if (p.x > 0) { s += left * su[own - 1]; }
-                if (p.y < H - 1) { s += co.y * su[own + 8]; }
-                if (p.y > 0) { s += up * su[own - 8]; }
-                su[own] = s / co.z;
+    int color = (p.y & 1) * 2 + (p.x & 1);
+    for (int s = 0; s < pc.a.w; ++s) {
+        for (int c = 0; c < 4; ++c) {
+            if (inside && color == c) {
+                vec4 acc = b;
+                for (int n = 0; n < 9; ++n) {
+                    if (k[n] != 0.0) { acc += k[n] * su[own + (n / 3 - 1) * 8 + (n % 3 - 1)]; }
+                }
+                su[own] = acc / C;
             }
             barrier();
         }

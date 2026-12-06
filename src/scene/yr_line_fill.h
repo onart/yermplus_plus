@@ -68,8 +68,9 @@ namespace yr {
         float defaultValue[LineFillVertex::MAX_CHANNELS] = { 0.0f, 0.0f, 0.0f, 0.0f };
         /// GPU 만(CPU 정답은 무시): V 사이클 횟수(0 ~ 64, 임시 기본 4 — SI-H3 측정으로 정함).
         uint32_t cycles = 4;
-        /// GPU 만: 수준마다 내려갈 때·올라올 때 레드블랙 가우스–자이델 횟수(1 ~ 16).
-        uint32_t smoothSteps = 2;
+        /// GPU 만: 수준 0(원본 크기)에서 내려갈 때·올라올 때 레드블랙 가우스–자이델 횟수(1 ~ 16). SI-H3 측정(1024², 장면 셋)에서 2 로 늘려도
+        /// 오차가 그대로라 기본 1. 거친 수준은 LineFill::COARSE_SMOOTH_STEPS.
+        uint32_t smoothSteps = 1;
         /// GPU 만: 첫 추정.
         LineFillStart start = LineFillStart::COARSE;
     };

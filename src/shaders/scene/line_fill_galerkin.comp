@@ -1,0 +1,73 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 선 입력 조화 채우기(LineFill, SI-H3) 거친 연산자 Pᵀ·A·P(Galerkin): 거친 점 I 마다 자기 고운 받침(2I ± 1)의 점 p 와 그 이웃 q 를 훑어
+// A_c(I, J) = Σ w_I(p)·A(p, q)·w_J(q) 를 J = I 와 이웃 여덟에 대해 모아 거친 계수 칸(line_fill_layout.glsl)에 씀(대칭이지만 이웃 칸을 읽지
+// 않게 여덟을 다 셈 — 읽기는 같고 셈만 늘어남).
+// 거친 우변은 건드리지 않음(내림이 씀).
+// 세트 0 = 계수(고운 수준 읽음·거친 수준 씀), 세트 1 = 무게(읽음). push.a: x = 고운 너비, y = 고운 높이, z = 고운 픽셀 시작, w = 무게 시작.
+// push.b: x = 거친 너비, y = 거친 높이, z = 거친 픽셀 시작.
+#define YR_LINE_FILL_WEIGHTS
+#include "line_fill_layout.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer Coeff { vec4 v[]; } coeff;
+layout(set = 1, binding = 0, std430) readonly buffer Weights { vec4 v[]; } weights;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+#include "line_fill_stencil.glsl"
+
+void main() {
+    ivec2 I = ivec2(gl_GlobalInvocationID.xy);
+    int Wc = pc.b.x, Hc = pc.b.y;
+    if (I.x >= Wc || I.y >= Hc) { return; }
+    int W = pc.a.x, H = pc.a.y;
+    uint base = uint(pc.a.z), wbase = uint(pc.a.w);
+    // acc[(J.y − I.y + 1)·3 + J.x − I.x + 1] = A_c(I, J).
+    float acc[9] = float[9](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    // 받침 이웃 고운 점 q = 2I + (−2 ~ 2) 의 무게를 한 번만 읽음(밖은 0).
+    vec4 wq[25];
+    for (int qy = 0; qy < 5; ++qy) {
+        for (int qx = 0; qx < 5; ++qx) {
+            ivec2 q = I * 2 + ivec2(qx - 2, qy - 2);
+            bool inside = q.x >= 0 && q.y >= 0 && q.x < W && q.y < H;
+            wq[qy * 5 + qx] = inside ? weights.v[wbase + uint(q.y * W + q.x)] : vec4(0.0);
+        }
+    }
+    for (int py = -1; py <= 1; ++py) {
+        for (int px = -1; px <= 1; ++px) {
+            ivec2 p = I * 2 + ivec2(px, py);
+            if (p.x < 0 || p.y < 0 || p.x >= W || p.y >= H) { continue; }
+            // p 의 거친 점 넷 중 I 의 자리.
+            ivec2 dI = -(ivec2(px, py) >> 1);   // I − (p >> 1), 상수(풀어 쓰면 레지스터 색인)
+            float wi = wq[(py + 2) * 5 + px + 2][dI.x + 2 * dI.y];
+            if (wi == 0.0) { continue; }
+            uint ip = base + uint(p.y * W + p.x);
+            vec4 k0 = coeff.v[4u * ip];
+            vec4 k1 = coeff.v[4u * ip + 1u];
+            float a9[9] = float[9](-k1.w, -k0.w, -k1.z, -k0.y, coeff.v[4u * ip + 3u].x, -k0.x, -k1.y, -k0.z, -k1.x);
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    float a = a9[(dy + 1) * 3 + dx + 1];
+                    if (a == 0.0) { continue; }
+                    vec4 w = wq[(py + dy + 2) * 5 + px + dx + 2];
+                    // q 의 거친 점 넷 J = q0 + (0 ~ 1) 만 무게가 있음.
+                    ivec2 r = (ivec2(px + dx, py + dy) >> 1) + 1;   // (q >> 1) − I + 1, 상수
+                    float wa = wi * a;
+                    for (int c = 0; c < 4; ++c) {
+                        ivec2 j = r + ivec2(c & 1, c >> 1);
+                        if (j.x <= 2 && j.y <= 2 && w[c] != 0.0) { acc[j.y * 3 + j.x] += wa * w[c]; }
+                    }
+                }
+            }
+        }
+    }
+    // 밖 J 는 0(받침이 없어 무게가 0 이지만 확실히).
+    for (int k = 0; k < 9; ++k) {
+        ivec2 J = I + ivec2(k % 3 - 1, k / 3 - 1);
+        if (J.x < 0 || J.y < 0 || J.x >= Wc || J.y >= Hc) { acc[k] = 0.0; }
+    }
+    uint i = uint(pc.b.z + I.y * Wc + I.x);
+    // 계수 칸 차례: (E, W, S, N), (SE, SW, NE, NW).
+    coeff.v[4u * i] = -vec4(acc[5], acc[3], acc[7], acc[1]);
+    coeff.v[4u * i + 1u] = -vec4(acc[8], acc[6], acc[2], acc[0]);
+    coeff.v[4u * i + 3u] = vec4(acc[4], 0.0, 0.0, 0.0);
+}

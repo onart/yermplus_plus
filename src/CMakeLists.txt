@@ -154,7 +154,7 @@ yr_add_shaders(yr_scene_shaders
             scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
             scene/seed_fill_init.comp scene/seed_fill_init_mask.comp scene/seed_fill_jfa.comp scene/seed_fill_gather.comp scene/seed_fill_resolve.comp
             scene/seed_fill_conv_init.comp scene/seed_fill_conv_init_mask.comp scene/seed_fill_conv_values.comp scene/seed_fill_pull.comp scene/seed_fill_push.comp scene/seed_fill_gauss_h.comp scene/seed_fill_gauss_v.comp scene/seed_fill_conv_out.comp
-            scene/line_fill_clear.comp scene/line_fill_cut.comp scene/line_fill_assemble.comp scene/line_fill_smooth.comp scene/line_fill_restrict.comp scene/line_fill_prolong.comp scene/line_fill_coarse.comp scene/line_fill_copy.comp
+            scene/line_fill_clear.comp scene/line_fill_cut.comp scene/line_fill_assemble.comp scene/line_fill_smooth.comp scene/line_fill_restrict.comp scene/line_fill_prolong.comp scene/line_fill_coarse.comp scene/line_fill_copy.comp scene/line_fill_weights.comp scene/line_fill_galerkin.comp scene/line_fill_small.comp
             scene/ao_gtao.frag scene/ao_blur.frag scene/ao_temporal.frag scene/ao_upsample.frag
             scene/ssr_trace.frag scene/ssr_trace_atlas.frag scene/ssr_temporal.frag scene/ssr_resolve.frag
             scene/contact_shadow.frag scene/deferred_lighting_contact.frag
