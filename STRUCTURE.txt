@@ -673,6 +673,13 @@ node SEED_FILL_GPU
   test  gpu/seedfill gpu/seedfill_gather gpu/seedfill_gauss gpu/seedfill_fl gpu/seedfill_pullpush gpu/seedfillperf
   work  SI
 
+node LINE_FILL
+  what  선 입력 조화 채우기 CPU 정답(SI 후속 SI-H1): 폴리라인 → Shortley–Weller 변 잘림(열린 끝 테이퍼) lineFillRasterize·켤레 기울기 정답 lineFillReference, 그래픽스 없음
+  needs CONTAINERS LOG
+  file  src/scene/yr_line_fill.h src/scene/yr_line_fill.cpp
+  test  unit/linefill
+  work  SI
+
 node LIGHT2D
   what  2D 높이 라이팅(spec-32 HL): 타일 목록 LightTiles2D·조명 패스 Lighting2D — 광원 SceneLight2D·등록은 SCENE_2D, LIT 머티리얼 판은 SPRITE 것
   needs SCENE_2D SPRITE SCENE ALGORITHM CONTAINERS   # SCENE: 조명 패스 정점 셰이더(deferred_lighting.vert)를 같이 씀

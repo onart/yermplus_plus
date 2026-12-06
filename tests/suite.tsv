@@ -139,6 +139,7 @@ unit	bigint	-	-	-	-	-	-	-	-	-
 unit	spriteanim	-	-	-	-	-	-	-	-	시트·컷 애니메이션 읽기·묶기와 재생기(spec-31 OS1c, GPU 없음)
 unit	camera2d	-	-	-	-	-	-	-	-	2D 카메라 보조: 따라가기·데드존·반감기·경계·흔들기·픽셀 맞춤(spec-31 OS1e, GPU 없음)
 unit	seedfill	-	-	-	-	-	-	-	-	산재 시드 보간 CPU 정답(spec-47 SI): 격자 = 브루트포스 비트 일치·따로 짠 정답·손 셈·폴백·Σw = 0·마스크·거절(GPU 없음)
+unit	linefill	-	-	-	-	-	-	-	-	선 입력 조화 채우기 CPU(SI-H1): 변 잘림 손 셈·끝 세기·가까운 잘림·이동, 정답 선형 장 정확·벽·최대 원리·잔차·이동 동변·시간 연속(endTaper 0 은 뜀)·거절(GPU 없음)
 unit	nineslice	-	-	-	-	-	-	-	-	9-slice 좌표: 시트 slice 칸·안쪽 uv·nineSlice(spec-31 OS1d, GPU 없음)
 unit	mask2d	-	-	-	-	-	-	-	-	2D 알파 마스크 사상: fromRect·maskUv·isValid·블록 칸(spec-31 OS3c, GPU 없음)
 unit	hl_tiles	-	-	-	-	-	-	-	-	2D 타일 광원 목록(LightTiles2D, 전수 검사 대조)·여유 띠 오프셋(spec-32 HLa, GPU 없음)
