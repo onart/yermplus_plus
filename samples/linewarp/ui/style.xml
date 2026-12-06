@@ -1,0 +1,16 @@
+<style>
+  <rule select=".side" background="#1b1d22f0" text-color="#d8dadf"/>
+  <rule select=".btn" background="#30384a" padding="4 10"/>
+  <rule select=".btn.hover" background="#3d4a63"/>
+  <rule select=".btn.pressed" background="#4f6080"/>
+  <rule select=".info" text-color="#b8bcc4"/>
+  <rule select=".row" height="22" align="center"/>
+  <rule select=".label" width="fit"/>
+  <rule select=".check" width="16" height="16" background="#2a2d33" padding="3" mark-color="#3d7fd9"/>
+  <rule select=".slider" height="18" background="#2a2d33" fill-color="#3d7fd9" thumb-color="#d8dadf" thumb-width="6" value-width="40"/>
+  <rule select=".slider.disabled" fill-color="#3a3f48" thumb-color="#6a6e76" text-color="#6a6e76"/>
+  <rule select=".dropdown" background="#30384a" padding="2 6" width="fill"/>
+  <rule select=".dropdown-list" background="#16181c"/>
+  <rule select=".dropdown-item" padding="2 6"/>
+  <rule select=".dropdown-item.hover" background="#30343c"/>
+</style>

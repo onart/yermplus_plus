@@ -1085,7 +1085,7 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake
   work  CORE BE WS
 
 node WEB_SHELL
@@ -1130,7 +1130,7 @@ node PACK_TOOL
 node FONTBAKE
   what  글꼴 굽기(yr_fontbake: 비트맵·SDF·basis 페이지)
   needs FONT_FORMAT BASISU STB
-  file  tools/yr_fontbake/** tool/ouroboros/fonts/* samples/lightlab/fonts/* samples/vectrace/fonts/*
+  file  tools/yr_fontbake/** tool/ouroboros/fonts/* samples/lightlab/fonts/* samples/vectrace/fonts/* samples/linewarp/fonts/*
   test  gpu/glyph gpu/ui gpu/uiperf gpu/fontperf tool/capture   # 구운 글꼴을 읽는 시험
   work  H VT
 
@@ -1165,6 +1165,12 @@ node VECTRACE_APP
   needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG ALGORITHM TIME PACK_TOOL FONTBAKE SHADERC VECTRACE STB NOTO_SANS_KR
   file  samples/vectrace/*.h samples/vectrace/*.cpp samples/vectrace/ui/*
   work  VT
+
+node LINEWARP_APP
+  what  선 비틀기 손 앱(SI-H4 — samples/linewarp: 원본 A·B 열기, 짝 획 그리기 → LineFill → LineWarpBlend 사이 그림, t·사이클·테두리 고정, 접힘 덮개·수, PC·웹)
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_BLEND STB NOTO_SANS_KR
+  file  samples/linewarp/*.h samples/linewarp/*.cpp samples/linewarp/ui/*
+  work  SI
 
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)

@@ -449,6 +449,7 @@ endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/lightlab/lightlab.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/vectrace/vectrace.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/linewarp/linewarp.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 if(YR_PLATFORM STREQUAL "windows")

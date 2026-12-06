@@ -1,0 +1,12 @@
+# 선 비틀기 앱 UI 글꼴 — 비트맵 꼴(SI-H4). linewarp.cmake 가 font 자리를 LINEWARP_UI_FONT_FILE(벡터 트레이스 앱과 같은 Noto Sans KR, OFL)로
+# 채워 빌드 폴더에 씁니다. 한글은 UI 가 쓰는 음절만(chars 줄 — ui/main.xml 의 글과 lw_app.cpp 의 문자열에서 뽑음, 글을 바꾸면 이 줄도).
+# 그 밖의 한글(파일 이름 등)은 빈 칸으로 보입니다.
+font = @LINEWARP_UI_FONT_FILE@
+face = 0
+ranges = 0x20-0x7E, 0xA0-0xFF, 0x2010-0x2027, 0x2030-0x203A, 0x2190-0x2193
+chars = 가결고과그기까꼭끌끝너넘누는늬닫대데두레력른름리림맞면모못무번보비빼사상서섞선세실앱에열오옮왼우운위을음이읽임입자장절점접정조중지짓짝째쪽채처춤클큼택테틀판패프함확획휠힌힘
+bitmap = 14 18 21 25 28
+padding = 1
+page_size = 2048
+encode = raw
+kerning = on

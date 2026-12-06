@@ -13,6 +13,8 @@
 #include "../../samples/lightlab/lab_app.h"     // 라이팅 실험장 yerm_lightlab_<b> 만(samples/lightlab/lightlab.cmake, spec-27)
 #elif defined(YR_VECTRACE)
 #include "../../samples/vectrace/vt_app.h"      // 벡터 트레이스 앱 yerm_vectrace_<b> 만(samples/vectrace/vectrace.cmake, spec-43)
+#elif defined(YR_LINEWARP)
+#include "../../samples/linewarp/lw_app.h"      // 선 비틀기 앱 yerm_linewarp_<b> 만(samples/linewarp/linewarp.cmake, SI-H4)
 #endif
 
 // 앱 들머리(spec-17 T5 에서 yr_app.cpp 에서 나눔): 앱마다(일반·GPU 시험·툴·게임 호스트) 걸이를 고르고 boot 를 부릅니다. 동적 꼴에서는 엔진 DLL 이
@@ -34,6 +36,8 @@ namespace yr {
         const WindowCreationOptions options = lab::LightLab::windowOptions(argc, argv);  // 라이팅 실험장(spec-27)
 #elif defined(YR_VECTRACE)
         const WindowCreationOptions options = vt::VectorTraceApp::windowOptions(argc, argv);  // 벡터 트레이스 앱(spec-43)
+#elif defined(YR_LINEWARP)
+        const WindowCreationOptions options = lw::LineWarpApp::windowOptions(argc, argv);  // 선 비틀기 앱(SI-H4)
 #else
         WindowCreationOptions options{};
 #endif
@@ -67,6 +71,8 @@ namespace yr {
         lab::LightLab::start(argc, argv);
 #elif defined(YR_VECTRACE)
         vt::VectorTraceApp::start(argc, argv);
+#elif defined(YR_LINEWARP)
+        lw::LineWarpApp::start(argc, argv);
 #endif
         boot();
 
@@ -80,6 +86,8 @@ namespace yr {
         return lab::LightLab::exitCode();
 #elif defined(YR_VECTRACE)
         return vt::VectorTraceApp::exitCode();
+#elif defined(YR_LINEWARP)
+        return lw::LineWarpApp::exitCode();
 #else
         return 0;
 #endif
