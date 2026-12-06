@@ -121,6 +121,9 @@ namespace yr {
         Audio::collect();
         Updator::update(_frameDeltaTime);
         _tickEndTime = TimePoint::now();
+#if YR_UPDATE_PROFILE
+        if(detail::updateProfileOn) detail::foldUpdateProfile(_tickEndTime - startTime);   // 이 tick 에 쌓인 Manager 시간을 EMA 로(spec-45 V)
+#endif
 
         return false;
     }

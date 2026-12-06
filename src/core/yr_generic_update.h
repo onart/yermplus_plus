@@ -10,8 +10,10 @@
 #include "yr_ptrmap.h"
 #include "yr_shared.h"
 #include "yr_tmp.h"
+#include "yr_type_id.h"
 #include "yr_update.h"
 #include "yr_update_priority.h"
+#include "yr_update_profile.h"
 
 #include <atomic>
 #include <cstddef>
@@ -469,7 +471,20 @@ namespace yr {
         struct Ticker : Updatee {
             Ticker() : Updatee(Duration::ms(periodMS), priority) {}
         private:
-            void update(Duration dt) override { static_cast<Derived*>(this)->tickAll(dt); }
+            void update(Duration dt) override {
+#if YR_UPDATE_PROFILE
+                // update 프로파일(spec-45 V, yr_update_profile.h): tick 안의 합과 횟수를 타입 기록에 쌓음
+                if (updateProfileOn) {
+                    UpdateProfileRecord* const r = Derived::profileRecord();
+                    const TimePoint t0 = TimePoint::now();
+                    static_cast<Derived*>(this)->tickAll(dt);   // 비면 this 가 사라짐 — 뒤로는 r 만
+                    r->acc += (TimePoint::now() - t0).nanoseconds();
+                    ++r->runs;
+                    return;
+                }
+#endif
+                static_cast<Derived*>(this)->tickAll(dt);
+            }
         };
         /// 빈 기반 클래스라 크기가 붙지 않습니다(멤버였다면 C++17 에서 1바이트).
         struct NoTicker {};
@@ -670,7 +685,20 @@ namespace yr {
             // 풀은 Manager 보다 오래 살므로 트림 등록은 타입당 한 번, 수명과 무관하게.
             static const bool registered = (registerPoolTrim(+[] { Pool::instance().trim(); }), true);
             (void)registered;
+#if YR_UPDATE_PROFILE
+            (void)profileRecord();   // update 가 없는(NEVER) Manager 도 수는 보이게
+#endif
         }
+
+#if YR_UPDATE_PROFILE
+        /// 이 Manager 타입의 프로파일 기록(엔진이 듦 — 타입마다 한 번 찾음, Manager 가 사라져도 남음).
+        static detail::UpdateProfileRecord* profileRecord() {
+            static detail::UpdateProfileRecord* const r = detail::registerUpdateProfile(
+                detail::typeNameSig<Manager>(), detail::typeNameSig<T>(), typeId<T>(), periodMS, priority,
+                +[](size_t* out) { const Stats s = stats(); out[0] = s.live; out[1] = s.slots; out[2] = s.tombs; });
+            return r;
+        }
+#endif
 
         /// 남은 칸을 전부 무효로 돌립니다. onDestroy 는 부르지 않습니다.
         ~Manager() {

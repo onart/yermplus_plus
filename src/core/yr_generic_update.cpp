@@ -1,5 +1,6 @@
 #include "yr_generic_update.h"
 
+#include <cstring>
 #include <utility>
 #include "yr_array.h"
 
@@ -136,12 +137,154 @@ namespace yr {
     void ManagerManager::finalize() {
         auto& l = managers();
         while (l.head) { l.head->finalize(); }   // 각자 목록에서 빠집니다
+#if YR_UPDATE_PROFILE
+        detail::finalizeUpdateProfile();
+#endif
         detail::deaths.clear();
         detail::deaths.shrink();
         reapBatch().shrink();
         delete reapPass; reapPass = nullptr;
         delete trimPass; trimPass = nullptr;
     }
+
+    // =====================================================================
+    // update 프로파일(spec-45 V, yr_update_profile.h)
+    // =====================================================================
+
+    namespace detail {
+        // 빌드에서 빠져도 칸은 남깁니다(내보내는 데이터 표식이 빌드마다 달라지지 않게). 재는 코드는 헤더 쪽에서 빠집니다.
+        bool updateProfileOn = true;
+    }
+
+#if YR_UPDATE_PROFILE
+    namespace {
+        struct ProfileState {
+            Array<detail::UpdateProfileRecord*> records;   // 등록 순. 종료까지 놓지 않음(Manager 보다 오래 삶)
+            Array<size_t> nameIds;                          // 등록 이름의 typeId — names 와 같은 자리
+            Array<String> names;
+            double alpha = 2.0 / 61.0;                      // N = 60
+            bool bucketSeeded = false;
+            Duration bucketStart{};
+        };
+        ProfileState& profile() {
+            static ProfileState p;
+            return p;
+        }
+    }
+
+    namespace detail {
+        UpdateProfileRecord* registerUpdateProfile(const char* key, const char* sig, size_t typeId, uint32_t periodMS, int priority,
+                                                   void (*stats)(size_t* out)) {
+            auto& p = profile();
+            for (UpdateProfileRecord* r : p.records) {
+                if (std::strcmp(r->key.cStr(), key) == 0) { r->stats = stats; r->typeId = typeId; return r; }   // 다시 올린 모듈
+            }
+            UpdateProfileRecord* r = new UpdateProfileRecord;
+            r->key = String(key);
+            // 서명에서 T 이름만: MSVC "… typeNameSig<struct Spin>(void)", clang·gcc "… [T = Spin]"·"… [with T = Spin]".
+            const char* b = sig;
+            const char* e = sig + std::strlen(sig);
+            if (const char* t = std::strstr(sig, "typeNameSig<")) {
+                const char* close = std::strstr(t, ">(void)");
+                if (close) { b = t + std::strlen("typeNameSig<"); e = close; }
+            }
+            else if (const char* u = std::strstr(sig, "T = ")) {
+                b = u + std::strlen("T = ");
+                const char* close = std::strrchr(b, ']');
+                const char* semi = std::strchr(b, ';');
+                if (semi && (!close || semi < close)) { close = semi; }
+                if (close) { e = close; }
+            }
+            const char* const tags[] = { "struct ", "class ", "enum ", "union " };
+            for (const char* tag : tags) {
+                const size_t n = std::strlen(tag);
+                if (size_t(e - b) > n && std::strncmp(b, tag, n) == 0) { b += n; break; }
+            }
+            r->typeName = String(b, size_t(e - b));
+            r->typeId = typeId;
+            r->periodMS = periodMS;
+            r->priority = priority;
+            r->stats = stats;
+            p.records.pushBack(r);
+            return r;
+        }
+
+        void nameUpdateProfile(size_t typeId, const char* name) {
+            auto& p = profile();
+            for (size_t i = 0; i < p.nameIds.size(); ++i) {
+                if (p.nameIds[i] == typeId) {
+                    if (std::strcmp(p.names[i].cStr(), name) != 0) { p.names[i] = String(name); }
+                    return;
+                }
+            }
+            p.nameIds.pushBack(typeId);
+            p.names.pushBack(String(name));
+        }
+
+        const char* updateProfileName(size_t typeId) {
+            auto& p = profile();
+            for (size_t i = 0; i < p.nameIds.size(); ++i) {
+                if (p.nameIds[i] == typeId) { return p.names[i].cStr(); }
+            }
+            return nullptr;
+        }
+
+        const Array<UpdateProfileRecord*>& updateProfileRecords() { return profile().records; }
+
+        void foldUpdateProfile(Duration now) {
+            auto& p = profile();
+            // 튀는 값의 1 초 칸: 1 초가 지나면 지금 칸이 지난 칸이 되고, 2 초 넘게 비었으면 지난 칸도 0.
+            bool roll = false, stale = false;
+            if (!p.bucketSeeded) { p.bucketSeeded = true; p.bucketStart = now; }
+            else if (now - p.bucketStart >= Duration::s(1)) {
+                roll = true;
+                stale = now - p.bucketStart >= Duration::s(2);
+                p.bucketStart = now;
+            }
+            const double a = p.alpha;
+            for (UpdateProfileRecord* r : p.records) {
+                const double v = double(r->acc);
+                const double runs = double(r->runs);
+                if (!r->seeded) { r->seeded = true; r->time = v; r->runsPerTick = runs; }
+                else { r->time += a * (v - r->time); r->runsPerTick += a * (runs - r->runsPerTick); }
+                if (r->runs) {
+                    if (!r->runSeeded) { r->runSeeded = true; r->runTime = v; }
+                    else { r->runTime += a * (v - r->runTime); }
+                }
+                if (roll) { r->peakPrev = stale ? 0 : r->peakCur; r->peakCur = 0; }
+                if (r->acc > r->peakCur) { r->peakCur = r->acc; }
+                r->acc = 0;
+                r->runs = 0;
+            }
+        }
+
+        void resetUpdateProfile() {
+            auto& p = profile();
+            p.bucketSeeded = false;
+            for (UpdateProfileRecord* r : p.records) {
+                r->acc = 0; r->runs = 0;
+                r->seeded = r->runSeeded = false;
+                r->time = r->runTime = r->runsPerTick = 0;
+                r->peakCur = r->peakPrev = 0;
+            }
+        }
+
+        void setUpdateProfileSpan(uint32_t ticks) {
+            profile().alpha = 2.0 / (double(ticks ? ticks : 1) + 1.0);
+        }
+
+        void finalizeUpdateProfile() {
+            auto& p = profile();
+            for (UpdateProfileRecord* r : p.records) { delete r; }
+            p.records.clear();
+            p.nameIds.clear();
+            p.names.clear();
+            p.bucketSeeded = false;
+            // Manager 마다 든 기록 주소(profileRecord 의 정적)는 이제 놓인 것 — 끄면 Ticker 가 더 쌓지 않고 질의는 DISABLED
+            updateProfileOn = false;
+        }
+    }
+#endif
 
 #if defined(YR_ENGINE_DLL)
     namespace detail {
@@ -152,6 +295,13 @@ namespace yr {
                 const uintptr_t f = reinterpret_cast<uintptr_t>(v[i]);
                 if (f >= lo && f < hi) { v.erase(v.begin() + ptrdiff_t(i)); }
             }
+#if YR_UPDATE_PROFILE
+            // 프로파일 기록의 수 세기 함수(기록·이름은 엔진이 복사해 들어 남음 — 다시 올리면 registerUpdateProfile 이 다시 겁니다)
+            for (UpdateProfileRecord* r : profile().records) {
+                const uintptr_t f = reinterpret_cast<uintptr_t>(r->stats);
+                if (f >= lo && f < hi) { r->stats = nullptr; }
+            }
+#endif
         }
     }
 #endif

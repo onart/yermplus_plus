@@ -164,3 +164,12 @@ elseif(YERM_GPU_PROFILE STREQUAL "OFF")
 elseif(NOT YERM_GPU_PROFILE STREQUAL "AUTO")
     message(FATAL_ERROR "YERM_GPU_PROFILE 은 AUTO·ON·OFF 중 하나입니다: ${YERM_GPU_PROFILE}")
 endif()
+
+# ECS update 프로파일(spec-45 V): AUTO 는 정의를 넣지 않고 yr_update_profile.h 가 NDEBUG 로 고름(Debug 켬·Release 끔).
+if(YERM_UPDATE_PROFILE STREQUAL "ON")
+    target_compile_definitions(yr_common INTERFACE YR_UPDATE_PROFILE=1)
+elseif(YERM_UPDATE_PROFILE STREQUAL "OFF")
+    target_compile_definitions(yr_common INTERFACE YR_UPDATE_PROFILE=0)
+elseif(NOT YERM_UPDATE_PROFILE STREQUAL "AUTO")
+    message(FATAL_ERROR "YERM_UPDATE_PROFILE 은 AUTO·ON·OFF 중 하나입니다: ${YERM_UPDATE_PROFILE}")
+endif()

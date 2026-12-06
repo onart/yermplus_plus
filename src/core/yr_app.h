@@ -6,6 +6,7 @@
 #include "yr_function.h"
 #include "yr_hardware.h"
 #include "yr_frame_stats.h"
+#include "yr_update_profile.h"
 #include "yr_time.h"
 
 namespace yr {
@@ -28,6 +29,15 @@ namespace yr {
         YR_ENGINE_DATA static const HardwareInfo& hardware;
         /// 최근 1 초 평균 FPS·프레임 시간(대기 뺌)·대기·최대 프레임 시간·펜스 대기(yr_frame_stats.h). 지난 tick 까지의 값입니다.
         static FrameStats frameStats();
+        /// 컴포넌트 Manager 타입마다 update 시간(tick 기준 EMA)·살아 있는 수, sort 로 내림차순·상위 top 줄(0 = 전부) — spec-45 V,
+        /// yr_update_profile.h. 빌드에서 빠졌거나 꺼 두면 빈 목록과 까닭. 지난 tick 까지의 값입니다. tick 스레드에서.
+        static UpdateProfile updateProfile(UpdateProfileSort sort = UpdateProfileSort::TIME, size_t top = 0);
+        /// updateProfile 을 yr_log 로 한 줄씩(머리 줄 + 줄마다).
+        static void logUpdateProfile(UpdateProfileSort sort = UpdateProfileSort::TIME, size_t top = 10);
+        /// update 프로파일 켬/끔(첫 값 켬). 다시 켜면 값을 비우고 새로 쌓습니다. 빌드에서 빠졌으면 무시.
+        static void setUpdateProfile(bool on);
+        /// EMA 의 N(tick, 기본 60 — α = 2/(N+1)). 0 은 1 로. 빌드에서 빠졌으면 무시.
+        static void setUpdateProfileSpan(uint32_t ticks);
         /// GPU 측정 결과(spec-29 GT, yr_gpu_profile.h — 쓰는 곳에서 그 헤더를 포함). 없으면 reason 이 그 까닭.
         static GpuProfile gpuProfile();
         /// GPU 측정 켬/끔(기본 끔, 환경 변수 YR_GPU_PROFILE=1 이면 시작부터 켬). 빌드 스위치가 꺼졌거나 모듈이 없으면 무시.

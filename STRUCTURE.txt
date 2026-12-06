@@ -266,9 +266,16 @@ node UPDATE
 
 node GENERIC_UPDATE
   what  generic update(값 칸 풀·참조 계수 정책)
-  needs UPDATE CONTAINERS OWNERSHIP META ENGINE_DLL MUTEX
+  needs UPDATE CONTAINERS OWNERSHIP META ENGINE_DLL MUTEX UPDATE_PROFILE
   file  src/core/yr_generic_update.h src/core/yr_generic_update.cpp
   work  CORE
+
+node UPDATE_PROFILE
+  what  ECS update 프로파일(spec-45 V): Manager 타입마다 tick 기준 EMA 시간·튀는 값·살아 있는 수, Context::updateProfile·logUpdateProfile·setUpdateProfile, 빌드 스위치 YR_UPDATE_PROFILE(기록·쌓기·접기는 GENERIC_UPDATE 의 cpp)
+  needs TIME CONTAINERS LOG ALGORITHM ENGINE_DLL CONTEXT
+  file  src/core/yr_update_profile.h src/core/yr_update_profile.cpp
+  test  unit/updateprofile
+  work  V
 
 node TRANSFORM
   what  Transform(부모 사슬·월드 행렬)

@@ -54,6 +54,9 @@ namespace yr {
             }
         }
         byName.tryEmplace(part.name.clone(), parts.size());
+#if YR_UPDATE_PROFILE
+        detail::nameUpdateProfile(part.typeId, part.name.cStr());   // update 프로파일의 줄 이름(spec-45 V)
+#endif
         parts.pushBack(makeUnique<Part>(std::move(part)));
         return true;
     }

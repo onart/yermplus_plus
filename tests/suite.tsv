@@ -178,6 +178,7 @@ unit	inputgen	-	-	-	-	-	-	-	-	합성 입력 자리(spec-42 IG-0): 질의·KeyInp
 unit	inputreplay	-	-	-	-	-	-	-	-	입력 녹화·재생(spec-42 IG-1): 녹화 붙잡기(종류·안 남기는 것·모두 떼기·클립보드·프레임)·저장/읽기·같은 dt 재생 상태 해시·다른 dt 차례·seek·restoreInputState(창 없음)
 unit	inputbehavior	-	-	-	-	-	-	-	-	입력 ↔ 행동 트리(spec-42 IG-2): 각본 빌더(프레임·dt·거절·탭/클릭/글)·각본 재생 잎(끝에 SUCCESS·중단/죽음에 모두 떼기·창 없음/짓기 실패 FAILURE)·InputBoard(바뀐 것만·커서 처음·탭 기준·풀기/소멸/이동 뗌)(창 없음)
 unit	debugparam	-	-	-	-	-	-	-	-	Debug Parameter 표(spec-11 M1 — 켠 판·끈 판은 build.bat off 로 따로)
+unit	updateprofile	-	-	-	-	-	-	-	-	ECS update 프로파일(spec-45 V): EMA·안 돈 tick 0·튀는 값 1 초 칸·이름 뽑기·등록 이름·진짜 Manager(프레임당·주기 따라잡기·NEVER·사라진 Manager)·정렬 셋·끔/다시 켬·로그(끈 판은 build.bat off, 재기 비용은 build.bat bench)
 gpu	lighting_cluster	-	-	0.002	0	0	-	-	block=lighting,env=YR_LIGHT_CLUSTERS=1,android_tol:0.01	forward+ 판(lighting 블록 + YR_LIGHT_CLUSTERS=1), 허용 차는 lighting 과 같음
 tool	capture	-	-	-	-	-	-	-	-	툴 캡처(T1~T3): 레이아웃 × 툴 백엔드 셋 두 번·vulkan 대조, stage·stagepick
 tool	hot_reload	-	-	-	-	-	-	-	-	툴 다시 읽기(T4), 백엔드 셋
