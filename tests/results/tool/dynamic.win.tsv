@@ -1,0 +1,5 @@
+# testrec=1	test=tool/dynamic	platform=win	suite=40e54a54a202
+# own=dd3fed7a409c	tree=c1a39803c0b237bca538dbfd12f90ad4e97bdc6a	commit=70c9237e1f58122c967fe34c854fefa75cc0e82a	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-12-06T09:16:16	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	45314	c1a39803c0b2	70c9237e1f58	2026-12-06
