@@ -841,12 +841,13 @@ namespace yr::vt {
                         FILE* f = std::fopen(gArgs.input.cStr(), "rb");
                         Array<uint8_t> bytes;
                         if (f) {
-                            uint8_t buf[65536];
-                            size_t got = 0;
-                            while ((got = std::fread(buf, 1, sizeof(buf), f)) > 0) {
+                            // 스택 버퍼 없이 bytes 에 바로 읽음(웹 스택은 64 KB 뿐 — 64 KB 버퍼가 넘쳤음).
+                            for (;;) {
                                 const size_t at = bytes.size();
+                                bytes.resize(at + 65536);
+                                const size_t got = std::fread(bytes.data() + at, 1, 65536, f);
                                 bytes.resize(at + got);
-                                std::memcpy(bytes.data() + at, buf, got);
+                                if (got == 0) { break; }
                             }
                             std::fclose(f);
                         }
@@ -872,12 +873,13 @@ namespace yr::vt {
                         FILE* f = std::fopen(path.cStr(), "rb");
                         Array<uint8_t> bytes;
                         if (f) {
-                            uint8_t buf[65536];
-                            size_t got = 0;
-                            while ((got = std::fread(buf, 1, sizeof(buf), f)) > 0) {
+                            // 스택 버퍼 없이 bytes 에 바로 읽음(웹 스택은 64 KB 뿐 — 64 KB 버퍼가 넘쳤음).
+                            for (;;) {
                                 const size_t at = bytes.size();
+                                bytes.resize(at + 65536);
+                                const size_t got = std::fread(bytes.data() + at, 1, 65536, f);
                                 bytes.resize(at + got);
-                                std::memcpy(bytes.data() + at, buf, got);
+                                if (got == 0) { break; }
                             }
                             std::fclose(f);
                         }
