@@ -1097,7 +1097,7 @@ node FONTBAKE
   needs FONT_FORMAT BASISU STB
   file  tools/yr_fontbake/** tool/ouroboros/fonts/* samples/lightlab/fonts/* samples/vectrace/fonts/*
   test  gpu/glyph gpu/ui gpu/uiperf gpu/fontperf tool/capture   # 구운 글꼴을 읽는 시험
-  work  H
+  work  H VT
 
 node GLTF_TOOL
   what  glTF 가져오기(yr_gltf: 메시 양자화·접선·모델·머티리얼)
@@ -1127,7 +1127,7 @@ node VECTRACE
 
 node VECTRACE_APP
   what  벡터 트레이스 손 앱(spec-43 VT2 — samples/vectrace: 열기·미리보기(다각형 채움)·매끄러움·세부 값·SVG/PNG 저장, android 도)
-  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG ALGORITHM TIME PACK_TOOL FONTBAKE SHADERC VECTRACE STB
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG ALGORITHM TIME PACK_TOOL FONTBAKE SHADERC VECTRACE STB NOTO_SANS_KR
   file  samples/vectrace/*.h samples/vectrace/*.cpp samples/vectrace/ui/*
   work  VT
 
@@ -1269,6 +1269,10 @@ node STB
   what  stb_image·stb_image_write·stb_rect_pack·stb_truetype
   file  externals/stb/stb_image.h externals/stb/stb_image_write.h externals/stb/stb_rect_pack.h externals/stb/stb_truetype.h externals/stb/LICENSE
   work  G8
+node NOTO_SANS_KR
+  what  Noto Sans KR Regular(OFL, notofonts/noto-cjk 165c01b4 Sans/SubsetOTF/KR) — 앱에 실려 나가는 UI 글꼴
+  file  externals/fonts/notosanskr/**
+  work  VT
 node BASISU
   file  externals/basisu/**
   work  H

@@ -1,0 +1,9 @@
+# 벡터 트레이스 앱 UI 글꼴 — SDF 꼴(VECTRACE_UI_FONT_BAKE=sdf<크기>[-uastc]). 한글 전체(가~힣·자모)라 파일 이름 등 아무 한글도 보입니다.
+# vectrace.cmake 가 글꼴·크기·페이지 꼴을 채워 빌드 폴더에 씁니다. uastc 는 기기에 맞춰 BC4(PC)·ASTC 4×4·EAC 로 풀림(src/font/yr_font.cpp).
+font = @VECTRACE_UI_FONT_FILE@
+face = 0
+ranges = 0x20-0x7E, 0xA0-0xFF, 0x2010-0x2027, 0x2030-0x203A, 0x2190-0x2193, 0x3131-0x318E, 0xAC00-0xD7A3
+sdf = @VT_SDF_SIZE@
+page_size = 2048
+encode = @VT_SDF_ENCODE@
+kerning = on

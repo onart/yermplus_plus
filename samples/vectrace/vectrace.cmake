@@ -19,18 +19,51 @@ if(MSVC)
     set_property(SOURCE ${_vt_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
 endif()
 
-# UI 글꼴: ASCII·한글 비트맵 14(실험장과 같은 꼴). 구운 .yrfont 는 플랫폼과 무관해 교차 빌드도 호스트에서 구운 같은 파일을 씁니다.
-set(VECTRACE_UI_FONT "C:/Windows/Fonts/malgun.ttf" CACHE FILEPATH "벡터 트레이스 앱 UI 글꼴(TTF·OTF·TTC, ASCII·한글 굽기). 빌드 때 tools/yr_fontbake 로 굽습니다.")
+# UI 글꼴. 글꼴 파일은 저장소의 Noto Sans KR Regular(OFL — 앱에 실려 나가므로 재배포 가능한 글꼴만, 사용자 2026-12-06).
+# 굽기 꼴은 여섯 — bitmap(UI 가 쓰는 글자만 비트맵 8 크기, 1.4 MB 안팎) / sdf16·sdf24·sdf32(한글 전체 SDF, R8) / sdf24-uastc·sdf32-uastc
+# (같은 것을 UASTC 로 — 기기에서 BC4·ASTC·EAC). 앱 팩에는 VECTRACE_UI_FONT_BAKE 하나만 담고, 여섯을 나란히 견줄 때는
+# vectrace_font_variants 타겟(ALL 아님)을 지음 → <빌드>/vectrace_font_variants/. 구운 .yrfont 는 플랫폼과 무관해 교차 빌드도 호스트에서 구운 같은 파일.
+set(VECTRACE_UI_FONT_FILE "${CMAKE_SOURCE_DIR}/externals/fonts/notosanskr/NotoSansKR-Regular.otf" CACHE FILEPATH "벡터 트레이스 앱 UI 글꼴(TTF·OTF·TTC). 빌드 때 tools/yr_fontbake 로 굽습니다.")
+set(_vt_font_bakes bitmap sdf16 sdf24 sdf32 sdf24-uastc sdf32-uastc)
+set(VECTRACE_UI_FONT_BAKE "bitmap" CACHE STRING "벡터 트레이스 앱 팩에 담는 UI 글꼴 굽기: bitmap | sdf16 | sdf24 | sdf32 | sdf24-uastc | sdf32-uastc")
+set_property(CACHE VECTRACE_UI_FONT_BAKE PROPERTY STRINGS ${_vt_font_bakes})
+if(NOT VECTRACE_UI_FONT_BAKE IN_LIST _vt_font_bakes)
+    message(FATAL_ERROR "VECTRACE_UI_FONT_BAKE=${VECTRACE_UI_FONT_BAKE}: ${_vt_font_bakes} 중 하나여야 합니다.")
+endif()
 set(_vt_font_cfg ${CMAKE_BINARY_DIR}/vectrace_fontcfg)
-configure_file(${_vt_dir}/fonts/ui.fontbake.in ${_vt_font_cfg}/vt_ui.fontbake @ONLY)
-yr_add_fonts(vectrace_fonts ROOT ${_vt_font_cfg} SOURCES vt_ui.fontbake)
+set(_vt_font_cfgs "")
+foreach(k ${_vt_font_bakes})
+    string(MAKE_C_IDENTIFIER "vt_ui_${k}" _stem)
+    if(k STREQUAL "bitmap")
+        configure_file(${_vt_dir}/fonts/ui.fontbake.in ${_vt_font_cfg}/${_stem}.fontbake @ONLY)
+    else()
+        string(REGEX MATCH "[0-9]+" VT_SDF_SIZE "${k}")
+        if(k MATCHES "uastc")
+            set(VT_SDF_ENCODE uastc)
+        else()
+            set(VT_SDF_ENCODE raw)
+        endif()
+        configure_file(${_vt_dir}/fonts/ui_sdf.fontbake.in ${_vt_font_cfg}/${_stem}.fontbake @ONLY)
+    endif()
+    list(APPEND _vt_font_cfgs ${_stem}.fontbake)
+endforeach()
+string(MAKE_C_IDENTIFIER "vt_ui_${VECTRACE_UI_FONT_BAKE}" _vt_font_stem)
+yr_add_fonts(vectrace_fonts ROOT ${_vt_font_cfg} SOURCES ${_vt_font_stem}.fontbake)
+yr_add_fonts(vectrace_font_variants ROOT ${_vt_font_cfg} SOURCES ${_vt_font_cfgs})
+# UI 문서의 font-mode 는 굽기 꼴을 따름.
+if(VECTRACE_UI_FONT_BAKE STREQUAL "bitmap")
+    set(VT_FONT_MODE bitmap)
+else()
+    set(VT_FONT_MODE sdf)
+endif()
+configure_file(${_vt_dir}/ui/main.xml.in ${_vt_font_cfg}/main.xml @ONLY)
 
 # 팩 하나(EMBED — android 는 파일 팩이 APK 에 없음): 글꼴·UI 문서·스타일.
 yr_add_pack(vectrace OUTPUT vectrace.yrpack EMBED
     ROOT ${_vt_dir} DEPENDS vectrace_fonts
     ENTRIES
-        "vt none FONT vt/font ${vectrace_fonts_INCLUDE_DIR}/vt_ui.yrfont"
-        "vt none UI_DOCUMENT vt/ui/main ui/main.xml"
+        "vt none FONT vt/font ${vectrace_fonts_INCLUDE_DIR}/${_vt_font_stem}.yrfont"
+        "vt none UI_DOCUMENT vt/ui/main ${_vt_font_cfg}/main.xml"
         "vt none UI_STYLE vt/style ui/style.xml"
 )
 

@@ -1,8 +1,9 @@
-# 벡터 트레이스 앱 UI 글꼴(spec-43 VT2). vectrace.cmake 가 font 자리를 캐시 변수 VECTRACE_UI_FONT(기본 맑은 고딕)로 채워 빌드 폴더에 씁니다.
+# 벡터 트레이스 앱 UI 글꼴 — 비트맵 꼴(VECTRACE_UI_FONT_BAKE=bitmap, spec-43 VT2). vectrace.cmake 가 font 자리를 캐시 변수
+# VECTRACE_UI_FONT_FILE(기본 externals/fonts/notosanskr/NotoSansKR-Regular.otf, OFL)로 채워 빌드 폴더에 씁니다.
 # 비트맵 여러 크기(UI 배율 1 ~ 3.5 에서 font-size 14 가 가까운 굽기로 선명하게 — 휴대폰). 대신 한글은 UI 가 쓰는 음절만(chars 줄,
-# ui/main.xml 의 글과 vt_app.cpp 의 문자열에서 뽑음 — 글을 바꾸면 이 줄도). 그 밖의 한글(파일 이름 등)은 빈 칸으로 보입니다.
+# ui/main.xml.in 의 글과 vt_app.cpp 의 문자열에서 뽑음 — 글을 바꾸면 이 줄도). 그 밖의 한글(파일 이름 등)은 빈 칸으로 보입니다.
 # 구운 .yrfont 는 플랫폼과 무관해 android·웹도 같은 파일.
-font = @VECTRACE_UI_FONT@
+font = @VECTRACE_UI_FONT_FILE@
 face = 0
 ranges = 0x20-0x7E, 0xA0-0xFF, 0x2010-0x2027, 0x2030-0x203A, 0x2190-0x2193
 chars = 가각간결계곡과곽구그기끄는다단대들듬따래러로룩리림만맞매멍모못문미밝베보본부뺌서선세셀스시신실십안어얼없여열오용움원윤으은을음읽작장저중지직쪽차춤터턱패픽할함허

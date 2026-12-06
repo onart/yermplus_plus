@@ -1,7 +1,7 @@
 <!-- 벡터 트레이스 앱 UI(spec-43 VT2): 조절 판(열기·저장·매끄러움·원본 보기·세부 값) + 미리보기 자리(view — 그리기는 2D 장면이 함). -->
 <!-- 가로가 길면 판이 왼쪽(main 이 row), 세로가 길면 위(코드가 main 을 column 으로, 판 너비 fill·높이 fit). 세부 값은 「세부」를 켜야 보임. -->
 <!-- 세부 값 줄마다 왼쪽 체크(「직접」)를 끄면 그 값은 매끄러움에서 정하고(자동) 슬라이더는 꺼짐. -->
-<ui style="vt/style" font="vt/font" font-mode="bitmap" font-size="14">
+<ui style="vt/style" font="vt/font" font-mode="@VT_FONT_MODE@" font-size="14">
   <panel id="main" width="fill" height="fill" layout="row" hit="pass">
     <panel id="side" class="side" width="300" height="fill" padding="8" gap="6" layout="column" clip="true">
       <panel width="fill" layout="row" gap="6">
