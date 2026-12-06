@@ -931,7 +931,6 @@ node STAGE
   file  src/core/yr_stage.h src/core/yr_stage.cpp
   test  unit/stage gpu/stage unit/scripting
   work  J
-)
 
 # ================================================================== 묶음 5: 글꼴·UI
 # 글꼴(장부 H)·UI(장부 P). 글꼴 형식 헤더는 굽는 도구(tools/yr_fontbake)와 같이 씀.
@@ -1115,6 +1114,7 @@ node SCRIPTING_TOOL
   needs CONTAINERS JSON LOG NLOHMANN_JSON
   file  tools/yr_scripting/** src/yr_modules.json src/core/yr_scripting.h
   test  unit/scripting unit/scripting_perf gpu/script tool/cli_mcp tool/export tool/lsp   # 생성 코드를 짓고 쓰는 시험, 성능, 전 대상 굽기(시험 앱), 언어 서버
+  work  JI
 
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
