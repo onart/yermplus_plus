@@ -54,6 +54,7 @@ add_executable(yr_scripting
     ${YRSC_ENGINE_CORE}/yr_json.cpp
     ${YRSC_ENGINE_CORE}/yr_log.cpp
     ${YRSC_ENGINE_CORE}/yr_map.cpp
+    ${YRSC_ENGINE_CORE}/yr_published.cpp
     ${YRSC_ENGINE_CORE}/yr_string.cpp
 )
 target_include_directories(yr_scripting PRIVATE ${YRSC_ENGINE_CORE})
