@@ -53,12 +53,14 @@ def find_vs():
     return r.stdout.decode("utf-8").strip().splitlines()[0]
 
 
-def build_game(vs, code, build, engine_dir, backend, config):
+def build_game(vs, code, build, engine_dir, backend, config, project):
+    """The tool's Build line (tool/ouroboros/yr_tool_game.cpp): project = the project file (-DYERM_PROJECT_FILE — baked scripts, spec-37)."""
     cm = os.path.join(vs, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake")
     cmake, ninja = os.path.join(cm, "CMake", "bin", "cmake.exe"), os.path.join(cm, "Ninja", "ninja.exe")
     vcvars = os.path.join(vs, "VC", "Auxiliary", "Build", "vcvars64.bat")
-    line = ('"%s" >nul && "%s" -S "%s" -B "%s" -G Ninja "-DCMAKE_MAKE_PROGRAM=%s" -DCMAKE_BUILD_TYPE=%s "-DYERM_ENGINE_DIR=%s" -DYERM_BACKENDS=%s && "%s" --build "%s"'
-            % (vcvars, cmake, code, build, ninja, config, engine_dir.replace("\\", "/"), backend, cmake, build))
+    line = ('"%s" >nul && "%s" -S "%s" -B "%s" -G Ninja "-DCMAKE_MAKE_PROGRAM=%s" -DCMAKE_BUILD_TYPE=%s "-DYERM_ENGINE_DIR=%s" -DYERM_BACKENDS=%s'
+            ' "-DYERM_PROJECT_FILE=%s" && "%s" --build "%s"'
+            % (vcvars, cmake, code, build, ninja, config, engine_dir.replace("\\", "/"), backend, project.replace("\\", "/"), cmake, build))
     r = subprocess.run('cmd /d /s /c "%s"' % line, capture_output=True, timeout=600, shell=False)
     if r.returncode != 0:
         print(r.stdout.decode("utf-8", "replace")[-2000:])
@@ -198,13 +200,14 @@ def run_backend(static_exe, dyn_dir, backend, config, lock_cmp, vs):
 
     try:
         # ---- 1 game DLL (the tool's Build command line) ----
-        ok = build_game(vs, os.path.join(sg_dyn, "code"), game_build, dyn_dir, backend, config)
+        ok = build_game(vs, os.path.join(sg_dyn, "code"), game_build, dyn_dir, backend, config, os.path.join(sg_dyn, "project.yrproject"))
         check(ok and os.path.isfile(os.path.join(game_build, "yerm_game_%s.txt" % backend)), tag + "game dll built")
         if not ok:
             return
         # ---- 2 capture: dynamic vs static ----
         for lay, extra in (("stage", ["--select", "satellite"]), ("stagepick", ["--pick", "507,73"])):
             outs = {}
+            game_parts = {}
             for kind, exe, proj_dir in (("static", static_exe, sg_static), ("dynamic", tool, sg_dyn)):
                 out = os.path.join(shots, "%s_%s" % (lay, kind))
                 r = subprocess.run([exe, proj_dir, "--stage", "stages/demo.yrstage"] + extra + ["--settings", os.path.join(layouts, lay + ".json"),
@@ -213,8 +216,13 @@ def run_backend(static_exe, dyn_dir, backend, config, lock_cmp, vs):
                 check(r.returncode == 0, tag + "%s capture %s exit %d" % (kind, lay, r.returncode))
                 if lay == "stagepick":
                     check("[tool] pick 507 73 -> pillarL" in log, tag + "%s stagepick picks pillarL" % kind)
+                # game part count: the dynamic tool registers the same parts (C++ and baked scripts) as the static game tool
+                # (the dynamic tool logs the line once before the game DLL loads — 0 game parts — and again after; the last one counts)
+                counts = re.findall(r"stage parts: built-in \d+ game (\d+)", log)
+                game_parts[kind] = counts[-1] if counts else None
                 if kind == "dynamic":
-                    check("[tool] game dll loaded" in log and "game 3" in log, tag + "dynamic tool loaded the game dll (3 parts)")
+                    check("[tool] game dll loaded" in log and game_parts["dynamic"] is not None and game_parts["dynamic"] == game_parts["static"] and int(game_parts["static"]) >= 3,
+                          tag + "dynamic tool loaded the game dll (game parts %s, static %s, logged %s)" % (game_parts["dynamic"], game_parts["static"], ",".join(counts)))
                 outs[kind] = out + ".yrimg"
             same, n, outside = cmp_images(cmp, outs["static"], outs["dynamic"], 62)
             check(same, tag + "%s: dynamic == static outside the top bar (%d px differ, %d outside)" % (lay, n, outside))
