@@ -61,6 +61,11 @@ set_property(CACHE YERM_UPDATE_PROFILE PROPERTY STRINGS AUTO ON OFF)
 # 웹 SIMD. ON 이면 wasm SIMD128 을 켜고 SSE2 경로를 그대로 씁니다(yr_hardware.h). OFF 면 SIMD 없이(판정 NONE)
 # 빌드하므로 wasm SIMD 를 못 돌리는 옛 브라우저(Chrome 91·Firefox 89·Safari 16.4 이전)에서도 뜹니다. 웹 외에는 무시됩니다.
 option(YERM_WEB_SIMD "웹에서 wasm SIMD128(SSE2 경로)을 켭니다." ON)
+# 웹 앱 꼴(spec-46 WS). default = emscripten 기본 셸(로고·스피너·출력창, 디버그용) | minimal = 캔버스만 있는 페이지(iframe 삽입용) |
+# module = ES6 모듈 <앱>.mjs(받는 페이지가 createYerm({ canvas, print, printErr, locateFile }) 로 부름, 예시 받는 페이지 <앱>.html 도 만듦).
+# 웹 외에는 무시됩니다(cmake/YrBackend.cmake 의 yr_web_app).
+set(YERM_WEB_SHELL "default" CACHE STRING "웹 앱 꼴(spec-46 WS): default | minimal | module")
+set_property(CACHE YERM_WEB_SHELL PROPERTY STRINGS default minimal module)
 
 option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다." ON)
 # 동적 꼴(spec-17 T5 — 저작도구가 게임 DLL 을 올림). ON 이면 CRT 가 /MD 로 바뀌고(YERM_MSVC_STATIC_RUNTIME 무시), 엔진은 백엔드마다

@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- 모듈 꼴(spec-46 WS, YERM_WEB_SHELL=module)의 예시 받는 페이지. cmake/YrBackend.cmake 의 yr_web_app 이 @YR_WEB_APP@.html 로 둡니다.
+     받는 쪽이 할 일은 캔버스 하나를 createYerm 에 넘기는 것뿐입니다. id 는 무엇이든 됩니다.
+       - 캔버스 크기: CSS 크기 × devicePixelRatio 를 drawing buffer 로 삼고 따라갑니다. CSS 크기를 주지 않으면 엔진이
+         요청 크기(÷ devicePixelRatio)로 못 박습니다. 이 페이지는 ?yr_css=WxH 가 있으면 그 CSS 크기를 줍니다(확인용).
+       - 출력: print·printErr 를 넘기면 그리로, 안 넘기면 console 로 갑니다.
+       - .wasm·.data 는 .mjs 옆에서 찾습니다. 다른 곳에 두면 locateFile(path, prefix) 로 알려 줍니다.
+       - document.title 은 건드리지 않습니다. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@YR_WEB_APP@ (module host)</title>
+<style>
+body { margin: 0; padding: 0; background: #000; color: #ccc; font: 12px monospace; }
+#yerm-view { display: block; border: 0; outline: none; }
+#yerm-log { margin: 0; padding: 4px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="yerm-view" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<pre id="yerm-log"></pre>
+<script type="module">
+import createYerm from './@YR_WEB_APP@.mjs';
+const canvas = document.getElementById('yerm-view');
+const css = new URLSearchParams(location.search).get('yr_css');
+const m = css && /^(\d+)x(\d+)$/.exec(css);
+if (m) { canvas.style.width = m[1] + 'px'; canvas.style.height = m[2] + 'px'; }
+const log = document.getElementById('yerm-log');
+const out = (s) => { log.textContent += s + '\n'; };
+createYerm({
+    canvas,
+    print: (s) => { console.log(s); out(s); },
+    printErr: (s) => { console.error(s); out(s); },
+});
+</script>
+</body>
+</html>

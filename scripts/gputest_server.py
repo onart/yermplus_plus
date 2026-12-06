@@ -39,6 +39,11 @@ def main():
     done = threading.Event()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
+        # 모듈 꼴(spec-46 WS)의 .mjs 는 JS MIME 이어야 브라우저가 모듈로 올립니다. Windows 는 레지스트리 값이 mimetypes 를 덮어
+        # .mjs·.js 가 text/plain 으로 나갈 수 있어 못 박습니다.
+        extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map,
+                              **{'.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm'})
+
         def __init__(self, *args, **kw):
             super().__init__(*args, directory=root, **kw)
 

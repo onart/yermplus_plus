@@ -59,9 +59,7 @@ foreach(b ${YR_BACKENDS})
     yr_target_shaders(${app} yr_ui_shaders ${b})
     yr_target_pack(${app} vectrace)
     if(YR_PLATFORM STREQUAL "web")
-        set_target_properties(${app} PROPERTIES SUFFIX ".html")
-        file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
-        set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
+        yr_web_app(${app})
     elseif(NOT YR_PLATFORM STREQUAL "android")
         add_custom_command(TARGET ${app} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets

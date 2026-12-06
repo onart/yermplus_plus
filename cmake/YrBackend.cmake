@@ -64,6 +64,38 @@ function(yr_gfx_add_sources backend)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# 웹 앱 꼴(spec-46 WS). 웹 실행 파일마다 부릅니다(엔진 앱·GPU 시험 앱·samples). YERM_WEB_SHELL 을 따라:
+#   default  <앱>.html — emscripten 기본 셸(출력창이 있어 디버그용)
+#   minimal  <앱>.html — src/platform/web/yr_shell_minimal.html(캔버스 하나, iframe 으로 삽입)
+#   module   <앱>.mjs  — ES6 모듈. 받는 페이지가 createYerm({ canvas, print, printErr, locateFile }) 로 부름. YR_WEB_MODULE 이
+#            정의되어 창이 document.title 을 건드리지 않고 캔버스 크기는 받는 쪽 CSS 크기 × devicePixelRatio 를 따름(yr_gui_web.cpp).
+#            예시 받는 페이지 <앱>.html(src/platform/web/yr_module_host.html.in)을 옆에 둠 — GPU 시험 길(gputest_web)이 그대로 염.
+# assets 가 바뀌면 다시 링크하도록 LINK_DEPENDS 도 겁니다(--preload-file 은 링크 때 싣고, 목록은 구성 시점 기준).
+set(YR_WEB_SHELL_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/platform/web)
+function(yr_web_app app)
+    file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
+    set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
+    if(YERM_WEB_SHELL STREQUAL "default")
+        set_target_properties(${app} PROPERTIES SUFFIX ".html")
+    elseif(YERM_WEB_SHELL STREQUAL "minimal")
+        set_target_properties(${app} PROPERTIES SUFFIX ".html")
+        target_link_options(${app} PRIVATE "SHELL:--shell-file ${YR_WEB_SHELL_DIR}/yr_shell_minimal.html")
+        set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${YR_WEB_SHELL_DIR}/yr_shell_minimal.html)
+    elseif(YERM_WEB_SHELL STREQUAL "module")
+        set_target_properties(${app} PROPERTIES SUFFIX ".mjs")
+        target_compile_definitions(${app} PRIVATE YR_WEB_MODULE)
+        target_link_options(${app} PRIVATE "SHELL:-s MODULARIZE=1" "SHELL:-s EXPORT_ES6=1" "SHELL:-s EXPORT_NAME=createYerm")
+        set(YR_WEB_APP ${app})
+        configure_file(${YR_WEB_SHELL_DIR}/yr_module_host.html.in ${CMAKE_CURRENT_BINARY_DIR}/${app}_host.html @ONLY)
+        add_custom_command(TARGET ${app} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/${app}_host.html $<TARGET_FILE_DIR:${app}>/${app}.html
+            VERBATIM)
+    else()
+        message(FATAL_ERROR "YERM_WEB_SHELL 은 default·minimal·module 중 하나여야 합니다: ${YERM_WEB_SHELL}")
+    endif()
+endfunction()
+
+# ---------------------------------------------------------------------------
 # 백엔드 정의.
 #
 #   yr_add_backend(vulkan
@@ -147,10 +179,7 @@ function(yr_add_backend name)
     endif()
 
     if(YR_PLATFORM STREQUAL "web")
-        set_target_properties(${app} PROPERTIES SUFFIX ".html")
-        # --preload-file 은 링크 때 싣으므로 assets 가 바뀌면 다시 링크해야 합니다(구성 시점의 파일 목록 기준).
-        file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
-        set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
+        yr_web_app(${app})
     endif()
 
     # PC: 저장소 assets/ 를 실행 파일 옆으로 복사합니다(yr_file.h). android 는 gradle, web 은 --preload-file.

@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- 최소 셸(spec-46 WS, YERM_WEB_SHELL=minimal). 캔버스 하나만 두고 다른 장식은 없습니다. 다른 페이지에는 iframe 으로 넣습니다.
+     캔버스 크기는 앱이 요청한 크기, 출력(print·printErr)은 console 로 갑니다(emscripten 기본). -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+canvas { display: block; border: 0; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<script>
+var Module = { canvas: document.getElementById('canvas') };
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

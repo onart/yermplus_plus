@@ -15,9 +15,13 @@
 #   error "yr_gui_web.cpp 은 Web (emscripten) 전용입니다. src/gui/sources.cmake 의 플랫폼 선택을 확인하십시오."
 #endif
 
+EM_JS_DEPS(yr_gui_web, "$specialHTMLTargets");
+
 namespace yr {
-    // 모바일의 android_app 자리. 웹은 캔버스 선택자 하나면 됩니다.
-    static const char* const YR_CANVAS = "#canvas";
+    // 모바일의 android_app 자리. 웹은 캔버스 하나면 됩니다(spec-46 WS). html5·WebGL·WebGPU 가 모두 이 특수 이름을
+    // specialHTMLTargets 로 찾고, Window::create 가 그 자리에 Module.canvas(셸이 넣거나 받는 페이지가 createYerm({ canvas }) 로 줌,
+    // 없으면 #canvas)를 겁니다. id 에 기대지 않고, specialHTMLTargets 가 모듈 인스턴스마다 따로라 한 페이지에 둘이 서로 덮지 않습니다.
+    static const char* const YR_CANVAS = "!canvas";
 
     static struct {
         const char* canvas{};
@@ -32,6 +36,10 @@ namespace yr {
         int compositionVersion = 0;                  // 마지막으로 읽은 Module.yrCompVer(조합 글이 바뀔 때마다 늚)
         float caret[4] = { -1, -1, -1, -1 };         // 마지막으로 옮긴 숨긴 입력칸 자리(setTextCaret)
         CursorShape cursor = CursorShape::ARROW;     // setCursor 가 놓은 값(캔버스 CSS cursor)
+        float pxPerCss[2] = { 1, 1 };                // drawing buffer 픽셀 / 캔버스 CSS 픽셀. 셸 꼴은 늘 1, 모듈 꼴은 devicePixelRatio 근처
+#if defined(YR_WEB_MODULE)
+        int sizeVersion = 0;                         // 마지막으로 읽은 Module.yrSizeVer(ResizeObserver 가 늘림)
+#endif
 #if defined(YR_USE_WEBGL)
         EMSCRIPTEN_WEBGL_CONTEXT_HANDLE glContext{}; // 캔버스의 WebGL2 컨텍스트. 창과 함께 만들고 지웁니다
 #endif
@@ -228,7 +236,7 @@ namespace yr {
         if(type == EMSCRIPTEN_EVENT_MOUSEDOWN){
             // 움직임 없이 누르는 경우도 있어 누른 자리를 커서로도 넣습니다. 떼기는 창 전체에서 받으므로
             // 좌표가 캔버스 기준이 아니라 넣지 않습니다.
-            pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX), float(e->targetY) };
+            pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX) * gui.pxPerCss[0], float(e->targetY) * gui.pxPerCss[1] };
         }
         if(e->button < 5){
             WebInput& in = pendingInput.emplaceBack(WebInput{ WebInput::Type::BUTTON });
@@ -239,8 +247,8 @@ namespace yr {
     }
 
     static EM_BOOL onMousePos(int, const EmscriptenMouseEvent* e, void*){
-        // 캔버스 CSS 픽셀 = drawing buffer 픽셀(창 좌표 정책)
-        pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX), float(e->targetY) };
+        // 이벤트는 캔버스 CSS 픽셀, 창 좌표는 drawing buffer 픽셀(창 좌표 정책)
+        pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX) * gui.pxPerCss[0], float(e->targetY) * gui.pxPerCss[1] };
         return EM_TRUE;
     }
 
@@ -264,7 +272,7 @@ namespace yr {
             WebInput& in = pendingInput.emplaceBack(WebInput{ WebInput::Type::TOUCH });
             in.touch = action;
             in.id = t.identifier;
-            in.v = vec2{ float(t.targetX), float(t.targetY) };
+            in.v = vec2{ float(t.targetX) * gui.pxPerCss[0], float(t.targetY) * gui.pxPerCss[1] };
         }
         return EM_TRUE;
     }
@@ -285,12 +293,14 @@ namespace yr {
         return EM_TRUE;
     }
 
+#if !defined(YR_WEB_MODULE)   // 모듈 꼴은 캔버스의 ResizeObserver(Window::create·pollEvents)
     static EM_BOOL onResize(int, const EmscriptenUiEvent*, void*){
         double w = 0, h = 0;
         emscripten_get_element_css_size(gui.canvas, &w, &h);
         windowSizeCallback((int)w, (int)h);
         return EM_TRUE;
     }
+#endif
 
     static const char* onBeforeUnload(int, const void*, void*){
         windowCloseCallback();
@@ -318,7 +328,9 @@ namespace yr {
         emscripten_set_focus_callback(w, nullptr, EM_TRUE, onFocusChange);
         emscripten_set_blur_callback(w, nullptr, EM_TRUE, onFocusChange);
         emscripten_set_visibilitychange_callback(nullptr, EM_TRUE, onVisibility);
-        emscripten_set_resize_callback(w, nullptr, EM_TRUE, onResize);
+#if !defined(YR_WEB_MODULE)
+        emscripten_set_resize_callback(w, nullptr, EM_TRUE, onResize);   // 모듈 꼴은 캔버스의 ResizeObserver(Window::create)
+#endif
         emscripten_set_beforeunload_callback(nullptr, onBeforeUnload);
 
         // 숨긴 입력칸. showSoftKeyboard 가 포커스를 주면 모바일 브라우저가 키보드를 띄우고, 브라우저 IME 가 조합한 글이
@@ -326,8 +338,8 @@ namespace yr {
         // data 로 받아 Module.yrComp 에 두고 Module.yrCompVer 를 늘립니다(pollEvents 가 바뀌었을 때만 읽음). Module.yrDrop 이면
         // (cancelComposition) 다음 compositionend 의 글을 버립니다.
         EM_ASM({
+            // id 는 주지 않습니다 — 한 페이지에 인스턴스가 둘이어도 저마다 Module.yrTextArea 로 자기 칸만 가리킵니다.
             var t = document.createElement('textarea');
-            t.id = 'yr-text-input';
             t.setAttribute('autocomplete', 'off');
             t.setAttribute('autocorrect', 'off');
             t.setAttribute('autocapitalize', 'off');
@@ -384,10 +396,14 @@ namespace yr {
         emscripten_set_focus_callback(w, nullptr, EM_TRUE, nullptr);
         emscripten_set_blur_callback(w, nullptr, EM_TRUE, nullptr);
         emscripten_set_visibilitychange_callback(nullptr, EM_TRUE, nullptr);
+#if !defined(YR_WEB_MODULE)
         emscripten_set_resize_callback(w, nullptr, EM_TRUE, nullptr);
+#endif
         emscripten_set_beforeunload_callback(nullptr, nullptr);
 
         EM_ASM({
+            if (Module.yrResize) Module.yrResize.disconnect();
+            Module.yrResize = null;
             if (Module.yrTextArea) Module.yrTextArea.remove();
             Module.yrTextArea = null;
             Module.yrText = [];
@@ -431,18 +447,78 @@ namespace yr {
         // 웹은 단일 창입니다. 두 번째 이후 호출은 거부합니다.
         if(gui.instance) return pWindow(nullptr);
 
+        // 캔버스: Module.canvas(기본·최소 셸이 넣음, 모듈 꼴은 받는 페이지가 createYerm({ canvas }) 로 줌), 없으면 #canvas.
+        if(!EM_ASM_INT({
+            var c = Module.canvas || document.querySelector('#canvas');
+            if (!c) return 0;
+            specialHTMLTargets['!canvas'] = c;
+            return 1;
+        })){
+            LOGWITH("no canvas (Module.canvas / #canvas)");
+            return pWindow(nullptr);
+        }
         gui.canvas = YR_CANVAS;
         gui.input = makeUnique<detail::InputState>();
 
         // resizable / decorated / hidden 은 웹에서 의미가 없습니다(캔버스는 늘 보임).
+#if defined(YR_WEB_MODULE)
+        // 모듈 꼴: 페이지는 받는 쪽 것이라 document.title 은 건드리지 않습니다.
+        // 창 크기 = 프레임버퍼 크기 = 캔버스 CSS 크기 × devicePixelRatio(받는 쪽이 정한 자리를 따름). CSS 크기가 없는 캔버스(속성 크기를
+        // 따라 늘어나는 것)는 요청 크기 ÷ devicePixelRatio 로 못 박습니다 — 안 그러면 buffer 를 키울 때마다 CSS 크기도 따라 커집니다.
+        // 뒤의 크기 바뀜은 ResizeObserver 가 Module.yrSize 에 두고 pollEvents 가 맞춥니다.
+        // (EM_ASM 은 매크로라 JS 의 괄호 밖 쉼표가 인자 구분이 됩니다 — var 를 하나씩, 배열 리터럴은 괄호 안에서만.)
+        int size[4] = {};
+        EM_ASM({
+            var c = specialHTMLTargets['!canvas'];
+            var dpr = window.devicePixelRatio || 1;
+            var w0 = c.clientWidth;
+            var h0 = c.clientHeight;
+            c.width = c.width + 1;
+            c.height = c.height + 1;
+            var autoW = c.clientWidth !== w0;
+            var autoH = c.clientHeight !== h0;
+            c.width = c.width - 1;
+            c.height = c.height - 1;
+            if (autoW) c.style.width = ($0 / dpr) + 'px';
+            if (autoH) c.style.height = ($1 / dpr) + 'px';
+            var cw = c.clientWidth;
+            var ch = c.clientHeight;
+            HEAP32[($2 >> 2) + 0] = Math.round(cw * dpr);
+            HEAP32[($2 >> 2) + 1] = Math.round(ch * dpr);
+            HEAP32[($2 >> 2) + 2] = cw;
+            HEAP32[($2 >> 2) + 3] = ch;
+            Module.yrSize = null;
+            Module.yrSizeVer = 0;
+            Module.yrResize = new ResizeObserver(function(es) {
+                var e = es[es.length - 1];
+                var r = e.contentRect;
+                var d = e.devicePixelContentBoxSize && e.devicePixelContentBoxSize[0];
+                var r2 = window.devicePixelRatio || 1;
+                Module.yrSize = [d ? d.inlineSize : Math.round(r.width * r2), d ? d.blockSize : Math.round(r.height * r2), r.width, r.height];
+                Module.yrSizeVer++;
+            });
+            try { Module.yrResize.observe(c, { box: 'device-pixel-content-box' }); } catch (err) { Module.yrResize.observe(c); }
+        }, options.width, options.height, size);
+        if(size[0] <= 0 || size[1] <= 0){   // 보이지 않는 캔버스(display:none 등) — 요청 크기로 시작하고 보이면 따라감
+            size[0] = options.width; size[1] = options.height;
+            size[2] = 0; size[3] = 0;
+        }
+        gui.pxPerCss[0] = size[2] > 0 ? float(size[0]) / float(size[2]) : 1.0f;
+        gui.pxPerCss[1] = size[3] > 0 ? float(size[1]) / float(size[3]) : 1.0f;
+        windowSizeCallback(size[0], size[1]);
+#else
         EM_ASM({ document.title = UTF8ToString($0); }, options.titleu8);
 
         // 창 크기 = 프레임버퍼 크기. 요청한 크기로 캔버스를 맞춥니다.
         windowSizeCallback(options.width, options.height);
+#endif
 
 #if defined(YR_USE_WEBGL)
         // GL3 에서 GLFW 가 창과 함께 컨텍스트를 만드는 것과 같은 자리입니다.
         if(!createGLContext()){
+#if defined(YR_WEB_MODULE)
+            EM_ASM({ if (Module.yrResize) Module.yrResize.disconnect(); Module.yrResize = null; });
+#endif
             auto cfg = gui.config;
             gui = decltype(gui){};
             gui.config = cfg;
@@ -534,7 +610,21 @@ namespace yr {
             else detail::deliverOpenFile(*gui.input, nullptr, 0, "");
         }
         if(!gui.input) return true;   // 콜백이 창을 부순 경우
-        detail::notifyResize(*gui.input, gui.width, gui.height);   // 크기는 onResize 가 바로 바꿔 둠. 콜백은 여기서
+#if defined(YR_WEB_MODULE)
+        // 받는 쪽 캔버스 크기 바뀜(ResizeObserver). 0 크기(숨겨짐)는 넘기고 앞 크기를 둡니다.
+        const int sizeVersion = EM_ASM_INT({ return Module.yrSizeVer | 0; });
+        if(sizeVersion != gui.sizeVersion){
+            gui.sizeVersion = sizeVersion;
+            float size[4] = {};
+            EM_ASM({ for (var i = 0; i < 4; i++) HEAPF32[($0 >> 2) + i] = Module.yrSize[i]; }, size);
+            if(size[0] > 0 && size[1] > 0 && size[2] > 0 && size[3] > 0){
+                gui.pxPerCss[0] = size[0] / size[2];
+                gui.pxPerCss[1] = size[1] / size[3];
+                if(int(size[0]) != gui.width || int(size[1]) != gui.height) windowSizeCallback(int(size[0]), int(size[1]));
+            }
+        }
+#endif
+        detail::notifyResize(*gui.input, gui.width, gui.height);   // 크기는 onResize(모듈 꼴은 위)가 바꿔 둠. 콜백은 여기서
         return false;
     }
 
@@ -581,16 +671,16 @@ namespace yr {
         if(!isValid()) return;
         if(gui.caret[0] == pos.x && gui.caret[1] == pos.y && gui.caret[2] == size.x && gui.caret[3] == size.y) return;
         gui.caret[0] = pos.x; gui.caret[1] = pos.y; gui.caret[2] = size.x; gui.caret[3] = size.y;
-        // 캔버스 CSS 픽셀 = drawing buffer 픽셀(창 좌표 정책). 칸은 보이지 않지만 브라우저가 조합·후보 창을 그 자리에 둡니다.
+        // 창 좌표(drawing buffer 픽셀)를 캔버스 CSS 픽셀로 바꿔 둡니다. 칸은 보이지 않지만 브라우저가 조합·후보 창을 그 자리에 둡니다.
         EM_ASM({
             var t = Module.yrTextArea;
-            var c = document.querySelector(UTF8ToString($4));
+            var c = specialHTMLTargets['!canvas'];
             if (!t || !c) return;
             var r = c.getBoundingClientRect();
             t.style.left = (r.left + $0) + 'px';
             t.style.top = (r.top + $1) + 'px';
             t.style.height = Math.max(1, $3) + 'px';
-        }, pos.x, pos.y, size.x, size.y, gui.canvas);
+        }, pos.x / gui.pxPerCss[0], pos.y / gui.pxPerCss[1], size.x / gui.pxPerCss[0], size.y / gui.pxPerCss[1]);
     }
 
     // ---- 창 꼴(spec-18 Y). web(캔버스) 은 창 자리·테두리·모니터가 뜻이 없어 거절합니다(yr_gui.h) ----
@@ -625,7 +715,7 @@ namespace yr {
         static const char* const CSS[size_t(CursorShape::COUNT)] = {
             "default", "text", "pointer", "crosshair", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "not-allowed"
         };
-        EM_ASM({ var c = document.querySelector(UTF8ToString($0)); if (c) c.style.cursor = UTF8ToString($1); }, gui.canvas, CSS[size_t(shape)]);
+        EM_ASM({ var c = specialHTMLTargets['!canvas']; if (c) c.style.cursor = UTF8ToString($0); }, CSS[size_t(shape)]);
     }
     CursorShape Window::cursor() const { return gui.cursor; }
 

@@ -307,7 +307,7 @@ node WINDOW
   needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
   test  unit/inputgen unit/inputreplay unit/inputbehavior
-  work  CORE Y SA IG
+  work  CORE Y SA IG WS
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio)
@@ -1051,7 +1051,14 @@ node UI_RENDERER
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
   file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake
-  work  CORE BE
+  work  CORE BE WS
+
+node WEB_SHELL
+  what  웹 앱 꼴의 페이지(spec-46 WS): 최소 셸·모듈 꼴의 예시 받는 페이지(YERM_WEB_SHELL, cmake/YrBackend.cmake 의 yr_web_app)
+  needs BUILD
+  file  src/platform/web/yr_shell_minimal.html src/platform/web/yr_module_host.html.in
+  test  # 없음(빈틈) — 헤드리스 Edge 로 손 확인(gputest_web 을 그 꼴로 지어 돌림)
+  work  WS
 
 node BUILD_SCRIPTS
   what  빌드·실행 스크립트(build·build_all·run·_env·_targets)
