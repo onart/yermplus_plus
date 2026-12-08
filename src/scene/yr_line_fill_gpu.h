@@ -22,8 +22,12 @@
 //          덜 수렴한 결과가 값의 선형 변환과는 맞물리지만 상수항(평행이동)은 덜 실음 — 값끼리 아핀 관계(예: uvB = T·uvA)인 장에서 사이클이
 //          적을 때 그 관계가 깨짐(gpu/lineaffine: 사이클 3 에서 0.33 px). 꼭짓점 평균은 아핀 변환과 맞물려(평균의 T = T 의 평균) 빼면 상수항이
 //          없어져 관계가 사이클 수와 무관하게 지켜집니다. PREVIOUS 는 앞 결과에서 이번 m 을 빼 첫 추정으로 씀.
-//   결과   output(): 픽셀마다 vec4(앞 channels 성분이 값, 남는 성분은 꼭짓점 값 0 의 조화 채우기 — 기본값만 채울 때는 기본값)인 저장 버퍼.
-//   메모리 픽셀(모든 수준 합 ≈ 4/3 × 픽셀) × (계수 64 + 해 16 + 무게 16) + 수준 0 픽셀 × (열쇠 ≤ 16 + 결과 16) + 선분 용량 × 64.
+//   단위   (spec-47b MK1) setInput 에 단위(LineFillUnit — 선 번호 구간)를 주면 한 프레임에 단위마다 따로 풉니다(단위 차례로 위 「차례」 전체 —
+//          중심·잘림 판정도 단위마다). 열쇠·계수·해·무게는 단위가 돌려 쓰고 결과만 단위마다 칸 하나. 단위를 주지 않으면 모든 선이 단위 하나.
+//          한 선이 여러 단위에 들어가도 됨(선분이 단위마다 따로 올라감). 선분 수 상한은 단위를 모두 더한 수.
+//   결과   output(): 단위 칸 slotCount() 개를 잇댄 저장 버퍼 — 칸 u 는 픽셀 u × 너비 × 높이 부터, 픽셀마다 vec4(앞 channels 성분이 값,
+//          남는 성분은 꼭짓점 값 0 의 조화 채우기 — 기본값만 채울 때는 기본값).
+//   메모리 픽셀(모든 수준 합 ≈ 4/3 × 픽셀) × (계수 64 + 해 16 + 무게 16) + 수준 0 픽셀 × (열쇠 ≤ 16 + 결과 16 × 단위 수) + 선분 용량 × 64.
 //   성능   SI-H3(RTX 4070 SUPER vulkan, 1024², 장면 셋): 차리기 ≈ 1.0 ms, COARSE 첫 추정 ≈ 0.8 ms, 사이클 ≈ 1.56 ms —
 //          COARSE + 4 사이클 ≈ 8.0 ms(기준 대비 최대 오차 1e-3 ~ 3e-3), PREVIOUS + 1 사이클 ≈ 2.5 ms.
 //   노드   이 노드(ComputeGraph)를 결과를 읽는 노드 앞에 윗단이 겁니다. 선이 바뀌면 그 프레임 tick 에서 setInput 을 다시 부릅니다(크기가
@@ -39,9 +43,17 @@
 
 namespace yr {
     /// 선 입력 조화 채우기 노드(머리말). 복사·이동하지 않습니다.
+    /// 단위 하나(머리말 「단위」): 입력의 선 lines[firstLine .. firstLine + lineCount).
+    struct LineFillUnit {
+        uint32_t firstLine = 0;
+        uint32_t lineCount = 0;
+    };
+
     class LineFill final : public ComputeGraph, ComputeRecorder {
     public:
         static constexpr uint32_t MAX_SEGMENTS = 65535;
+        /// 단위 수 상한(머리말 「단위」).
+        static constexpr uint32_t MAX_UNITS = 64;
         static constexpr uint32_t MAX_CYCLES = 64;
         static constexpr uint32_t MAX_SMOOTH_STEPS = 16;
         /// 가장 거친 수준(3×3 이하)의 GS 횟수.
@@ -66,9 +78,13 @@ namespace yr {
         /// 이번 프레임의 선과 매개변수(머리말 "입력"). 너비·높이가 0 이면 자원을 놓고 돌지 않습니다(true). 만들기 전·입력이 맞지 않으면
         /// (yr_line_fill.h 의 lineFillRasterize 조건 + cycles·smoothSteps·start 범위 + 선분 수) 알린 뒤 false 이고 돌지 않습니다.
         /// 자원을 만들지 못하면 false(Graphics::lastResult·lastReason, 돌지 않음).
-        bool setInput(const LineFillInput& input, const LineFillParams& params);
+        /// units·unitCount(머리말 「단위」): unitCount = 0 이면 모든 선이 단위 하나. 단위의 선 구간이 입력 밖이거나 unitCount > MAX_UNITS 면
+        /// 알린 뒤 false.
+        bool setInput(const LineFillInput& input, const LineFillParams& params, const LineFillUnit* units = nullptr, uint32_t unitCount = 0);
         /// 결과 버퍼(입력이 없으면 빈 핸들). 크기가 바뀌면 핸들이 바뀝니다.
         const StorageBuffer& output() const noexcept { return result; }
+        /// 결과 칸 수(단위 수, 입력이 없으면 0).
+        uint32_t slotCount() const noexcept { return result ? slots : 0; }
         /// 수준 수(시험·측정용).
         uint32_t levelCount() const noexcept { return levels; }
         /// 들고 있는 GPU 버퍼 바이트 합(측정용).
@@ -86,6 +102,8 @@ namespace yr {
         uint32_t levelWidth[MAX_LEVELS] = {}, levelHeight[MAX_LEVELS] = {}, pixelOffset[MAX_LEVELS] = {};
         uint32_t smallLevel = 0;     // 작은 수준 묶음이 맡는 첫 수준(수준이 둘 이상일 때 1 이상)
         uint32_t totalPixels = 0, totalKeys = 0, segmentCapacity = 0, segmentCount = 0;
+        uint32_t slots = 0;          // 결과 칸 수(단위 수)
+        uint32_t unitSegmentFirst[MAX_UNITS] = {}, unitSegmentCount[MAX_UNITS] = {};
         StorageBuffer segments;      // CPU 가 올림(fixed = false)
         StorageBuffer keys, coeff, solution, weights, result;   // weights: 넘김 무게(수준 픽셀 시작과 같은 자리)
         Array<float> staging;        // 선분 표(선분마다 float 16)
@@ -103,10 +121,10 @@ namespace yr {
         ShaderResourceSet copySolution, copyResult;
         ShaderResourceSet copyBackResult, copyBackSolution;   // PREVIOUS: 결과 − 중심 → 수준 0 해
         LineFillParams fillParams;
-        float center[LineFillVertex::MAX_CHANNELS] = { 0.0f, 0.0f, 0.0f, 0.0f };   // 머리말 「중심」
+        float center[MAX_UNITS][LineFillVertex::MAX_CHANNELS] = {};   // 단위마다 머리말 「중심」
         bool created = false;
         bool running = false;
-        bool constrained = false;    // 세기 > 0 인 잘림이 수준 0 에 있음
+        bool constrained[MAX_UNITS] = {};   // 단위마다 세기 > 0 인 잘림이 수준 0 에 있음
         bool previousValid = false;  // 수준 0 해가 앞 프레임 것(PREVIOUS 에 씀)
     };
 }

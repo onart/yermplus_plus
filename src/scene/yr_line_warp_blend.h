@@ -10,11 +10,14 @@
 //          그래서 장 = 픽셀 중심이면 원본을 그대로 옮깁니다. 원본 밖은 가장자리로 붙음(CLAMP_TO_EDGE).
 //   섞기   색 = mix(A(uvA), B(uvB), t), 표본은 쌍선형(밉 0 만 — textureLod 0). 성분은 알베도 하나(법선은 나중). sRGB 원본이면 선형에서 섞고,
 //          출력 포맷이 sRGB 면 다시 부호화합니다(하드웨어 변환).
+//   칸     (spec-47b MK1) 장은 칸 slots 개를 잇댄 것이어도 됨(LineFill 단위 — 칸 s 는 픽셀 s × width × height 부터). 덮개 cover(LineWarpCover —
+//          픽셀마다 영역 비트)를 주면 켜진 가장 높은 비트 r 의 칸 r(가장 앞 영역)을, 비트가 없는 픽셀은 바탕 칸 baseSlot 을 씁니다. baseSlot 이
+//          음수면 장 대신 항등(장 = 픽셀 중심 — A·B 를 비틀지 않고 t 로 섞음). 덮개가 없으면 모든 픽셀이 바탕 칸(기본 0 — 칸 하나 장의 옛 꼴).
 //   접힘   장의 야코비안 det J ≤ 0 인 픽셀(선이 꼬여 사이 그림이 원본을 뒤집어 읽음)은 고치지 않고 그대로 그립니다(사용자 2026-12-06 「감지·통계만」).
 //          lineWarpCountFolds 가 CPU 에서 셉니다(시험·측정용 — 장을 읽어 와서).
-//   그리기 전체 화면 삼각형 하나(정점 scene/tonemap.vert, 조각 scene/line_warp_blend.frag), gl_FragCoord 행 = 장의 행 = 출력 텍스처 메모리 행.
-//          세트 0 = 원본 둘·쌍선형 샘플러, 세트 1 = 장(저장 버퍼 하나). 준고급 GfxFeature::STORAGE_BUFFER 가 있어야 합니다(GLES3·WebGL2 는
-//          create 가 false).
+//   그리기 전체 화면 삼각형 하나(정점 scene/line_warp_blend.vert, 조각 scene/line_warp_blend.frag), gl_FragCoord 행 = 장의 행 = 출력 텍스처 메모리 행.
+//          세트 0 = 원본 둘·쌍선형 샘플러, 세트 1 = 장, 세트 2 = 덮개(없으면 안의 빈 버퍼)(저장 버퍼는 세트마다 하나). 준고급
+//          GfxFeature::STORAGE_BUFFER 가 있어야 합니다(GLES3·WebGL2 는 create 가 false).
 //   출력   output(): 장과 같은 크기, 포맷은 부르는 쪽이 고름(RGBA8_UNORM·RGBA8_SRGB·RGBA16_FLOAT, 기본 RGBA8_SRGB — 포맷마다 파이프라인을
 //          처음 쓸 때 만듦). 크기·포맷이 바뀌면 패스를 새로 만들어 핸들이 바뀝니다.
 //   노드   이 노드 ← 안의 패스 노드(키 INTERNAL_KEY). 윗단은 장을 만드는 노드(LineFill)를 키 < INTERNAL_KEY 선행으로 겁니다.
@@ -31,8 +34,14 @@
 namespace yr {
     /// 입력(머리말 「장」). field·a·b 가 모두 비면 자원을 놓습니다.
     struct LineWarpBlendInput {
-        /// 픽셀마다 vec4(uA, vA, uB, vB). 크기는 width × height × 16 바이트 이상이어야 합니다(감지하지 않음).
+        /// 픽셀마다 vec4(uA, vA, uB, vB), 칸 slots 개(머리말 「칸」). 크기는 slots × width × height × 16 바이트 이상이어야 합니다(감지하지 않음).
         StorageBuffer field;
+        /// 장의 칸 수(1 이상).
+        uint32_t slots = 1;
+        /// 픽셀마다 uint 영역 비트(LineWarpCover::output, width × height 개 이상 — 감지하지 않음). 비면 모든 픽셀이 바탕 칸.
+        StorageBuffer cover;
+        /// 덮개 비트가 없는 픽셀의 칸(< slots), 음수면 항등(머리말 「칸」).
+        int32_t baseSlot = 0;
         uint32_t width = 0;
         uint32_t height = 0;
         /// 원본 A·B(2D, 샘플링 가능한 색 포맷). 크기는 서로 달라도 됩니다.
@@ -95,6 +104,8 @@ namespace yr {
         RenderPass pass;
         ShaderResourceSet textureSet;      // 세트 0: 원본 A·B·쌍선형 샘플러
         ShaderResourceSet fieldSet;        // 세트 1: 장
+        ShaderResourceSet coverSet;        // 세트 2: 덮개(입력에 없으면 emptyCover)
+        StorageBuffer emptyCover;          // 덮개가 없을 때 세트 2 에 묶는 칸 하나(읽지 않음)
         Texture outputTexture;
         uint32_t width = 0, height = 0;
         uint32_t formatIndex = 0;

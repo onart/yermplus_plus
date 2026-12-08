@@ -1,7 +1,8 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
 // 선 입력 조화 채우기(LineFill, SI-H2) 옮기기: mode 0 = 세트 0 + push.d 를 세트 1 로(해 + 중심 → 결과, PREVIOUS 첫 추정은 결과 − 중심 → 해),
-// 1 = 세트 1 을 push.d 로 채움(선이 그림에 안 닿음 — 기본값). push.a: x = 너비, y = 높이, z = mode.
+// 1 = 세트 1 을 push.d 로 채움(선이 그림에 안 닿음 — 기본값). push.a: x = 너비, y = 높이, z = mode. push.b: x = 쓰는 쪽 픽셀 시작,
+// y = 읽는 쪽 픽셀 시작(단위 결과 칸 — yr_line_fill_gpu.h 「단위」).
 #include "line_fill_layout.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -13,5 +14,5 @@ void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= pc.a.x || p.y >= pc.a.y) { return; }
     uint i = uint(p.y * pc.a.x + p.x);
-    result.v[i] = pc.a.z == 0 ? u.v[i] + pc.d : pc.d;
+    result.v[i + uint(pc.b.x)] = pc.a.z == 0 ? u.v[i + uint(pc.b.y)] + pc.d : pc.d;
 }

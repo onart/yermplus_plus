@@ -1,7 +1,7 @@
 #include "yr_line_warp_blend.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
-#include "scene/tonemap_vert_yrsh.h"
+#include "scene/line_warp_blend_vert_yrsh.h"
 #include "scene/line_warp_blend_frag_yrsh.h"
 
 #include <cmath>
@@ -22,8 +22,8 @@ namespace yr {
         if (isCreated()) { return true; }
         if (!Graphics::supports(GfxFeature::STORAGE_BUFFER)) { return false; }
         ShaderModuleCreationOptions so;
-        so.data = tonemap_vert_yrsh;
-        so.size = tonemap_vert_yrsh_size;
+        so.data = line_warp_blend_vert_yrsh;
+        so.size = line_warp_blend_vert_yrsh_size;
         ShaderModule vs = Graphics::createShaderModule(so);
         so.data = line_warp_blend_frag_yrsh;
         so.size = line_warp_blend_frag_yrsh_size;
@@ -33,7 +33,13 @@ namespace yr {
         sa.mipFilter = Filter::NEAREST;
         sa.addressU = sa.addressV = sa.addressW = AddressMode::CLAMP_TO_EDGE;
         Sampler linear = fs ? Graphics::createSampler(sa) : Sampler();
-        if (!linear) {
+        const uint32_t zero[4] = { 0, 0, 0, 0 };
+        StorageBufferCreationOptions eo;
+        eo.size = sizeof(zero);
+        eo.fixed = true;
+        eo.initialData = zero;
+        StorageBuffer empty = linear ? Graphics::createStorageBuffer(eo) : StorageBuffer();
+        if (!empty) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("LineWarpBlend::create: 셰이더·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
@@ -42,6 +48,7 @@ namespace yr {
         vertexShader = vs;
         fragmentShader = fs;
         linearSampler = linear;
+        emptyCover = empty;
         created = true;
         return true;
     }
@@ -55,6 +62,7 @@ namespace yr {
         }
         if (!in.field || !in.a || !in.b) { YR_DEBUG_ALERT("LineWarpBlend::setInput: 장·원본 중 일부만 빔"); return false; }
         if (in.width == 0 || in.height == 0) { YR_DEBUG_ALERT("LineWarpBlend::setInput: 크기 0", in.width, in.height); return false; }
+        if (in.slots == 0 || in.baseSlot >= int32_t(in.slots)) { YR_DEBUG_ALERT("LineWarpBlend::setInput: 칸 수·바탕 칸", in.slots, in.baseSlot); return false; }
         uint32_t fi = FORMAT_COUNT;
         for (uint32_t i = 0; i < FORMAT_COUNT; ++i) {
             if (FORMATS[i] == in.format) { fi = i; }
@@ -115,7 +123,14 @@ namespace yr {
         f.storageBuffers = sbs;
         f.storageBufferCount = 1;
         fieldSet = textureSet ? Graphics::createShaderResourceSet(f) : ShaderResourceSet();
-        if (!fieldSet) {
+        const StorageBuffer* cbs[1] = { input.cover ? &input.cover : &emptyCover };
+        ShaderResourceSetCreationOptions c;
+        c.shader = &fragmentShader;
+        c.set = 2;
+        c.storageBuffers = cbs;
+        c.storageBufferCount = 1;
+        coverSet = fieldSet ? Graphics::createShaderResourceSet(c) : ShaderResourceSet();
+        if (!coverSet) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("LineWarpBlend: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
@@ -131,6 +146,7 @@ namespace yr {
         pass = RenderPass();
         textureSet = ShaderResourceSet();
         fieldSet = ShaderResourceSet();
+        coverSet = ShaderResourceSet();
         outputTexture = Texture();
         width = height = 0;
     }
@@ -147,14 +163,19 @@ namespace yr {
 
     void LineWarpBlend::StageNode::record(RenderPass& target) {
         LineWarpBlend& o = *owner;
-        if (!o.fieldSet) { return; }
-        // push.params(정점 셰이더 tonemap.vert 와 같은 블록): 뒤집기·회전 없음(오프스크린), z = t, w = 장 너비
-        const float push[4] = { 0.0f, 0.0f, o.blend, float(o.width) };
+        if (!o.coverSet) { return; }
+        // push(line_warp_blend.vert·frag 와 같은 블록): params z = t, w = 장 너비 / slots x = 장 높이, y = 바탕 칸, z = 칸 수, w = 덮개 있음.
+        struct Push {
+            float params[4];
+            int32_t slots[4];
+        } push = { { 0.0f, 0.0f, o.blend, float(o.width) },
+                   { int32_t(o.height), o.input.baseSlot, int32_t(o.input.slots), o.input.cover ? 1 : 0 } };
         DrawItem d;
         d.pipeline = &o.pipelines[o.formatIndex];
         d.sets[0] = &o.textureSet;
         d.sets[1] = &o.fieldSet;
-        d.push = push;
+        d.sets[2] = &o.coverSet;
+        d.push = &push;
         d.pushSize = sizeof(push);
         d.count = 3;
         target.record(d);

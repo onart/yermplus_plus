@@ -1,0 +1,20 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 비틀어 섞기 덮개(LineWarpCover, spec-47b MK1) 행 훑기: 행마다 한 스레드가 왼쪽부터 건너기 비트를 XOR 로 쌓아 픽셀마다 「이 픽셀을 덮는
+// 영역 비트」로 바꿈(짝홀 규칙). push.a: x = 너비, y = 높이.
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer Cover { uint m[]; } cover;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    int r = int(gl_GlobalInvocationID.x);
+    if (r >= pc.a.y) { return; }
+    int W = pc.a.x;
+    uint acc = 0u;
+    for (int x = 0; x < W; ++x) {
+        uint i = uint(r * W + x);
+        acc ^= cover.m[i];
+        cover.m[i] = acc;
+    }
+}

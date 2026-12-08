@@ -2,7 +2,8 @@
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
 // 선 입력 조화 채우기(LineFill, SI-H2) 자르기: 선분마다 한 스레드가 수준 하나의 변 교차를 훑어(CPU lineFillRasterize 와 같은 차례·식)
 // 변 두 쪽 열쇠에 atomicMin(앞 쪽 거리 θ, 뒤 쪽 1 − θ). 세기·값은 열쇠의 선분에서 짜기(line_fill_assemble.comp)가 다시 셈.
-// 세트 0 = 선분, 세트 1 = 열쇠. push.a: x = 너비, y = 높이, z = 이 수준 열쇠 시작, w = 선분 수. push.c.x = 1 / 2^수준.
+// 세트 0 = 선분, 세트 1 = 열쇠. push.a: x = 너비, y = 높이, z = 이 수준 열쇠 시작, w = 선분 수. push.b.x = 첫 선분 번호(단위 —
+// yr_line_fill_gpu.h 「단위」, 열쇠에는 전체 번호). push.c.x = 1 / 2^수준.
 #include "line_fill_layout.glsl"
 layout(local_size_x = 64) in;
 
@@ -11,8 +12,8 @@ layout(set = 1, binding = 0, std430) buffer Keys { uint k[]; } keys;
 layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
 
 void main() {
-    uint i = gl_GlobalInvocationID.x;
-    if (i >= uint(pc.a.w)) { return; }
+    if (gl_GlobalInvocationID.x >= uint(pc.a.w)) { return; }
+    uint i = gl_GlobalInvocationID.x + uint(pc.b.x);
     int W = pc.a.x, H = pc.a.y;
     uint off = uint(pc.a.z);
     uint nH = uint((W - 1) * H), nV = uint(W * (H - 1));
