@@ -1,4 +1,4 @@
-<!-- 선 비틀기 앱 UI(SI-H4): 조절 판(열기·t·획 지우기·보기 선택) + 보기 자리(view — 그리기는 2D 장면이 함: A | B | 결과). -->
+<!-- 선 비틀기 앱 UI(SI-H4, 커널 편집 spec-47a WK2): 조절 판(열기·t·모드·획 지우기·커널 열기·저장·보기 선택) + 보기 자리(view — 그리기는 2D 장면이 함: A | B | 결과). -->
 <ui style="lw/style" font="lw/font" font-mode="bitmap" font-size="14">
   <panel id="main" width="fill" height="fill" layout="row" hit="pass">
     <panel id="side" class="side" width="300" height="fill" padding="8" gap="6" layout="column" clip="true">
@@ -26,13 +26,29 @@
         <text class="label">접힘 보기</text>
       </panel>
       <panel width="fill" layout="row" gap="6">
+        <button id="mode-draw" class="btn" focusable="true">그리기</button>
+        <button id="mode-pair" class="btn" focusable="true">짝</button>
+        <button id="mode-anchor" class="btn" focusable="true">닻</button>
+        <button id="mode-chord" class="btn" focusable="true">현</button>
+        <button id="mode-region" class="btn" focusable="true">영역</button>
+      </panel>
+      <panel width="fill" layout="row" gap="6">
+        <button id="remove-sel" class="btn" focusable="true">고른 것 빼기</button>
+        <button id="region-back" class="btn" focusable="true">뒤로</button>
+        <button id="region-front" class="btn" focusable="true">앞으로</button>
+      </panel>
+      <panel width="fill" layout="row" gap="6">
         <button id="undo-a" class="btn" focusable="true">A 획 빼기</button>
         <button id="undo-b" class="btn" focusable="true">B 획 빼기</button>
       </panel>
       <panel width="fill" layout="row" gap="6">
         <button id="clear" class="btn" focusable="true">획 모두 지우기</button>
       </panel>
-      <text class="info" width="fill" wrap="true">A·B 위에서 왼쪽 끌기 = 획 그리기(k 번째 A 획과 k 번째 B 획이 짝). 끝이 처음과 가까우면 닫힌 획. 오른쪽(가운데) 끌기 = 옮기기, 휠 = 확대, 두 번 누름(오른쪽) = 맞춤. 터치: 원본 위 한 손가락 = 획, 그 밖 한 손가락 = 옮기기, 두 손가락 = 확대, 칸 밖 두 번 두드림 = 맞춤.</text>
+      <panel width="fill" layout="row" gap="6">
+        <button id="open-kernel" class="btn" focusable="true">커널 열기</button>
+        <button id="save-kernel" class="btn" focusable="true">커널 저장</button>
+      </panel>
+      <text class="info" width="fill" wrap="true">그리기: A·B 위 왼쪽 끌기 = 곡선(놓으면 반대쪽의 짝 없는 첫 곡선과 짝, 끝이 처음과 가까우면 닫힘). 짝: A 곡선·B 곡선 차례로 두드림. 닻: 닻 끌기, 또는 한쪽 곡선·반대쪽 곡선 차례로 두드려 새 닻. 현: 닫힌 곡선 위 두 점 두드려 나눔(양쪽 다 나누면 조각끼리 짝), 현 두드리면 합침. 영역: 닫힌 짝 두드려 만들기·고르기, 고른 뒤 짝 두드려 안쪽에 넣고 빼기. 오른쪽(가운데) 끌기 = 옮기기, 휠 = 확대, 두 번 누름(오른쪽) = 맞춤. 터치: 원본 위 한 손가락 = 지금 모드, 그 밖 한 손가락 = 옮기기, 두 손가락 = 확대, 칸 밖 두 번 두드림 = 맞춤.</text>
       <text id="status" class="info" width="fill" wrap="true"/>
     </panel>
     <panel id="view" width="fill" height="fill" hit="none"/>
