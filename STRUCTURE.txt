@@ -691,7 +691,7 @@ node LINE_WARP_BLEND
   what  선 채우기 장으로 두 원본 비틀어 섞기 LineWarpBlend(SI-H4, RDTA 쓰임새): 장 (uA, vA, uB, vB)(원본 픽셀 단위) → 쌍선형 표본 둘 mix(t) 전체 화면 그리기 패스, 출력 RGBA8_UNORM·RGBA8_SRGB·RGBA16_FLOAT, 접힘 셈 lineWarpCountFolds(CPU)
   needs GFX TONEMAP LOG   # TONEMAP: 전체 화면 정점 셰이더 tonemap.vert, 시험은 LINE_FILL_GPU 의 장을 씀
   file  src/scene/yr_line_warp_blend.h src/scene/yr_line_warp_blend.cpp src/shaders/scene/line_warp_blend.frag
-  test  gpu/linewarp
+  test  gpu/linewarp gpu/lineaffine
   work  SI
 
 node LIGHT2D
