@@ -17,6 +17,7 @@
 #include "../../src/platform/yr_gui.h"
 #include "../../src/scene/yr_line_fill_gpu.h"
 #include "../../src/scene/yr_line_warp_blend.h"
+#include "../../src/scene/yr_line_warp_cover.h"
 #include "../../src/scene/yr_scene.h"
 #include "../../src/scene/yr_shape2d.h"
 #include "../../src/scene/yr_sprite.h"
@@ -64,16 +65,18 @@
 // 넓이 없음(WK5, 축 7 (d)): 짝 없는 곡선 U 에 반대 키의 곡선 사영 곡선 D(가림 윤곽 C 의 구간 위로 U 점마다 사영 — CurveProjector)를 짝지음.
 //   굽힌 선은 U 를 호 길이로 다시 찍어 점마다 대응(닻 없음), 납작한 키 = D 의 키(flat). 도달 범위 밖 U 점은 빨강·경고. 짝은 expect occlusion.
 // 섞기(WK4 앱 몫): 덮개 문턱·흐림 슬라이더 = 전역 값, 영역 모드에서 「고른 영역만」이면 그 영역 덮어쓰기(축 10) — 굽힌 커널 blend 로 넘김.
-//   영역마다 따로 풀고 덮는 엔진(spec-47b)이 붙기 전까지 미리 보기에는 쓰이지 않음. 접힘 덮개는 키별(「A 접힘」 빨강·「B 접힘」 초록).
+//   엔진(spec-47b MK1)은 아직 문턱·흐림과 flat 비트를 읽지 않음(MK2). 접힘 덮개는 키별(「A 접힘」 빨강·「B 접힘」 초록).
 // 굽기(buildFill): 편집 모델 → 굽힌 커널(WarpKernel). 짝마다 닫힌 짝은 B 의 감김을 A 에 맞추고, 닻을 두 곡선에 투영해 닻 사이를 호 길이로
 //   같은 수 점으로 다시 찍음(PAIR_STEP 픽셀 안팎, 열린 짝은 양 끝이 닻을 겸함, 닻 차례가 엇갈리면 그 짝 닻은 무시하고 경고). 영역마다 경계(BOUNDARY)·
-//   안쪽(INNER) 선, 바깥 커널은 영역에 들지 않은 짝 + 모든 영역 경계(구멍) + 「테두리 고정」이면 BORDER. 미리 보기는 WK4(영역마다 따로 풀고 z 로 덮기)
-//   전까지 모든 선을 LineFill 한 번에 넣음 — 사이 그림의 선 = lerp(A 점, B 점, t), 값 = (A 점, B 점).
+//   안쪽(INNER) 선, 바깥 커널은 영역에 들지 않은 짝 + 모든 영역 경계(구멍) + 「테두리 고정」이면 BORDER. 미리 보기는 spec-47b MK1 엔진:
+//   lineWarpBuild(키 0·1, t)로 펴서 LineFill 이 영역(z 차례)·바깥 단위마다 따로 풀고, LineWarpCover 가 영역 경계 고리로 픽셀마다 영역 비트를 만들고,
+//   LineWarpBlend 가 가장 앞 영역의 칸(없으면 바깥 칸, 바깥 커널이 꺼져 있으면 항등)을 씀.
 // 커널 파일(.yrwarp, spec-47a): 「커널 저장」은 편집 몫(키·곡선(현 조각은 source.split)·짝(닻)·영역·바깥 커널)과 굽힌 몫을 한 JSON 으로 쓰고
 //   (좌표는 1/1000 px 로 반올림), 「커널 열기」는 그 파일이나 kernels.json 프로토([{ a, b, closed }])를 읽어 편집 모델로 되돌립니다.
 //   그림은 파일에 넣지 않고 이름·크기·해시만 견줍니다.
-// 노드: 화면 노드 ← (키 PRE_KEY) LineWarpBlend ← LineFill. 결과 칸 스프라이트가 LineWarpBlend::output 을 읽음.
-// 접힘: 입력이 바뀐 다음 프레임에 장을 읽어 와 lineWarpCountFolds 와 같은 식으로 픽셀마다 가려(A 빨강·B 파랑·둘 다 자주) 결과 칸 위에 덮음.
+// 노드: 화면 노드 ← (키 PRE_KEY) LineWarpBlend ← (0) LineFill·(1) LineWarpCover. 결과 칸 스프라이트가 LineWarpBlend::output 을 읽음.
+// 접힘: 입력이 바뀐 다음 프레임에 장(단위 칸 전부)과 덮개를 읽어 와, 픽셀마다 섞기가 고르는 칸에서 lineWarpCountFolds 와 같은 식으로 가려
+//   (A 빨강·B 초록·둘 다 노랑) 결과 칸 위에 덮음. 이웃 픽셀도 그 픽셀의 칸에서 읽음(영역 가장자리 덮개 계단은 접힘으로 세지 않음).
 
 namespace yr::lw {
 
@@ -914,8 +917,10 @@ namespace yr::lw {
             WarpKernel kernel;   // 짝 획을 구운 것(buildFill) — LineFill 입력과 저장 파일의 굽힌 몫이 이것에서 나옴
             // ---- 노드 ----
             LineFill fill;
+            LineWarpCover cover;
             LineWarpBlend warp;
-            Array<LineFillVertex> vertices;
+            LineWarpBuild built;                          // lineWarpBuild 결과(엔진 입력 — 단위·덮개 영역·바탕 칸)
+            Array<LineFillVertex> vertices;               // 덮개 그리기용 사이 그림 선(kernel.lines 차례 — lineColor 와 맞춤)
             Array<LineFillLine> lines;
             uint32_t canvasWidth = 0, canvasHeight = 0;   // 노드 크기 = 두 원본의 큰 너비·높이(t 로 바뀌지 않음 — 버퍼를 다시 만들지 않게)
             uint32_t boxWidth = 0, boxHeight = 0;         // 사이 그림 상자 = 두 원본 크기의 lerp(t) — 결과 칸·접힘은 이 안만
@@ -932,6 +937,12 @@ namespace yr::lw {
             uint32_t generation = 0;       // 입력이 바뀔 때마다 +1(늦게 온 읽기를 버림)
             uint32_t readGeneration = 0;
             bool readPending = false;
+            uint32_t readParts = 0;                       // 남은 읽기(장·덮개)
+            bool readFailed = false;
+            Array<float> readField;                       // 읽어 온 장(칸 readSlots 개)
+            Array<uint32_t> readCover;                    // 읽어 온 덮개 비트
+            uint32_t readSlots = 0;
+            int32_t readBase = -1;
             uint32_t foldsA = 0, foldsB = 0;
             bool foldsKnown = false;
             Texture foldTexture;
@@ -952,6 +963,7 @@ namespace yr::lw {
             TimePoint lastTap{};
             bool tappedBefore = false;
             bool portrait = false, portraitKnown = false;
+            int sideHeight = -1;   // 세로 화면에서 조절 판 높이(UI 단위) — 화면 높이·배율이 바뀌면 다시 놓음
             // ---- 진행 ----
             bool ready = false;
             bool failed = false;
@@ -1280,8 +1292,10 @@ namespace yr::lw {
                 view.camera.attachTo(&cameraT);
                 if (!view.addScene(&scene)) { fail("view scene"); return false; }
                 if (!fill.create()) { fail("LineFill (COMPUTE·STORAGE_BUFFER)"); return false; }
+                if (!cover.create()) { fail("LineWarpCover (COMPUTE·STORAGE_BUFFER)"); return false; }
                 if (!warp.create()) { fail("LineWarpBlend"); return false; }
                 warp.setPredecessor(0, &fill);
+                warp.setPredecessor(1, &cover);
 
                 present = makeUnique<PresentGraph>(Window::getMainWindow());
                 present->setDebugName("present");
@@ -1770,8 +1784,7 @@ namespace yr::lw {
                     if (isOuter) { kernel.outer = static_cast<WarpKernelRegion&&>(region); }
                     else { kernel.regions.pushBack(static_cast<WarpKernelRegion&&>(region)); }
                 }
-                // 굽힌 커널 → LineFill 입력: 키 둘(활성 키 = A·B), 사이 그림의 선 = lerp(A 점, B 점, t), 값 = (A 점, B 점).
-                // 미리 보기는 WK4(영역마다 따로 풀고 z 로 덮기) 전까지 모든 단위의 선을 한 번에 풂 — 영역 경계는 영역·바깥에 두 번 들어감(값이 같아 무해).
+                // 덮개 그리기용 사이 그림 선: kernel.lines 차례 그대로(lineColor 와 맞춤), 선 = lerp(A 점, B 점, t).
                 vertices.clear();
                 lines.clear();
                 for (uint32_t l = 0; l < kernel.lines.size(); ++l) {
@@ -1793,14 +1806,19 @@ namespace yr::lw {
                     }
                     lines.pushBack(line);
                 }
+                // 굽힌 커널 → 엔진 입력(spec-47b MK1): 영역(z 차례)·바깥 단위, 덮개 영역 = 영역마다 BOUNDARY 선, 바탕 칸 = 바깥 단위.
+                if (!lineWarpBuild(kernel, 0, 1, t, &built)) {
+                    note = "엔진 펴기 실패(영역이 32 개 넘음?)";
+                    return;
+                }
                 LineFillInput in;
                 in.width = canvasWidth;
                 in.height = canvasHeight;
                 in.channels = 4;
-                in.vertices = vertices.data();
-                in.vertexCount = uint32_t(vertices.size());
-                in.lines = lines.data();
-                in.lineCount = uint32_t(lines.size());
+                in.vertices = built.vertices.data();
+                in.vertexCount = uint32_t(built.vertices.size());
+                in.lines = built.lines.data();
+                in.lineCount = uint32_t(built.lines.size());
                 LineFillParams params;
                 params.cycles = uint32_t(std::lround(cyclesSlider->value()));
                 // 선이 없으면 장 = 기본값(그림 가운데를 가리킴).
@@ -1808,20 +1826,39 @@ namespace yr::lw {
                 params.defaultValue[1] = 0.5f * float(image[0].height);
                 params.defaultValue[2] = 0.5f * float(image[1].width);
                 params.defaultValue[3] = 0.5f * float(image[1].height);
-                if (!fill.setInput(in, params)) {
+                if (!fill.setInput(in, params, built.units.empty() ? nullptr : built.units.data(), uint32_t(built.units.size()))) {
                     LOGERROR("[linewarp] LineFill setInput", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     note = "채우기 입력 실패";
                     return;
                 }
+                LineWarpCoverInput ci;
+                ci.width = canvasWidth;
+                ci.height = canvasHeight;
+                ci.vertices = built.vertices.data();
+                ci.vertexCount = uint32_t(built.vertices.size());
+                ci.lines = built.lines.data();
+                ci.lineCount = uint32_t(built.lines.size());
+                ci.regions = built.coverRegions.empty() ? nullptr : built.coverRegions.data();
+                ci.regionCount = uint32_t(built.coverRegions.size());
+                if (!cover.setInput(ci)) {
+                    LOGERROR("[linewarp] LineWarpCover setInput", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                    note = "덮개 입력 실패";
+                    return;
+                }
                 LineWarpBlendInput wi;
                 wi.field = fill.output();
+                wi.slots = fill.slotCount();
+                wi.cover = cover.output();
+                // 단위가 없으면(영역도 바깥 커널도 없음) 칸 0 = 기본값 장(앞과 같음), 있으면 바깥 단위 — 바깥 커널이 꺼져 있으면 −1(항등).
+                wi.baseSlot = built.units.empty() ? 0 : built.baseSlot;
                 wi.width = canvasWidth;
                 wi.height = canvasHeight;
                 wi.a = image[0].texture;
                 wi.b = image[1].texture;
                 wi.format = TextureFormat::RGBA8_UNORM;   // 원본을 UNORM 으로 올려 그대로 보임(선형·sRGB 를 가리지 않음)
                 const LineWarpBlendInput& old = warp.getInput();
-                if (old.field.get() != wi.field.get() || old.a.get() != wi.a.get() || old.b.get() != wi.b.get() || old.width != wi.width || old.height != wi.height) {
+                if (old.field.get() != wi.field.get() || old.cover.get() != wi.cover.get() || old.slots != wi.slots || old.baseSlot != wi.baseSlot ||
+                    old.a.get() != wi.a.get() || old.b.get() != wi.b.get() || old.width != wi.width || old.height != wi.height) {
                     if (!warp.setInput(wi)) {
                         LOGERROR("[linewarp] LineWarpBlend setInput", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                         note = "섞기 입력 실패";
@@ -1848,24 +1885,58 @@ namespace yr::lw {
             // ---------------------------------------------------------------- 접힘
 
             void requestFolds() {
-                if (readPending || !fill.output()) { return; }
+                if (readPending || !fill.output() || !cover.output() || fill.slotCount() == 0) { return; }
                 readPending = true;
+                readFailed = false;
                 readGeneration = generation;
-                Graphics::readback(fill.output(), 0, uint64_t(canvasWidth) * canvasHeight * 16, onField, nullptr);
+                readSlots = fill.slotCount();
+                readBase = warp.getInput().baseSlot;
+                readParts = 2;
+                const uint64_t n = uint64_t(canvasWidth) * canvasHeight;
+                Graphics::readback(fill.output(), 0, n * 16 * readSlots, onField, nullptr);
+                Graphics::readback(cover.output(), 0, n * 4, onCover, nullptr);
+            }
+
+            static void onCover(const ReadbackResult& rr, void*) {
+                LwApp* self = gApp;
+                if (!self) { return; }
+                const size_t n = size_t(self->canvasWidth) * self->canvasHeight;
+                if (rr.result != GfxResult::OK || rr.size < n * 4) {
+                    LOGERROR("[linewarp] cover readback", unsigned(rr.result), uint64_t(rr.size));
+                    self->readFailed = true;
+                }
+                else {
+                    self->readCover.resize(n);
+                    std::memcpy(self->readCover.data(), rr.data, n * 4);
+                }
+                if (--self->readParts == 0) { self->countFolds(); }
             }
 
             static void onField(const ReadbackResult& rr, void*) {
                 LwApp* self = gApp;
                 if (!self) { return; }
+                const size_t n = size_t(self->canvasWidth) * self->canvasHeight * self->readSlots * 4;
+                if (rr.result != GfxResult::OK || rr.size < n * 4) {
+                    LOGERROR("[linewarp] field readback", unsigned(rr.result), uint64_t(rr.size));
+                    self->readFailed = true;
+                }
+                else {
+                    self->readField.resize(n);
+                    std::memcpy(self->readField.data(), rr.data, n * 4);
+                }
+                if (--self->readParts == 0) { self->countFolds(); }
+            }
+
+            /// 장·덮개를 다 읽은 뒤: 픽셀마다 섞기가 고르는 칸(켜진 가장 높은 덮개 비트, 없으면 바탕 칸 — 음수면 항등이라 접힘 없음)에서 셈.
+            void countFolds() {
+                LwApp* self = this;
                 self->readPending = false;
                 const uint32_t w = self->canvasWidth, h = self->canvasHeight;
                 const size_t n = size_t(w) * h;
                 if (self->readGeneration != self->generation) { return; }   // 그새 바뀜: buildFill 이 다시 걸어 둠
-                if (rr.result != GfxResult::OK || rr.size < n * 16) {
-                    LOGERROR("[linewarp] field readback", unsigned(rr.result), uint64_t(rr.size));
-                    return;
-                }
-                const float* f = static_cast<const float*>(rr.data);
+                if (self->readFailed || self->readField.size() < n * 4 * self->readSlots || self->readCover.size() < n) { return; }
+                const float* field = self->readField.data();
+                const uint32_t* coverBits = self->readCover.data();
                 const TimePoint tFold = TimePoint::now();
                 // 사이 그림 상자 안만: lineWarpCountFolds 와 같은 식(앞 차분 det ≤ 0)으로 세고, 덮개는 키별(spec-47a §2-5) — A 빨강·B 초록·둘 다 노랑,
                 // 「A 접힘」·「B 접힘」 체크로 보일 키를 고름(비트는 foldBits 에 남겨 체크만 바꾸면 다시 칠함).
@@ -1877,7 +1948,13 @@ namespace yr::lw {
                 self->foldBits.resize(n);
                 std::memset(self->foldBits.data(), 0, n);
                 for (uint32_t y = 0; y + 1 < bh; ++y) for (uint32_t x = 0; x + 1 < bw; ++x) {
-                    const float* c = f + (size_t(y) * w + x) * 4;
+                    const uint32_t bits = coverBits[size_t(y) * w + x];
+                    int32_t slot = self->readBase;
+                    for (int32_t r = 31; r >= 0; --r) {
+                        if (bits & (1u << uint32_t(r))) { slot = r; break; }
+                    }
+                    if (slot < 0 || uint32_t(slot) >= self->readSlots) { continue; }   // 항등(바깥 커널 꺼짐): 접힘 없음
+                    const float* c = field + (size_t(slot) * n + size_t(y) * w + x) * 4;
                     const float* r = c + 4;
                     const float* d = c + size_t(w) * 4;
                     bool fold[2];
@@ -3441,7 +3518,8 @@ namespace yr::lw {
                         else { LOGERROR("[linewarp] cannot read dropped", path); }
                     }
                 }
-                // 배치: 세로가 길면 조절 판을 위로(벡터 트레이스 앱과 같은 꼴). UI 배율은 짧은 변 UI_SHORT_SIDE 픽셀마다 1(1 ~ 4, 0.25 단위로 내림) —
+                // 배치: 세로가 길면 조절 판을 위로(벡터 트레이스 앱과 같은 꼴) — 판은 스크롤 목록이고 높이는 화면의 SIDE_PORTRAIT 만(나머지가 보기 자리),
+                // 가로면 왼쪽 300 에 높이 전체. UI 배율은 짧은 변 UI_SHORT_SIDE 픽셀마다 1(1 ~ 4, 0.25 단위로 내림) —
                 // android 는 손가락·눈 거리라 400(벡터 트레이스 앱과 같은 값), PC·웹은 600.
                 {
                     const bool tall = ph > pw;
@@ -3450,7 +3528,10 @@ namespace yr::lw {
                         portraitKnown = true;
                         mainPanel->setProperty("layout", tall ? "column" : "row");
                         side->setProperty("width", tall ? "fill" : "300");
-                        side->setProperty("height", tall ? "fit" : "fill");
+                        if (!tall) {
+                            side->setProperty("height", "fill");
+                            sideHeight = -1;
+                        }
                     }
                     const float shortSide = float(pw < ph ? pw : ph);
 #if defined(YR_PLATFORM_ANDROID)
@@ -3461,6 +3542,14 @@ namespace yr::lw {
                     float scale = std::floor(shortSide / UI_SHORT_SIDE * 4.0f) / 4.0f;
                     scale = scale < 1.0f ? 1.0f : (scale > 4.0f ? 4.0f : scale);
                     if (scale != root.scale()) { root.setScale(scale); }
+                    if (portrait) {
+                        constexpr float SIDE_PORTRAIT = 0.42f;
+                        const int hgt = int(std::floor(float(ph) / scale * SIDE_PORTRAIT));
+                        if (hgt != sideHeight) {
+                            sideHeight = hgt;
+                            side->setProperty("height", String::number(uint32_t(hgt)).view());
+                        }
+                    }
                     int sx = 0, sy = 0, sw = 0, sh = 0;
                     w.getSafeArea(&sx, &sy, &sw, &sh);
                     if (sw > 0 && sh > 0) {

@@ -1181,8 +1181,8 @@ node VECTRACE_APP
   work  VT
 
 node LINEWARP_APP
-  what  선 비틀기 손 앱(SI-H4 — samples/linewarp: 원본 A·B 열기, 곡선·짝·닻·현(나누기·합치기)·영역(z)·VT 윤곽 고르기(합집합 + 닫힘)·곡선 연산(껍질·매끄럽게·단순화)·넓이 없음 짝(곡선 사영, WK5) 편집 모드 → 굽힌 커널(WarpKernel, spec-47a WK2·WK3, 둥지 검사) → LineFill → LineWarpBlend 사이 그림, t·사이클·테두리 고정, 덮개 문턱·흐림(전역·영역 덮어쓰기, WK4), 키별 접힘 덮개·수, 커널 열기·저장(.yrwarp·kernels.json 프로토), PC·웹·android)
-  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_BLEND WARP_KERNEL JSON VECTRACE STB NOTO_SANS_KR
+  what  선 비틀기 손 앱(SI-H4 — samples/linewarp: 원본 A·B 열기, 곡선·짝·닻·현(나누기·합치기)·영역(z)·VT 윤곽 고르기(합집합 + 닫힘)·곡선 연산(껍질·매끄럽게·단순화)·넓이 없음 짝(곡선 사영, WK5) 편집 모드 → 굽힌 커널(WarpKernel, spec-47a WK2·WK3, 둥지 검사) → lineWarpBuild → LineFill 단위·LineWarpCover → LineWarpBlend 사이 그림(spec-47b MK1), t·사이클·테두리 고정, 덮개 문턱·흐림(전역·영역 덮어쓰기, WK4), 키별 접힘 덮개·수, 커널 열기·저장(.yrwarp·kernels.json 프로토), PC·웹·android)
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_COVER LINE_WARP_BLEND WARP_KERNEL JSON VECTRACE STB NOTO_SANS_KR
   file  samples/linewarp/*.h samples/linewarp/*.cpp samples/linewarp/ui/*
   work  SI
 
