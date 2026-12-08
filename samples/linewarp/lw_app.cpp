@@ -28,6 +28,7 @@
 #include "../../src/ui/yr_ui_registry.h"
 #include "../../src/ui/yr_ui_renderer.h"
 #include "../../src/ui/yr_ui_root.h"
+#include "yr_vectrace.h"
 
 #include <cmath>
 #include <cstdio>
@@ -56,7 +57,10 @@
 // 보기: 장면의 월드 = 원본 픽셀. 칸 셋을 가로로 — A(0, 0) | B | 결과(사이 그림 상자 = 두 원본 크기의 lerp(t) — 노드는 두 원본의 큰 크기로 고정하고 상자만 잘라 보임). 카메라가 확대·옮김
 //   (화면 = 월드 × zoom + offset, 패스 픽셀).
 // 편집(spec-47a WK2): A·B 칸의 곡선(원본 픽셀 좌표 폴리라인) · 짝(A 곡선 하나 + B 곡선 하나 + 닻) · 영역(닫힌 경계 짝 + 안쪽 짝 + z) ·
-//   현(닫힌 곡선을 두 점 사이 선분으로 둘로 나눈 조각 — 원래 곡선은 숨김). 모드(그리기·짝·닻·현·영역)마다 누르고 떼는 뜻이 다름(LwApp::Mode).
+//   현(닫힌 곡선을 두 점 사이 선분으로 둘로 나눈 조각 — 원래 곡선은 숨김). 모드(그리기·짝·닻·현·영역·윤곽)마다 누르고 떼는 뜻이 다름(LwApp::Mode).
+// 윤곽(WK3, spec-47a §2-1·§2-4): 키마다 VT(tools/yr_vectrace/core)로 따고(TraceKey, 프레임마다 나눠), 두드린 점을 품는 가장 작은 윤곽들의 합집합 +
+//   닫힘의 바깥 윤곽(RegionPicker)을 곡선으로. 곡선마다 연산 사슬(CurveOp: 껍질·매끄럽게·단순화 — CurveShaper)을 raw 에 걸어 points.
+//   문턱이 바뀌면 다시 따고 VT 곡선을 누른 점·지문으로 다시 이음. 굽기 때 영역마다 둥지 검사(MVC)로 어긋난 안쪽 짝을 경고.
 // 굽기(buildFill): 편집 모델 → 굽힌 커널(WarpKernel). 짝마다 닫힌 짝은 B 의 감김을 A 에 맞추고, 닻을 두 곡선에 투영해 닻 사이를 호 길이로
 //   같은 수 점으로 다시 찍음(PAIR_STEP 픽셀 안팎, 열린 짝은 양 끝이 닻을 겸함, 닻 차례가 엇갈리면 그 짝 닻은 무시하고 경고). 영역마다 경계(BOUNDARY)·
 //   안쪽(INNER) 선, 바깥 커널은 영역에 들지 않은 짝 + 모든 영역 경계(구멍) + 「테두리 고정」이면 BORDER. 미리 보기는 WK4(영역마다 따로 풀고 z 로 덮기)
@@ -92,20 +96,47 @@ namespace yr::lw {
         constexpr float TAP_PX = 6.0f;              // 누른 뒤 이만큼 안 움직이고 떼면 두드림
         constexpr float ANCHOR_PX = 4.0f;           // 닻 네모 반 너비(화면 픽셀)
         constexpr uint32_t COLOR_SELECT = 0xFFFFFFFFu;
+        constexpr uint32_t COLOR_TRACE = 0x90C8C8C8u;   // VT 윤곽(윤곽 모드)
+        constexpr uint32_t COLOR_RAW = 0x80A0A0A0u;     // 연산 전 곡선
+        constexpr float NEST_LIMIT = 0.1f;              // 둥지 어긋남 경고: 바깥 B 경계 상자 대각의 이 비율
         constexpr int PRE_KEY = -16;                 // 화면 노드의 선행 키(보기 키 0 보다 앞)
         constexpr uint32_t PALETTE[8] = { 0xFF3070FFu, 0xFF40D040u, 0xFFFF9030u, 0xFF20E0F0u, 0xFFF050E0u, 0xFFFFE060u, 0xFF8080FFu, 0xFF60FFC0u };
         constexpr uint32_t COLOR_UNPAIRED = 0xFF909090u;
         constexpr uint32_t COLOR_LIVE = 0xFFFFFFFFu;
 
+        /// 곡선 연산(spec-47a §2-4·축 8): HULL = 볼록 껍질(닫힌 곡선만, 감김은 원래대로), SMOOTH = 호 길이 가우시안(value = σ 픽셀),
+        /// SIMPLIFY = 더글러스–포이커(value = ε 픽셀).
+        struct CurveOp {
+            enum class Kind : uint32_t { HULL, SMOOTH, SIMPLIFY };
+            Kind kind = Kind::HULL;
+            float value = 0.0f;
+        };
+
+        /// 곡선 출처(파일 curves[].source).
+        enum class CurveSource : uint32_t {
+            HAND,         ///< 손으로 그림·프로토(split 조각도 여기 — splitOf 로 가름)
+            VT_PICKS,     ///< VT 윤곽: 누른 점들을 품는 가장 작은 윤곽의 합집합 + 닫힘(close)의 바깥 윤곽
+            VT_SUBPATH,   ///< VT 윤곽 하나(subpath 번호, 다시 따면 지문으로 다시 이음)
+        };
+
         /// 곡선(한 키 위 폴리라인, 그 원본의 픽셀 좌표). 지우면 dead, 현으로 나뉘면 hidden(조각 둘이 대신함 — 합치면 다시 보임).
+        /// points 는 연산 사슬을 건 결과, raw 는 연산 전 점(비어 있으면 points 가 곧 raw — 연산이 없을 때).
         struct Curve {
             Array<vec2> points;
+            Array<vec2> raw;
+            Array<CurveOp> ops;
             bool closed = false;
             bool dead = false;
             bool hidden = false;
             int splitOf = -1;      ///< 현으로 나눈 조각이면 원래 곡선 번호(같은 칸)
             int piece = 0;         ///< 조각 0 = 현 첫 점 → 둘째 점 호 + 현, 1 = 나머지 호 + 현
             vec2 chord[2];         ///< 조각이면 현의 두 끝(첫 고름·둘째 고름)
+            CurveSource source = CurveSource::HAND;
+            Array<vec2> picks;     ///< VT_PICKS: 누른 점
+            float close = 9.0f;    ///< VT_PICKS: 닫힘 반경(픽셀)
+            int subpath = -1;      ///< VT_SUBPATH: 윤곽 번호(VT 결과 차례)
+            float fpArea = 0.0f;   ///< VT 지문: 부호 넓이·경계 상자(x0, y0, x1, y1)
+            float fpBox[4] = {};
         };
 
         /// 짝: 키마다 곡선 하나 + 닻(키마다 같은 수, 좌표 — 굽힐 때 곡선 위 가장 가까운 점으로 투영, spec-47a 축 6).
@@ -203,6 +234,409 @@ namespace yr::lw {
                     a += u.x * v.y - v.x * u.y;
                 }
                 return 0.5f * a;
+            }
+        };
+
+        /// 연산 사슬 걸기(Curve::raw → ops 차례로 → points). 작업 버퍼를 다음 호출에 다시 씁니다.
+        struct CurveShaper {
+            Array<vec2> a, b, c;
+            Array<uint32_t> order;
+            Array<uint8_t> keep;
+            Array<float> weight;
+
+            static float shoelace(const Array<vec2>& p) {
+                float s = 0.0f;
+                for (size_t i = 0; i < p.size(); ++i) {
+                    const vec2 u = p[i], v = p[(i + 1) % p.size()];
+                    s += u.x * v.y - v.x * u.y;
+                }
+                return 0.5f * s;
+            }
+
+            void apply(Curve* cv) {
+                if (cv->raw.empty()) { cv->raw.assign(cv->points.data(), cv->points.size()); }
+                a.assign(cv->raw.data(), cv->raw.size());
+                for (const CurveOp& op : cv->ops) {
+                    if (op.kind == CurveOp::Kind::HULL) { hull(cv->closed); }
+                    else if (op.kind == CurveOp::Kind::SMOOTH) { smooth(op.value, cv->closed); }
+                    else { simplify(op.value, cv->closed); }
+                }
+                cv->points.assign(a.data(), a.size());
+                if (cv->ops.empty()) { cv->raw.clear(); }
+            }
+
+            /// 볼록 껍질(단조 사슬). x, y 차례 정렬은 더미 정렬(heap). 결과 감김을 원래 감김에 맞춤.
+            void hull(bool closed) {
+                const uint32_t n = uint32_t(a.size());
+                if (!closed || n < 3) { return; }
+                const float sign0 = shoelace(a);
+                order.resize(n);
+                for (uint32_t i = 0; i < n; ++i) { order[i] = i; }
+                const vec2* p = a.data();
+                const auto less = [p](uint32_t i, uint32_t j) { return p[i].x < p[j].x || (p[i].x == p[j].x && p[i].y < p[j].y); };
+                for (uint32_t end = n; end > 1; --end) {
+                    // 힙 만들기는 첫 바퀴에서, 그 뒤로는 뿌리를 끝으로 보내고 다시 내림.
+                    if (end == n) {
+                        for (uint32_t r = n / 2; r-- > 0;) {
+                            uint32_t i = r;
+                            for (;;) {
+                                uint32_t m = i, l = 2 * i + 1, rr = 2 * i + 2;
+                                if (l < n && less(order[m], order[l])) { m = l; }
+                                if (rr < n && less(order[m], order[rr])) { m = rr; }
+                                if (m == i) { break; }
+                                const uint32_t t = order[i]; order[i] = order[m]; order[m] = t;
+                                i = m;
+                            }
+                        }
+                    }
+                    const uint32_t t = order[0]; order[0] = order[end - 1]; order[end - 1] = t;
+                    uint32_t i = 0;
+                    const uint32_t lim = end - 1;
+                    for (;;) {
+                        uint32_t m = i, l = 2 * i + 1, rr = 2 * i + 2;
+                        if (l < lim && less(order[m], order[l])) { m = l; }
+                        if (rr < lim && less(order[m], order[rr])) { m = rr; }
+                        if (m == i) { break; }
+                        const uint32_t u = order[i]; order[i] = order[m]; order[m] = u;
+                        i = m;
+                    }
+                }
+                b.resize(2 * size_t(n));
+                uint32_t k = 0;
+                const auto cross = [](const vec2& o, const vec2& u, const vec2& v) { return (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x); };
+                for (uint32_t i = 0; i < n; ++i) {
+                    while (k >= 2 && cross(b[k - 2], b[k - 1], p[order[i]]) <= 0.0f) { --k; }
+                    b[k++] = p[order[i]];
+                }
+                for (uint32_t i = n - 1, t = k + 1; i-- > 0;) {
+                    while (k >= t && cross(b[k - 2], b[k - 1], p[order[i]]) <= 0.0f) { --k; }
+                    b[k++] = p[order[i]];
+                }
+                b.resize(k > 1 ? k - 1 : k);
+                if (b.size() < 3) { return; }
+                if ((shoelace(b) > 0.0f) != (sign0 > 0.0f)) {
+                    for (size_t i = 0, j = b.size() - 1; i < j; ++i, --j) {
+                        const vec2 t = b[i]; b[i] = b[j]; b[j] = t;
+                    }
+                }
+                a.assign(b.data(), b.size());
+            }
+
+            /// 호 길이 가우시안: 간격 max(0.25, σ/2) 로 다시 찍고 ±3σ 이웃 가중 평균. 열린 곡선은 양 끝 고정.
+            void smooth(float sigma, bool closed) {
+                if (sigma <= 0.0f || a.size() < 2) { return; }
+                ArcWalk w;
+                w.build(a, closed, false);
+                if (w.total <= 0.0f) { return; }
+                const float step = sigma * 0.5f > 0.25f ? sigma * 0.5f : 0.25f;
+                uint32_t m = uint32_t(w.total / step);
+                m = closed ? (m < 3 ? 3 : m) : (m < 1 ? 2 : m + 1);
+                const float h = closed ? w.total / float(m) : w.total / float(m - 1);
+                b.resize(m);
+                for (uint32_t j = 0; j < m; ++j) { b[j] = w.at(float(j) * h); }
+                int kmax = int(std::ceil(3.0f * sigma / h));
+                kmax = closed && kmax > int(m / 2) ? int(m / 2) : kmax;
+                weight.resize(size_t(kmax) + 1);
+                for (int k = 0; k <= kmax; ++k) { weight[size_t(k)] = std::exp(-0.5f * (float(k) * h / sigma) * (float(k) * h / sigma)); }
+                c.resize(m);
+                for (uint32_t j = 0; j < m; ++j) {
+                    if (!closed && (j == 0 || j + 1 == m)) {
+                        c[j] = b[j];
+                        continue;
+                    }
+                    float sx = 0.0f, sy = 0.0f, sw = 0.0f;
+                    for (int k = -kmax; k <= kmax; ++k) {
+                        int i = int(j) + k;
+                        if (closed) { i = ((i % int(m)) + int(m)) % int(m); }
+                        else if (i < 0 || i >= int(m)) { continue; }
+                        const float g = weight[size_t(k < 0 ? -k : k)];
+                        sx += b[size_t(i)].x * g;
+                        sy += b[size_t(i)].y * g;
+                        sw += g;
+                    }
+                    c[j] = vec2(sx / sw, sy / sw);
+                }
+                a.assign(c.data(), c.size());
+            }
+
+            /// 더글러스–포이커. 닫힌 곡선은 0 번과 거기서 가장 먼 점을 고정해 두 토막으로.
+            void simplify(float eps, bool closed) {
+                const uint32_t n = uint32_t(a.size());
+                if (eps <= 0.0f || n < 3) { return; }
+                keep.resize(n);
+                for (uint32_t i = 0; i < n; ++i) { keep[i] = 0; }
+                keep[0] = 1;
+                uint32_t far = n - 1;
+                if (closed) {
+                    float best = -1.0f;
+                    for (uint32_t i = 1; i < n; ++i) {
+                        const float d = (a[i].x - a[0].x) * (a[i].x - a[0].x) + (a[i].y - a[0].y) * (a[i].y - a[0].y);
+                        if (d > best) { best = d; far = i; }
+                    }
+                }
+                keep[far] = 1;
+                // 토막 스택(order 에 i, j 짝). 닫힌 곡선의 둘째 토막은 far → n(= 0 번).
+                order.clear();
+                order.pushBack(0);
+                order.pushBack(far);
+                if (closed) {
+                    order.pushBack(far);
+                    order.pushBack(n);
+                }
+                while (!order.empty()) {
+                    const uint32_t j = order.back(); order.popBack();
+                    const uint32_t i = order.back(); order.popBack();
+                    const vec2 p = a[i % n], q = a[j % n];
+                    const float dx = q.x - p.x, dy = q.y - p.y, ll = dx * dx + dy * dy;
+                    float best = -1.0f;
+                    uint32_t at = i;
+                    for (uint32_t k = i + 1; k < j; ++k) {
+                        const vec2 r = a[k];
+                        float f = ll > 0.0f ? ((r.x - p.x) * dx + (r.y - p.y) * dy) / ll : 0.0f;
+                        f = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+                        const float ex = p.x + dx * f - r.x, ey = p.y + dy * f - r.y;
+                        const float d = ex * ex + ey * ey;
+                        if (d > best) { best = d; at = k; }
+                    }
+                    if (at != i && best > eps * eps) {
+                        keep[at] = 1;
+                        order.pushBack(i);
+                        order.pushBack(at);
+                        order.pushBack(at);
+                        order.pushBack(j);
+                    }
+                }
+                b.clear();
+                for (uint32_t i = 0; i < n; ++i) {
+                    if (keep[i]) { b.pushBack(a[i]); }
+                }
+                if (b.size() >= (closed ? 3u : 2u)) { a.assign(b.data(), b.size()); }
+            }
+        };
+
+        /// 키 하나의 VT 따기(spec-47a §2-1, tools/yr_vectrace/core): 나눠 따기(프레임마다 step)와 편 윤곽(고르기·보기용).
+        struct TraceKey {
+            VectorTracer tracer;
+            TraceResult result;
+            bool running = false;
+            bool valid = false;
+            int32_t threshold = -1;        ///< 문턱(−1 = 자동 Otsu — 따고 나면 쓴 값)
+            String svgHash;                ///< 따낸 SVG 의 "fnv1a64:…"(파일 vt[].svgHash)
+            Array<TracePoint> pts;         ///< 편 윤곽(윤곽 i = [ends[i−1], ends[i]))
+            Array<uint32_t> ends;
+            Array<float> area;             ///< 윤곽마다 편 다각형의 |넓이|
+            Array<float> box;              ///< 윤곽마다 x0, y0, x1, y1
+
+            static constexpr float SMOOTH = 0.5f;
+            static constexpr float FLATTEN = 0.25f;
+
+            void start(const uint8_t* rgba, uint32_t width, uint32_t height) {
+                TraceParams p;
+                p.threshold = threshold;
+                p.smooth = SMOOTH;
+                valid = false;
+                running = tracer.begin(rgba, width, height, p, &result);
+            }
+
+            /// 프레임마다 부름. 이번에 끝났으면 true(성공이면 valid).
+            bool step(uint32_t budgetMicros) {
+                if (!running) { return false; }
+                const bool ok = tracer.step(budgetMicros);
+                if (!tracer.done()) { return false; }
+                running = false;
+                if (!ok) { return true; }
+                result.flatten(FLATTEN, &pts, &ends);
+                area.clear();
+                box.clear();
+                for (uint32_t i = 0; i < ends.size(); ++i) {
+                    const uint32_t first = i == 0 ? 0 : ends[i - 1];
+                    float s = 0.0f, x0 = 3e38f, y0 = 3e38f, x1 = -3e38f, y1 = -3e38f;
+                    for (uint32_t k = first; k < ends[i]; ++k) {
+                        const TracePoint u = pts[k], v = pts[k + 1 < ends[i] ? k + 1 : first];
+                        s += u.x * v.y - v.x * u.y;
+                        x0 = u.x < x0 ? u.x : x0;
+                        y0 = u.y < y0 ? u.y : y0;
+                        x1 = u.x > x1 ? u.x : x1;
+                        y1 = u.y > y1 ? u.y : y1;
+                    }
+                    area.pushBack(std::fabs(0.5f * s));
+                    box.pushBack(x0);
+                    box.pushBack(y0);
+                    box.pushBack(x1);
+                    box.pushBack(y1);
+                }
+                threshold = result.threshold;
+                String svg;
+                result.writeSvg(&svg);
+                uint64_t h = 1469598103934665603ull;
+                for (size_t i = 0; i < svg.size(); ++i) {
+                    h ^= uint64_t(uint8_t(svg.data()[i]));
+                    h *= 1099511628211ull;
+                }
+                char hs[32];
+                std::snprintf(hs, sizeof(hs), "fnv1a64:%016llx", static_cast<unsigned long long>(h));
+                svgHash = hs;
+                valid = true;
+                return true;
+            }
+
+            /// q 를 품는 가장 작은 윤곽(편 다각형, 짝홀 규칙 — 구멍 윤곽도 그 안을 품음), 없으면 −1.
+            int contourAt(const vec2& q) const {
+                int best = -1;
+                for (uint32_t i = 0; i < ends.size(); ++i) {
+                    if (q.x < box[4 * i] || q.y < box[4 * i + 1] || q.x > box[4 * i + 2] || q.y > box[4 * i + 3]) { continue; }
+                    if (best >= 0 && area[i] >= area[size_t(best)]) { continue; }
+                    const uint32_t first = i == 0 ? 0 : ends[i - 1];
+                    bool in = false;
+                    for (uint32_t k = first; k < ends[i]; ++k) {
+                        const TracePoint u = pts[k], v = pts[k + 1 < ends[i] ? k + 1 : first];
+                        if ((u.y > q.y) != (v.y > q.y) && q.x < u.x + (v.x - u.x) * (q.y - u.y) / (v.y - u.y)) { in = !in; }
+                    }
+                    if (in) { best = int(i); }
+                }
+                return best;
+            }
+        };
+
+        /// VT 곡선 다시 만들기(spec-47a §2-1, regs.py region() 꼴): VT_PICKS 는 누른 점마다 그것을 품는 가장 작은 윤곽을 채워 합치고
+        /// 닫힘(반경 close — 챔퍼 3-4 거리로 넓히고 좁힘)을 건 덩이를 다시 따서 가장 큰 바깥 윤곽, VT_SUBPATH 는 지문(경계 상자·넓이)이
+        /// 가장 가까운 윤곽. 그다음 지문을 새로 적고 연산 사슬을 다시 겁니다.
+        struct RegionPicker {
+            Array<uint8_t> mask;
+            Array<int32_t> dist;
+            Array<uint8_t> rgba;
+            Array<float> xs;
+            Array<int> chosen;
+            Array<TracePoint> fp;
+            Array<uint32_t> fe;
+            Array<vec2> tmp;
+            VectorTracer tracer;
+            TraceResult result;
+
+            /// 0 ~ w·h 상자 안 거리 변환(챔퍼 3-4). fg 면 0 에서 시작(src[i] == target), 상자 밖은 outside.
+            void chamfer(uint32_t w, uint32_t h, uint8_t target, int32_t outside) {
+                const int32_t BIG = 1 << 28;
+                dist.resize(size_t(w) * h);
+                for (size_t i = 0; i < dist.size(); ++i) { dist[i] = mask[i] == target ? 0 : BIG; }
+                const auto at = [&](int x, int y) -> int32_t { return (x < 0 || y < 0 || x >= int(w) || y >= int(h)) ? outside : dist[size_t(y) * w + size_t(x)]; };
+                for (int y = 0; y < int(h); ++y) for (int x = 0; x < int(w); ++x) {
+                    int32_t d = dist[size_t(y) * w + size_t(x)];
+                    const int32_t c[4] = { at(x - 1, y) + 3, at(x, y - 1) + 3, at(x - 1, y - 1) + 4, at(x + 1, y - 1) + 4 };
+                    for (int k = 0; k < 4; ++k) { d = c[k] < d ? c[k] : d; }
+                    dist[size_t(y) * w + size_t(x)] = d;
+                }
+                for (int y = int(h) - 1; y >= 0; --y) for (int x = int(w) - 1; x >= 0; --x) {
+                    int32_t d = dist[size_t(y) * w + size_t(x)];
+                    const int32_t c[4] = { at(x + 1, y) + 3, at(x, y + 1) + 3, at(x + 1, y + 1) + 4, at(x - 1, y + 1) + 4 };
+                    for (int k = 0; k < 4; ++k) { d = c[k] < d ? c[k] : d; }
+                    dist[size_t(y) * w + size_t(x)] = d;
+                }
+            }
+
+            bool rebuild(const TraceKey& key, uint32_t width, uint32_t height, Curve* cv, CurveShaper* shaper) {
+                if (!key.valid) { return false; }
+                tmp.clear();
+                if (cv->source == CurveSource::VT_SUBPATH) {
+                    int best = -1;
+                    float bestScore = 3e38f;
+                    for (uint32_t i = 0; i < key.ends.size(); ++i) {
+                        float s = 0.0f;
+                        for (int k = 0; k < 4; ++k) { s += std::fabs(key.box[4 * i + uint32_t(k)] - cv->fpBox[k]); }
+                        s += std::sqrt(std::fabs(key.area[i] - std::fabs(cv->fpArea)));
+                        if (s < bestScore) { bestScore = s; best = int(i); }
+                    }
+                    if (best < 0) { return false; }
+                    cv->subpath = best;
+                    const uint32_t first = best == 0 ? 0 : key.ends[uint32_t(best) - 1];
+                    for (uint32_t k = first; k < key.ends[uint32_t(best)]; ++k) { tmp.pushBack(vec2(key.pts[k].x, key.pts[k].y)); }
+                }
+                else if (cv->source == CurveSource::VT_PICKS) {
+                    chosen.clear();
+                    float bx0 = 3e38f, by0 = 3e38f, bx1 = -3e38f, by1 = -3e38f;
+                    for (const vec2& q : cv->picks) {
+                        const int c = key.contourAt(q);
+                        if (c < 0) { continue; }
+                        chosen.pushBack(c);
+                        bx0 = key.box[4 * uint32_t(c)] < bx0 ? key.box[4 * uint32_t(c)] : bx0;
+                        by0 = key.box[4 * uint32_t(c) + 1] < by0 ? key.box[4 * uint32_t(c) + 1] : by0;
+                        bx1 = key.box[4 * uint32_t(c) + 2] > bx1 ? key.box[4 * uint32_t(c) + 2] : bx1;
+                        by1 = key.box[4 * uint32_t(c) + 3] > by1 ? key.box[4 * uint32_t(c) + 3] : by1;
+                    }
+                    if (chosen.empty()) { return false; }
+                    const float margin = (cv->close > 0.0f ? cv->close : 0.0f) + 2.0f;
+                    const int x0 = int(std::floor(bx0 - margin)) < 0 ? 0 : int(std::floor(bx0 - margin));
+                    const int y0 = int(std::floor(by0 - margin)) < 0 ? 0 : int(std::floor(by0 - margin));
+                    const int x1 = int(std::ceil(bx1 + margin)) > int(width) ? int(width) : int(std::ceil(bx1 + margin));
+                    const int y1 = int(std::ceil(by1 + margin)) > int(height) ? int(height) : int(std::ceil(by1 + margin));
+                    if (x1 - x0 < 2 || y1 - y0 < 2) { return false; }
+                    const uint32_t w = uint32_t(x1 - x0), h = uint32_t(y1 - y0);
+                    mask.resize(size_t(w) * h);
+                    for (size_t i = 0; i < mask.size(); ++i) { mask[i] = 0; }
+                    // 고른 윤곽마다 짝홀 주사선 채우기(픽셀 가운데 기준), 합집합.
+                    for (int c : chosen) {
+                        const uint32_t first = c == 0 ? 0 : key.ends[uint32_t(c) - 1], last = key.ends[uint32_t(c)];
+                        for (uint32_t y = 0; y < h; ++y) {
+                            const float yc = float(y0) + float(y) + 0.5f;
+                            xs.clear();
+                            for (uint32_t k = first; k < last; ++k) {
+                                const TracePoint u = key.pts[k], v = key.pts[k + 1 < last ? k + 1 : first];
+                                if ((u.y > yc) != (v.y > yc)) {
+                                    const float x = u.x + (v.x - u.x) * (yc - u.y) / (v.y - u.y);
+                                    size_t at = xs.size();
+                                    xs.pushBack(x);
+                                    while (at > 0 && xs[at - 1] > x) { xs[at] = xs[at - 1]; --at; }
+                                    xs[at] = x;
+                                }
+                            }
+                            for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+                                int xa = int(std::ceil(xs[k] - 0.5f)) - x0, xb = int(std::ceil(xs[k + 1] - 0.5f)) - x0;
+                                xa = xa < 0 ? 0 : xa;
+                                xb = xb > int(w) ? int(w) : xb;
+                                for (int x = xa; x < xb; ++x) { mask[size_t(y) * w + size_t(x)] = 1; }
+                            }
+                        }
+                    }
+                    // 닫힘: 반경 close 로 넓히고(전경까지 거리 ≤ 3r) 좁힘(배경까지 거리 > 3r).
+                    if (cv->close > 0.0f) {
+                        const int32_t r3 = int32_t(std::lround(3.0f * cv->close));
+                        chamfer(w, h, 1, 1 << 28);
+                        for (size_t i = 0; i < mask.size(); ++i) { mask[i] = dist[i] <= r3 ? 1 : 0; }
+                        chamfer(w, h, 0, 0);
+                        for (size_t i = 0; i < mask.size(); ++i) { mask[i] = dist[i] > r3 ? 1 : 0; }
+                    }
+                    rgba.resize(mask.size() * 4);
+                    for (size_t i = 0; i < mask.size(); ++i) {
+                        rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = mask[i] ? 0 : 255;
+                        rgba[4 * i + 3] = 255;
+                    }
+                    TraceParams p;
+                    p.threshold = 128;
+                    p.smooth = TraceKey::SMOOTH;
+                    if (!tracer.trace(rgba.data(), w, h, p, &result)) { return false; }
+                    int best = -1;
+                    for (uint32_t i = 0; i < result.contours.size(); ++i) {
+                        if (!result.contours[i].hole && (best < 0 || result.contours[i].area > result.contours[size_t(best)].area)) { best = int(i); }
+                    }
+                    if (best < 0) { return false; }
+                    result.flatten(TraceKey::FLATTEN, uint32_t(best), 1, &fp, &fe);
+                    for (const TracePoint& t : fp) { tmp.pushBack(vec2(t.x + float(x0), t.y + float(y0))); }
+                }
+                else { return false; }
+                if (tmp.size() < 3) { return false; }
+                // 지문.
+                cv->fpArea = CurveShaper::shoelace(tmp);
+                cv->fpBox[0] = cv->fpBox[1] = 3e38f;
+                cv->fpBox[2] = cv->fpBox[3] = -3e38f;
+                for (const vec2& q : tmp) {
+                    cv->fpBox[0] = q.x < cv->fpBox[0] ? q.x : cv->fpBox[0];
+                    cv->fpBox[1] = q.y < cv->fpBox[1] ? q.y : cv->fpBox[1];
+                    cv->fpBox[2] = q.x > cv->fpBox[2] ? q.x : cv->fpBox[2];
+                    cv->fpBox[3] = q.y > cv->fpBox[3] ? q.y : cv->fpBox[3];
+                }
+                cv->closed = true;
+                cv->raw.assign(tmp.data(), tmp.size());
+                shaper->apply(cv);
+                return true;
             }
         };
 
@@ -375,8 +809,9 @@ namespace yr::lw {
             int liveSide = -1;   // 누르고 있는 칸(0 = A, 1 = B — 모든 모드), 아니면 −1
             /// 편집 모드(spec-47a §2): 그리기 = 곡선 긋기(놓으면 반대쪽의 짝 없는 첫 곡선과 짝), 짝 = A 곡선·B 곡선을 차례로 두드려 짝,
             /// 닻 = 닻 끌기(곡선 따라 미끄러짐) 또는 한쪽·반대쪽 두드려 새 닻, 현 = 닫힌 곡선 위 두 점 두드려 둘로 나눔(현 가까이 두드리면 합침),
-            /// 영역 = 닫힌 짝 두드려 영역 만들기·고르기, 고른 영역이 있으면 짝 두드려 안쪽 짝 넣고 빼기.
-            enum class Mode : uint32_t { DRAW, PAIR, ANCHOR, CHORD, REGION };
+            /// 영역 = 닫힌 짝 두드려 영역 만들기·고르기, 고른 영역이 있으면 짝 두드려 안쪽 짝 넣고 빼기,
+            /// 윤곽 = VT 윤곽 고르기(두드린 점을 품는 가장 작은 윤곽 — 같은 칸을 잇따라 두드리면 합집합 + 닫힘, Alt 는 윤곽 하나), 곡선 가까이 두드리면 고름.
+            enum class Mode : uint32_t { DRAW, PAIR, ANCHOR, CHORD, REGION, TRACE };
             Mode mode = Mode::DRAW;
             vec2 pressLocal{ 0, 0 };     // 누른 자리(칸 픽셀)
             bool pressMoved = false;     // 누른 뒤 TAP_PX 넘게 움직임(두드림 아님)
@@ -388,6 +823,15 @@ namespace yr::lw {
             int selRegion = -1;
             bool outerEnabled = true;           // 바깥 커널(파일 outer.enabled — 앱에는 켜고 끄기가 없음)
             float overlayZoom = 0.0f;           // 덮개를 만든 때의 zoom(닻 네모 크기가 화면 픽셀이라 zoom 이 바뀌면 다시 만듦)
+            // ---- VT 윤곽(WK3) ----
+            TraceKey trace[2];
+            RegionPicker picker;
+            CurveShaper shaper;
+            ui::Slider* thresholdSlider[2] = {};
+            int selCurveSide = -1, selCurve = -1;   // 윤곽 모드에서 고른 곡선(「덩이 → 거시」·「연산 지우기」 대상)
+            int pickSide = -1, pickCurve = -1;      // 누른 점을 더하는 중인 VT 곡선(같은 칸을 잇따라 두드리면 합집합)
+            bool altDown = false;                   // 누를 때 Alt(윤곽 하나 고르기)
+            Array<int> nestBad;                     // 둥지 어긋남(영역, 짝) 쌍 — 「어긋난 안쪽 빼기」
             WarpKernel kernel;   // 짝 획을 구운 것(buildFill) — LineFill 입력과 저장 파일의 굽힌 몫이 이것에서 나옴
             // ---- 노드 ----
             LineFill fill;
@@ -398,7 +842,7 @@ namespace yr::lw {
             uint32_t boxWidth = 0, boxHeight = 0;         // 사이 그림 상자 = 두 원본 크기의 lerp(t) — 결과 칸·접힘은 이 안만
             uint32_t pairCount = 0, regionCount = 0;   // 산 짝·영역 수(굽기 때)
             Array<uint32_t> lineColor;                  // kernel.lines 마다 덮개 색
-            String bakeWarn;                            // 굽기 경고(닻 차례 엇갈림 등)
+            String bakeWarn;                            // 굽기 경고(닻 차례 엇갈림·둥지 어긋남 등)
             const detail::GfxObject* shownOutput = nullptr;
             bool fillDirty = true, overlayDirty = true;
             // ---- 접힘 ----
@@ -558,14 +1002,20 @@ namespace yr::lw {
                     fillDirty = true;
                     return true;
                 });
-                const char* const modeIds[5] = { "mode-draw", "mode-pair", "mode-anchor", "mode-chord", "mode-region" };
-                for (uint32_t m = 0; m < 5; ++m) {
+                const char* const modeIds[6] = { "mode-draw", "mode-pair", "mode-anchor", "mode-chord", "mode-region", "mode-trace" };
+                for (uint32_t m = 0; m < 6; ++m) {
                     root.find(modeIds[m])->setEventHandler([this, m](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK) { return false; }
                         mode = Mode(m);
                         pendSide = pendCurve = pendPair = -1;
                         selPair = selAnchor = -1;
+                        pickSide = pickCurve = -1;
                         if (mode != Mode::REGION) { selRegion = -1; }
+                        if (mode != Mode::TRACE) { selCurveSide = selCurve = -1; }
+                        // 윤곽 모드에 처음 들어오면 키마다 따기 시작(프레임마다 나눠 땀).
+                        for (int s = 0; mode == Mode::TRACE && s < 2; ++s) {
+                            if (!trace[s].valid && !trace[s].running && image[s].width > 0) { trace[s].start(image[s].rgba.data(), image[s].width, image[s].height); }
+                        }
                         overlayDirty = true;
                         return true;
                     });
@@ -588,6 +1038,65 @@ namespace yr::lw {
                     }
                     pendSide = pendCurve = pendPair = -1;
                     overlayDirty = true;
+                    return true;
+                });
+                const char* const thresholdIds[2] = { "threshold-a", "threshold-b" };
+                for (int s = 0; s < 2; ++s) {
+                    thresholdSlider[s] = dynamic_cast<ui::Slider*>(root.find(thresholdIds[s]));
+                    if (!thresholdSlider[s]) {
+                        fail("ui elements");
+                        return false;
+                    }
+                    thresholdSlider[s]->setEventHandler([this, s](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE) { return false; }
+                        const int32_t v = int32_t(std::lround(thresholdSlider[s]->value()));
+                        if (v != trace[s].threshold && image[s].width > 0) {
+                            trace[s].threshold = v;
+                            trace[s].start(image[s].rgba.data(), image[s].width, image[s].height);
+                            overlayDirty = true;
+                        }
+                        return false;
+                    });
+                }
+                const char* const opIds[2] = { "ops-macro", "ops-clear" };
+                for (int k = 0; k < 2; ++k) {
+                    root.find(opIds[k])->setEventHandler([this, k](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CLICK) { return false; }
+                        if (selCurveSide < 0 || !model.curveLive(selCurveSide, selCurve)) {
+                            note = "윤곽 모드에서 곡선을 먼저 고름";
+                            return true;
+                        }
+                        Curve& cv = model.curves[selCurveSide][size_t(selCurve)];
+                        if (cv.raw.empty()) { cv.raw.assign(cv.points.data(), cv.points.size()); }
+                        cv.ops.clear();
+                        if (k == 0) {
+                            // 덩이 → 거시: hull + smooth 1.5(spec-47a §2-4).
+                            CurveOp hull;
+                            hull.kind = CurveOp::Kind::HULL;
+                            CurveOp smooth;
+                            smooth.kind = CurveOp::Kind::SMOOTH;
+                            smooth.value = 1.5f;
+                            if (cv.closed) { cv.ops.pushBack(hull); }
+                            cv.ops.pushBack(smooth);
+                        }
+                        shaper.apply(&cv);
+                        fillDirty = true;
+                        return true;
+                    });
+                }
+                root.find("nest-drop")->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CLICK) { return false; }
+                    for (size_t i = 0; i + 1 < nestBad.size(); i += 2) {
+                        Region& rg = model.regions[size_t(nestBad[i])];
+                        for (size_t k = 0; k < rg.inner.size(); ++k) {
+                            if (rg.inner[k] == nestBad[i + 1]) {
+                                rg.inner.erase(rg.inner.data() + k);
+                                break;
+                            }
+                        }
+                    }
+                    nestBad.clear();
+                    fillDirty = true;
                     return true;
                 });
                 const char* const zIds[2] = { "region-back", "region-front" };
@@ -717,6 +1226,12 @@ namespace yr::lw {
 
             void uploadImage(int s) {
                 Image& im = image[s];
+                // 따기는 그림 포인터·크기에 묶임: 버리고, 윤곽 모드면 다시 땀(바탕 그림이 바뀌면 VT 곡선은 다 따고 나서 다시 이음).
+                trace[s].tracer.reset();
+                trace[s].running = trace[s].valid = false;
+                trace[s].pts.clear();
+                trace[s].ends.clear();
+                if (mode == Mode::TRACE) { trace[s].start(im.rgba.data(), im.width, im.height); }
                 TextureCreationOptions to;
                 to.width = im.width;
                 to.height = im.height;
@@ -796,6 +1311,7 @@ namespace yr::lw {
                     kernel.keys.pushBack(static_cast<WarpKernelKey&&>(key));
                 }
                 bakeWarn = String();
+                nestBad.clear();
                 lineColor.clear();
                 pairCount = 0;
                 for (int i = 0; i < int(model.pairs.size()); ++i) { pairCount += model.pairLive(i) ? 1u : 0u; }
@@ -977,6 +1493,76 @@ namespace yr::lw {
                         lineColor.pushBack(COLOR_UNPAIRED);
                     }
                     region.lineCount = uint32_t(kernel.lines.size()) - region.firstLine;
+                    // 둥지 검사(spec-47a §2-4): 영역 경계(첫 선)의 A 다각형에 대한 평균값 좌표(MVC)로 안쪽 선의 A 중심을 B 경계로 옮겨
+                    // 실제 B 중심과 견줌. 차가 B 경계 상자 대각의 NEST_LIMIT 넘으면 경고하고 nestBad 에 둠.
+                    if (!isOuter && region.lineCount > 1 && kernel.lines[region.firstLine].role == WarpKernelRole::BOUNDARY) {
+                        const WarpKernelLine& bl = kernel.lines[region.firstLine];
+                        const float* bp = &kernel.points[size_t(bl.firstPoint) * 4];
+                        float bx0 = 3e38f, by0 = 3e38f, bx1 = -3e38f, by1 = -3e38f;
+                        for (uint32_t i = 0; i < bl.count; ++i) {
+                            bx0 = bp[4 * i + 2] < bx0 ? bp[4 * i + 2] : bx0;
+                            by0 = bp[4 * i + 3] < by0 ? bp[4 * i + 3] : by0;
+                            bx1 = bp[4 * i + 2] > bx1 ? bp[4 * i + 2] : bx1;
+                            by1 = bp[4 * i + 3] > by1 ? bp[4 * i + 3] : by1;
+                        }
+                        const float diag = std::sqrt((bx1 - bx0) * (bx1 - bx0) + (by1 - by0) * (by1 - by0));
+                        for (uint32_t l = region.firstLine + 1; l < region.firstLine + region.lineCount; ++l) {
+                            const WarpKernelLine& il = kernel.lines[l];
+                            const float* ip = &kernel.points[size_t(il.firstPoint) * 4];
+                            float ax = 0.0f, ay = 0.0f, cbx = 0.0f, cby = 0.0f;
+                            for (uint32_t i = 0; i < il.count; ++i) {
+                                ax += ip[4 * i];
+                                ay += ip[4 * i + 1];
+                                cbx += ip[4 * i + 2];
+                                cby += ip[4 * i + 3];
+                            }
+                            ax /= float(il.count);
+                            ay /= float(il.count);
+                            cbx /= float(il.count);
+                            cby /= float(il.count);
+                            // MVC: w_i = (tan(α_{i−1}/2) + tan(α_i/2)) / r_i, tan(α/2) = cross / (r_i r_{i+1} + dot).
+                            double sw = 0.0, mx = 0.0, my = 0.0;
+                            bool onVertex = false;
+                            for (uint32_t i = 0; i < bl.count && !onVertex; ++i) {
+                                const uint32_t ip0 = (i + bl.count - 1) % bl.count, ip1 = (i + 1) % bl.count;
+                                const double dx = double(bp[4 * i]) - ax, dy = double(bp[4 * i + 1]) - ay;
+                                const double r = std::sqrt(dx * dx + dy * dy);
+                                if (r < 1e-6) {
+                                    mx = bp[4 * i + 2];
+                                    my = bp[4 * i + 3];
+                                    sw = 1.0;
+                                    onVertex = true;
+                                    break;
+                                }
+                                const double px = double(bp[4 * ip0]) - ax, py = double(bp[4 * ip0 + 1]) - ay;
+                                const double nx = double(bp[4 * ip1]) - ax, ny = double(bp[4 * ip1 + 1]) - ay;
+                                const double rp = std::sqrt(px * px + py * py), rn = std::sqrt(nx * nx + ny * ny);
+                                const double dp = rp * r + px * dx + py * dy, dn = r * rn + dx * nx + dy * ny;
+                                const double tp = dp > 1e-12 ? (px * dy - py * dx) / dp : 0.0;
+                                const double tn = dn > 1e-12 ? (dx * ny - dy * nx) / dn : 0.0;
+                                const double wgt = (tp + tn) / r;
+                                sw += wgt;
+                                mx += wgt * bp[4 * i + 2];
+                                my += wgt * bp[4 * i + 3];
+                            }
+                            if (std::fabs(sw) < 1e-12 || diag <= 0.0f) { continue; }
+                            const float ex = float(mx / sw) - cbx, ey = float(my / sw) - cby;
+                            const float off = std::sqrt(ex * ex + ey * ey) / diag;
+                            if (off > NEST_LIMIT) {
+                                int pairIndex = -1;
+                                for (int i = 0; i < int(model.pairs.size()); ++i) {
+                                    if (il.pair.view() == (String("p") + String::number(uint32_t(i)).view()).view()) { pairIndex = i; break; }
+                                }
+                                char w[96];
+                                std::snprintf(w, sizeof(w), "영역 %s 안쪽 %s 둥지 어긋남 %.0f%%. ", region.id.cStr(), il.pair.cStr(), double(off) * 100.0);
+                                bakeWarn += w;
+                                if (pairIndex >= 0) {
+                                    nestBad.pushBack(order[u]);
+                                    nestBad.pushBack(pairIndex);
+                                }
+                            }
+                        }
+                    }
                     if (isOuter) { kernel.outer = static_cast<WarpKernelRegion&&>(region); }
                     else { kernel.regions.pushBack(static_cast<WarpKernelRegion&&>(region)); }
                 }
@@ -1143,9 +1729,25 @@ namespace yr::lw {
                             if (member) { color = COLOR_SELECT; }
                         }
                         if (pendSide == s && pendCurve == c) { color = COLOR_SELECT; }
+                        if (mode == Mode::TRACE && selCurveSide == s && selCurve == c) { color = COLOR_SELECT; }
+                        if (!cv.raw.empty() && !cv.ops.empty()) {
+                            const uint32_t rf = uint32_t(pts.size());
+                            for (const vec2& q : cv.raw) { pts.pushBack(vec2(q.x + o.x, q.y + o.y)); }
+                            ranges.pushBack({ rf, uint32_t(cv.raw.size()), COLOR_RAW, cv.closed, 1.0f });
+                        }
                         const uint32_t first = uint32_t(pts.size());
                         for (const vec2& q : cv.points) { pts.pushBack(vec2(q.x + o.x, q.y + o.y)); }
                         ranges.pushBack({ first, uint32_t(cv.points.size()), color, cv.closed, width });
+                    }
+                    if (mode == Mode::TRACE && trace[s].valid) {
+                        // VT 윤곽(흐리게, 1 픽셀).
+                        const TraceKey& tk = trace[s];
+                        for (uint32_t i = 0; i < tk.ends.size(); ++i) {
+                            const uint32_t from = i == 0 ? 0 : tk.ends[i - 1];
+                            const uint32_t first = uint32_t(pts.size());
+                            for (uint32_t k = from; k < tk.ends[i]; ++k) { pts.pushBack(vec2(tk.pts[k].x + o.x, tk.pts[k].y + o.y)); }
+                            ranges.pushBack({ first, tk.ends[i] - from, COLOR_TRACE, true, 1.0f });
+                        }
                     }
                     // 닻: 네모(화면 ANCHOR_PX), 짝 색, 고른 닻은 흰색. 첫 두드림 자리(닻·현 모드)도 흰 네모.
                     const float h = ANCHOR_PX / (zoom > 0.0f ? zoom : 1.0f);
@@ -1246,6 +1848,7 @@ namespace yr::lw {
                     return;
                 }
                 EditModel got;
+                int32_t vtThreshold[2] = { trace[0].threshold, trace[1].threshold };
                 bool border = borderCheck->checked();
                 bool outerOn = true;
                 String warn;
@@ -1320,6 +1923,48 @@ namespace yr::lw {
                         }
                         const Json* source = cj.find("source");
                         const Json* split = source && source->isObject() ? source->find("split") : nullptr;
+                        // 연산 사슬·연산 전 점.
+                        const Json* ops = cj.find("ops");
+                        for (size_t k = 0; ops && ops->isArray() && k < ops->size(); ++k) {
+                            const Json& oj = ops->at(k);
+                            CurveOp op;
+                            if (oj.find("hull")) { op.kind = CurveOp::Kind::HULL; }
+                            else if (oj.find("smooth")) {
+                                op.kind = CurveOp::Kind::SMOOTH;
+                                op.value = oj.value("smooth", 0.0f);
+                            }
+                            else if (oj.find("simplify")) {
+                                op.kind = CurveOp::Kind::SIMPLIFY;
+                                op.value = oj.value("simplify", 0.0f);
+                            }
+                            else {
+                                note = String("곡선 연산 꼴이 틀림(") + String::number(uint64_t(c)).view() + "): " + name;
+                                return;
+                            }
+                            cv.ops.pushBack(op);
+                        }
+                        const Json* raw = cj.find("raw");
+                        for (size_t k = 0; raw && raw->isArray() && k < raw->size(); ++k) {
+                            const Json& pj = raw->at(k);
+                            if (pj.isArray() && pj.size() == 2 && pj.at(0).isNumber() && pj.at(1).isNumber()) { cv.raw.pushBack(vec2(pj.at(0).asFloat(), pj.at(1).asFloat())); }
+                        }
+                        // VT 출처: picks(+ close) 또는 subpath, 지문.
+                        if (source && source->isObject() && source->find("vt")) {
+                            const Json* picks = source->find("picks");
+                            cv.source = picks ? CurveSource::VT_PICKS : CurveSource::VT_SUBPATH;
+                            for (size_t k = 0; picks && picks->isArray() && k < picks->size(); ++k) {
+                                const Json& pj = picks->at(k);
+                                if (pj.isArray() && pj.size() == 2 && pj.at(0).isNumber() && pj.at(1).isNumber()) { cv.picks.pushBack(vec2(pj.at(0).asFloat(), pj.at(1).asFloat())); }
+                            }
+                            cv.close = source->value("close", 9.0f);
+                            cv.subpath = int(source->value("subpath", int64_t(-1)));
+                            const Json* fpj = source->find("fingerprint");
+                            if (fpj && fpj->isObject()) {
+                                cv.fpArea = fpj->value("area", 0.0f);
+                                const Json* bb = fpj->find("bbox");
+                                for (size_t k = 0; bb && bb->isArray() && bb->size() == 4 && k < 4; ++k) { cv.fpBox[k] = bb->at(k).isNumber() ? bb->at(k).asFloat() : 0.0f; }
+                            }
+                        }
                         if (split) {
                             // 현 조각: { "of": 원래 곡선 id, "chord": [[x, y], [x, y]], "piece": 0|1 }.
                             const char* of = split->isObject() ? split->value("of", "") : "";
@@ -1411,6 +2056,16 @@ namespace yr::lw {
                         border = outer->value("border", true);
                         outerOn = outer->value("enabled", true);
                     }
+                    // vt[]: 키마다 문턱(다음 따기에 씀). 같은 그림·문턱이면 다시 따도 같은 윤곽이라 VT 곡선이 그대로 이어짐.
+                    const Json* vts = f.find("vt");
+                    for (size_t v = 0; vts && vts->isArray() && v < vts->size(); ++v) {
+                        const Json& vj = vts->at(v);
+                        const char* key = vj.value("key", "");
+                        const int s = std::strcmp(key, check.keys[0].id.cStr()) == 0 ? 0 : (std::strcmp(key, check.keys[1].id.cStr()) == 0 ? 1 : -1);
+                        const Json* params = vj.find("params");
+                        if (s < 0 || !params || !params->isObject()) { continue; }
+                        vtThreshold[s] = int32_t(params->value("threshold", int64_t(-1)));
+                    }
                     if (check.stale) { warn += "굽힌 몫이 편집 몫과 다름(다시 저장하면 맞춤). "; }
                     for (int s = 0; s < 2; ++s) {
                         const WarpKernelKey& key = check.keys[size_t(s)];
@@ -1429,6 +2084,17 @@ namespace yr::lw {
                 pendSide = pendCurve = pendPair = -1;
                 selPair = selAnchor = selRegion = -1;
                 outerEnabled = outerOn;
+                pickSide = pickCurve = selCurveSide = selCurve = -1;
+                for (int s = 0; s < 2; ++s) {
+                    // 문턱이 바뀌었거나 VT 곡선이 있는데 따 둔 것이 없으면 다시 땀(끝나면 VT 곡선을 다시 이음).
+                    bool hasVt = false;
+                    for (const Curve& cv : model.curves[s]) { hasVt = hasVt || (!cv.dead && cv.source != CurveSource::HAND); }
+                    if ((vtThreshold[s] != trace[s].threshold || (hasVt && !trace[s].valid)) && image[s].width > 0) {
+                        trace[s].threshold = vtThreshold[s];
+                        if (vtThreshold[s] >= 0) { thresholdSlider[s]->setValue(float(vtThreshold[s])); }
+                        trace[s].start(image[s].rgba.data(), image[s].width, image[s].height);
+                    }
+                }
                 borderCheck->setChecked(border);
                 fillDirty = true;
                 note = String("커널 열림: ") + name;
@@ -1445,6 +2111,14 @@ namespace yr::lw {
                         for (vec2& p : cv.points) {
                             p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
                         }
+                        for (vec2& p : cv.raw) {
+                            p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
+                        }
+                        for (vec2& p : cv.picks) {
+                            p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
+                        }
+                        cv.fpArea = float(double(std::llround(double(cv.fpArea) * 1000.0)) / 1000.0);
+                        for (float& b : cv.fpBox) { b = float(double(std::llround(double(b) * 1000.0)) / 1000.0); }
                         for (vec2& p : cv.chord) {
                             p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
                         }
@@ -1472,7 +2146,21 @@ namespace yr::lw {
                     keys.pushBack(static_cast<Json&&>(kj));
                 }
                 f["keys"] = static_cast<Json&&>(keys);
-                f["vt"] = Json::array();
+                // vt[]: 키마다 따낸 정보(지금 문턱·매끄러움·SVG 해시). 따지 않았으면 연 파일에서 받은 것 — 둘 다 없으면 뺌.
+                Json vts = Json::array();
+                for (int s = 0; s < 2; ++s) {
+                    if (trace[s].svgHash.empty()) { continue; }
+                    Json vj = Json::object();
+                    vj["id"] = s == 0 ? "vt_A" : "vt_B";
+                    vj["key"] = s == 0 ? "A" : "B";
+                    Json params = Json::object();
+                    params["threshold"] = trace[s].threshold;
+                    params["smooth"] = double(TraceKey::SMOOTH);
+                    vj["params"] = static_cast<Json&&>(params);
+                    vj["svgHash"] = trace[s].svgHash.cStr();
+                    vts.pushBack(static_cast<Json&&>(vj));
+                }
+                f["vt"] = static_cast<Json&&>(vts);
                 // 곡선 id: A 는 a<번호>, B 는 b<번호>, 현 조각은 <원래 id>#<조각>(조각은 원래 곡선보다 뒤 번호라 차례대로 셈).
                 Array<String> cid[2];
                 Json curves = Json::array();
@@ -1495,8 +2183,42 @@ namespace yr::lw {
                             source["split"] = static_cast<Json&&>(split);
                             cj["source"] = static_cast<Json&&>(source);
                         }
-                        else { cj["source"] = Json{ { "hand", true } }; }
-                        cj["ops"] = Json::array();
+                        else if (cv.source == CurveSource::HAND) {
+                            Json source = Json::object();
+                            source["hand"] = true;
+                            cj["source"] = static_cast<Json&&>(source);
+                        }
+                        else {
+                            Json source = Json::object();
+                            source["vt"] = s == 0 ? "vt_A" : "vt_B";
+                            if (cv.source == CurveSource::VT_PICKS) {
+                                Json picks = Json::array();
+                                for (const vec2& q : cv.picks) { picks.pushBack(Json::array({ Json(double(q.x)), Json(double(q.y)) })); }
+                                source["picks"] = static_cast<Json&&>(picks);
+                                source["close"] = double(cv.close);
+                            }
+                            else { source["subpath"] = cv.subpath; }
+                            Json fpj = Json::object();
+                            fpj["area"] = double(cv.fpArea);
+                            fpj["bbox"] = Json::array({ Json(double(cv.fpBox[0])), Json(double(cv.fpBox[1])), Json(double(cv.fpBox[2])), Json(double(cv.fpBox[3])) });
+                            source["fingerprint"] = static_cast<Json&&>(fpj);
+                            cj["source"] = static_cast<Json&&>(source);
+                        }
+                        // 연산 사슬(축 8)과, 연산이 있으면 연산 전 점(raw — VT 없이도 연산을 바꿀 수 있게).
+                        Json ops = Json::array();
+                        for (const CurveOp& op : cv.ops) {
+                            Json oj = Json::object();
+                            if (op.kind == CurveOp::Kind::HULL) { oj["hull"] = true; }
+                            else if (op.kind == CurveOp::Kind::SMOOTH) { oj["smooth"] = double(op.value); }
+                            else { oj["simplify"] = double(op.value); }
+                            ops.pushBack(static_cast<Json&&>(oj));
+                        }
+                        cj["ops"] = static_cast<Json&&>(ops);
+                        if (!cv.ops.empty() && !cv.raw.empty()) {
+                            Json raw = Json::array();
+                            for (const vec2& q : cv.raw) { raw.pushBack(Json::array({ Json(double(q.x)), Json(double(q.y)) })); }
+                            cj["raw"] = static_cast<Json&&>(raw);
+                        }
                         cj["closed"] = cv.closed;
                         Json pts = Json::array();
                         for (const vec2& p : cv.points) { pts.pushBack(Json::array({ Json(double(p.x)), Json(double(p.y)) })); }
@@ -1661,6 +2383,10 @@ namespace yr::lw {
                 pressLocal = local;
                 pressMoved = false;
                 dragging = false;
+                {
+                    Window& w = Window::getMainWindow();
+                    altDown = w.isKeyDown(Key::LEFT_ALT) || w.isKeyDown(Key::RIGHT_ALT);
+                }
                 if (mode == Mode::DRAW) {
                     live.points.clear();
                     live.closed = false;
@@ -1890,6 +2616,67 @@ namespace yr::lw {
                     pendS = at;
                     pendPoint = w.at(at);
                 }
+                else if (mode == Mode::TRACE) {
+                    // 곡선 가까이 = 고름(누르는 중이던 VT 곡선은 끝냄).
+                    if (c >= 0) {
+                        selCurveSide = s;
+                        selCurve = c;
+                        pickSide = pickCurve = -1;
+                        return;
+                    }
+                    if (!trace[s].valid) {
+                        note = trace[s].running ? "윤곽 따는 중" : "윤곽 없음(윤곽 모드를 다시 누르면 땀)";
+                        return;
+                    }
+                    if (trace[s].contourAt(q) < 0) {
+                        selCurveSide = selCurve = -1;
+                        pickSide = pickCurve = -1;
+                        return;
+                    }
+                    if (!altDown && pickSide == s && model.curveLive(s, pickCurve)) {
+                        // 같은 칸을 잇따라: 누른 점을 더해 합집합으로 다시 만듦.
+                        Curve& cv = model.curves[s][size_t(pickCurve)];
+                        cv.picks.pushBack(q);
+                        if (!picker.rebuild(trace[s], image[s].width, image[s].height, &cv, &shaper)) {
+                            cv.picks.popBack();
+                            note = "윤곽을 만들지 못함";
+                        }
+                        fillDirty = true;
+                        return;
+                    }
+                    Curve cv;
+                    cv.closed = true;
+                    if (altDown) {
+                        // 윤곽 하나: 지문을 그 윤곽으로 두고 다시 잇기로 만듦.
+                        const int k = trace[s].contourAt(q);
+                        cv.source = CurveSource::VT_SUBPATH;
+                        for (int j = 0; j < 4; ++j) { cv.fpBox[j] = trace[s].box[4 * uint32_t(k) + uint32_t(j)]; }
+                        cv.fpArea = trace[s].area[uint32_t(k)];
+                    }
+                    else {
+                        cv.source = CurveSource::VT_PICKS;
+                        cv.picks.pushBack(q);
+                    }
+                    if (!picker.rebuild(trace[s], image[s].width, image[s].height, &cv, &shaper)) {
+                        note = "윤곽을 만들지 못함";
+                        return;
+                    }
+                    model.curves[s].pushBack(static_cast<Curve&&>(cv));
+                    const int nc = int(model.curves[s].size()) - 1;
+                    for (int o = 0; o < int(model.curves[1 - s].size()); ++o) {
+                        if (!model.curveLive(1 - s, o) || model.pairOf(1 - s, o) >= 0) { continue; }
+                        CurvePair np;
+                        np.curve[s] = nc;
+                        np.curve[1 - s] = o;
+                        model.pairs.pushBack(static_cast<CurvePair&&>(np));
+                        break;
+                    }
+                    selCurveSide = s;
+                    selCurve = nc;
+                    pickSide = altDown ? -1 : s;
+                    pickCurve = altDown ? -1 : nc;
+                    fillDirty = true;
+                }
                 else if (mode == Mode::REGION) {
                     const int p = c >= 0 ? model.pairOf(s, c) : -1;
                     if (p < 0) { selRegion = -1; return; }
@@ -2043,8 +2830,8 @@ namespace yr::lw {
                 for (int s = 0; s < 2; ++s) {
                     for (int c = 0; c < int(model.curves[s].size()); ++c) { curveCount[s] += model.curveLive(s, c) ? 1u : 0u; }
                 }
-                static const char* const modeNames[5] = { "그리기", "짝(A 곡선·B 곡선 두드림)", "닻(끌기·한쪽 두드리고 반대쪽 두드림)", "현(닫힌 곡선 위 두 점·현 두드리면 합침)",
-                                                          "영역(닫힌 짝 두드림·고른 뒤 짝 두드려 안쪽 넣고 빼기)" };
+                static const char* const modeNames[6] = { "그리기", "짝(A 곡선·B 곡선 두드림)", "닻(끌기·한쪽 두드리고 반대쪽 두드림)", "현(닫힌 곡선 위 두 점·현 두드리면 합침)",
+                                                          "영역(닫힌 짝 두드림·고른 뒤 짝 두드려 안쪽 넣고 빼기)", "윤곽(윤곽 안 두드림·잇따라 두드리면 합침·Alt 는 하나·곡선 가까이는 고름)" };
                 char head[192];
                 if (model.regionLive(selRegion)) {
                     std::snprintf(head, sizeof(head), "모드: %s · 영역 r%d z %d\n", modeNames[uint32_t(mode)], selRegion, model.regions[size_t(selRegion)].z);
@@ -2212,6 +2999,24 @@ namespace yr::lw {
                     const TimePoint tf = TimePoint::now();
                     buildFill();
                     addStat(S_FILL, msSince(tf));
+                }
+                // VT 따기(윤곽 모드·문턱 바뀜): 키마다 한 프레임 6 ms 까지. 끝나면 슬라이더를 쓴 문턱으로 맞추고 그 칸의 VT 곡선을 다시 이음.
+                for (int s = 0; s < 2; ++s) {
+                    if (!trace[s].step(6000)) { continue; }
+                    if (!trace[s].valid) {
+                        note = String(s == 0 ? "A" : "B") + " 윤곽 따기 실패";
+                        continue;
+                    }
+                    thresholdSlider[s]->setValue(float(trace[s].threshold));
+                    uint32_t lost = 0;
+                    for (int c = 0; c < int(model.curves[s].size()); ++c) {
+                        Curve& cv = model.curves[s][size_t(c)];
+                        if (cv.dead || cv.source == CurveSource::HAND) { continue; }
+                        lost += picker.rebuild(trace[s], image[s].width, image[s].height, &cv, &shaper) ? 0u : 1u;
+                    }
+                    if (lost > 0) { note = String(s == 0 ? "A" : "B") + " VT 곡선 " + String::number(lost).view() + " 개를 다시 잇지 못함(그대로 둠)"; }
+                    fillDirty = true;
+                    overlayDirty = true;
                 }
                 if (overlayZoom != zoom) { overlayDirty = true; }
                 if (overlayDirty) {
