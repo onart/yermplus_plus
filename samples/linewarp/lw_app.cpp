@@ -61,6 +61,10 @@
 // 윤곽(WK3, spec-47a §2-1·§2-4): 키마다 VT(tools/yr_vectrace/core)로 따고(TraceKey, 프레임마다 나눠), 두드린 점을 품는 가장 작은 윤곽들의 합집합 +
 //   닫힘의 바깥 윤곽(RegionPicker)을 곡선으로. 곡선마다 연산 사슬(CurveOp: 껍질·매끄럽게·단순화 — CurveShaper)을 raw 에 걸어 points.
 //   문턱이 바뀌면 다시 따고 VT 곡선을 누른 점·지문으로 다시 이음. 굽기 때 영역마다 둥지 검사(MVC)로 어긋난 안쪽 짝을 경고.
+// 넓이 없음(WK5, 축 7 (d)): 짝 없는 곡선 U 에 반대 키의 곡선 사영 곡선 D(가림 윤곽 C 의 구간 위로 U 점마다 사영 — CurveProjector)를 짝지음.
+//   굽힌 선은 U 를 호 길이로 다시 찍어 점마다 대응(닻 없음), 납작한 키 = D 의 키(flat). 도달 범위 밖 U 점은 빨강·경고. 짝은 expect occlusion.
+// 섞기(WK4 앱 몫): 덮개 문턱·흐림 슬라이더 = 전역 값, 영역 모드에서 「고른 영역만」이면 그 영역 덮어쓰기(축 10) — 굽힌 커널 blend 로 넘김.
+//   영역마다 따로 풀고 덮는 엔진(spec-47b)이 붙기 전까지 미리 보기에는 쓰이지 않음. 접힘 덮개는 키별(「A 접힘」 빨강·「B 접힘」 초록).
 // 굽기(buildFill): 편집 모델 → 굽힌 커널(WarpKernel). 짝마다 닫힌 짝은 B 의 감김을 A 에 맞추고, 닻을 두 곡선에 투영해 닻 사이를 호 길이로
 //   같은 수 점으로 다시 찍음(PAIR_STEP 픽셀 안팎, 열린 짝은 양 끝이 닻을 겸함, 닻 차례가 엇갈리면 그 짝 닻은 무시하고 경고). 영역마다 경계(BOUNDARY)·
 //   안쪽(INNER) 선, 바깥 커널은 영역에 들지 않은 짝 + 모든 영역 경계(구멍) + 「테두리 고정」이면 BORDER. 미리 보기는 WK4(영역마다 따로 풀고 z 로 덮기)
@@ -98,7 +102,10 @@ namespace yr::lw {
         constexpr uint32_t COLOR_SELECT = 0xFFFFFFFFu;
         constexpr uint32_t COLOR_TRACE = 0x90C8C8C8u;   // VT 윤곽(윤곽 모드)
         constexpr uint32_t COLOR_RAW = 0x80A0A0A0u;     // 연산 전 곡선
+        constexpr uint32_t COLOR_REACH = 0xFF2020FFu;   // 곡선 사영 도달 범위 밖 점
         constexpr float NEST_LIMIT = 0.1f;              // 둥지 어긋남 경고: 바깥 B 경계 상자 대각의 이 비율
+        constexpr float BLEND_THRESHOLD_DEFAULT = 0.25f; // 덮개 문턱·흐림의 엔진 기본값(spec-47b 축 4 ②) — 비어 있을 때 슬라이더에 보임
+        constexpr float BLEND_BLUR_DEFAULT = 1.5f;
         constexpr int PRE_KEY = -16;                 // 화면 노드의 선행 키(보기 키 0 보다 앞)
         constexpr uint32_t PALETTE[8] = { 0xFF3070FFu, 0xFF40D040u, 0xFFFF9030u, 0xFF20E0F0u, 0xFFF050E0u, 0xFFFFE060u, 0xFF8080FFu, 0xFF60FFC0u };
         constexpr uint32_t COLOR_UNPAIRED = 0xFF909090u;
@@ -117,6 +124,7 @@ namespace yr::lw {
             HAND,         ///< 손으로 그림·프로토(split 조각도 여기 — splitOf 로 가름)
             VT_PICKS,     ///< VT 윤곽: 누른 점들을 품는 가장 작은 윤곽의 합집합 + 닫힘(close)의 바깥 윤곽
             VT_SUBPATH,   ///< VT 윤곽 하나(subpath 번호, 다시 따면 지문으로 다시 이음)
+            DEGENERATE,   ///< 넓이 없음(spec-47a 축 7 곡선 사영): 반대 키 곡선 degenerateOf 의 점마다 이 키의 곡선 alongCurve 구간 위 가장 가까운 점
         };
 
         /// 곡선(한 키 위 폴리라인, 그 원본의 픽셀 좌표). 지우면 dead, 현으로 나뉘면 hidden(조각 둘이 대신함 — 합치면 다시 보임).
@@ -137,6 +145,9 @@ namespace yr::lw {
             int subpath = -1;      ///< VT_SUBPATH: 윤곽 번호(VT 결과 차례)
             float fpArea = 0.0f;   ///< VT 지문: 부호 넓이·경계 상자(x0, y0, x1, y1)
             float fpBox[4] = {};
+            int degenerateOf = -1; ///< DEGENERATE: 반대 키의 곡선 번호(U)
+            int alongCurve = -1;   ///< DEGENERATE: 이 키의 가림 윤곽 곡선 번호(C)
+            vec2 alongRange[2];    ///< DEGENERATE: C 위 구간 양끝(좌표 — C 의 점 차례로 [0] → [1], 읽을 때 C 로 투영)
         };
 
         /// 짝: 키마다 곡선 하나 + 닻(키마다 같은 수, 좌표 — 굽힐 때 곡선 위 가장 가까운 점으로 투영, spec-47a 축 6).
@@ -144,6 +155,7 @@ namespace yr::lw {
             int curve[2] = { -1, -1 };
             Array<vec2> anchors[2];
             bool dead = false;
+            bool expectOcclusion = false;   ///< 파일 expect "occlusion" — 넓이 없음 짝이면 켬(이 짝 둘레 접힘은 의도된 것)
         };
 
         /// 영역: 경계 짝(둘 다 닫힘) 하나 + 안쪽 짝 + 그리는 순서 z(작으면 뒤).
@@ -152,6 +164,7 @@ namespace yr::lw {
             int boundary = -1;
             int z = 0;
             bool dead = false;
+            WarpKernelBlend blend;   ///< 덮어쓰기(음수 = 전역 값을 씀, spec-47a 축 10)
         };
 
         /// 폴리라인 호 길이 걷기(굽기·고르기·현 나누기): 누적 길이 표로 호 길이 s 의 점, 점에서 가장 가까운 s. reversed 면 거꾸로 걸음.
@@ -640,18 +653,72 @@ namespace yr::lw {
             }
         };
 
+        /// 곡선 사영(spec-47a 축 7 (d)): C 의 구간 [r0 → r1](C 의 점 차례, 닫힌 C 는 감아 돎) 위로 점을 가장 가까운 점에 사영. 도달 범위 검사 —
+        /// 발이 구간 끝에 붙었거나(법선 사영이 아님) 곡률 중심 쪽으로 곡률 반지름 넘게 떨어지면 범위 밖(사이 윤곽이 뒤집힐 수 있음).
+        struct CurveProjector {
+            Array<vec2> sub;
+            ArcWalk walk;
+
+            /// C 와 구간 양끝 좌표로 구간을 만듦. 양끝은 C 로 투영(축 6 과 같은 꼴).
+            bool build(const Curve& c, const vec2 range[2]) {
+                ArcWalk w;
+                w.build(c.points, c.closed, false);
+                sub.clear();
+                if (w.n == 0) { return false; }
+                float s0 = w.project(range[0], nullptr), s1 = w.project(range[1], nullptr);
+                if (w.closed) { s1 = s1 < s0 ? s1 + w.total : s1; }
+                else if (s1 < s0) {
+                    const float t = s0; s0 = s1; s1 = t;
+                }
+                sub.pushBack(w.at(s0));
+                const uint32_t rounds = w.closed ? 2u : 1u;
+                for (uint32_t i = 0; i < rounds * w.n; ++i) {
+                    const float ci = w.cum[i % w.n] + (i >= w.n ? w.total : 0.0f);
+                    if (ci > s0 + 1e-3f && ci < s1 - 1e-3f) { sub.pushBack(w.vertex(i % w.n)); }
+                }
+                sub.pushBack(w.at(s1));
+                walk.build(sub, false, false);
+                return true;
+            }
+
+            vec2 project(const vec2& q) const { return walk.at(walk.project(q, nullptr)); }
+
+            bool outOfReach(const vec2& q) const {
+                float d = 0.0f;
+                const float s = walk.project(q, &d);
+                if (d < 0.5f) { return false; }
+                if (walk.total <= 1e-3f) { return false; }   // C 가 점 하나: 모두 그 점으로 모임(뒤집힘 없음)
+                if (s <= 1e-3f || s >= walk.total - 1e-3f) { return true; }
+                const float h = d > 2.0f ? d : 2.0f;
+                const vec2 p0 = walk.at(s - h), p1 = walk.at(s), p2 = walk.at(s + h);
+                const float ax = p1.x - p0.x, ay = p1.y - p0.y, bx = p2.x - p1.x, by = p2.y - p1.y;
+                const float cr = ax * by - ay * bx;
+                if (std::fabs(cr) < 1e-6f) { return false; }
+                const float la = std::sqrt(ax * ax + ay * ay), lb = std::sqrt(bx * bx + by * by);
+                const float cx = p2.x - p0.x, cy = p2.y - p0.y;
+                const float radius = la * lb * std::sqrt(cx * cx + cy * cy) / (2.0f * std::fabs(cr));
+                // q 가 곡률 중심 쪽(꺾이는 쪽)에 있고 반지름 넘게 떨어짐.
+                const float side = ax * (q.y - p0.y) - ay * (q.x - p0.x);
+                return (side > 0.0f) == (cr > 0.0f) && d >= radius;
+            }
+        };
+
         /// 편집 모델(spec-47a): 키 둘의 곡선·짝·영역. 지운 것은 표시만 하고(번호가 그대로라 짝·영역이 가리키는 번호가 안 바뀜), 쓰는 쪽은
         /// curveLive·pairLive 로 거릅니다. 현으로 나눈 원래 곡선은 hidden 이라 그 곡선의 짝은 죽은 셈이고, 합치면 되살아남.
         struct EditModel {
             Array<Curve> curves[2];
             Array<CurvePair> pairs;
             Array<Region> regions;
+            WarpKernelBlend blend;        ///< 전역 섞기(파일 맨 위 blend — 음수면 엔진 기본값)
+            WarpKernelBlend outerBlend;   ///< 바깥 커널 덮어쓰기(파일 outer.blend — 앱에는 고치는 칸이 없음, 열고 저장만)
 
             void clear() {
                 curves[0].clear();
                 curves[1].clear();
                 pairs.clear();
                 regions.clear();
+                blend = WarpKernelBlend();
+                outerBlend = WarpKernelBlend();
             }
 
             bool curveLive(int s, int c) const {
@@ -776,7 +843,13 @@ namespace yr::lw {
             ui::Slider* cyclesSlider = nullptr;
             ui::Check* borderCheck = nullptr;
             ui::Check* strokesCheck = nullptr;
-            ui::Check* foldsCheck = nullptr;
+            ui::Check* foldsCheck = nullptr;     // A 접힘(빨강)
+            ui::Check* foldsBCheck = nullptr;    // B 접힘(초록)
+            ui::Slider* blendThreshold = nullptr;
+            ui::Slider* blendBlur = nullptr;
+            ui::Check* regionBlendCheck = nullptr;   // 고른 영역만 덮어쓰기
+            int blendSyncedRegion = -2;              // 섞기 칸을 맞춘 고른 영역(바뀌면 다시 맞춤)
+            Array<uint8_t> foldBits;                 // 픽셀마다 접힘 비트(1 = A, 2 = B) — 체크를 바꾸면 덮개만 다시 칠함
             // ---- 장면 ----
             UniquePtr<PresentGraph> present;
             SpritePipeline pipe;
@@ -811,7 +884,8 @@ namespace yr::lw {
             /// 닻 = 닻 끌기(곡선 따라 미끄러짐) 또는 한쪽·반대쪽 두드려 새 닻, 현 = 닫힌 곡선 위 두 점 두드려 둘로 나눔(현 가까이 두드리면 합침),
             /// 영역 = 닫힌 짝 두드려 영역 만들기·고르기, 고른 영역이 있으면 짝 두드려 안쪽 짝 넣고 빼기,
             /// 윤곽 = VT 윤곽 고르기(두드린 점을 품는 가장 작은 윤곽 — 같은 칸을 잇따라 두드리면 합집합 + 닫힘, Alt 는 윤곽 하나), 곡선 가까이 두드리면 고름.
-            enum class Mode : uint32_t { DRAW, PAIR, ANCHOR, CHORD, REGION, TRACE };
+            /// 넓이 없음 = 짝 없는 곡선 U 를 두드려 반대 키에 곡선 사영 짝(가림 윤곽 C 제안), 반대 키의 다른 곡선을 두드리면 C 를 바꿈, C 위 구간 양끝 끌기.
+            enum class Mode : uint32_t { DRAW, PAIR, ANCHOR, CHORD, REGION, TRACE, DEGENERATE };
             Mode mode = Mode::DRAW;
             vec2 pressLocal{ 0, 0 };     // 누른 자리(칸 픽셀)
             bool pressMoved = false;     // 누른 뒤 TAP_PX 넘게 움직임(두드림 아님)
@@ -832,6 +906,11 @@ namespace yr::lw {
             int pickSide = -1, pickCurve = -1;      // 누른 점을 더하는 중인 VT 곡선(같은 칸을 잇따라 두드리면 합집합)
             bool altDown = false;                   // 누를 때 Alt(윤곽 하나 고르기)
             Array<int> nestBad;                     // 둥지 어긋남(영역, 짝) 쌍 — 「어긋난 안쪽 빼기」
+            // ---- 넓이 없음(WK5) ----
+            CurveProjector projector;
+            int degPair = -1;                       // 고른 넓이 없음 짝
+            int degDrag = -1;                       // 끄는 구간 끝(0·1), 아니면 −1
+            Array<vec2> reachBad[2];                // 칸마다 도달 범위 밖 U 점(빨강)
             WarpKernel kernel;   // 짝 획을 구운 것(buildFill) — LineFill 입력과 저장 파일의 굽힌 몫이 이것에서 나옴
             // ---- 노드 ----
             LineFill fill;
@@ -946,7 +1025,12 @@ namespace yr::lw {
                 borderCheck = dynamic_cast<ui::Check*>(root.find("border"));
                 strokesCheck = dynamic_cast<ui::Check*>(root.find("strokes"));
                 foldsCheck = dynamic_cast<ui::Check*>(root.find("folds"));
-                if (!(mainPanel && side && viewBox && nameText && statusText && tSlider && cyclesSlider && borderCheck && strokesCheck && foldsCheck)) {
+                foldsBCheck = dynamic_cast<ui::Check*>(root.find("folds-b"));
+                blendThreshold = dynamic_cast<ui::Slider*>(root.find("blend-threshold"));
+                blendBlur = dynamic_cast<ui::Slider*>(root.find("blend-blur"));
+                regionBlendCheck = dynamic_cast<ui::Check*>(root.find("region-blend"));
+                if (!(mainPanel && side && viewBox && nameText && statusText && tSlider && cyclesSlider && borderCheck && strokesCheck && foldsCheck && foldsBCheck &&
+                      blendThreshold && blendBlur && regionBlendCheck)) {
                     fail("ui elements");
                     return false;
                 }
@@ -962,8 +1046,61 @@ namespace yr::lw {
                     if (ev.type == ui::EventType::CHANGE) { overlayDirty = true; }
                     return false;
                 });
-                foldsCheck->setEventHandler([this](ui::Element&, const ui::Event& ev) {
-                    if (ev.type == ui::EventType::CHANGE) { placeFolds(); }
+                // 키별 접힘 보기: 체크를 바꾸면 남겨 둔 비트로 덮개만 다시 칠함.
+                for (ui::Check* fc : { foldsCheck, foldsBCheck }) {
+                    fc->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE) { return false; }
+                        if (foldsKnown && foldBits.size() == size_t(canvasWidth) * canvasHeight) {
+                            const bool showA = foldsCheck->checked(), showB = foldsBCheck->checked();
+                            for (size_t i = 0; i < foldBits.size(); ++i) {
+                                const bool a = showA && (foldBits[i] & 1u), b = showB && (foldBits[i] & 2u);
+                                uint8_t* px = &foldPixels[i * 4];
+                                px[0] = a ? 255 : (b ? 30 : 0);
+                                px[1] = b ? 220 : (a ? 30 : 0);
+                                px[2] = (a || b) ? 30 : 0;
+                                px[3] = (a || b) ? 170 : 0;
+                            }
+                            TextureCreationOptions to;
+                            to.width = canvasWidth;
+                            to.height = canvasHeight;
+                            to.format = TextureFormat::RGBA8_UNORM;
+                            to.data = foldPixels.data();
+                            to.defaultSampler = nearest;
+                            foldTexture = Graphics::createTexture(to);
+                            if (!foldTexture || !paneMat[P_FOLDS].setTexture(&foldTexture, &nearest)) { LOGERROR("[linewarp] fold texture", canvasWidth, canvasHeight); }
+                        }
+                        placeFolds();
+                        return false;
+                    });
+                }
+                // 덮개 문턱·흐림: 영역 모드에서 고른 영역이 있고 「고른 영역만」이면 그 영역 덮어쓰기, 아니면 전역(spec-47a 축 10).
+                for (ui::Slider* bs : { blendThreshold, blendBlur }) {
+                    bs->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE) { return false; }
+                        WarpKernelBlend* target = &model.blend;
+                        if (mode == Mode::REGION && model.regionLive(selRegion) && regionBlendCheck->checked()) { target = &model.regions[size_t(selRegion)].blend; }
+                        target->threshold = float(std::lround(blendThreshold->value() * 100.0f)) / 100.0f;
+                        target->blur = float(std::lround(blendBlur->value() * 10.0f)) / 10.0f;
+                        fillDirty = true;
+                        return false;
+                    });
+                }
+                regionBlendCheck->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CHANGE) { return false; }
+                    if (mode != Mode::REGION || !model.regionLive(selRegion)) {
+                        regionBlendCheck->setChecked(false);
+                        note = "영역 모드에서 영역을 먼저 고름";
+                        return false;
+                    }
+                    Region& rg = model.regions[size_t(selRegion)];
+                    if (regionBlendCheck->checked()) {
+                        // 켬: 지금 슬라이더 값(= 물려받던 값)을 덮어쓰기로 둠.
+                        rg.blend.threshold = float(std::lround(blendThreshold->value() * 100.0f)) / 100.0f;
+                        rg.blend.blur = float(std::lround(blendBlur->value() * 10.0f)) / 10.0f;
+                    }
+                    else { rg.blend = WarpKernelBlend(); }
+                    blendSyncedRegion = -2;
+                    fillDirty = true;
                     return false;
                 });
                 const char* const openIds[2] = { "open-a", "open-b" };
@@ -997,19 +1134,21 @@ namespace yr::lw {
                 root.find("clear")->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type != ui::EventType::CLICK) { return false; }
                     model.clear();
+                    blendSyncedRegion = -2;
                     pendSide = pendCurve = pendPair = -1;
                     selPair = selAnchor = selRegion = -1;
                     fillDirty = true;
                     return true;
                 });
-                const char* const modeIds[6] = { "mode-draw", "mode-pair", "mode-anchor", "mode-chord", "mode-region", "mode-trace" };
-                for (uint32_t m = 0; m < 6; ++m) {
+                const char* const modeIds[7] = { "mode-draw", "mode-pair", "mode-anchor", "mode-chord", "mode-region", "mode-trace", "mode-degenerate" };
+                for (uint32_t m = 0; m < 7; ++m) {
                     root.find(modeIds[m])->setEventHandler([this, m](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK) { return false; }
                         mode = Mode(m);
                         pendSide = pendCurve = pendPair = -1;
                         selPair = selAnchor = -1;
                         pickSide = pickCurve = -1;
+                        degPair = degDrag = -1;
                         if (mode != Mode::REGION) { selRegion = -1; }
                         if (mode != Mode::TRACE) { selCurveSide = selCurve = -1; }
                         // 윤곽 모드에 처음 들어오면 키마다 따기 시작(프레임마다 나눠 땀).
@@ -1279,7 +1418,7 @@ namespace yr::lw {
             }
 
             void placeFolds() {
-                placeSprite(P_FOLDS, boxWidth, boxHeight, foldsCheck->checked() && foldsKnown && foldTexture);
+                placeSprite(P_FOLDS, boxWidth, boxHeight, (foldsCheck->checked() || foldsBCheck->checked()) && foldsKnown && foldTexture);
             }
 
             // ---------------------------------------------------------------- 획 → 선 → 노드
@@ -1313,6 +1452,35 @@ namespace yr::lw {
                 bakeWarn = String();
                 nestBad.clear();
                 lineColor.clear();
+                // 넓이 없음 곡선 D: U(반대 키)의 점마다 C 구간 위로 다시 사영(U·C 가 바뀌었을 수 있음). U·C 가 없어졌으면 D 도 지움.
+                // 도달 범위 밖 U 점은 reachBad(빨강)와 경고.
+                reachBad[0].clear();
+                reachBad[1].clear();
+                for (int s = 0; s < 2; ++s) {
+                    for (int c = 0; c < int(model.curves[s].size()); ++c) {
+                        Curve& d = model.curves[s][size_t(c)];
+                        if (d.dead || d.source != CurveSource::DEGENERATE) { continue; }
+                        if (!model.curveLive(1 - s, d.degenerateOf) || !model.curveLive(s, d.alongCurve)) {
+                            d.dead = true;
+                            continue;
+                        }
+                        const Curve& u = model.curves[1 - s][size_t(d.degenerateOf)];
+                        if (!projector.build(model.curves[s][size_t(d.alongCurve)], d.alongRange)) { continue; }
+                        d.closed = u.closed;
+                        d.points.clear();
+                        uint32_t bad = 0;
+                        for (const vec2& q : u.points) {
+                            d.points.pushBack(projector.project(q));
+                            if (projector.outOfReach(q)) {
+                                reachBad[1 - s].pushBack(q);
+                                ++bad;
+                            }
+                        }
+                        if (bad > 0) {
+                            bakeWarn += String("넓이 없음 ") + (s == 0 ? "a" : "b") + String::number(uint32_t(c)).view() + " 도달 범위 밖 점 " + String::number(bad).view() + ". ";
+                        }
+                    }
+                }
                 pairCount = 0;
                 for (int i = 0; i < int(model.pairs.size()); ++i) { pairCount += model.pairLive(i) ? 1u : 0u; }
                 // 영역 차례: z 오름차순, 같으면 번호 차례.
@@ -1333,6 +1501,7 @@ namespace yr::lw {
                     }
                 }
                 kernel.hasOuter = outerEnabled;
+                kernel.blend = model.blend;
                 kernel.outerBorder = borderCheck->checked();
                 // 굽는 차례: 영역들, 그다음 바깥(있으면). 단위마다 (짝, 역할) 목록을 모아 선으로 굽힘.
                 ArcWalk wa, wb;
@@ -1347,6 +1516,7 @@ namespace yr::lw {
                     WarpKernelRegion region;
                     if (isOuter) {
                         region.id = "outer";
+                        region.blend = model.outerBlend;
                         for (int r : order) {
                             unitPairs.pushBack(model.regions[r].boundary);
                             unitRoles.pushBack(WarpKernelRole::BOUNDARY);
@@ -1362,6 +1532,7 @@ namespace yr::lw {
                         const Region& rg = model.regions[order[u]];
                         region.id = String("r") + String::number(uint32_t(order[u])).view();
                         region.z = rg.z;
+                        region.blend = rg.blend;
                         unitPairs.pushBack(rg.boundary);
                         unitRoles.pushBack(WarpKernelRole::BOUNDARY);
                         for (int p : rg.inner) {
@@ -1377,6 +1548,39 @@ namespace yr::lw {
                         const CurvePair& pr = model.pairs[size_t(pi)];
                         const Curve& ca = model.curves[0][size_t(pr.curve[0])];
                         const Curve& cb = model.curves[1][size_t(pr.curve[1])];
+                        if (ca.source == CurveSource::DEGENERATE || cb.source == CurveSource::DEGENERATE) {
+                            // 곡선 사영 짝(축 7 (d)): U 를 호 길이로 다시 찍고 점마다 C 구간 위 사영이 D 쪽 점. 납작한 키 = D 의 키(flat).
+                            const int flatSide = ca.source == CurveSource::DEGENERATE ? 0 : 1;
+                            const Curve& dc = flatSide == 0 ? ca : cb;
+                            const Curve& uc = flatSide == 0 ? cb : ca;
+                            if (!projector.build(model.curves[flatSide][size_t(dc.alongCurve)], dc.alongRange) || uc.points.size() < 2) { continue; }
+                            const bool uClosed = uc.closed && uc.points.size() >= 3;
+                            ArcWalk wu;
+                            wu.build(uc.points, uClosed, false);
+                            uint32_t c = uint32_t(wu.total / PAIR_STEP) + 1;
+                            c = c > PAIR_MAX_POINTS - 1 ? PAIR_MAX_POINTS - 1 : c;
+                            c = c < (uClosed ? 3u : 1u) ? (uClosed ? 3u : 1u) : c;
+                            const float h = wu.total / float(c);
+                            WarpKernelLine line;
+                            line.firstPoint = uint32_t(kernel.points.size() / 4);
+                            line.closed = uClosed;
+                            line.role = unitRoles[up];
+                            line.pair = String("p") + String::number(uint32_t(pi)).view();
+                            line.flatKeys = 1u << uint32_t(flatSide);
+                            for (uint32_t j = 0; j < c + (uClosed ? 0u : 1u); ++j) {
+                                const vec2 q = wu.at(float(j) * h);
+                                const vec2 f = projector.project(q);
+                                const vec2 pa = flatSide == 0 ? f : q, pb = flatSide == 0 ? q : f;
+                                kernel.points.pushBack(pa.x);
+                                kernel.points.pushBack(pa.y);
+                                kernel.points.pushBack(pb.x);
+                                kernel.points.pushBack(pb.y);
+                            }
+                            line.count = uint32_t(kernel.points.size() / 4) - line.firstPoint;
+                            kernel.lines.pushBack(static_cast<WarpKernelLine&&>(line));
+                            lineColor.pushBack(PALETTE[uint32_t(pi) % 8]);
+                            continue;
+                        }
                         const bool closed = ca.closed && cb.closed && ca.points.size() >= 3 && cb.points.size() >= 3;
                         wa.build(ca.points, closed, false);
                         wb.build(cb.points, false, false);
@@ -1663,11 +1867,15 @@ namespace yr::lw {
                 }
                 const float* f = static_cast<const float*>(rr.data);
                 const TimePoint tFold = TimePoint::now();
-                // 사이 그림 상자 안만: lineWarpCountFolds 와 같은 식(앞 차분 det ≤ 0)으로 세고, 덮개는 A 빨강·B 파랑·둘 다 자주, 나머지 투명.
+                // 사이 그림 상자 안만: lineWarpCountFolds 와 같은 식(앞 차분 det ≤ 0)으로 세고, 덮개는 키별(spec-47a §2-5) — A 빨강·B 초록·둘 다 노랑,
+                // 「A 접힘」·「B 접힘」 체크로 보일 키를 고름(비트는 foldBits 에 남겨 체크만 바꾸면 다시 칠함).
                 const uint32_t bw = self->boxWidth, bh = self->boxHeight;
+                const bool showA = self->foldsCheck->checked(), showB = self->foldsBCheck->checked();
                 self->foldsA = self->foldsB = 0;
                 self->foldPixels.resize(n * 4);
                 std::memset(self->foldPixels.data(), 0, n * 4);
+                self->foldBits.resize(n);
+                std::memset(self->foldBits.data(), 0, n);
                 for (uint32_t y = 0; y + 1 < bh; ++y) for (uint32_t x = 0; x + 1 < bw; ++x) {
                     const float* c = f + (size_t(y) * w + x) * 4;
                     const float* r = c + 4;
@@ -1680,11 +1888,13 @@ namespace yr::lw {
                     }
                     self->foldsA += fold[0] ? 1u : 0u;
                     self->foldsB += fold[1] ? 1u : 0u;
-                    if (!fold[0] && !fold[1]) { continue; }
+                    self->foldBits[size_t(y) * w + x] = uint8_t((fold[0] ? 1u : 0u) | (fold[1] ? 2u : 0u));
+                    const bool a = showA && fold[0], b = showB && fold[1];
+                    if (!a && !b) { continue; }
                     uint8_t* p = &self->foldPixels[(size_t(y) * w + x) * 4];
-                    p[0] = fold[0] ? 255 : 40;
-                    p[1] = 30;
-                    p[2] = fold[1] ? 255 : 40;
+                    p[0] = a ? 255 : 30;
+                    p[1] = b ? 220 : 30;
+                    p[2] = 30;
                     p[3] = 170;
                 }
                 TextureCreationOptions to;
@@ -1762,6 +1972,30 @@ namespace yr::lw {
                             pts.pushBack(vec2(an[size_t(i)].x + o.x - h, an[size_t(i)].y + o.y + h));
                             ranges.pushBack({ first, 4, (p == selPair && i == selAnchor) ? COLOR_SELECT : PALETTE[uint32_t(p) % 8], true, 2.0f });
                         }
+                    }
+                    if (mode == Mode::DEGENERATE && model.pairLive(degPair)) {
+                        const Curve& d = model.curves[s][size_t(model.pairs[size_t(degPair)].curve[s])];
+                        if (d.source == CurveSource::DEGENERATE && projector.build(model.curves[s][size_t(d.alongCurve)], d.alongRange)) {
+                            const uint32_t first = uint32_t(pts.size());
+                            for (const vec2& q : projector.sub) { pts.pushBack(vec2(q.x + o.x, q.y + o.y)); }
+                            ranges.pushBack({ first, uint32_t(projector.sub.size()), COLOR_SELECT, false, 4.0f });
+                            for (int e = 0; e < 2; ++e) {
+                                const uint32_t f2 = uint32_t(pts.size());
+                                pts.pushBack(vec2(d.alongRange[e].x + o.x - 1.5f * h, d.alongRange[e].y + o.y - 1.5f * h));
+                                pts.pushBack(vec2(d.alongRange[e].x + o.x + 1.5f * h, d.alongRange[e].y + o.y - 1.5f * h));
+                                pts.pushBack(vec2(d.alongRange[e].x + o.x + 1.5f * h, d.alongRange[e].y + o.y + 1.5f * h));
+                                pts.pushBack(vec2(d.alongRange[e].x + o.x - 1.5f * h, d.alongRange[e].y + o.y + 1.5f * h));
+                                ranges.pushBack({ f2, 4, COLOR_SELECT, true, 2.0f });
+                            }
+                        }
+                    }
+                    for (const vec2& q : reachBad[s]) {
+                        const uint32_t first = uint32_t(pts.size());
+                        pts.pushBack(vec2(q.x + o.x - h, q.y + o.y - h));
+                        pts.pushBack(vec2(q.x + o.x + h, q.y + o.y - h));
+                        pts.pushBack(vec2(q.x + o.x + h, q.y + o.y + h));
+                        pts.pushBack(vec2(q.x + o.x - h, q.y + o.y + h));
+                        ranges.pushBack({ first, 4, COLOR_REACH, true, 2.0f });
                     }
                     if (pendSide == s && (mode == Mode::ANCHOR || mode == Mode::CHORD)) {
                         const uint32_t first = uint32_t(pts.size());
@@ -1902,6 +2136,7 @@ namespace yr::lw {
                     }
                     // 곡선: 파일 차례대로 그 키의 칸에(조각은 원래 곡선 뒤에 있어야 함). curveSide·curveIndex = 파일 번호 → (칸, 모델 번호).
                     Array<int> curveSide, curveIndex;
+                    Array<int> degenerateFile;   // 넓이 없음 곡선의 파일 번호(이름은 곡선을 다 읽은 뒤 풂)
                     for (size_t c = 0; c < curves->size(); ++c) {
                         const Json& cj = curves->at(c);
                         const Json* pts = cj.find("points");
@@ -1923,6 +2158,10 @@ namespace yr::lw {
                         }
                         const Json* source = cj.find("source");
                         const Json* split = source && source->isObject() ? source->find("split") : nullptr;
+                        if (source && source->isObject() && source->find("degenerate")) {
+                            cv.source = CurveSource::DEGENERATE;
+                            degenerateFile.pushBack(int(c));
+                        }
                         // 연산 사슬·연산 전 점.
                         const Json* ops = cj.find("ops");
                         for (size_t k = 0; ops && ops->isArray() && k < ops->size(); ++k) {
@@ -1991,6 +2230,34 @@ namespace yr::lw {
                         curveIndex.pushBack(int(got.curves[s].size()));
                         got.curves[s].pushBack(static_cast<Curve&&>(cv));
                     }
+                    // 넓이 없음 곡선: of(반대 칸)·along.curve(같은 칸) 이름 → 모델 번호, range 양끝.
+                    for (int c : degenerateFile) {
+                        const Json* dj = curves->at(size_t(c)).find("source")->find("degenerate");
+                        const Json* along = dj->isObject() ? dj->find("along") : nullptr;
+                        const Json* range = along && along->isObject() ? along->find("range") : nullptr;
+                        const char* of = dj->isObject() ? dj->value("of", "") : "";
+                        const char* alongName = along && along->isObject() ? along->value("curve", "") : "";
+                        const int s = curveSide[size_t(c)];
+                        int ofIndex = -1, alongIndex = -1;
+                        for (size_t q = 0; q < curves->size(); ++q) {
+                            const char* id = curves->at(q).value("id", "");
+                            if (curveSide[q] == 1 - s && std::strcmp(id, of) == 0) { ofIndex = curveIndex[q]; }
+                            if (curveSide[q] == s && std::strcmp(id, alongName) == 0) { alongIndex = curveIndex[q]; }
+                        }
+                        bool ok = ofIndex >= 0 && alongIndex >= 0 && range && range->isArray() && range->size() == 2;
+                        Curve& cv = got.curves[s][size_t(curveIndex[size_t(c)])];
+                        for (size_t e = 0; ok && e < 2; ++e) {
+                            const Json& ej = range->at(e);
+                            ok = ej.isArray() && ej.size() == 2 && ej.at(0).isNumber() && ej.at(1).isNumber();
+                            if (ok) { cv.alongRange[e] = vec2(ej.at(0).asFloat(), ej.at(1).asFloat()); }
+                        }
+                        if (!ok) {
+                            note = String("넓이 없음 곡선 꼴이 틀림(") + String::number(uint64_t(c)).view() + "): " + name;
+                            return;
+                        }
+                        cv.degenerateOf = ofIndex;
+                        cv.alongCurve = alongIndex;
+                    }
                     // 짝: curves = [A 곡선 id, B 곡선 id], anchors = [[[ax, ay], [bx, by]]…].
                     for (size_t p = 0; p < pairs->size(); ++p) {
                         const Json& pj = pairs->at(p);
@@ -2026,6 +2293,7 @@ namespace yr::lw {
                             }
                             for (size_t s = 0; s < 2; ++s) { cp.anchors[s].pushBack(vec2(aj.at(s).at(0).asFloat(), aj.at(s).at(1).asFloat())); }
                         }
+                        cp.expectOcclusion = std::strcmp(pj.value("expect", ""), "occlusion") == 0;
                         got.pairs.pushBack(static_cast<CurvePair&&>(cp));
                     }
                     // 영역: boundary = 짝 id, inner = [짝 id…], z. 짝 id → 파일 번호(= 모델 번호).
@@ -2034,6 +2302,11 @@ namespace yr::lw {
                         const Json* inner = rj.find("inner");
                         Region rg;
                         rg.z = int(rj.value("z", int64_t(0)));
+                        const Json* rb = rj.find("blend");
+                        if (rb && rb->isObject()) {
+                            rg.blend.threshold = rb->value("threshold", -1.0f);
+                            rg.blend.blur = rb->value("blur", -1.0f);
+                        }
                         bool ok = rj.isObject() && (!inner || inner->isArray());
                         for (size_t i = 0; ok && i < (inner ? inner->size() : 0) + 1; ++i) {
                             const char* want = i == 0 ? rj.value("boundary", "") : (inner->at(i - 1).isString() ? inner->at(i - 1).asString() : "");
@@ -2055,7 +2328,13 @@ namespace yr::lw {
                     if (outer && outer->isObject()) {
                         border = outer->value("border", true);
                         outerOn = outer->value("enabled", true);
+                        const Json* ob = outer->find("blend");
+                        if (ob && ob->isObject()) {
+                            got.outerBlend.threshold = ob->value("threshold", -1.0f);
+                            got.outerBlend.blur = ob->value("blur", -1.0f);
+                        }
                     }
+                    got.blend = check.blend;
                     // vt[]: 키마다 문턱(다음 따기에 씀). 같은 그림·문턱이면 다시 따도 같은 윤곽이라 VT 곡선이 그대로 이어짐.
                     const Json* vts = f.find("vt");
                     for (size_t v = 0; vts && vts->isArray() && v < vts->size(); ++v) {
@@ -2081,10 +2360,14 @@ namespace yr::lw {
                 model.curves[1] = static_cast<Array<Curve>&&>(got.curves[1]);
                 model.pairs = static_cast<Array<CurvePair>&&>(got.pairs);
                 model.regions = static_cast<Array<Region>&&>(got.regions);
+                model.blend = got.blend;
+                model.outerBlend = got.outerBlend;
+                blendSyncedRegion = -2;
                 pendSide = pendCurve = pendPair = -1;
                 selPair = selAnchor = selRegion = -1;
                 outerEnabled = outerOn;
                 pickSide = pickCurve = selCurveSide = selCurve = -1;
+                degPair = degDrag = -1;
                 for (int s = 0; s < 2; ++s) {
                     // 문턱이 바뀌었거나 VT 곡선이 있는데 따 둔 것이 없으면 다시 땀(끝나면 VT 곡선을 다시 이음).
                     bool hasVt = false;
@@ -2118,6 +2401,9 @@ namespace yr::lw {
                             p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
                         }
                         cv.fpArea = float(double(std::llround(double(cv.fpArea) * 1000.0)) / 1000.0);
+                        for (vec2& p : cv.alongRange) {
+                            p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
+                        }
                         for (float& b : cv.fpBox) { b = float(double(std::llround(double(b) * 1000.0)) / 1000.0); }
                         for (vec2& p : cv.chord) {
                             p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
@@ -2163,12 +2449,17 @@ namespace yr::lw {
                 f["vt"] = static_cast<Json&&>(vts);
                 // 곡선 id: A 는 a<번호>, B 는 b<번호>, 현 조각은 <원래 id>#<조각>(조각은 원래 곡선보다 뒤 번호라 차례대로 셈).
                 Array<String> cid[2];
-                Json curves = Json::array();
                 for (int s = 0; s < 2; ++s) {
                     for (int c = 0; c < int(model.curves[s].size()); ++c) {
                         const Curve& cv = model.curves[s][size_t(c)];
                         cid[s].pushBack(cv.splitOf >= 0 ? cid[s][size_t(cv.splitOf)] + "#" + String::number(uint32_t(cv.piece)).view()
                                                         : String(s == 0 ? "a" : "b") + String::number(uint32_t(c)).view());
+                    }
+                }
+                Json curves = Json::array();
+                for (int s = 0; s < 2; ++s) {
+                    for (int c = 0; c < int(model.curves[s].size()); ++c) {
+                        const Curve& cv = model.curves[s][size_t(c)];
                         if (cv.dead) { continue; }
                         Json cj = Json::object();
                         cj["id"] = cid[s][size_t(c)].cStr();
@@ -2181,6 +2472,19 @@ namespace yr::lw {
                             split["piece"] = cv.piece;
                             Json source = Json::object();
                             source["split"] = static_cast<Json&&>(split);
+                            cj["source"] = static_cast<Json&&>(source);
+                        }
+                        else if (cv.source == CurveSource::DEGENERATE) {
+                            // 곡선 사영(축 7 (d)): of = 반대 키 곡선 U, along = { curve: 가림 윤곽 C, range: C 위 구간 양끝 }.
+                            Json along = Json::object();
+                            along["curve"] = cid[s][size_t(cv.alongCurve)].cStr();
+                            along["range"] = Json::array({ Json::array({ Json(double(cv.alongRange[0].x)), Json(double(cv.alongRange[0].y)) }),
+                                                           Json::array({ Json(double(cv.alongRange[1].x)), Json(double(cv.alongRange[1].y)) }) });
+                            Json degenerate = Json::object();
+                            degenerate["of"] = cid[1 - s][size_t(cv.degenerateOf)].cStr();
+                            degenerate["along"] = static_cast<Json&&>(along);
+                            Json source = Json::object();
+                            source["degenerate"] = static_cast<Json&&>(degenerate);
                             cj["source"] = static_cast<Json&&>(source);
                         }
                         else if (cv.source == CurveSource::HAND) {
@@ -2244,6 +2548,7 @@ namespace yr::lw {
                                                        Json::array({ Json(double(cp.anchors[1][k].x)), Json(double(cp.anchors[1][k].y)) }) }));
                     }
                     pj["anchors"] = static_cast<Json&&>(anchors);
+                    if (cp.expectOcclusion) { pj["expect"] = "occlusion"; }
                     pairs.pushBack(static_cast<Json&&>(pj));
                 }
                 f["pairs"] = static_cast<Json&&>(pairs);
@@ -2267,7 +2572,10 @@ namespace yr::lw {
                         inner.pushBack(Json((String("p") + String::number(uint32_t(p)).view()).cStr()));
                     }
                     rj["inner"] = static_cast<Json&&>(inner);
-                    rj["blend"] = Json::object();
+                    Json rb = Json::object();
+                    if (rg.blend.threshold >= 0.0f) { rb["threshold"] = double(rg.blend.threshold); }
+                    if (rg.blend.blur >= 0.0f) { rb["blur"] = double(rg.blend.blur); }
+                    rj["blend"] = static_cast<Json&&>(rb);
                     regions.pushBack(static_cast<Json&&>(rj));
                 }
                 f["regions"] = static_cast<Json&&>(regions);
@@ -2279,8 +2587,19 @@ namespace yr::lw {
                 outer["enabled"] = outerEnabled;
                 outer["border"] = kernel.outerBorder;
                 outer["inner"] = static_cast<Json&&>(outerInner);
+                {
+                    Json ob = Json::object();
+                    if (model.outerBlend.threshold >= 0.0f) { ob["threshold"] = double(model.outerBlend.threshold); }
+                    if (model.outerBlend.blur >= 0.0f) { ob["blur"] = double(model.outerBlend.blur); }
+                    outer["blend"] = static_cast<Json&&>(ob);
+                }
                 f["outer"] = static_cast<Json&&>(outer);
-                f["blend"] = Json::object();
+                {
+                    Json gb = Json::object();
+                    if (model.blend.threshold >= 0.0f) { gb["threshold"] = double(model.blend.threshold); }
+                    if (model.blend.blur >= 0.0f) { gb["blur"] = double(model.blend.blur); }
+                    f["blend"] = static_cast<Json&&>(gb);
+                }
                 // 굽힌 몫: kernel 그대로(점은 1/1000 px). 단위마다(영역들, 그다음 바깥) 선 목록.
                 char stamp[32];
                 std::snprintf(stamp, sizeof(stamp), "fnv1a64:%016llx", static_cast<unsigned long long>(warpKernelStamp(f)));
@@ -2296,6 +2615,13 @@ namespace yr::lw {
                         const WarpKernelLine& kl = kernel.lines[l];
                         Json lj = Json::object();
                         if (!kl.pair.empty()) { lj["pair"] = kl.pair.cStr(); }
+                        if (kl.flatKeys != 0) {
+                            Json flat = Json::array();
+                            for (uint32_t k = 0; k < 32; ++k) {
+                                if (kl.flatKeys & (1u << k)) { flat.pushBack(Json(k)); }
+                            }
+                            lj["flat"] = static_cast<Json&&>(flat);
+                        }
                         lj["role"] = kl.role == WarpKernelRole::BORDER ? "border" : (kl.role == WarpKernelRole::BOUNDARY ? "boundary" : "inner");
                         lj["closed"] = kl.closed;
                         Json pts = Json::array();
@@ -2313,6 +2639,12 @@ namespace yr::lw {
                     else {
                         rj["id"] = kr.id.cStr();
                         rj["z"] = kr.z;
+                    }
+                    {
+                        Json kb = Json::object();
+                        if (kr.blend.threshold >= 0.0f) { kb["threshold"] = double(kr.blend.threshold); }
+                        if (kr.blend.blur >= 0.0f) { kb["blur"] = double(kr.blend.blur); }
+                        rj["blend"] = static_cast<Json&&>(kb);
                     }
                     rj["lines"] = static_cast<Json&&>(lineArr);
                     if (isOuter) { baked["outer"] = static_cast<Json&&>(rj); }
@@ -2392,6 +2724,21 @@ namespace yr::lw {
                     live.closed = false;
                     live.points.pushBack(local);
                 }
+                else if (mode == Mode::DEGENERATE && model.pairLive(degPair)) {
+                    // 고른 넓이 없음 짝의 D 쪽 칸이면 구간 끝(PICK_PX 안) 잡기.
+                    const CurvePair& dp = model.pairs[size_t(degPair)];
+                    const Curve& d = model.curves[s][size_t(dp.curve[s])];
+                    if (d.source == CurveSource::DEGENERATE) {
+                        for (int e = 0; e < 2; ++e) {
+                            const float dx = d.alongRange[e].x - local.x, dy = d.alongRange[e].y - local.y;
+                            if (std::sqrt(dx * dx + dy * dy) * zoom <= PICK_PX) {
+                                degDrag = e;
+                                dragging = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 else if (mode == Mode::ANCHOR) {
                     // 이 칸의 닻 가운데 PICK_PX 안에서 가장 가까운 것.
                     float best = PICK_PX / zoom;
@@ -2435,6 +2782,14 @@ namespace yr::lw {
                         live.points.pushBack(local);
                         overlayDirty = true;
                     }
+                }
+                else if (mode == Mode::DEGENERATE && dragging && pressMoved && model.pairLive(degPair) && degDrag >= 0) {
+                    Curve& d = model.curves[liveSide][size_t(model.pairs[size_t(degPair)].curve[liveSide])];
+                    const Curve& cc = model.curves[liveSide][size_t(d.alongCurve)];
+                    ArcWalk w;
+                    w.build(cc.points, cc.closed, false);
+                    d.alongRange[degDrag] = w.at(w.project(local, nullptr));
+                    fillDirty = true;   // 다시 사영·굽기(점이 적어 끄는 동안도 가벼움)
                 }
                 else if (mode == Mode::ANCHOR && dragging && pressMoved && model.pairLive(selPair)) {
                     const Curve& cv = model.curves[liveSide][size_t(model.pairs[size_t(selPair)].curve[liveSide])];
@@ -2480,8 +2835,9 @@ namespace yr::lw {
                     live.points.clear();
                     return;
                 }
-                if (mode == Mode::ANCHOR && dragging) {
+                if ((mode == Mode::ANCHOR || mode == Mode::DEGENERATE) && dragging) {
                     dragging = false;
+                    degDrag = -1;
                     if (pressMoved) { fillDirty = true; }
                     return;
                 }
@@ -2677,6 +3033,132 @@ namespace yr::lw {
                     pickCurve = altDown ? -1 : nc;
                     fillDirty = true;
                 }
+                else if (mode == Mode::DEGENERATE) {
+                    if (c < 0) {
+                        degPair = -1;
+                        return;
+                    }
+                    const Curve& tapped = model.curves[s][size_t(c)];
+                    const int p = model.pairOf(s, c);
+                    // 고른 넓이 없음 짝이 있고 D 쪽 칸의 다른 곡선이면 C 를 바꿈(구간은 U 를 그 곡선에 사영한 범위로 다시).
+                    const bool retarget = model.pairLive(degPair) && model.curves[s][size_t(model.pairs[size_t(degPair)].curve[s])].source == CurveSource::DEGENERATE &&
+                                          model.pairs[size_t(degPair)].curve[s] != c && tapped.source != CurveSource::DEGENERATE;
+                    if (!retarget && p >= 0) {
+                        // 넓이 없음 짝의 U·D 를 두드리면 고름, 다른 짝이면 알림.
+                        const CurvePair& pp = model.pairs[size_t(p)];
+                        const bool isDeg = model.curves[0][size_t(pp.curve[0])].source == CurveSource::DEGENERATE || model.curves[1][size_t(pp.curve[1])].source == CurveSource::DEGENERATE;
+                        if (isDeg) { degPair = p; }
+                        else { note = "짝 있는 곡선 — 짝 없는 곡선을 두드림"; }
+                        return;
+                    }
+                    // U(짝 없는 곡선, 칸 us)와 C(반대 칸 cs 의 곡선) 정하기.
+                    int us = s, uc = c, cs = 1 - s, cc = -1, dIndex = -1;
+                    if (retarget) {
+                        dIndex = model.pairs[size_t(degPair)].curve[s];
+                        us = 1 - s;
+                        uc = model.curves[s][size_t(dIndex)].degenerateOf;
+                        cs = s;
+                        cc = c;
+                    }
+                    else {
+                        // C 제안: U 중심을 굽힌 영역 경계(BOUNDARY 선, A·B 대응 점)의 MVC 로 반대 키에 옮긴 자리(없으면 그대로)에 가장 가까운 곡선.
+                        vec2 ctr(0, 0);
+                        for (const vec2& q : tapped.points) { ctr = vec2(ctr.x + q.x, ctr.y + q.y); }
+                        ctr = vec2(ctr.x / float(tapped.points.size()), ctr.y / float(tapped.points.size()));
+                        vec2 mapped = ctr;
+                        for (const WarpKernelLine& bl : kernel.lines) {
+                            if (bl.role != WarpKernelRole::BOUNDARY || !bl.closed) { continue; }
+                            const float* bp = &kernel.points[size_t(bl.firstPoint) * 4];
+                            bool in = false;
+                            for (uint32_t i = 0; i < bl.count; ++i) {
+                                const uint32_t j = (i + 1) % bl.count;
+                                const float uy = bp[4 * i + 2 * us + 1], vy = bp[4 * j + 2 * us + 1], ux = bp[4 * i + 2 * us], vx = bp[4 * j + 2 * us];
+                                if ((uy > ctr.y) != (vy > ctr.y) && ctr.x < ux + (vx - ux) * (ctr.y - uy) / (vy - uy)) { in = !in; }
+                            }
+                            if (!in) { continue; }
+                            double sw = 0.0, mx = 0.0, my = 0.0;
+                            for (uint32_t i = 0; i < bl.count; ++i) {
+                                const uint32_t i0 = (i + bl.count - 1) % bl.count, i1 = (i + 1) % bl.count;
+                                const double dx = double(bp[4 * i + 2 * us]) - ctr.x, dy = double(bp[4 * i + 2 * us + 1]) - ctr.y;
+                                const double r = std::sqrt(dx * dx + dy * dy);
+                                if (r < 1e-6) { continue; }
+                                const double px = double(bp[4 * i0 + 2 * us]) - ctr.x, py = double(bp[4 * i0 + 2 * us + 1]) - ctr.y;
+                                const double nx = double(bp[4 * i1 + 2 * us]) - ctr.x, ny = double(bp[4 * i1 + 2 * us + 1]) - ctr.y;
+                                const double dp = std::sqrt(px * px + py * py) * r + px * dx + py * dy, dn = r * std::sqrt(nx * nx + ny * ny) + dx * nx + dy * ny;
+                                const double wgt = ((dp > 1e-12 ? (px * dy - py * dx) / dp : 0.0) + (dn > 1e-12 ? (dx * ny - dy * nx) / dn : 0.0)) / r;
+                                sw += wgt;
+                                mx += wgt * bp[4 * i + 2 * cs];
+                                my += wgt * bp[4 * i + 2 * cs + 1];
+                            }
+                            if (std::fabs(sw) > 1e-12) { mapped = vec2(float(mx / sw), float(my / sw)); }
+                            break;
+                        }
+                        float best = 3e38f;
+                        ArcWalk w;
+                        for (int k = 0; k < int(model.curves[cs].size()); ++k) {
+                            if (!model.curveLive(cs, k) || model.curves[cs][size_t(k)].source == CurveSource::DEGENERATE) { continue; }
+                            w.build(model.curves[cs][size_t(k)].points, model.curves[cs][size_t(k)].closed, false);
+                            float dd = 0.0f;
+                            w.project(mapped, &dd);
+                            if (dd < best) {
+                                best = dd;
+                                cc = k;
+                            }
+                        }
+                        if (cc < 0) {
+                            note = "반대 키에 가림 윤곽 후보 곡선이 없음(먼저 그리거나 윤곽으로 고름)";
+                            return;
+                        }
+                    }
+                    // 구간: U 점마다 C 위 발의 호 길이 — 열린 C 는 [최소, 최대], 닫힌 C 는 가장 큰 빈틈의 나머지(가장 짧게 덮는 호).
+                    const Curve& cCurve = model.curves[cs][size_t(cc)];
+                    const Curve& uCurve = model.curves[us][size_t(uc)];
+                    ArcWalk wc;
+                    wc.build(cCurve.points, cCurve.closed, false);
+                    Array<float> feet;
+                    for (const vec2& q : uCurve.points) {
+                        const float f = wc.project(q, nullptr);
+                        size_t at = feet.size();
+                        feet.pushBack(f);
+                        while (at > 0 && feet[at - 1] > f) { feet[at] = feet[at - 1]; --at; }
+                        feet[at] = f;
+                    }
+                    if (feet.empty()) { return; }
+                    float r0 = feet[0], r1 = feet[feet.size() - 1];
+                    if (wc.closed && feet.size() > 1) {
+                        float gap = feet[0] + wc.total - feet[feet.size() - 1];
+                        for (size_t i = 1; i < feet.size(); ++i) {
+                            if (feet[i] - feet[i - 1] > gap) {
+                                gap = feet[i] - feet[i - 1];
+                                r0 = feet[i];
+                                r1 = feet[i - 1];
+                            }
+                        }
+                    }
+                    if (dIndex < 0) {
+                        // 새 D: U 가 쓰던 짝은 지우고 D·짝을 만듦(expect occlusion 켬).
+                        for (int i = 0; i < int(model.pairs.size()); ++i) {
+                            if (model.pairs[size_t(i)].curve[us] == uc) { model.pairs[size_t(i)].dead = true; }
+                        }
+                        Curve d;
+                        d.source = CurveSource::DEGENERATE;
+                        d.degenerateOf = uc;
+                        d.closed = uCurve.closed;
+                        model.curves[cs].pushBack(static_cast<Curve&&>(d));
+                        dIndex = int(model.curves[cs].size()) - 1;
+                        CurvePair np;
+                        np.curve[us] = uc;
+                        np.curve[cs] = dIndex;
+                        np.expectOcclusion = true;
+                        model.pairs.pushBack(static_cast<CurvePair&&>(np));
+                        degPair = int(model.pairs.size()) - 1;
+                    }
+                    Curve& d = model.curves[cs][size_t(dIndex)];
+                    d.alongCurve = cc;
+                    d.alongRange[0] = wc.at(r0);
+                    d.alongRange[1] = wc.at(r1);
+                    fillDirty = true;
+                }
                 else if (mode == Mode::REGION) {
                     const int p = c >= 0 ? model.pairOf(s, c) : -1;
                     if (p < 0) { selRegion = -1; return; }
@@ -2830,8 +3312,9 @@ namespace yr::lw {
                 for (int s = 0; s < 2; ++s) {
                     for (int c = 0; c < int(model.curves[s].size()); ++c) { curveCount[s] += model.curveLive(s, c) ? 1u : 0u; }
                 }
-                static const char* const modeNames[6] = { "그리기", "짝(A 곡선·B 곡선 두드림)", "닻(끌기·한쪽 두드리고 반대쪽 두드림)", "현(닫힌 곡선 위 두 점·현 두드리면 합침)",
-                                                          "영역(닫힌 짝 두드림·고른 뒤 짝 두드려 안쪽 넣고 빼기)", "윤곽(윤곽 안 두드림·잇따라 두드리면 합침·Alt 는 하나·곡선 가까이는 고름)" };
+                static const char* const modeNames[7] = { "그리기", "짝(A 곡선·B 곡선 두드림)", "닻(끌기·한쪽 두드리고 반대쪽 두드림)", "현(닫힌 곡선 위 두 점·현 두드리면 합침)",
+                                                          "영역(닫힌 짝 두드림·고른 뒤 짝 두드려 안쪽 넣고 빼기)", "윤곽(윤곽 안 두드림·잇따라 두드리면 합침·Alt 는 하나·곡선 가까이는 고름)",
+                                                          "넓이 없음(짝 없는 곡선 두드림·반대 키 곡선 두드려 가림 윤곽 바꿈·구간 끝 끌기)" };
                 char head[192];
                 if (model.regionLive(selRegion)) {
                     std::snprintf(head, sizeof(head), "모드: %s · 영역 r%d z %d\n", modeNames[uint32_t(mode)], selRegion, model.regions[size_t(selRegion)].z);
@@ -3019,6 +3502,20 @@ namespace yr::lw {
                     overlayDirty = true;
                 }
                 if (overlayZoom != zoom) { overlayDirty = true; }
+                {
+                    // 섞기 칸: 고른 영역(영역 모드)이 바뀌면 그 영역 값(덮어쓰기 없으면 전역 → 기본값)으로 맞춤.
+                    const int r = mode == Mode::REGION && model.regionLive(selRegion) ? selRegion : -1;
+                    if (r != blendSyncedRegion) {
+                        blendSyncedRegion = r;
+                        const WarpKernelBlend* own = r >= 0 ? &model.regions[size_t(r)].blend : nullptr;
+                        const bool overridden = own && (own->threshold >= 0.0f || own->blur >= 0.0f);
+                        regionBlendCheck->setChecked(overridden);
+                        const float th = overridden && own->threshold >= 0.0f ? own->threshold : (model.blend.threshold >= 0.0f ? model.blend.threshold : BLEND_THRESHOLD_DEFAULT);
+                        const float bl = overridden && own->blur >= 0.0f ? own->blur : (model.blend.blur >= 0.0f ? model.blend.blur : BLEND_BLUR_DEFAULT);
+                        blendThreshold->setValue(th);
+                        blendBlur->setValue(bl);
+                    }
+                }
                 if (overlayDirty) {
                     const TimePoint to = TimePoint::now();
                     buildOverlay();
