@@ -220,6 +220,13 @@ namespace yr::lw {
             vec2 panLast{ 0, 0 };
             TimePoint lastRightPress{};
             bool rightPressedBefore = false;
+            // 터치(웹·android): 첫 손가락 A, 둘째 B. A 가 원본 칸에서 시작하면 획, 아니면 옮기기. B 가 오면 그리던 획을 버리고 벌리기 확대.
+            int64_t touchA = -1, touchB = -1;
+            vec2 touchLastA{ 0, 0 }, touchLastB{ 0, 0 };
+            bool touchDrawing = false;
+            TimePoint lastTap{};
+            bool tappedBefore = false;
+            bool portrait = false, portraitKnown = false;
             // ---- 진행 ----
             bool ready = false;
             bool failed = false;
@@ -789,47 +796,138 @@ namespace yr::lw {
                 fitMode = false;
             }
 
-            void viewInput(Window& w, float k) {
-                const vec2 cur(w.cursorPos().x * k, w.cursorPos().y * k);
-                // 왼쪽: 획 그리기(A·B 칸 안에서 시작).
-                if (w.isKeyDownNow(MouseButton::LEFT) && inView(cur)) {
-                    vec2 local;
-                    const int s = paneAt(toWorld(cur), &local);
-                    if (s >= 0) {
-                        liveSide = s;
-                        live.points.clear();
-                        live.closed = false;
-                        live.points.pushBack(local);
+            /// 화면 점 cur 에서 획을 시작합니다(원본 칸 안일 때만 — 아니면 false).
+            bool beginStroke(const vec2& cur) {
+                vec2 local;
+                const int s = paneAt(toWorld(cur), &local);
+                if (s < 0) { return false; }
+                liveSide = s;
+                live.points.clear();
+                live.closed = false;
+                live.points.pushBack(local);
+                return true;
+            }
+
+            /// 그리는 획에 화면 점 cur 를 잇습니다(칸 밖은 칸 가장자리로 붙임, 화면 STROKE_SAMPLE_PX 간격).
+            void extendStroke(const vec2& cur) {
+                const vec2 o = paneOrigin(uint32_t(liveSide));
+                const vec2 wp = toWorld(cur);
+                vec2 local(wp.x - o.x, wp.y - o.y);
+                local.x = local.x < 0 ? 0 : (local.x > float(image[liveSide].width) ? float(image[liveSide].width) : local.x);
+                local.y = local.y < 0 ? 0 : (local.y > float(image[liveSide].height) ? float(image[liveSide].height) : local.y);
+                const vec2 last = live.points[live.points.size() - 1];
+                const float d = std::sqrt((local.x - last.x) * (local.x - last.x) + (local.y - last.y) * (local.y - last.y));
+                if (d * zoom >= STROKE_SAMPLE_PX) {
+                    live.points.pushBack(local);
+                    overlayDirty = true;
+                }
+            }
+
+            /// 그리던 획을 끝냅니다. keep 이면 점이 둘 이상일 때 획 목록에 넣고(끝이 처음과 CLOSE_PX 안이면 닫힌 획), 아니면 버립니다.
+            void endStroke(bool keep) {
+                if (keep && live.points.size() >= 2) {
+                    const vec2 a = live.points[0], b = live.points[live.points.size() - 1];
+                    const float gap = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) * zoom;
+                    if (live.points.size() >= 4 && gap < CLOSE_PX) {
+                        live.points.popBack();
+                        live.closed = true;
+                    }
+                    strokes[liveSide].pushBack(static_cast<Stroke&&>(live));
+                    live = Stroke();
+                    fillDirty = true;
+                }
+                live.points.clear();
+                liveSide = -1;
+                overlayDirty = true;
+            }
+
+            /// 터치. 손가락이 하나라도 눌려 있으면 true(그 프레임은 마우스를 보지 않음).
+            /// 한 손가락: 원본 칸에서 시작하면 획, 아니면 옮기기. 두 손가락: 그리던 획을 버리고 벌리기 확대(가운데 따라 옮김).
+            /// 원본 칸 밖을 두 번 두드림 = 맞춤.
+            bool touchInput(Window& w, float k) {
+                const Touch* ta = nullptr;
+                const Touch* tb = nullptr;
+                int pressed = 0;
+                for (const Touch& t : w.touches()) {
+                    if (!t.isPressed()) { continue; }
+                    ++pressed;
+                    if (t.id == touchA) { ta = &t; }
+                    else if (t.id == touchB) { tb = &t; }
+                }
+                if (pressed == 0) {
+                    if (touchDrawing) {
+                        endStroke(true);
+                        touchDrawing = false;
+                    }
+                    touchA = touchB = -1;
+                    return false;
+                }
+                for (const Touch& t : w.touches()) {
+                    if (!t.isPressedNow()) { continue; }
+                    const vec2 p(t.pos.x * k, t.pos.y * k);
+                    if (!ta) {
+                        if (!inView(p)) { continue; }
+                        ta = &t;
+                        touchA = t.id;
+                        touchLastA = p;
+                        touchDrawing = beginStroke(p);
+                        if (!touchDrawing) {
+                            const TimePoint now = TimePoint::now();
+                            if (tappedBefore && now - lastTap < Duration::ms(350)) { fitMode = true; }
+                            tappedBefore = true;
+                            lastTap = now;
+                        }
+                    }
+                    else if (!tb && t.id != touchA) {
+                        tb = &t;
+                        touchB = t.id;
+                        touchLastB = p;
+                        if (touchDrawing) {
+                            endStroke(false);
+                            touchDrawing = false;
+                        }
                     }
                 }
-                if (liveSide >= 0) {
-                    const vec2 o = paneOrigin(uint32_t(liveSide));
-                    const vec2 wp = toWorld(cur);
-                    vec2 local(wp.x - o.x, wp.y - o.y);
-                    local.x = local.x < 0 ? 0 : (local.x > float(image[liveSide].width) ? float(image[liveSide].width) : local.x);
-                    local.y = local.y < 0 ? 0 : (local.y > float(image[liveSide].height) ? float(image[liveSide].height) : local.y);
-                    const vec2 last = live.points[live.points.size() - 1];
-                    const float d = std::sqrt((local.x - last.x) * (local.x - last.x) + (local.y - last.y) * (local.y - last.y));
-                    if (d * zoom >= STROKE_SAMPLE_PX) {
-                        live.points.pushBack(local);
-                        overlayDirty = true;
+                if (ta && tb) {
+                    const vec2 a(ta->pos.x * k, ta->pos.y * k), b(tb->pos.x * k, tb->pos.y * k);
+                    const float d0 = std::sqrt((touchLastA.x - touchLastB.x) * (touchLastA.x - touchLastB.x) + (touchLastA.y - touchLastB.y) * (touchLastA.y - touchLastB.y));
+                    const float d1 = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
+                    const vec2 m0((touchLastA.x + touchLastB.x) * 0.5f, (touchLastA.y + touchLastB.y) * 0.5f);
+                    const vec2 m1((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+                    offset = vec2(offset.x + m1.x - m0.x, offset.y + m1.y - m0.y);
+                    if (d0 > 1.0f && d1 > 1.0f) { zoomAt(m1, d1 / d0); }
+                    fitMode = false;
+                    touchLastA = a;
+                    touchLastB = b;
+                }
+                else if (ta) {
+                    const vec2 a(ta->pos.x * k, ta->pos.y * k);
+                    if (touchDrawing) { extendStroke(a); }
+                    else if (a.x != touchLastA.x || a.y != touchLastA.y) {
+                        offset = vec2(offset.x + a.x - touchLastA.x, offset.y + a.y - touchLastA.y);
+                        fitMode = false;
                     }
-                    if (!w.isKeyDown(MouseButton::LEFT)) {
-                        if (live.points.size() >= 2) {
-                            const vec2 a = live.points[0], b = live.points[live.points.size() - 1];
-                            const float gap = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) * zoom;
-                            if (live.points.size() >= 4 && gap < CLOSE_PX) {
-                                live.points.popBack();
-                                live.closed = true;
-                            }
-                            strokes[liveSide].pushBack(static_cast<Stroke&&>(live));
-                            live = Stroke();
-                            fillDirty = true;
-                        }
-                        live.points.clear();
-                        liveSide = -1;
-                        overlayDirty = true;
+                    touchLastA = a;
+                }
+                if (!ta) {
+                    touchA = -1;
+                    if (touchDrawing) {   // 첫 손가락만 뗌(둘째는 남음) — 획은 둘째가 오면서 이미 버렸으니 여기 오는 건 A 가 혼자 뗀 경우뿐
+                        endStroke(true);
+                        touchDrawing = false;
                     }
+                }
+                if (!tb) { touchB = -1; }
+                return true;
+            }
+
+            void viewInput(Window& w, float k) {
+                if (touchInput(w, k)) { return; }
+                const vec2 cur(w.cursorPos().x * k, w.cursorPos().y * k);
+                // 왼쪽: 획 그리기(A·B 칸 안에서 시작).
+                if (w.isKeyDownNow(MouseButton::LEFT) && inView(cur)) { beginStroke(cur); }
+                if (liveSide >= 0 && !touchDrawing) {
+                    extendStroke(cur);
+                    if (!w.isKeyDown(MouseButton::LEFT)) { endStroke(true); }
                 }
                 // 오른쪽·가운데: 옮기기, 오른쪽 두 번 누름 = 맞춤.
                 const bool panDown = w.isKeyDownNow(MouseButton::RIGHT) || w.isKeyDownNow(MouseButton::MIDDLE);
@@ -967,9 +1065,24 @@ namespace yr::lw {
                         else { LOGERROR("[linewarp] cannot read dropped", path); }
                     }
                 }
+                // 배치: 세로가 길면 조절 판을 위로(벡터 트레이스 앱과 같은 꼴). UI 배율은 짧은 변 UI_SHORT_SIDE 픽셀마다 1(1 ~ 4, 0.25 단위로 내림) —
+                // android 는 손가락·눈 거리라 400(벡터 트레이스 앱과 같은 값), PC·웹은 600.
                 {
+                    const bool tall = ph > pw;
+                    if (!portraitKnown || tall != portrait) {
+                        portrait = tall;
+                        portraitKnown = true;
+                        mainPanel->setProperty("layout", tall ? "column" : "row");
+                        side->setProperty("width", tall ? "fill" : "300");
+                        side->setProperty("height", tall ? "fit" : "fill");
+                    }
                     const float shortSide = float(pw < ph ? pw : ph);
-                    float scale = std::floor(shortSide / 600.0f * 4.0f) / 4.0f;
+#if defined(YR_PLATFORM_ANDROID)
+                    constexpr float UI_SHORT_SIDE = 400.0f;
+#else
+                    constexpr float UI_SHORT_SIDE = 600.0f;
+#endif
+                    float scale = std::floor(shortSide / UI_SHORT_SIDE * 4.0f) / 4.0f;
                     scale = scale < 1.0f ? 1.0f : (scale > 4.0f ? 4.0f : scale);
                     if (scale != root.scale()) { root.setScale(scale); }
                     int sx = 0, sy = 0, sw = 0, sh = 0;

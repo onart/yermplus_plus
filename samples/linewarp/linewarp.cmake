@@ -1,8 +1,10 @@
 # ------------------------------------------------------------------ 선 비틀기 앱 (SI-H4)
 # 원본 A·B 를 열고 그 위에 짝 획을 그려, 사이 그림(t)을 LineFill(선 입력 조화 채우기) + LineWarpBlend(두 원본 비틀어 섞기)로 보는 손 앱
-# yerm_linewarp_<b>. YR_LINEWARP 는 yr_app_main.cpp 의 진입 걸이만 켭니다. PC·웹만(android 는 만들지 않음 — 손 시험 도구).
+# yerm_linewarp_<b>. YR_LINEWARP 는 yr_app_main.cpp(·yr_entry_mobile.cpp)의 진입 걸이만 켭니다. PC·웹은 늘 만들고, android 는 gradle 속성
+# -Pyrlinewarp 가 넘기는 YERM_LINEWARP_APP 일 때만(벡터 트레이스 앱과 같은 꼴).
 # 동적 꼴(YERM_ENGINE_DLL)에서는 만들지 않습니다(엔진을 정적으로 품는 앱이라).
-if(YR_ENGINE_DYNAMIC OR YR_PLATFORM STREQUAL "android")
+option(YERM_LINEWARP_APP "android: 선 비틀기 앱 yerm_linewarp_<b> 를 만듭니다(gradle -Pyrlinewarp)." OFF)
+if(YR_ENGINE_DYNAMIC OR (YR_PLATFORM STREQUAL "android" AND NOT YERM_LINEWARP_APP))
     return()
 endif()
 
@@ -34,7 +36,13 @@ yr_add_pack(linewarp OUTPUT linewarp.yrpack EMBED
 
 foreach(b ${YR_BACKENDS})
     set(app yerm_linewarp_${b})
-    add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_lw_sources} ${_lw_headers})
+    if(YR_PLATFORM STREQUAL "android")
+        add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_lw_sources} ${_lw_headers})
+        # yr_add_backend 와 같은 까닭(GameActivity JNI 진입점을 끌어옴)
+        target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
+    else()
+        add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_lw_sources} ${_lw_headers})
+    endif()
     get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
     get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
     target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
@@ -51,7 +59,7 @@ foreach(b ${YR_BACKENDS})
     yr_target_pack(${app} linewarp)
     if(YR_PLATFORM STREQUAL "web")
         yr_web_app(${app})
-    else()
+    elseif(NOT YR_PLATFORM STREQUAL "android")
         add_custom_command(TARGET ${app} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
             VERBATIM)

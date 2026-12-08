@@ -7,6 +7,7 @@
 /android/app/build-gputest/
 /android/app/build-lightlab/
 /android/app/build-vectrace/
+/android/app/build-linewarp/
 /.vs/
 /.vscode/
 CMakeUserPresets.json

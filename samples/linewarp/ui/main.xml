@@ -32,7 +32,7 @@
       <panel width="fill" layout="row" gap="6">
         <button id="clear" class="btn" focusable="true">획 모두 지우기</button>
       </panel>
-      <text class="info" width="fill" wrap="true">A·B 위에서 왼쪽 끌기 = 획 그리기(k 번째 A 획과 k 번째 B 획이 짝). 끝이 처음과 가까우면 닫힌 획. 오른쪽(가운데) 끌기 = 옮기기, 휠 = 확대, 두 번 누름(오른쪽) = 맞춤.</text>
+      <text class="info" width="fill" wrap="true">A·B 위에서 왼쪽 끌기 = 획 그리기(k 번째 A 획과 k 번째 B 획이 짝). 끝이 처음과 가까우면 닫힌 획. 오른쪽(가운데) 끌기 = 옮기기, 휠 = 확대, 두 번 누름(오른쪽) = 맞춤. 터치: 원본 위 한 손가락 = 획, 그 밖 한 손가락 = 옮기기, 두 손가락 = 확대, 칸 밖 두 번 두드림 = 맞춤.</text>
       <text id="status" class="info" width="fill" wrap="true"/>
     </panel>
     <panel id="view" width="fill" height="fill" hit="none"/>
