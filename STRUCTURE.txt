@@ -694,6 +694,13 @@ node LINE_WARP_BLEND
   test  gpu/linewarp gpu/lineaffine
   work  SI
 
+node WARP_KERNEL
+  what  선 비틀기 커널 파일(.yrwarp, spec-47a WK1) 엔진 읽기 WarpKernel·parseWarpKernel·warpKernelStamp: JSON 하나에 편집 몫 + 굽힌 몫, 엔진은 keys·blend·baked 만(영역 z 순서·바깥 커널·선 역할·키 n 개 점)
+  needs JSON CONTAINERS
+  file  src/scene/yr_warp_kernel.h src/scene/yr_warp_kernel.cpp
+  test  # 없음(WK1 시험은 승인 뒤)
+  work  SI
+
 node LIGHT2D
   what  2D 높이 라이팅(spec-32 HL): 타일 목록 LightTiles2D·조명 패스 Lighting2D — 광원 SceneLight2D·등록은 SCENE_2D, LIT 머티리얼 판은 SPRITE 것
   needs SCENE_2D SPRITE SCENE ALGORITHM CONTAINERS   # SCENE: 조명 패스 정점 셰이더(deferred_lighting.vert)를 같이 씀
