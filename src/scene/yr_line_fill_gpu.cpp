@@ -79,7 +79,7 @@ namespace yr {
         if (in.width == 0 || in.height == 0) {
             clearKeys = cutSegments = cutKeys = assembleSegments = assembleKeys = assembleCoeff = ShaderResourceSet();
             smoothCoeff = smoothSolution = restrictCoeff = restrictSolution = prolongSolution = coarseCoeff = coarseSolution = ShaderResourceSet();
-            copySolution = copyResult = ShaderResourceSet();
+            copySolution = copyResult = copyBackResult = copyBackSolution = ShaderResourceSet();
             weightsCoeff = weightsOut = galerkinCoeff = galerkinWeights = restrictWeights = prolongWeights = smallCoeff = smallSolution = smallWeights = ShaderResourceSet();
             segments = keys = coeff = solution = weights = result = StorageBuffer();
             width = height = levels = totalPixels = totalKeys = segmentCapacity = segmentCount = 0;
@@ -106,6 +106,19 @@ namespace yr {
 
         // 선분 표 + 세기 > 0 인 잘림이 수준 0 에 있는지(lineFillRasterize 의 교차 훑기와 같은 식, 하나 찾으면 그만 훑음).
         const uint32_t W = in.width, H = in.height;
+        // 중심(머리말 「중심」): 선에 쓰이는 꼭짓점 값의 채널마다 평균.
+        double sum[LineFillVertex::MAX_CHANNELS] = { 0.0, 0.0, 0.0, 0.0 };
+        uint32_t used = 0;
+        for (uint32_t l = 0; l < in.lineCount; ++l) {
+            const LineFillLine& line = in.lines[l];
+            if (line.count < 2) { continue; }
+            for (uint32_t j = 0; j < line.count; ++j) {
+                for (uint32_t c = 0; c < in.channels; ++c) { sum[c] += double(in.vertices[line.first + j].value[c]); }
+            }
+            used += line.count;
+        }
+        float m[LineFillVertex::MAX_CHANNELS] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        for (uint32_t c = 0; c < in.channels && used > 0; ++c) { m[c] = float(sum[c] / double(used)); }
         staging.clear();
         uint32_t count = 0;
         bool anyCut = false;
@@ -130,10 +143,10 @@ namespace yr {
                         return false;
                     }
                     const float row[SEGMENT_FLOATS] = { va.x, va.y, vb.x, vb.y, float(arc), float(len), float(total), line.closed ? 1.0f : 0.0f,
-                                                        in.channels > 0 ? va.value[0] : 0.0f, in.channels > 1 ? va.value[1] : 0.0f,
-                                                        in.channels > 2 ? va.value[2] : 0.0f, in.channels > 3 ? va.value[3] : 0.0f,
-                                                        in.channels > 0 ? vb.value[0] : 0.0f, in.channels > 1 ? vb.value[1] : 0.0f,
-                                                        in.channels > 2 ? vb.value[2] : 0.0f, in.channels > 3 ? vb.value[3] : 0.0f };
+                                                        in.channels > 0 ? va.value[0] - m[0] : 0.0f, in.channels > 1 ? va.value[1] - m[1] : 0.0f,
+                                                        in.channels > 2 ? va.value[2] - m[2] : 0.0f, in.channels > 3 ? va.value[3] - m[3] : 0.0f,
+                                                        in.channels > 0 ? vb.value[0] - m[0] : 0.0f, in.channels > 1 ? vb.value[1] - m[1] : 0.0f,
+                                                        in.channels > 2 ? vb.value[2] - m[2] : 0.0f, in.channels > 3 ? vb.value[3] - m[3] : 0.0f };
                     for (uint32_t i = 0; i < SEGMENT_FLOATS; ++i) { staging.pushBack(row[i]); }
                     ++count;
                     for (int axis = 0; axis < 2 && !anyCut; ++axis) {
@@ -190,7 +203,7 @@ namespace yr {
         if (!sameSize) {
             clearKeys = cutKeys = assembleKeys = assembleCoeff = ShaderResourceSet();
             smoothCoeff = smoothSolution = restrictCoeff = restrictSolution = prolongSolution = coarseCoeff = coarseSolution = ShaderResourceSet();
-            copySolution = copyResult = ShaderResourceSet();
+            copySolution = copyResult = copyBackResult = copyBackSolution = ShaderResourceSet();
             weightsCoeff = weightsOut = galerkinCoeff = galerkinWeights = restrictWeights = prolongWeights = smallCoeff = smallSolution = smallWeights = ShaderResourceSet();
             keys = coeff = solution = weights = result = StorageBuffer();
             width = height = levels = 0;
@@ -228,6 +241,8 @@ namespace yr {
             s.set = 1; one[0] = &solution; coarseSolution = Graphics::createShaderResourceSet(s);
             s.shader = &copyShader; s.set = 0; copySolution = Graphics::createShaderResourceSet(s);
             s.set = 1; one[0] = &result; copyResult = Graphics::createShaderResourceSet(s);
+            s.set = 0; copyBackResult = Graphics::createShaderResourceSet(s);
+            s.set = 1; one[0] = &solution; copyBackSolution = Graphics::createShaderResourceSet(s);
             s.shader = &weightsShader; s.set = 0; one[0] = &coeff; weightsCoeff = Graphics::createShaderResourceSet(s);
             s.set = 1; one[0] = &weights; weightsOut = Graphics::createShaderResourceSet(s);
             s.shader = &galerkinShader; s.set = 0; one[0] = &coeff; galerkinCoeff = Graphics::createShaderResourceSet(s);
@@ -238,7 +253,7 @@ namespace yr {
             s.set = 1; one[0] = &solution; smallSolution = Graphics::createShaderResourceSet(s);
             s.set = 0; one[0] = &coeff; smallCoeff = Graphics::createShaderResourceSet(s);
             if (!clearKeys || !cutKeys || !assembleKeys || !assembleCoeff || !smoothCoeff || !smoothSolution || !restrictCoeff || !restrictSolution
-                || !prolongSolution || !coarseCoeff || !coarseSolution || !copySolution || !copyResult || !weightsCoeff || !weightsOut || !galerkinCoeff
+                || !prolongSolution || !coarseCoeff || !coarseSolution || !copySolution || !copyResult || !copyBackResult || !copyBackSolution || !weightsCoeff || !weightsOut || !galerkinCoeff
                 || !galerkinWeights || !restrictWeights || !prolongWeights || !smallCoeff || !smallSolution || !smallWeights) {
                 if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("LineFill::setInput: 세트", static_cast<uint32_t>(Graphics::lastResult())); }
                 result = StorageBuffer();
@@ -287,6 +302,7 @@ namespace yr {
         if (count > 0 && !segments.update(staging.data(), 0, 0, count * SEGMENT_FLOATS * 4)) { return false; }
         segmentCount = count;
         fillParams = params;
+        for (uint32_t c = 0; c < LineFillVertex::MAX_CHANNELS; ++c) { center[c] = m[c]; }
         constrained = anyCut;
         running = true;
         return true;
@@ -368,7 +384,19 @@ namespace yr {
         // 3. 첫 추정.
         const uint32_t small = smallLevel;
         const bool fromPrevious = fillParams.start == LineFillStart::PREVIOUS && previousValid;
-        if (!fromPrevious) {
+        if (fromPrevious) {
+            // 앞 프레임 결과(중심을 더한 값)에서 이번 중심을 빼 수준 0 해로(머리말 「중심」).
+            pass.memoryBarrier();
+            p = LineFillPush{};
+            p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0;
+            for (int c = 0; c < 4; ++c) { p.d[c] = -center[c]; }
+            pass.bindPipeline(copyPipeline);
+            pass.bindSet(0, copyBackResult);
+            pass.bindSet(1, copyBackSolution);
+            pass.push(&p, sizeof(p));
+            pass.dispatch((width + 7) / 8, (height + 7) / 8);
+        }
+        else {
             if (levels == 1) {
                 // 한 수준(3×3 이하): 가장 거친 수준 풀이가 곧 첫 추정.
                 pass.memoryBarrier();
@@ -514,10 +542,11 @@ namespace yr {
             }
         }
 
-        // 5. 결과로 옮김.
+        // 5. 결과로 옮김(중심을 더함).
         pass.memoryBarrier();
         p = LineFillPush{};
         p.a[0] = int32_t(width); p.a[1] = int32_t(height); p.a[2] = 0;
+        for (int c = 0; c < 4; ++c) { p.d[c] = center[c]; }
         pass.bindPipeline(copyPipeline);
         pass.bindSet(0, copySolution);
         pass.bindSet(1, copyResult);

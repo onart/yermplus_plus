@@ -18,6 +18,10 @@
 //          SMALL_PIXELS 이하인 거친 수준부터 가장 거친 수준(GS COARSE_SWEEPS 번)까지는 작업 묶음 하나가 한 디스패치에서 풂(수준마다
 //          디스패치·배리어를 걸면 그 몫이 셈보다 큼). 한 수준(3×3 이하)이면 그 수준을 묶음 하나 공유 메모리 GS 로.
 //          선이 그림의 변을 하나도 세기 > 0 으로 자르지 않으면(CPU 가 setInput 에서 같은 교차를 훑어 판정) 결과를 기본값으로만 채웁니다.
+//   중심   setInput 이 채널마다 꼭짓점 값의 평균 m 을 빼고 올려 풀고, 결과로 옮길 때 m 을 더합니다. 멀티그리드는 채널마다 같은 선형 연산이라
+//          덜 수렴한 결과가 값의 선형 변환과는 맞물리지만 상수항(평행이동)은 덜 실음 — 값끼리 아핀 관계(예: uvB = T·uvA)인 장에서 사이클이
+//          적을 때 그 관계가 깨짐(gpu/lineaffine: 사이클 3 에서 0.33 px). 꼭짓점 평균은 아핀 변환과 맞물려(평균의 T = T 의 평균) 빼면 상수항이
+//          없어져 관계가 사이클 수와 무관하게 지켜집니다. PREVIOUS 는 앞 결과에서 이번 m 을 빼 첫 추정으로 씀.
 //   결과   output(): 픽셀마다 vec4(앞 channels 성분이 값, 남는 성분은 꼭짓점 값 0 의 조화 채우기 — 기본값만 채울 때는 기본값)인 저장 버퍼.
 //   메모리 픽셀(모든 수준 합 ≈ 4/3 × 픽셀) × (계수 64 + 해 16 + 무게 16) + 수준 0 픽셀 × (열쇠 ≤ 16 + 결과 16) + 선분 용량 × 64.
 //   성능   SI-H3(RTX 4070 SUPER vulkan, 1024², 장면 셋): 차리기 ≈ 1.0 ms, COARSE 첫 추정 ≈ 0.8 ms, 사이클 ≈ 1.56 ms —
@@ -97,7 +101,9 @@ namespace yr {
         ShaderResourceSet smallCoeff, smallSolution, smallWeights;
         ShaderResourceSet coarseCoeff, coarseSolution;
         ShaderResourceSet copySolution, copyResult;
+        ShaderResourceSet copyBackResult, copyBackSolution;   // PREVIOUS: 결과 − 중심 → 수준 0 해
         LineFillParams fillParams;
+        float center[LineFillVertex::MAX_CHANNELS] = { 0.0f, 0.0f, 0.0f, 0.0f };   // 머리말 「중심」
         bool created = false;
         bool running = false;
         bool constrained = false;    // 세기 > 0 인 잘림이 수준 0 에 있음
