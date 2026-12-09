@@ -35,6 +35,9 @@ public class MainActivity extends GameActivity {
     /// 저장할 바이트(고르기가 끝날 때까지 들고 있음).
     private byte[] yrSaveData;
 
+    /// 네이티브 대기 루프(spec-49 EL)를 깨움 — 고르기가 끝나 다음 pollEvents 가 결과를 꺼내 가게(src/platform/yr_gui_mobile.cpp).
+    private static native void yrWake();
+
     /// extensions: ';' 로 가른 확장자(점 없이). 이미 고르는 중이면 false.
     public boolean yrRequestOpenFile(String extensions) {
         synchronized (yrFileLock) {
@@ -134,6 +137,7 @@ public class MainActivity extends GameActivity {
             yrSaveData = null;
             yrFileState = 2;
         }
+        yrWake();
     }
 
     @Override

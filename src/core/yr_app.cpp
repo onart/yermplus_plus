@@ -14,8 +14,8 @@
 
 #include <cstdlib>
 
-#if defined(YR_WAIT_LOOP) && (defined(YR_PLATFORM_ANDROID) || defined(YR_PLATFORM_WEB))
-#   error "대기 꼴(yr_wait_loop_app, spec-49 EL)은 아직 windows·linux 만 됩니다(android EL2, 웹 EL3)."
+#if defined(YR_WAIT_LOOP) && defined(YR_PLATFORM_WEB)
+#   error "대기 꼴(yr_wait_loop_app, spec-49 EL)은 아직 웹에서 안 됩니다(EL3)."
 #endif
 
 namespace yr {

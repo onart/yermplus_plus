@@ -1127,10 +1127,10 @@ node BUILD_SCRIPTS
   work  CORE BE
 
 node ANDROID_APP
-  what  android 꾸러미(gradle·매니페스트·MainActivity)
+  what  android 꾸러미(gradle·매니페스트·MainActivity — 파일 고르기 끝에 yrWake 로 대기 루프를 깨움, spec-49 EL)
   needs ENTRY BUILD
   file  android/**
-  work  CORE
+  work  CORE EL
 
 node DOCS
   what  문서·저장소 설정(결과에 닿지 않음)

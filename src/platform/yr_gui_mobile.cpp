@@ -3,11 +3,13 @@
 #include "yr_text_mirror.h"
 #include "../core/yr_log.h"
 #include "../core/yr_frame_stats.h"
+#include "../core/yr_app.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 #include <jni.h>
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
+#include <atomic>
 #if defined(YR_USE_GLES3)
 #   include <EGL/egl.h>
 #   include <EGL/eglext.h>
@@ -55,6 +57,18 @@ namespace yr {
         CursorShape cursor = CursorShape::ARROW;   // setCursor 가 놓은 값(커서 없음 — 기억만)
         Window* instance{};
     }gui{};
+
+    // ---- 대기 루프(spec-49 EL) ----
+    // android_main 스레드의 루퍼. Context::wake 가 아무 스레드에서 ALooper_wake 로 깨웁니다(gui 는 창을 부술 때 통째로 비워서 따로 둠).
+    static std::atomic<ALooper*> mainLooper{nullptr};
+    // glue 의 소프트 키보드 글 콜백(Java UI 스레드)은 깃발(textInputState)만 세우고 루퍼를 깨우지 않습니다(games-activity 3.0.5).
+    // 창이 있는 동안 감싸서 루퍼를 깨웁니다.
+    static void (*glueTextInputEvent)(GameActivity*, const GameTextInputState*) = nullptr;
+    static void textInputEventWake(GameActivity* activity, const GameTextInputState* state){
+        if(glueTextInputEvent) glueTextInputEvent(activity, state);
+        detail::wakeNextTick(WakeReason::INPUT);
+        if(ALooper* l = mainLooper.load(std::memory_order_acquire)) ALooper_wake(l);
+    }
 
 #if defined(YR_USE_GLES3)
     static bool createEGL(){
@@ -139,6 +153,10 @@ namespace yr {
         }
         
         gui.app->onAppCmd = nullptr;
+        if(gui.app->activity->callbacks->onTextInputEvent == textInputEventWake){
+            gui.app->activity->callbacks->onTextInputEvent = glueTextInputEvent;
+        }
+        glueTextInputEvent = nullptr;
 #if defined(YR_USE_GLES3)
         destroyEGL();
 #endif
@@ -449,6 +467,10 @@ namespace yr {
     }
 
     static void onAppCmd(android_app* p, int32_t cmd){
+        // 깬 원인(spec-49 EL): 표면이 붙음·크기·설정·다시 그리기 요청·다시 보임은 반드시 한 장(WINDOW), 그 밖은 INPUT
+        const bool redraw = cmd == APP_CMD_INIT_WINDOW || cmd == APP_CMD_WINDOW_RESIZED || cmd == APP_CMD_CONFIG_CHANGED
+                            || cmd == APP_CMD_WINDOW_REDRAW_NEEDED || cmd == APP_CMD_CONTENT_RECT_CHANGED || cmd == APP_CMD_START;
+        detail::addWakeReason(redraw ? WakeReason::WINDOW : WakeReason::INPUT);
         switch(cmd){
             case APP_CMD_INIT_WINDOW:
                 if(p->window) surfaceAttachedCallback(p->window);
@@ -506,6 +528,11 @@ namespace yr {
         }
 #endif
         gui.app->onAppCmd = onAppCmd;
+        // 소프트 키보드 글이 잠든 대기 루프를 깨우게(spec-49 EL, 위 textInputEventWake). 키보드는 창이 생긴 뒤에야 뜨므로 여기서 바꿔도 UI 스레드와 겹치지 않습니다.
+        if(gui.app->activity->callbacks->onTextInputEvent != textInputEventWake){
+            glueTextInputEvent = gui.app->activity->callbacks->onTextInputEvent;
+            gui.app->activity->callbacks->onTextInputEvent = textInputEventWake;
+        }
         android_app_set_motion_event_filter(gui.app, nullptr); // 터치 외 입력 받음
         // 마우스 휠 축은 기본으로 꺼져 있습니다(X, Y 만 켜져 있음).
         GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_VSCROLL);
@@ -549,6 +576,7 @@ namespace yr {
         }
 
         if(android_input_buffer* ib = android_app_swap_input_buffers(gui.app)){
+            if(ib->keyEventsCount || ib->motionEventsCount) detail::addWakeReason(WakeReason::INPUT);   // spec-49 EL
             for(uint64_t i = 0; i < ib->keyEventsCount; i++){
                 keyCallback(&ib->keyEvents[i]);
             }
@@ -993,6 +1021,10 @@ namespace yr {
 
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;
+        if(gui.app && !mainLooper.load(std::memory_order_relaxed)){
+            ALooper_acquire(gui.app->looper);   // 프로세스가 끝날 때까지 쥠(다른 스레드의 wake 가 늦게 와도 살아 있게)
+            mainLooper.store(gui.app->looper, std::memory_order_release);
+        }
     }
 
     void* detail::androidApp(){
@@ -1000,8 +1032,30 @@ namespace yr {
     }
 
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
-    // 대기 루프(spec-49 EL)는 EL2 에서 붙입니다. 그때까지 이 플랫폼은 늘 도는 루프뿐이라(YR_WAIT_LOOP 는 yr_app.cpp 가 막음) 깨울 것이 없습니다.
-    void detail::signalWindowEvents(){}
+    // 대기 루프(spec-49 EL). 루퍼에 걸린 것(명령·입력 — glue 가 파이프에 씀)이 있으면 처리하지 않고 돌아옵니다 — 처리는 pollEvents 가
+    // beginInputFrame 뒤에 합니다(초점 잃음의 떼기가 이번 프레임 것이 되게). 루퍼의 파이프는 읽을 때까지 계속 깨어 있습니다.
+    // 시간 제한은 밀리초(올림).
+    void detail::waitWindowEvents(TimePoint until, bool timed){
+        for(;;){
+            if(detail::wakePending() || gui.closed || !gui.app || gui.app->destroyRequested || gui.app->textInputState || gui.editorAction) return;
+            int timeoutMs = -1;
+            if(timed){
+                const Duration d = until - TimePoint::now();
+                if(d <= Duration::zero()) return;   // 예정 시각
+                const int64_t ms = (d.nanoseconds() + 999'999) / 1'000'000;
+                timeoutMs = ms > 0x7fffffff ? 0x7fffffff : int(ms);
+            }
+            int events;
+            void* data;
+            const int r = ALooper_pollOnce(timeoutMs, nullptr, &events, &data);
+            if(r >= 0 || r == ALOOPER_POLL_TIMEOUT || r == ALOOPER_POLL_ERROR) return;   // 걸린 것 있음 / 예정 시각 / 오류(늘 도는 쪽으로)
+            // ALOOPER_POLL_WAKE·CALLBACK: 쌓인 원인·깃발을 다시 봄
+        }
+    }
+
+    void detail::signalWindowEvents(){
+        if(ALooper* l = mainLooper.load(std::memory_order_acquire)) ALooper_wake(l);
+    }
 
     detail::NativeHandle detail::nativeHandle(const Window& w){
         NativeHandle h{};
@@ -1023,4 +1077,10 @@ namespace yr {
     detail::InputState* detail::inputState(const Window& w){
         return w.isValid() ? gui.input.get() : nullptr;
     }
+}
+
+// MainActivity.yrWake(파일 고르기가 끝남, Java UI·일꾼 스레드) — 잠든 대기 루프를 깨워 다음 pollEvents 가 결과를 꺼내게(spec-49 EL).
+extern "C" JNIEXPORT void JNICALL Java_onart_yermplus_MainActivity_yrWake(JNIEnv*, jclass){
+    yr::detail::wakeNextTick(yr::WakeReason::ENGINE);
+    yr::detail::signalWindowEvents();
 }
