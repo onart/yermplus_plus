@@ -177,6 +177,7 @@ unit	algorithm	-	-	-	-	-	-	-	-	바탕 ALGORITHM 자기 시험(contract, spec-23 
 unit	function	-	-	-	-	-	-	-	-	바탕 FUNCTION 자기 시험(contract, spec-23 §2-7)
 unit	time	-	-	-	-	-	-	-	-	바탕 TIME 자기 시험(contract, spec-23 §2-7)
 unit	bitscan	-	-	-	-	-	-	-	-	바탕 BIT_SCAN 자기 시험(contract, spec-23 §2-7)
+unit	waitloop	-	-	-	-	-	-	-	-	대기 루프(spec-49 EL, YR_WAIT_LOOP): Updator 잔 시간 몫(긴 주기 작업이 예정 시각에 돎·프레임 dt 는 클램프)·nextDue 묘비 건너뜀·깬 원인(wakeNextTick·beginWakeReasons·TIMER·HOLD·다른 스레드)·FrameWindow idleTime·WakeSignal(다른 스레드 깨움·시간 제한 오차·자동 되돌림), 창 없음
 unit	mutex	-	-	-	-	-	-	-	-	바탕 MUTEX 자기 시험(contract, spec-23 §2-7)
 unit	published	-	-	-	-	-	-	-	-	PUBLISHED 자기 시험(contract, spec-36 게시 포인터)
 unit	mpscqueue	-	-	-	-	-	-	-	-	MPSC_QUEUE 자기 시험(contract, spec-36 THb — release 판이 측정을 찍음)

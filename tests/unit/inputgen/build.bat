@@ -38,7 +38,7 @@ if "%MODE%"=="clang" (
 
 if exist "%DEPS%\yr_array.obj" goto :have_deps
 if not exist "%DEPS%\" mkdir "%DEPS%"
-"%CC%" %FLAGS% /MP /c /Fo:"%DEPS%\\" /Fd:"%DEPS%\\" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" || exit /b 1
+"%CC%" %FLAGS% /MP /c /Fo:"%DEPS%\\" /Fd:"%DEPS%\\" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_time.cpp" || exit /b 1
 :have_deps
 
 "%CC%" %FLAGS% /Fe:"%OUT%\test_inputgen.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_inputgen.cpp" "%IG_SRC%\yr_input.cpp" "%DEPS%\*.obj" || exit /b 1

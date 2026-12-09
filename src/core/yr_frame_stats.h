@@ -7,6 +7,7 @@
 //   대기 = 화면 표시가 막힌 시간(Vulkan acquire·present, D3D Present, GL·EGL 스왑 — 각 자리를 detail::FrameWait 로 감쌈)
 //        + 표시가 없어 Updator 가 잔 시간(notifyNoPresent)
 //        + tick 과 tick 사이(웹은 rAF 가 여기서 기다림, PC 는 거의 0).
+//   잔 시간 = 대기 꼴 루프(spec-49 EL)가 tick 앞에서 잔 것. 간격에서 빼고 FrameStats::idleTime 으로 따로 셉니다.
 //   프레임 시간 = 간격 − 대기. 프레임 슬롯 펜스 대기(GPU 가 밀려 CPU 가 막힘)는 대기로 빼지 않고(사용자 결정) 따로 셉니다 —
 //   펜스를 명시적으로 기다리는 백엔드(Vulkan·D3D12)만 값이 있고, 아닌 곳(D3D11·GL·GLES·웹)은 음수(재지 않음)입니다. Vulkan 은 vsync 막힘이
 //   이 펜스에서 일어나기도 해서(NVIDIA) 그때 프레임 시간에 vsync 가 들어가고 fenceWaitTime 이 그만큼을 보입니다.
@@ -33,6 +34,9 @@ namespace yr {
         Duration p99FrameTime{};
         /// 평균 프레임 슬롯 펜스 대기(프레임 시간 안에 든 것). 음수 = 재지 않음(이 백엔드는 펜스를 기다리지 않음 — 창에 잰 프레임이 없음).
         Duration fenceWaitTime = Duration::ns(-1);
+        /// 평균 잔 시간(대기 꼴 루프가 tick 앞에서 잔 것, spec-49 EL). 위의 fps·프레임 시간·대기·백분위는 이것을 뺀 간격으로 셉니다
+        /// (오래 잔 뒤에도 일한 속도를 보임). 대기 꼴이 아니면 0.
+        Duration idleTime{};
     };
 
     namespace detail {
@@ -60,16 +64,17 @@ namespace yr {
         public:
             static constexpr size_t CAPACITY = 4096;
             static constexpr Duration SPAN = Duration::s(1);
-            /// 프레임 하나: end 에 끝났고 간격 interval, 그 안의 대기 wait(간격보다 크면 간격으로 자름), 펜스 대기 fence(음수 = 재지 않음).
+            /// 프레임 하나: end 에 끝났고 간격 interval, 그 안의 대기 wait(간격보다 크면 간격으로 자름), 펜스 대기 fence(음수 = 재지 않음),
+            /// 잔 시간 idle(spec-49 EL — 간격에서 빼고 따로 셈, wait 에는 넣지 않음).
             void push(Duration end, Duration interval, Duration wait,
-                      Duration fence = Duration::ns(-1));
+                      Duration fence = Duration::ns(-1), Duration idle = Duration::zero());
             FrameStats stats() const;
         private:
-            struct Frame { int64_t end, interval, work, fence; };
+            struct Frame { int64_t end, interval, work, fence, idle; };
             Frame frames[CAPACITY]{};
             size_t head = 0;    // 가장 오래된 칸
             size_t count = 0;
-            int64_t sumInterval = 0, sumWork = 0, sumFence = 0;
+            int64_t sumInterval = 0, sumWork = 0, sumFence = 0, sumIdle = 0;
             size_t fenceCount = 0;   // 창 안 펜스를 잰 프레임 수
         };
     }

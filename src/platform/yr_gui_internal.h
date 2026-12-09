@@ -18,6 +18,7 @@
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
+#include "../core/yr_time.h"
 
 namespace yr::detail {
 
@@ -70,6 +71,13 @@ namespace yr::detail {
 
     /// 창의 그래픽스 설정 칸. 유효하지 않은 창이면 nullptr.
     WindowGfx* windowGfx(const Window& w);
+
+    // ---- 대기 루프(spec-49 EL) — 플랫폼마다 yr_gui_*.cpp -------------------------------------------------
+    /// 창 사건·signalWindowEvents·쌓인 원인(detail::wakeNextTick)이 올 때까지, timed 면 until 까지 잡니다. tick 스레드(pollEvents 앞).
+    /// 돌아온 뒤의 pollEvents 가 사건을 처리합니다. 대기 꼴 앱(YR_WAIT_LOOP)만 부릅니다.
+    void waitWindowEvents(TimePoint until, bool timed);
+    /// 잠든 waitWindowEvents 를 깨웁니다. 아무 스레드에서나(Context::wake).
+    void signalWindowEvents();
 
 #if defined(YR_PLATFORM_ANDROID)
     /// 진입점이 넘긴 android_app*. 창보다 먼저 있으므로 창 없이도 씁니다(asset 읽기 등).

@@ -260,9 +260,20 @@ node EXEC_GRAPH
 
 node UPDATE
   what  업데이트 스케줄러(Updatee·우선순위)
-  needs LOG BIT_SCAN FRAME_STATS CONTAINERS ALGORITHM
+  needs LOG BIT_SCAN FRAME_STATS CONTAINERS ALGORITHM WAIT_LOOP
   file  src/core/yr_update.h src/core/yr_update.cpp src/core/yr_update_priority.h
   work  CORE
+
+node WAIT_LOOP
+  what  이벤트 대기 루프(spec-49 EL): 앱별 빌드타임 yr_wait_loop_app → YR_WAIT_LOOP, 깬 원인 WakeReason·FrameHold·Context::wake·wakeReasons·idleTime
+  what  원인·홀드 상태는 yr_update.cpp(단위 시험이 yr_app.cpp 없이 링크), 잠은 Context::tick 앞(APP)·플랫폼 waitWindowEvents·signalWindowEvents(WINDOW)
+  what  깨우는 신호 WakeSignal(yr_wake_signal — windows 이벤트 + 고해상도 타이머, 그 밖 Mutex + ConditionVariable)
+  needs TIME BITFLAGS LOG MUTEX
+  file  src/core/yr_wake_signal.h src/core/yr_wake_signal.cpp
+  sym   src/core/yr_app.h WakeReason FrameHold
+  sym   src/core/yr_update.cpp FrameHold::* Context::wakeReasons detail::wakeNextTick detail::addWakeReason detail::wakePending detail::frameHoldCount detail::beginWakeReasons Updator::nextDue
+  test  unit/waitloop
+  work  EL
 
 node GENERIC_UPDATE
   what  generic update(값 칸 풀·참조 계수 정책)
@@ -304,10 +315,10 @@ node TEXT_INPUT
 
 node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
-  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE
+  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE WAIT_LOOP MUTEX
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
   test  unit/inputgen unit/inputreplay unit/inputbehavior
-  work  CORE Y SA IG WS
+  work  CORE Y SA IG WS EL
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio)
@@ -332,7 +343,7 @@ node AUDIO_OGG
 
 node APP
   what  엔진 수명(부팅·틀 돌리기·종료)
-  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE
+  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE WAIT_LOOP
   file  src/core/yr_app.cpp
   sym   src/core/yr_app.h App
   work  CORE

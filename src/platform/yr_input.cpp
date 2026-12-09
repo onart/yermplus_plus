@@ -3,6 +3,7 @@
 #include "yr_input_record.h"
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_log.h"
+#include "../core/yr_app.h"
 
 #include <cstring>
 
@@ -434,6 +435,7 @@ namespace yr {
         detail::InputState* s = detail::inputState(*this);
         if (!s || !callback) { return; }
         s->clipboardRequests.pushBack(std::move(callback));
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     // ---- 합성 입력(spec-42 IG-0) ----------------------------------------------------------------
@@ -457,6 +459,7 @@ namespace yr {
         in.type = detail::InputState::Injected::Type::EVENT;
         in.event = event;
         s->injected.pushBack(in);
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     void Window::injectComposition(const char32_t* text, size_t size, uint32_t cursor) {
@@ -470,6 +473,7 @@ namespace yr {
         in.cursor = cursor;
         for (size_t i = 0; i < size; ++i) { s->injectedChars.pushBack(text[i]); }
         s->injected.pushBack(in);
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     void Window::injectClipboard(const char* textu8, size_t length) {
@@ -485,6 +489,7 @@ namespace yr {
         detail::InputState::Injected in;
         in.type = detail::InputState::Injected::Type::FRAME_BREAK;
         s->injected.pushBack(in);
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     void Window::blockRealInput(bool block) {
@@ -574,6 +579,7 @@ namespace yr {
         detail::InputState::Injected in;
         in.type = detail::InputState::Injected::Type::RELEASE_ALL;
         s->injected.pushBack(in);
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     void Window::requestOpenFile(const char* extensions, OpenFileCallback callback) {
@@ -584,6 +590,7 @@ namespace yr {
         req.text = extensions ? extensions : "";
         req.openCallback = std::move(callback);
         s->fileRequests.pushBack(std::move(req));
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     void Window::requestSaveFile(const char* suggestedNameu8, const char* mime, const uint8_t* data, size_t size, SaveFileCallback callback) {
@@ -599,6 +606,7 @@ namespace yr {
         }
         req.saveCallback = std::move(callback);
         s->fileRequests.pushBack(std::move(req));
+        detail::wakeNextTick(WakeReason::ENGINE);   // 다음 pollEvents 가 전달(대기 꼴이면 자지 않음, spec-49 EL)
     }
 
     // ---- 콜백 등록 ----------------------------------------------------------------------------

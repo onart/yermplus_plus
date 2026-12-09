@@ -8,10 +8,15 @@
 #include "yr_update.h"
 #include "yr_generic_update.h"
 #include "yr_map.h"
+#include "../platform/yr_gui_internal.h"
 
 #include "yr_unique_ptr.h"
 
 #include <cstdlib>
+
+#if defined(YR_WAIT_LOOP) && (defined(YR_PLATFORM_ANDROID) || defined(YR_PLATFORM_WEB))
+#   error "대기 꼴(yr_wait_loop_app, spec-49 EL)은 아직 windows·linux 만 됩니다(android EL2, 웹 EL3)."
+#endif
 
 namespace yr {
     struct MainWindowHolder{
@@ -27,6 +32,19 @@ namespace yr {
     static TimePoint _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
     static detail::FrameWindow _frameWindow;
     static const HardwareInfo _hardware = detail::detectHardware();
+
+    // ---- 대기 루프(spec-49 EL). 원인·홀드 상태는 yr_update.cpp(단위 시험이 이 파일 없이 Updator 를 링크) ----
+    static Duration _idleTime{};        // 이번 tick 앞에서 잔 시간
+    static Duration _idleCredit{};      // 그 가운데 Updator 의 논리 시각이 클램프 밖에서 나아갈 몫(계획한 잠 길이까지)
+
+    void Context::wake(){
+        detail::wakeNextTick(WakeReason::WAKE);
+        detail::signalWindowEvents();
+    }
+
+    Duration Context::idleTime(){
+        return _idleTime;
+    }
 
     const TimePoint Context::startTime = TimePoint::now();
     const int64_t& Context::frameSN = _frame;
@@ -88,18 +106,39 @@ namespace yr {
         _tickEndTime = _frameStartTime;
         detail::FrameWait::take();   // 시작 전의 대기는 버림
         detail::FrameWait::takeFence();
+        detail::wakeNextTick(WakeReason::WINDOW);   // 첫 tick 은 반드시 한 장(spec-49 EL)
         return true;
     }
 
     bool Context::tick(){
+        // 대기 꼴(spec-49 EL): 쥔 홀드도 쌓인 원인도 없으면 창 사건·wake·다음 주기 예정 시각까지 잡니다.
+        // 예정 시각은 Updator 의 논리 시각 차이를 지난 tick 끝(= 지난 update 끝)에서 실시간으로 옮긴 것입니다(notifyNoPresent 의 잠과 같은 셈).
+        _idleTime = Duration::zero();
+        _idleCredit = Duration::zero();
+#if defined(YR_WAIT_LOOP)
+        if(detail::frameHoldCount() == 0 && !detail::wakePending()){
+            const TimePoint sleepStart = TimePoint::now();
+            Duration due{};
+            const bool timed = Updator::nextDue(&due);
+            detail::waitWindowEvents(_tickEndTime + due, timed);
+            _idleTime = TimePoint::now() - sleepStart;
+            // 논리 시각은 예정 시각까지만 잔 시간으로 나아갑니다(절전 복귀처럼 넘게 잤으면 넘은 몫은 클램프 대상). 예정이 없으면 잔 만큼 모두.
+            _idleCredit = _idleTime;
+            if(timed){
+                const Duration planned = _tickEndTime + due - sleepStart;
+                if(_idleCredit > planned) _idleCredit = planned > Duration::zero() ? planned : Duration::zero();
+            }
+        }
+#endif
         const TimePoint tp = TimePoint::now();
         _frameDeltaTime = tp - _frameStartTime;
         _frameStartTime = tp;
         ++_frame;
-        // 지난 프레임(지난 tick 시작 → 지금): 대기 = 그 tick 안의 대기 + tick 사이
+        // 지난 프레임(지난 tick 시작 → 지금): 대기 = 그 tick 안의 대기 + tick 사이(잔 시간은 빼고 따로 — FrameStats::idleTime)
         _frameWindow.push(tp - startTime, _frameDeltaTime,
-                          detail::FrameWait::take() + (tp - _tickEndTime),
-                          detail::FrameWait::takeFence());
+                          detail::FrameWait::take() + (tp - _tickEndTime) - _idleTime,
+                          detail::FrameWait::takeFence(), _idleTime);
+        detail::beginWakeReasons();
         detail::gpuProfileFrameEnd();   // 지난 프레임을 다 냈음 — 늦게 읽기(spec-29 GT)
 
         if(mainWindowHolder->p->pollEvents()){
@@ -119,7 +158,7 @@ namespace yr {
         }
 
         Audio::collect();
-        Updator::update(_frameDeltaTime);
+        Updator::update(_frameDeltaTime, _idleCredit);
         _tickEndTime = TimePoint::now();
 #if YR_UPDATE_PROFILE
         if(detail::updateProfileOn) detail::foldUpdateProfile(_tickEndTime - startTime);   // 이 tick 에 쌓인 Manager 시간을 EMA 로(spec-45 V)

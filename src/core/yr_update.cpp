@@ -2,12 +2,12 @@
 #include "yr_log.h"
 #include "yr_system.h"
 #include "yr_frame_stats.h"
+#include "yr_app.h"
+#include "yr_bitflags.h"
 
 #include "yr_array.h"
 #include "yr_algorithm.h"
-#ifndef NDEBUG
-#   include <atomic>
-#endif
+#include <atomic>
 
 namespace yr {
 
@@ -73,7 +73,63 @@ namespace yr {
 
     ns Updator::now(){ return logicalNow; }
 
+    // ---- 대기 루프의 원인·홀드(spec-49 EL) ----
+    // Context(yr_app.cpp)의 것이지만 여기 둡니다 — Updator 가 주기 작업에서 TIMER 를 더하고, 단위 시험은 yr_app.cpp 없이 이 파일을 링크합니다.
+    namespace {
+        std::atomic<uint32_t> pendingWake{0};   // 쌓인 원인(아무 스레드). tick 시작(잠 뒤)에 비워 그 tick 의 원인이 됨. 0 이 아니면 자지 않음
+        uint32_t tickReasons = 0;               // 이번 tick 의 원인(tick 스레드)
+        uint32_t holdCount = 0;                 // 쥐어진 FrameHold(tick 스레드)
+    }
+
+    void detail::wakeNextTick(WakeReason reason){
+        pendingWake.fetch_or(uint32_t(reason), std::memory_order_release);
+    }
+
+    void detail::addWakeReason(WakeReason reason){
+        tickReasons |= uint32_t(reason);
+    }
+
+    bool detail::wakePending(){
+        return pendingWake.load(std::memory_order_acquire) != 0;
+    }
+
+    uint32_t detail::frameHoldCount(){
+        return holdCount;
+    }
+
+    void detail::beginWakeReasons(){
+        tickReasons = pendingWake.exchange(0, std::memory_order_acq_rel);
+#if defined(YR_WAIT_LOOP)
+        if(holdCount) tickReasons |= uint32_t(WakeReason::HOLD);
+#else
+        tickReasons |= uint32_t(WakeReason::HOLD);   // 늘 도는 루프 = 홀드가 늘 하나 쥐어진 대기 루프
+#endif
+    }
+
+    FrameHold::FrameHold(){ ++holdCount; }
+    FrameHold::~FrameHold(){ --holdCount; }
+
+    BitFlags<WakeReason> Context::wakeReasons(){
+        BitFlags<WakeReason> r{};
+        // BitFlags 는 정수에서 만드는 길이 없어 비트마다 붙입니다(spec-14 F).
+        const WakeReason all[] = { WakeReason::INPUT, WakeReason::WINDOW, WakeReason::TIMER, WakeReason::WAKE, WakeReason::ENGINE, WakeReason::HOLD };
+        for(const WakeReason e : all) if(tickReasons & uint32_t(e)) r |= e;
+        return r;
+    }
+
     void Updator::notifyNoPresent(){ noPresent = true; }
+
+    bool Updator::nextDue(ns* fromNow){
+        checkThread("Updator::nextDue");
+        while(!heap.empty() && !heap.front()->owner){
+            yr::popHeap(heap.begin(), heap.end(), Later{});
+            delete heap.back();
+            heap.popBack();
+        }
+        if(heap.empty()) return false;
+        *fromNow = heap.front()->due - logicalNow;
+        return true;
+    }
 
     Updatee::Updatee(ns period, int priority){
         checkThread("Updatee::Updatee");
@@ -100,14 +156,18 @@ namespace yr {
         internal->owner = nullptr;   // 슬롯 해제는 스케줄러가 합니다
     }
 
-    void Updator::update(ns dt){
+    void Updator::update(ns dt, ns idle){
         checkThread("Updator::update");
         const TimePoint wallStart = TimePoint::now();
         noPresent = false;
         if(dt < ns::zero()) dt = ns::zero();
-        if(dt > MAX_DT)     dt = MAX_DT;          // 전역 클램프
+        if(idle < ns::zero()) idle = ns::zero();
+        if(idle > dt)       idle = dt;
+        ns busy = dt - idle;                      // 잔 시간 밖(클램프 대상)
+        if(busy > MAX_DT)   busy = MAX_DT;
+        if(dt > MAX_DT)     dt = MAX_DT;          // 전역 클램프(프레임 작업이 받는 dt)
 
-        const ns frameEnd = logicalNow + dt;
+        const ns frameEnd = logicalNow + busy + idle;   // 잔 시간은 클램프 밖(spec-49 EL — 예정 시각까지 잤으면 그 작업이 이번에 돎)
 
         // 1) 주기 작업 — 마감 시각 순. 프레임 경계는 상한으로만 등장하므로,
         //    경과 시간을 어떻게 쪼개든 같은 호출 수열이 나옵니다.
@@ -117,6 +177,7 @@ namespace yr {
             heap.popBack();
 
             if(!s->owner){ delete s; continue; }   // 묘비 회수
+            detail::addWakeReason(WakeReason::TIMER);   // 이번 tick 의 원인(spec-49 EL). 프레임 작업보다 먼저라 그쪽에서 보임
 
             const ns at = s->due;
             s->due += s->period;                   // at + period. = now + period 로 쓰면 위상이 드리프트합니다
@@ -154,6 +215,9 @@ namespace yr {
 
         // 3) 표시가 없었으면 쉼. 다음 주기 작업 예정 시각(논리 시각 차이를 실시간으로 옮김)과
         //    시작 + 1/60초 중 이른 쪽까지. 맨 앞의 묘비는 예정 시각을 당기지 않게 먼저 걷어 냅니다.
+#if defined(YR_WAIT_LOOP)
+        if(noPresent && detail::frameHoldCount() == 0) noPresent = false;   // 쥔 홀드가 없으면 tick 앞의 대기가 맡음(spec-49 EL)
+#endif
 #if !defined(YR_PLATFORM_WEB)
         if(noPresent){
             noPresent = false;
@@ -188,6 +252,9 @@ namespace yr {
         perFrameDirty = false;
         noPresent = false;
         logicalNow = ns::zero();
+        if(holdCount){ LOGWITH("FrameHold", holdCount, "should have been released"); }
+        pendingWake.store(0);
+        tickReasons = 0;
         nextSeq = 0;
 #ifndef NDEBUG
         threadClaimed = false;

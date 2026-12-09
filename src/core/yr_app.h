@@ -14,6 +14,29 @@ namespace yr {
     struct GpuProfile;
     enum class GpuProfileCompare : uint8_t;
     enum class GfxReason : uint32_t;
+    template<class E> class BitFlags;
+
+    /// 이번 tick 이 왜 돌았는가(spec-49 EL). 여럿이 겹칠 수 있어 Context::wakeReasons 는 BitFlags 로 돌려줍니다.
+    /// 엔진은 원인만 알리고, 그릴지는 앱·UI 가 정합니다(WINDOW 가 있으면 반드시 한 장).
+    enum class WakeReason : uint32_t {
+        INPUT  = 1u << 0,   ///< OS 입력·창 사건(키·마우스·글·초점·닫기·놓기·위치·최소화·최대화)
+        WINDOW = 1u << 1,   ///< 창 크기 바뀜·노출·복원, 첫 tick — 반드시 한 장 그릴 것
+        TIMER  = 1u << 2,   ///< 주기 Updatee 의 예정 시각이 이번 tick 안에 듦
+        WAKE   = 1u << 3,   ///< Context::wake(다른 스레드 등)
+        ENGINE = 1u << 4,   ///< 엔진 안 결과 전달(합성 입력 injectInput·클립보드·파일 고르기)
+        HOLD   = 1u << 5,   ///< FrameHold 를 쥔 것이 있음(대기 꼴이 아닌 앱은 늘 켜짐)
+    };
+
+    /// 쥐고 있는 동안 대기 꼴(yr_wait_loop_app, spec-49 EL)의 루프가 자지 않고 계속 tick 합니다(개수 세기).
+    /// 애니메이션·트윈·스크롤 관성처럼 "지금은 계속 그려야 함"인 동안 쥡니다. tick 스레드에서 만들고 부숩니다.
+    /// 대기 꼴이 아닌 앱에서는 셈만 하고 효과가 없습니다(늘 도는 루프).
+    class FrameHold {
+    public:
+        FrameHold();
+        ~FrameHold();
+        FrameHold(const FrameHold&) = delete;
+        FrameHold& operator=(const FrameHold&) = delete;
+    };
 
     /// 플랫폼 진입점이 호출하는 공통 본체.
     class Context{
@@ -48,6 +71,14 @@ namespace yr {
         /// 디버그 이름(자원 setDebugName·패스 표시, spec-29 GT ③)을 다는가: 되면 GfxReason::NONE, 아니면 그 까닭(빌드 스위치 꺼짐·모듈 없음·
         /// 백엔드가 못 함 GPU_DEBUG_NAMES 등). 측정 켬/끔과 무관. 그래픽스 장치가 생긴 뒤 뜻이 있음.
         static GfxReason gpuDebugNames();
+
+        /// 대기 꼴(spec-49 EL)의 잠든 루프를 깨웁니다. 아무 스레드에서나 됩니다(스레드 안전). 다음 tick 의 wakeReasons 에 WAKE 가 듭니다.
+        /// 대기 꼴이 아닌 앱에서는 원인만 남깁니다.
+        static void wake();
+        /// 이번 tick 이 돈 까닭(WakeReason, 겹침). tick 스레드에서, update 안에서 읽습니다.
+        static BitFlags<WakeReason> wakeReasons();
+        /// 이번 tick 바로 앞에서 잔 시간(대기 꼴). 대기 꼴이 아니거나 자지 않았으면 0. frameDeltaTime(클램프 전 실측)에 들어 있습니다.
+        static Duration idleTime();
     public:
         static void callOnTerminate(Function<void()> callback, uint64_t priority = 0);
     private:
@@ -56,6 +87,21 @@ namespace yr {
         /// 앱 들머리의 엔진 쪽 몸통(창·그래픽스·소리 — yr_app.cpp). appMain(앱마다 걸이 — yr_app_main.cpp, spec-17 T5 에서 나눔)이 부릅니다.
         static bool startApp(const WindowCreationOptions& options);
     };
+
+    namespace detail {
+        /// 깬 원인을 쌓습니다(spec-49 EL). 쌓인 것은 다음 pollEvents 뒤에 그 tick 의 wakeReasons 가 되고, 쌓인 것이 있으면 루프가 자지 않습니다.
+        /// 아무 스레드에서나 됩니다. tick 스레드 밖에서 잠든 루프를 깨우려면 Context::wake 처럼 signalWindowEvents 도 부릅니다.
+        void wakeNextTick(WakeReason reason);
+        /// 이번 tick 의 원인에 더합니다(tick 스레드 — pollEvents 의 창 사건, Updator 의 주기 작업).
+        void addWakeReason(WakeReason reason);
+        /// 쌓인 원인이 있는가(아무 스레드).
+        bool wakePending();
+        /// 쥐어진 FrameHold 개수(tick 스레드).
+        /// (이 묶음의 정의는 yr_update.cpp — 단위 시험이 yr_app.cpp 없이 Updator 를 링크합니다.)
+        uint32_t frameHoldCount();
+        /// tick 시작(잠 뒤, pollEvents 앞): 쌓인 원인을 비워 이번 tick 의 원인으로 삼고, 홀드면 HOLD 를 더합니다(tick 스레드).
+        void beginWakeReasons();
+    }
 }
 
 #endif

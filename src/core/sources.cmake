@@ -30,6 +30,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx_pass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_record_pool.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_system.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_wake_signal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_hardware.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_shared_ptr.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ticket_vector.cpp

@@ -193,6 +193,7 @@ namespace yr {
             }
 
             inline static ReadbackPump* inst = nullptr;
+            FrameHold hold;   // 기다리는 표가 있는 동안 대기 꼴 루프도 계속 돌며 펜스·mapAsync 를 봄(spec-49 EL)
         };
     }
 

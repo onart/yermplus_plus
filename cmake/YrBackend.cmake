@@ -96,6 +96,21 @@ function(yr_web_app app)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# 대기 꼴 앱(spec-49 EL). 루프를 이벤트·주기 작업 예정 시각·Context::wake·엔진 결과 전달·FrameHold 로만 돌릴 앱 타깃마다 부릅니다.
+# 루프 꼴은 앱의 성격이라 빌드 때 정하고 실행 중·시작 시 바꾸는 길은 없습니다(사용자 2026-12-09). 엔진 소스가 앱 타깃마다 함께
+# 컴파일되므로 앱 타깃에 YR_WAIT_LOOP 하나를 붙이면 됩니다(yr_app.cpp·yr_update.cpp·yr_gui_*.cpp 가 봄).
+# 동적 꼴(YR_ENGINE_DYNAMIC, spec-17 T5)은 엔진 DLL 이 백엔드당 하나라 받지 않습니다.
+function(yr_wait_loop_app app)
+    if(YR_ENGINE_DYNAMIC)
+        message(FATAL_ERROR "yr_wait_loop_app(${app}): 동적 꼴(YR_ENGINE_DYNAMIC)은 대기 꼴을 받지 않습니다 — 엔진 DLL 이 백엔드당 하나입니다.")
+    endif()
+    if(YR_PLATFORM STREQUAL "android" OR YR_PLATFORM STREQUAL "web")
+        message(FATAL_ERROR "yr_wait_loop_app(${app}): 아직 windows·linux 만 됩니다(android EL2, 웹 EL3).")
+    endif()
+    target_compile_definitions(${app} PRIVATE YR_WAIT_LOOP)
+endfunction()
+
+# ---------------------------------------------------------------------------
 # 백엔드 정의.
 #
 #   yr_add_backend(vulkan

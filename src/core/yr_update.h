@@ -13,7 +13,10 @@ namespace yr {
     class Updator{
         public:
             /// 이번 프레임의 실측 경과 시간. 내부에서 음수와 상한으로 클램프합니다.
-            static void update(Duration dt);
+            /// idle 은 dt 가운데 대기 꼴 루프(spec-49 EL)가 다음 주기 작업 예정 시각을 향해 잔 시간입니다. 논리 시각은 이만큼을
+            /// 상한 클램프 밖에서 나아갑니다(긴 주기 작업이 예정 시각에 깨어 바로 돌게). 프레임 작업이 받는 dt 는 그대로 dt 의 클램프입니다.
+            /// 부르는 쪽이 계획한 잠 길이(예정 시각까지) 안으로 잘라 넘깁니다(절전 복귀 등에서 따라잡기가 몰리지 않게).
+            static void update(Duration dt, Duration idle = Duration::zero());
             /// 모든 Updatee 가 파괴된 뒤에 부를 것.
             static void finalize();
 
@@ -25,8 +28,13 @@ namespace yr {
             /// 알립니다. update 안에서 부르고, 그 update 가 끝날 때만 효력이 있습니다.
             /// 그러면 update 는 끝에서 **다음 주기 작업 예정 시각과 이번 update 시작 + 1/60초 중
             /// 이른 쪽까지** 잡니다. 최소화 등으로 아무것도 표시하지 않을 때 tick 이 최대 속도로
-            /// 도는 것을 막습니다. 웹은 rAF 가 속도를 정하므로 자지 않습니다.
+            /// 도는 것을 막습니다. 웹은 rAF 가 속도를 정하므로 자지 않습니다. 대기 꼴 앱(spec-49 EL)은 쥔 FrameHold 가
+            /// 없으면 여기서 자지 않습니다(tick 앞의 대기가 맡음).
             static void notifyNoPresent();
+
+            /// 다음 주기 작업 예정 시각까지의 논리 시간(예정 시각 − now()). 주기 작업이 없으면 false.
+            /// 대기 꼴 루프(spec-49 EL)가 이만큼 뒤에 깨려고 씁니다. 맨 앞의 묘비는 이때 걷어 냅니다. 이미 지났으면 0 이하.
+            static bool nextDue(Duration* fromNow);
     };
 
     class Updatee{

@@ -1,0 +1,5 @@
+# testrec=1	test=unit/waitloop	platform=win	suite=6f45bbf67eec
+# own=6c559e6b1106	tree=fbea9d0ea82348425baec76666efa000a0ab0ddd	commit=ca6953d925da1177660ee8f90eea3a8e7d5fe0e2	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-09T21:02:32	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	1830	fbea9d0ea823	ca6953d925da+	2026-12-09

@@ -1000,6 +1000,9 @@ namespace yr {
     }
 
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
+    // 대기 루프(spec-49 EL)는 EL2 에서 붙입니다. 그때까지 이 플랫폼은 늘 도는 루프뿐이라(YR_WAIT_LOOP 는 yr_app.cpp 가 막음) 깨울 것이 없습니다.
+    void detail::signalWindowEvents(){}
+
     detail::NativeHandle detail::nativeHandle(const Window& w){
         NativeHandle h{};
         if(!w.isValid() || !gui.app) return h;

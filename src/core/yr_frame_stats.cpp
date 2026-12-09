@@ -29,8 +29,10 @@ namespace yr::detail {
         return w;
     }
 
-    void FrameWindow::push(Duration end, Duration interval, Duration wait, Duration fence) {
-        int64_t iv = interval.nanoseconds();
+    void FrameWindow::push(Duration end, Duration interval, Duration wait, Duration fence, Duration idle) {
+        int64_t id = idle.nanoseconds();
+        if (id < 0) { id = 0; }
+        int64_t iv = interval.nanoseconds() - id;   // 잔 시간은 간격에서 뺌
         if (iv < 0) { iv = 0; }
         int64_t w = wait.nanoseconds();
         if (w < 0) { w = 0; }
@@ -39,14 +41,16 @@ namespace yr::detail {
         if (count == CAPACITY) {
             sumInterval -= frames[head].interval;
             sumWork -= frames[head].work;
+            sumIdle -= frames[head].idle;
             if (frames[head].fence >= 0) { sumFence -= frames[head].fence; --fenceCount; }
             head = (head + 1) % CAPACITY;
             --count;
         }
         const size_t slot = (head + count) % CAPACITY;
-        frames[slot] = { end.nanoseconds(), iv, iv - w, fc };
+        frames[slot] = { end.nanoseconds(), iv, iv - w, fc, id };
         ++count;
         sumInterval += iv;
+        sumIdle += id;
         sumWork += iv - w;
         if (fc >= 0) { sumFence += fc; ++fenceCount; }
         // 창: 마지막 끝에서 SPAN 안에 끝난 것만(경계에 딱 걸린 것은 뺌)
@@ -54,6 +58,7 @@ namespace yr::detail {
         while (count > 1 && frames[head].end <= from) {
             sumInterval -= frames[head].interval;
             sumWork -= frames[head].work;
+            sumIdle -= frames[head].idle;
             if (frames[head].fence >= 0) { sumFence -= frames[head].fence; --fenceCount; }
             head = (head + 1) % CAPACITY;
             --count;
@@ -67,6 +72,7 @@ namespace yr::detail {
         if (sumInterval > 0) { s.fps = static_cast<float>(static_cast<double>(n) * 1e9 / static_cast<double>(sumInterval)); }
         s.frameTime = Duration::ns(sumWork / n);
         s.waitTime = Duration::ns((sumInterval - sumWork) / n);
+        s.idleTime = Duration::ns(sumIdle / n);
         if (fenceCount) { s.fenceWaitTime = Duration::ns(sumFence / static_cast<int64_t>(fenceCount)); }
         // 최대와 백분위(최근 순위): 프레임 시간을 복사해 nthElement 두 번 — 90 자리 뒤쪽은 그보다 작지 않으므로 99 는 그 뒤에서만 찾음
         static thread_local int64_t work[CAPACITY];

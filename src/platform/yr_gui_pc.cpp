@@ -5,6 +5,9 @@
 #include "../../externals/glfw/include/GLFW/glfw3.h"
 #include "../core/yr_log.h"
 #include "../core/yr_frame_stats.h"
+#include "../core/yr_app.h"
+#include "../core/yr_wake_signal.h"
+#include "../core/yr_mutex.h"
 #include <cstdint>
 #include <cstdio>
 #include <atomic>
@@ -49,7 +52,7 @@ namespace yr {
     /// 이벤트 레코드. 종류 1바이트 + 창 + 내용(유니언). 한 벡터에 같은 크기로 들어갑니다.
     /// DROP 만 경로를 소유하므로 이동만 됩니다.
     struct WindowEvent{
-        enum class Type : uint8_t { KEY, TEXT, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE, POS, MAXIMIZE };
+        enum class Type : uint8_t { KEY, TEXT, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE, POS, MAXIMIZE, REFRESH };
         Type type;
         WindowValue* window;
         union Payload{
@@ -158,6 +161,7 @@ namespace yr {
         std::thread guiThread;
         std::thread::id guiThreadId;
         MpscQueue<Function<void()>> commands;   // 메인 스레드가 넣고 이벤트 스레드가 꺼냄
+        WakeSignal eventSignal;   // 이벤트 스레드가 B 에 넣었을 때·Context::wake 가 메인(waitWindowEvents)을 깨움(spec-49 EL)
         bool stopping = false;   // 이벤트 스레드만 읽고 씀(명령 안에서 세움)
 
         void runCommands(){
@@ -180,8 +184,10 @@ namespace yr {
                 if(stopping) break;
                 // 넘기기는 기다리기 전에: 명령(setPosition 등)이 바로 낸 레코드도 다음 이벤트를 기다리지 않고 넘어갑니다.
                 queueLatest();
+                const bool any = !eventsA.empty();
                 for(WindowEvent& e : eventsA) eventsB.push(std::move(e));
                 eventsA.clear();
+                if(any) eventSignal.signal();   // 잠든 메인(대기 꼴, spec-49 EL)을 깨움
                 glfwWaitEvents();
             }
             glfwTerminate();
@@ -265,6 +271,10 @@ namespace yr {
         eventsA.emplaceBack(WindowEvent::Type::MAXIMIZE, valueOf(p)).payload.on = maximized != 0;
     }
 
+    static void windowRefreshCallback(GLFWwindow* p){
+        eventsA.emplaceBack(WindowEvent::Type::REFRESH, valueOf(p));
+    }
+
     static void windowCloseCallback(GLFWwindow* p){
         eventsA.emplaceBack(WindowEvent::Type::CLOSE, valueOf(p));
     }
@@ -342,6 +352,10 @@ namespace yr {
     /// 포커스를 잃을 때 눌려 있던 키·버튼의 떼기는 GLFW 가 직접 만들어 보내므로 따로 하지 않습니다.
     static void dispatch(const WindowEvent& e){
         WindowValue* v = e.window;
+        // 깬 원인(spec-49 EL): 크기·노출·최소화에서 돌아옴은 반드시 한 장(WINDOW), 그 밖은 INPUT
+        const bool redraw = e.type == WindowEvent::Type::SIZE || e.type == WindowEvent::Type::REFRESH
+                            || (e.type == WindowEvent::Type::MINIMIZE && !e.payload.on);
+        detail::addWakeReason(redraw ? WakeReason::WINDOW : WakeReason::INPUT);
         switch(e.type){
             case WindowEvent::Type::SIZE:
                 v->width = e.payload.size.width;
@@ -370,6 +384,8 @@ namespace yr {
                 break;
             case WindowEvent::Type::MAXIMIZE:
                 v->maximized = e.payload.on;
+                break;
+            case WindowEvent::Type::REFRESH:   // 노출 — 원인만(위)
                 break;
             case WindowEvent::Type::KEY:{
                 const int action = e.payload.key.action, glfwKey = e.payload.key.key, mods = e.payload.key.modifiers;
@@ -522,11 +538,21 @@ namespace yr {
         glfwSetWindowMaximizeCallback(window, windowMaximizeCallback);
         glfwSetWindowCloseCallback(window, windowCloseCallback);
         glfwSetDropCallback(window, dropCallback);
+        glfwSetWindowRefreshCallback(window, windowRefreshCallback);
         liveWindows.pushBack(v);
         if(!options.hidden) glfwShowWindow(window);   // 숨긴 창은 보이지 않고 포커스도 받지 않습니다(active false 로 시작)
         v->active = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;   // 이후 변화는 FOCUS 레코드로
         return v;
     }
+
+#if defined(YR_PLATFORM_LINUX)
+    namespace {
+        // 대기 루프(spec-49 EL): Context::wake 의 glfwPostEmptyEvent 는 아무 스레드에서나 되지만 GLFW 가 살아 있을 때만입니다.
+        // 종료(glfwTerminate)와 겹치지 않게 잠금 아래에서 봅니다.
+        Mutex glfwLiveMutex;
+        bool glfwLive = false;   // glfwLiveMutex 아래
+    }
+#endif
 
     pWindow Window::create(const WindowCreationOptions& options){
 #if defined(YR_PLATFORM_WINDOWS)
@@ -537,6 +563,10 @@ namespace yr {
             LOGHERE;
             logGLFWError("Failed to initialize GLFW");
             return pWindow(nullptr);
+        }
+        {
+            LockGuard<Mutex> lock(glfwLiveMutex);
+            glfwLive = true;
         }
 #endif
 #if defined(YR_USE_GL3)
@@ -554,6 +584,10 @@ namespace yr {
 #if defined(YR_PLATFORM_WINDOWS)
                 stopGuiThread();
 #else
+                {
+                    LockGuard<Mutex> lock(glfwLiveMutex);
+                    glfwLive = false;
+                }
                 glfwTerminate();
 #endif
             }
@@ -603,6 +637,10 @@ namespace yr {
             Array<WindowEvent> dropped;
             eventsB.drain(&dropped);
 #else
+            {
+                LockGuard<Mutex> lock(glfwLiveMutex);
+                glfwLive = false;
+            }
             glfwTerminate();
 #endif
         }
@@ -623,6 +661,37 @@ namespace yr {
     Window& Window::getMainWindow(){
         static_assert(sizeof(Window) == sizeof(void*));
         return *reinterpret_cast<Window*>(&mainWindowH);
+    }
+
+    // ---- 대기 루프(spec-49 EL) ----
+    // windows: 이벤트 스레드가 B 에 넣을 때·Context::wake 가 eventSignal 을 겁니다. 메인은 그것과 예정 시각을 함께 기다립니다.
+    // linux: 스레드가 없어 glfwWaitEventsTimeout 이 곧 대기이고, Context::wake 는 glfwPostEmptyEvent 로 깨웁니다.
+    // 둘 다 깨어나도 넘어온 것(레코드·쌓인 원인)이 없으면 다시 잡니다(이미 처리한 신호가 남아 있던 경우 등).
+    void detail::waitWindowEvents(TimePoint until, bool timed){
+        for(;;){
+#if defined(YR_PLATFORM_WINDOWS)
+            if(!eventsC.empty() || !eventsB.empty() || detail::wakePending()) return;
+            if(!eventSignal.wait(until, timed)) return;   // 예정 시각
+#else
+            if(!eventsC.empty() || !eventsA.empty() || detail::wakePending()) return;
+            if(timed){
+                const Duration d = until - TimePoint::now();
+                if(d <= Duration::zero()) return;   // 예정 시각
+                glfwWaitEventsTimeout(double(d.nanoseconds()) * 1e-9);
+            }
+            else glfwWaitEvents();
+            queueLatest();   // 크기 최신값도 레코드로(없으면 다시 잠)
+#endif
+        }
+    }
+
+    void detail::signalWindowEvents(){
+#if defined(YR_PLATFORM_WINDOWS)
+        eventSignal.signal();
+#else
+        LockGuard<Mutex> lock(glfwLiveMutex);
+        if(glfwLive) glfwPostEmptyEvent();
+#endif
     }
 
 #define WV reinterpret_cast<WindowValue*>(p)
@@ -684,6 +753,7 @@ namespace yr {
             return;
         }
         WV->closed = true;
+        detail::wakeNextTick(WakeReason::WINDOW);   // 대기 꼴이면 자지 않고 다음 pollEvents 가 닫음을 봄(spec-49 EL)
     }
 
     void Window::setClipboardText(const char* textu8){
