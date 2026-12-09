@@ -1,0 +1,8 @@
+# textarea 블록(spec-48 ME3)의 고정폭 글꼴: Noto Sans Mono(OFL) ASCII, 비트맵 16(RAW — 그림 대조가 압축에 흔들리지 않게).
+font = ../../../externals/fonts/notosansmono/NotoSansMono-Regular.otf
+ranges = 0x20-0x7E
+bitmap = 16
+padding = 1
+page_size = 512
+encode = raw
+kerning = off

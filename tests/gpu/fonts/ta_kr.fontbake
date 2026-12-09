@@ -1,0 +1,8 @@
+# textarea 블록(spec-48 ME3)의 대신 글꼴: Noto Sans KR(OFL)에서 블록 글이 쓰는 음절만, 비트맵 16(RAW).
+font = ../../../externals/fonts/notosanskr/NotoSansKR-Regular.otf
+chars = 한글주석가나
+bitmap = 16
+padding = 1
+page_size = 512
+encode = raw
+kerning = off

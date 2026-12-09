@@ -175,4 +175,52 @@ namespace yr::ui {
             add(e, q);
         }
     }
+
+    void DrawList::addGlyph(const Element& e, const Font& font, uint32_t strike, uint32_t glyph, float penX, float penY, float size, uint32_t color,
+                            const Rect* cut) {
+        if (strike >= font.strikeCount() || glyph >= font.glyphCount()) { return; }
+        const FontStrike& st = font.strike(strike);
+        const FontGlyphRect& r = font.glyphRect(strike, glyph);
+        if (r.page == FONT_NO_PAGE || r.page >= font.pageCount()) { return; }
+        Quad q;
+        q.color = color;
+        float s = 1.0f;
+        if (st.mode == FontStrikeMode::BITMAP) {
+            q.kind = ItemKind::BITMAP_GLYPH;
+            penX = std::round(penX);
+            penY = std::round(penY);
+        }
+        else if (st.mode == FontStrikeMode::SDF) {
+            q.kind = ItemKind::SDF_GLYPH;
+            s = size / st.emPixels;
+        }
+        else {
+            YR_DEBUG_ALERT("DrawList::addGlyph: 모르는 굽기 모드", static_cast<uint32_t>(st.mode));
+            return;
+        }
+        const float pw = float(yr::max(1u, font.pageWidth(r.page))), ph = float(yr::max(1u, font.pageHeight(r.page)));
+        q.rect = Rect{ penX + float(r.offsetX) * s, penY + float(r.offsetY) * s, float(r.width) * s, float(r.height) * s };
+        q.u0 = float(r.x) / pw;
+        q.v0 = float(r.y) / ph;
+        q.u1 = float(r.x + r.width) / pw;
+        q.v1 = float(r.y + r.height) / ph;
+        if (cut) {
+            // 네 변을 차례로 자름(잘린 몫만큼 uv 도)
+            const float gw = q.rect.width, gh = q.rect.height;
+            if (!(gw > 0) || !(gh > 0)) { return; }
+            const float l = yr::max(q.rect.x, cut->x), t = yr::max(q.rect.y, cut->y);
+            const float rr = yr::min(q.rect.x + gw, cut->x + cut->width), b = yr::min(q.rect.y + gh, cut->y + cut->height);
+            if (!(rr > l) || !(b > t)) { return; }
+            const float du = q.u1 - q.u0, dv = q.v1 - q.v0;
+            const float u0 = q.u0 + du * ((l - q.rect.x) / gw), u1 = q.u0 + du * ((rr - q.rect.x) / gw);
+            const float v0 = q.v0 + dv * ((t - q.rect.y) / gh), v1 = q.v0 + dv * ((b - q.rect.y) / gh);
+            q.u0 = u0; q.u1 = u1; q.v0 = v0; q.v1 = v1;
+            q.rect = Rect{ l, t, rr - l, b - t };
+        }
+        q.sdfEdge = st.sdfOnEdge;
+        q.insetU = 0.5f / pw;
+        q.insetV = 0.5f / ph;
+        q.texture = &font.page(r.page);
+        add(e, q);
+    }
 }

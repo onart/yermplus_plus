@@ -63,6 +63,19 @@
 //           TextField::text 로 읽음). 소프트 키보드·조합 취소·캐럿 자리·클립보드는 ui::Input 이 창에 잇습니다(yr_ui_input.h).
 //   text             처음 글(값 속성 — 처음과 속성 글이 바뀔 때만 따름, "@키" 풂). 사용자 글에는 '@' 풀기를 하지 않습니다.
 //   caret-color      기본 = text-color.   selection-color  기본 "#3366CC80".
+// textarea  여러 줄 글 편집기(spec-48 ME, ui::TextArea). 고정폭 칸 배치: 첫 글꼴(고정폭)의 'M' 전진폭이 한 칸, 넓은 글자(한글·CJK·전각)는
+//           두 칸, 탭은 다음 멈춤까지. 첫 글꼴에 없는 글자는 font 목록의 뒤 글꼴로 칸 가운데에 그립니다. 줄 높이는 첫 글꼴(× line-spacing).
+//           크기는 width·height 로 정합니다(글로 늘지 않음). 보이는 줄만 그리고, 넘치면 세로·가로 스크롤(줄 감싸기 없음)과 얇은 막대(엄지,
+//           끌기·누르기). 포커스 중: 문자·조합은 input 과 같고, Enter 는 줄바꿈 + 윗줄 들여쓰기, Tab 은 tab-size 멈춤까지(공백 또는 탭),
+//           여러 줄 선택이면 Tab·Shift+Tab 이 줄 묶음 들여·내어쓰기. 키: 방향·Home(들여쓰기 끝 ↔ 줄 머리)·End·PageUp·PageDown, Ctrl+방향은
+//           낱말(위·아래는 캐럿을 두고 한 줄 스크롤), Ctrl+Home·End 는 글 처음·끝, Backspace(들여쓰기 공백 안이면 탭 멈춤까지)·Delete·
+//           Ctrl+Backspace·Delete(낱말), Ctrl+A·C·X·V·Z·Y(Ctrl+Shift+Z 도 다시 하기)·D(줄 복제)·Ctrl+Shift+K(줄 지우기). Shift 는 선택 넓힘.
+//           누르면 캐럿, 두 번 누르면 낱말, 세 번 누르면 줄, 끌면 그 단위로 넓힘. 휠은 세 줄(Shift 면 가로 세 칸). Escape 는 먹지 않음.
+//           글이 사용자 조작으로 바뀌면 CHANGE(TextArea::text·line 으로 읽음). 이어 친 글자는 되돌리기 하나(공백 뒤 낱말에서 끊음).
+//   text             처음 글(값 속성 — 처음과 속성 글이 바뀔 때만 따름, "@키" 풂, 줄바꿈 \n·\r\n·\r). 따르면 되돌리기 기록을 비웁니다.
+//   tab-size         탭 멈춤 칸 수(기본 4).   insert-spaces  true(기본) 면 Tab 이 공백을, false 면 탭 문자를 넣음.
+//   undo-limit       되돌리기 묶음 수 한도(기본 1000, 0 이면 끔).
+//   caret-color·selection-color   input 과 같음.   scrollbar-color  기본 "#FFFFFF60".   scrollbar-width  막대 굵기(UI 단위, 기본 6).
 //
 // 툴 바탕 성분(spec-17 T1 — 게임에도 씀):
 // split     자식 둘을 나란히 놓고 그 사이 손잡이를 끌어 비율을 바꿈(ui::Split). 셋째부터의 자식은 크기 0, 하나뿐이면 그것이 내용 상자를 채움.
@@ -408,6 +421,110 @@ namespace yr::ui {
         uint32_t caretColor_ = 0xFFFFFFFFu, selectionColor_ = 0x80CC6633u;
         bool hasCaretColor_ = false;
         mutable float scroll_ = 0;        // 가로 밀기(픽셀)
+    };
+
+    /// 여러 줄 글의 자리: 줄 번호와 그 줄 안 코드 포인트 번호(0 ~ 줄 길이).
+    struct TextPosition {
+        uint32_t line = 0;
+        uint32_t column = 0;
+    };
+
+    class TextArea : public TextInput {
+    public:
+        /// 지금 글 전체(UTF-8, 줄은 '\n' 으로 이음, 조합 중 글은 뺌). 편집 뒤 처음 부를 때 만들고 다음 편집까지 유효합니다.
+        StringView text() const;
+        /// 줄 수(1 이상 — 빈 글도 빈 줄 하나).
+        uint32_t lineCount() const noexcept { return uint32_t(lines_.size()); }
+        /// 줄 i 의 코드 포인트(줄바꿈 없음). 범위 밖이면 빈 배열.
+        const Array<char32_t>& line(uint32_t i) const noexcept;
+        TextPosition caret() const noexcept { return caret_; }
+        /// 선택의 다른 끝(선택이 없으면 caret 과 같음).
+        TextPosition anchor() const noexcept { return anchor_; }
+        /// 캐럿을 옮깁니다(범위로 자름). extend 면 anchor 는 그대로(선택 넓힘), 아니면 같이 옮김. 캐럿이 보이게 스크롤합니다.
+        void setCaret(TextPosition pos, bool extend);
+        /// 되돌리기·다시 하기. 기록이 없으면 false. 코드가 부른 것이라 CHANGE 는 내지 않습니다.
+        bool undo();
+        bool redo();
+        bool canUndo() const noexcept { return !undo_.empty(); }
+        bool canRedo() const noexcept { return !redo_.empty(); }
+        /// 스크롤(내용 상자 기준 픽셀, 왼쪽 위가 0). 마지막 그리기 기준의 범위로 자릅니다.
+        float scrollX() const noexcept { return scrollX_; }
+        float scrollY() const noexcept { return scrollY_; }
+        void setScroll(float x, float y);
+        Rect caretRect() const override;
+
+    protected:
+        void onPropertiesResolved() override;
+        void measureContent(float availWidth, float availHeight, float* width, float* height) override;
+        void drawContent(DrawList* list) const override;
+        bool onEvent(const Event& event) override;
+        void pasteText(StringView textu8) override;
+        void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const override;
+
+    private:
+        /// 배치 셈(place 가 채움). 픽셀, 성분의 놓인 좌표.
+        struct Place {
+            /// 글 보기 상자(내용 상자에서 스크롤 막대를 뺀 것).
+            float x = 0, y = 0, width = 0, height = 0;
+            /// 칸 너비·줄 높이·줄 위에서 기준선까지·글자 크기.
+            float cell = 0, lineHeight = 0, ascent = 0, size = 0;
+            /// 글꼴마다 쓸 굽기(FONT_NO_STRIKE 면 그 글꼴은 안 씀).
+            uint32_t strikes[MAX_FONTS] = {};
+            /// 막대가 보이는지와 굵기.
+            bool vbar = false, hbar = false;
+            float bar = 0;
+            /// 내용 전체 크기.
+            float contentWidth = 0, contentHeight = 0;
+        };
+        /// 되돌리기 하나: at 에서 removed 를 지우고 inserted 를 넣은 편집(글은 '\n' 으로 줄을 나눔).
+        struct Edit {
+            TextPosition at;
+            Array<char32_t> removed, inserted;
+            TextPosition caretBefore, anchorBefore, caretAfter, anchorAfter;
+            /// 이어 친 글자 묶음(다음 글자를 여기에 붙일 수 있음).
+            bool typing = false;
+        };
+        enum class Record : uint8_t { EDIT, TYPING, NONE };
+
+        /// [a, b) 를 지우고 chars 를 넣습니다('\n' 은 줄 나눔). 캐럿·anchor 는 넣은 글 끝. record 가 EDIT·TYPING 이면 되돌리기에 남기고
+        /// (TYPING 은 앞 묶음에 붙일 수 있으면 붙임) 다시 하기를 비웁니다. 바뀌었으면 true.
+        bool replace(TextPosition a, TextPosition b, const char32_t* chars, size_t count, Record record);
+        /// 배치 셈. 글꼴이 없거나 루트가 없으면 false. 스크롤을 범위로 자릅니다.
+        bool place(Place* out) const;
+        /// 줄 line 의 열 column 앞까지의 칸 수(탭은 다음 멈춤까지, 넓은 글자 2칸).
+        uint32_t cellOf(uint32_t line, uint32_t column) const;
+        /// 줄 line 에서 칸 위치 cells(소수 — 칸 가운데를 넘으면 다음 경계)에 가장 가까운 열.
+        uint32_t columnAt(uint32_t line, float cells) const;
+        /// 캐럿(조합 중이면 조합 안 커서)이 보기 상자 안에 오게 스크롤합니다.
+        void keepCaretVisible();
+
+        Array<Array<char32_t>> lines_;
+        TextPosition caret_, anchor_;
+        Array<char32_t> comp_;            // 조합 중 글(캐럿 자리에 보임)
+        uint32_t compCursor_ = 0;
+        String valueText_;                // 마지막으로 따른 text 속성 글
+        bool followed_ = false;
+        mutable String text_;             // text() 캐시
+        mutable bool textValid_ = false;
+        mutable uint32_t maxCells_ = 0;   // 가장 긴 줄의 칸 수
+        mutable bool maxCellsValid_ = false;
+        Array<Edit> undo_, redo_;
+        uint32_t undoLimit_ = 1000;
+        uint32_t tabSize_ = 4;
+        bool insertSpaces_ = true;
+        uint32_t caretColor_ = 0xFFFFFFFFu, selectionColor_ = 0x80CC6633u, scrollbarColor_ = 0x60FFFFFFu;
+        bool hasCaretColor_ = false;
+        float scrollbarWidth_ = 6;        // UI 단위
+        mutable float scrollX_ = 0, scrollY_ = 0;
+        bool shift_ = false, ctrl_ = false, pressing_ = false;
+        int64_t pointer_ = 0;
+        uint8_t dragBar_ = 0;             // 0 없음, 1 세로 막대, 2 가로 막대
+        float barGrab_ = 0;               // 막대 끌기: 누른 자리 − 엄지 시작(픽셀)
+        uint8_t clicks_ = 0;              // 이어 누른 수(1 글자, 2 낱말, 3 줄)
+        double lastClick_ = -1;
+        TextPosition clickAt_, dragFrom_, dragTo_;   // 누른 자리와 그 단위(낱말·줄)의 처음·끝
+        bool hasPreferred_ = false;       // 위·아래 이동의 칸 위치
+        float preferredCell_ = 0;
     };
 
     class Split : public Element {

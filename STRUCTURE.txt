@@ -1055,7 +1055,7 @@ node UI_CORE
   what  UI 루트·요소·사건·등록표·그리기 목록(측정·배치)
   needs UI_DOCUMENT MATH WINDOW TEXT_LAYOUT LOG FUNCTION ALGORITHM
   file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp
-  work  P
+  work  P ME
 
 node UI_COMPONENTS
   what  기본 성분(Panel·Text·Image·Button·Check·Slider·Progress·ScrollList·Dropdown·Option)
@@ -1088,6 +1088,14 @@ node UI_TEXT_INPUT
   test  gpu/inputgen   # 합성 입력(spec-42 IG-0)으로 입력칸이 받는 쪽 — 손조합기·한/영 키·android 입력칸은 손 확인으로 남음(P 남은 것)
   work  P ME
 
+node UI_TEXT_AREA
+  what  여러 줄 글 편집기(TextArea — 줄 배열·되돌리기·고정폭 칸 배치·보이는 줄만 그리기·스크롤 막대, spec-48 ME)
+  needs UI_TEXT_INPUT UI_COMPONENTS UI_CORE FONT TIME ALGORITHM
+  sym   src/ui/yr_ui_components.h TextArea TextPosition
+  sym   src/ui/yr_ui_components.cpp TextArea::* TEXT_AREA_WIDE
+  test  gpu/textarea gpu/textareainput   # 편집 CPU 검사·그림·합성 입력 — 실제 IME·android 손 확인은 남은 것
+  work  ME
+
 node UI_RENDERER
   what  UI 그리기(9-slice·클립·글리프, ui 셰이더)
   needs UI_CORE GFX GLYPH ALGORITHM
@@ -1098,7 +1106,8 @@ node UI_RENDERER
 # ================================================================== 묶음 6: 도구·툴·시험·빌드·외부
 # 규칙(도구가 따름):
 #   - 시험 자신의 파일은 노드가 아니라 그 시험 것입니다: tests/gpu/block_<이름>.cpp(등록 표가 가리키는 파일)와 그 블록이 부르는 셰이더·자료,
-#     (자료 폴더: tests/gpu 의 shaders·models·stages·scripts·textures·sprites — sprites 는 spec-31 OS1c 시트·애니 JSON, scripts 는 spec-37 JIe 굽는 스크립트)
+#     (자료 폴더: tests/gpu 의 shaders·models·stages·scripts·textures·sprites·fonts — sprites 는 spec-31 OS1c 시트·애니 JSON, scripts 는 spec-37 JIe 굽는 스크립트,
+#      fonts 는 spec-48 ME3 글꼴 굽기 설정)
 #     tests/unit/<이름>/, tests/tool/ 의 그 시험 스크립트·자료. 바뀌면 그 시험만 돕니다.
 #   - 셰이더 파일을 가진 노드는 SHADERC 에 기댑니다(도구가 확장자로 이음). 팩·글꼴·모델·KTX2 굽는 도구(PACK_TOOL·FONTBAKE·GLTF_TOOL·KTX_TOOL)는
 #     구운 결과를 실제로 읽는 시험을 그 도구 노드에 test 로 붙입니다(처음엔 'GPU 시험 틀 전체가 기댐'이었으나 select 시범에서 너무 넓어 고침).
@@ -1346,6 +1355,10 @@ node NOTO_SANS_KR
   what  Noto Sans KR Regular(OFL, notofonts/noto-cjk 165c01b4 Sans/SubsetOTF/KR) — 앱에 실려 나가는 UI 글꼴
   file  externals/fonts/notosanskr/**
   work  VT
+node NOTO_SANS_MONO
+  what  Noto Sans Mono Regular v2.014(OFL, notofonts/notofonts.github.io 8b36ddb2 fonts/NotoSansMono/unhinted/otf, 라이선스 latin-greek-cyrillic 4bc63d7e OFL.txt) — 여러 줄 편집기(ME) 고정폭 글꼴, 한글은 NOTO_SANS_KR 로 대신
+  file  externals/fonts/notosansmono/**
+  work  ME
 node BASISU
   file  externals/basisu/**
   work  H

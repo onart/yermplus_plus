@@ -92,6 +92,12 @@ namespace yr::ui {
         /// 글자 배치 결과(TextLayout, 상자 왼쪽 위가 (x, y))를 넣습니다. fonts 는 배치에 준 목록이고, 글리프마다 그 글꼴 페이지가 텍스처,
         /// 쓴 굽기의 모드가 종류입니다. color 는 모든 글자의 색입니다.
         void addGlyphs(const Element& e, const TextLayout& layout, const Font* const* fonts, uint32_t fontCount, float x, float y, uint32_t color);
+        /// 글리프 하나(글리프 번호 glyph, 굽기 strike)를 펜 자리(기준선 위의 점, 성분의 놓인 좌표)에 글자 크기 size(픽셀)로 넣습니다
+        /// (spec-48 ME — 고정폭 칸 배치처럼 TextLayout 없이 자리를 세는 성분용). 비트맵 굽기는 굽기 크기 그대로·펜을 정수 픽셀로 맞추고,
+        /// SDF 는 size / 굽기 크기로 늘입니다(TextLayout 의 가로 배치와 같은 셈). 범위 밖 번호·그릴 것이 없는 글리프는 넣지 않습니다.
+        /// cut 이 있으면 사각형을 그 상자(성분의 놓인 좌표)로 잘라 내고 uv 도 같은 비율로 줄입니다(스크롤하는 편집기의 내용 상자 가장자리).
+        void addGlyph(const Element& e, const Font& font, uint32_t strike, uint32_t glyph, float penX, float penY, float size, uint32_t color,
+                      const Rect* cut = nullptr);
 
         /// 항목 수(인스턴스 수)와 줄(같은 텍스처가 이어진 것) 수.
         uint32_t itemCount() const noexcept { return uint32_t(instances_.size() / INSTANCE_STRIDE); }

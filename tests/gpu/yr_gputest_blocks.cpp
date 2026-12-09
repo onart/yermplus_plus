@@ -47,6 +47,8 @@ namespace yr {
     GpuTestBlock* createUiPerfBlock();
     GpuTestBlock* createDebugParamBlock();
     GpuTestBlock* createInputGenBlock();
+    GpuTestBlock* createTextAreaBlock();
+    GpuTestBlock* createTextAreaInputBlock();
     GpuTestBlock* createInputReplayBlock();
     GpuTestBlock* createLitResetBlock();
     GpuTestBlock* createGpuProfileBlock();
@@ -143,6 +145,8 @@ namespace yr {
         { "debugparam", "spec-11 M3 Debug Parameter table -> DebugParamView UI tree -> UI renderer: tree order, fake pointer edits applied through the request queue, code requests followed by the UI, drop/order rebuild only the changed group, checks hand-placed pixels (640x360)", createDebugParamBlock },
         { "inputgen", "spec-42 IG-0 synthetic input through the real pollEvents -> ui::Input -> TextField with real input blocked: click focus, text, composition and commit, backspace, Ctrl+V answered by injected clipboard, blur commits composition and cancels the window one (CPU self check, clear only)", createInputGenBlock },
         { "inputreplay", "spec-42 IG-1 record input through the real pollEvents (inputgen script into a first UI, dt 16 ms), save/load the recording, replay it on the timeline into a second UI built from the same document: field text, focus and window composition match the recorded frame every frame, clipboard answer comes from the recording (CPU self check, clear only)", createInputReplayBlock },
+        { "textarea", "spec-48 ME3 multi-line editor ui::TextArea with Noto Sans Mono + Noto Sans KR fallback (bitmap 16): editing self checks (typing groups, undo/redo, indent keys, word moves, line duplicate/delete, copy/cut text, paste, undo limit) and the drawing: selection, ink per cell, wide glyph centered in two cells, padding clip on both scroll sides, scrollbar thumbs, caret, composition underline (640x360)", createTextAreaBlock },
+        { "textareainput", "spec-48 ME3 synthetic input (IG) through the real pollEvents -> ui::Input -> TextArea with real input blocked: click caret, typing and Enter, composition and commit, Ctrl+Z, double click word, shift click, drag select, Ctrl+V answered by injected clipboard (CRLF), Tab, blur (CPU self check)", createTextAreaInputBlock },
         { "litreset", "spec-27 LL LitPipeline::reset: rebuild with other forms (shadow / extra kind / screen space / tonemapped) reuses the registered pass kinds (no growth), a material made before reset is re-created and drawn (self check, 640x360)", createLitResetBlock },
         { "gpuprofile", "spec-29 GT GPU profile: named subpass chain + pass with nested scopes, profiling on until results arrive (late read); vulkan lines >= 0 and node sum <= frame interval, other backends NOT_IMPLEMENTED (self check)", createGpuProfileBlock },
         { "uiperf", "P3 UI with 1k/10k elements: measure+arrange, draw list build, draw calls, GPU record time (measurement; YR_UIPERF_COUNT=1000|10000, YR_UI_NOBATCH=1)", createUiPerfBlock },

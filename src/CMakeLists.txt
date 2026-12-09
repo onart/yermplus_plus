@@ -262,6 +262,14 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         ENTRIES
             "u none TEXTURE u/atlas.tex ui_atlas.ktx2"
     )
+    # textarea·textareainput 블록(spec-48 ME3): 고정폭 Noto Sans Mono + 한글 대신 Noto Sans KR(쓰는 음절만), 비트맵 16 RAW. 문서는 블록이 메모리 팩으로.
+    yr_add_fonts(yr_gputest_fonts ROOT ${_gputest_dir}/fonts SOURCES ta_mono.fontbake ta_kr.fontbake)
+    yr_add_pack(yr_gputest_textarea OUTPUT gputest_textarea.yrpack EMBED
+        ROOT ${yr_gputest_fonts_INCLUDE_DIR} DEPENDS yr_gputest_fonts
+        ENTRIES
+            "ta none FONT ta/mono ta_mono.yrfont"
+            "ta none FONT ta/kr ta_kr.yrfont"
+    )
     # spriteanim 블록(spec-31 OS1c): 시트 텍스처 둘 + 시트·컷 애니메이션 JSON(굽지 않고 그대로 — 새 종류 SPRITE_SHEET·SPRITE_ANIM).
     yr_add_pack(yr_gputest_spriteanim OUTPUT gputest_spriteanim.yrpack EMBED
         ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
@@ -381,6 +389,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         yr_target_shaders(${app} yr_gputest_shaders ${b})
         yr_target_pack(${app} yr_gputest_ktx2)
         yr_target_pack(${app} yr_gputest_ui)
+        yr_target_pack(${app} yr_gputest_textarea)
         yr_target_pack(${app} yr_gputest_spriteanim)
         yr_target_pack(${app} yr_gputest_tilemap)
         yr_target_pack(${app} yr_gputest_mesh)

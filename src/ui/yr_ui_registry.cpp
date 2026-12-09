@@ -18,6 +18,7 @@ namespace yr::ui {
             r.add("dropdown", [] { return UniquePtr<Element>(new Dropdown()); });
             r.add("option", [] { return UniquePtr<Element>(new Option()); });
             r.add("input", [] { return UniquePtr<Element>(new TextField()); });
+            r.add("textarea", [] { return UniquePtr<Element>(new TextArea()); });
             r.add("split", [] { return UniquePtr<Element>(new Split()); });
             r.add("tabs", [] { return UniquePtr<Element>(new TabGroup()); });
             r.add("tree", [] { return UniquePtr<Element>(new TreeView()); });
