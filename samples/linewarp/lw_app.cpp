@@ -77,6 +77,9 @@
 // 노드: 화면 노드 ← (키 PRE_KEY) LineWarpBlend ← (0) LineFill·(1) LineWarpCover. 결과 칸 스프라이트가 LineWarpBlend::output 을 읽음.
 // 접힘: 입력이 바뀐 다음 프레임에 장(단위 칸 전부)과 덮개를 읽어 와, 픽셀마다 섞기가 고르는 칸에서 lineWarpCountFolds 와 같은 식으로 가려
 //   (A 빨강·B 초록·둘 다 노랑) 결과 칸 위에 덮음. 이웃 픽셀도 그 픽셀의 칸에서 읽음(영역 가장자리 덮개 계단은 접힘으로 세지 않음).
+//   접힘 픽셀은 4-이웃 덩이로 묶고, 덩이마다 가장 가까운 굽힌 선 점(사이 그림 자리, 격자로 찾음)으로 짝·닻 구간에 귀속(spec-47a §2-5).
+//   expect occlusion 짝(넓이 없음)의 덩이는 회색(의도된 것)이고 접힘 수에서 뺌. 상태 줄에 짝별 접힘 수, 결과 칸을 누르면 그 덩이의
+//   짝·닻 구간을 세 칸(A·B·결과)에 흰색으로 강조.
 
 namespace yr::lw {
 
@@ -926,6 +929,9 @@ namespace yr::lw {
             uint32_t boxWidth = 0, boxHeight = 0;         // 사이 그림 상자 = 두 원본 크기의 lerp(t) — 결과 칸·접힘은 이 안만
             uint32_t pairCount = 0, regionCount = 0;   // 산 짝·영역 수(굽기 때)
             Array<uint32_t> lineColor;                  // kernel.lines 마다 덮개 색
+            Array<int> linePair;                        // kernel.lines 마다 짝 번호(테두리는 −1)
+            Array<uint32_t> lineSegFirst;               // kernel.lines 마다 segStart 시작(끝에 하나 더 — 선 수 + 1)
+            Array<uint32_t> segStart;                   // 닻 구간마다 시작 점 번호(선 안)
             String bakeWarn;                            // 굽기 경고(닻 차례 엇갈림·둥지 어긋남 등)
             const detail::GfxObject* shownOutput = nullptr;
             bool fillDirty = true, overlayDirty = true;
@@ -943,7 +949,19 @@ namespace yr::lw {
             Array<uint32_t> readCover;                    // 읽어 온 덮개 비트
             uint32_t readSlots = 0;
             int32_t readBase = -1;
-            uint32_t foldsA = 0, foldsB = 0;
+            uint32_t foldsA = 0, foldsB = 0;          // 오류 접힘(의도된 것은 뺌)
+            uint32_t foldsExpA = 0, foldsExpB = 0;    // 의도된 접힘(expect occlusion 짝 덩이)
+            /// 접힘 덩이(4-이웃): 가장 가까운 굽힌 선과 그 선의 점(닻 구간을 정함), 키별 픽셀 수.
+            struct FoldBlob {
+                int line = -1;
+                uint32_t point = 0;
+                uint32_t countA = 0, countB = 0;
+                bool expected = false;
+            };
+            Array<FoldBlob> blobs;
+            Array<int32_t> blobOf;                    // 픽셀마다 덩이 번호(−1 = 없음)
+            Array<uint32_t> pairFoldA, pairFoldB;     // 짝마다 오류 접힘 수(굽기 때 짝 번호)
+            int foldPick = -1;                        // 결과 칸에서 누른 덩이
             bool foldsKnown = false;
             Texture foldTexture;
             Array<uint8_t> foldPixels;
@@ -1066,10 +1084,11 @@ namespace yr::lw {
                             const bool showA = foldsCheck->checked(), showB = foldsBCheck->checked();
                             for (size_t i = 0; i < foldBits.size(); ++i) {
                                 const bool a = showA && (foldBits[i] & 1u), b = showB && (foldBits[i] & 2u);
+                                const bool gray = (foldBits[i] & 4u) != 0;
                                 uint8_t* px = &foldPixels[i * 4];
-                                px[0] = a ? 255 : (b ? 30 : 0);
-                                px[1] = b ? 220 : (a ? 30 : 0);
-                                px[2] = (a || b) ? 30 : 0;
+                                px[0] = !(a || b) ? 0 : (gray ? 150 : (a ? 255 : 30));
+                                px[1] = !(a || b) ? 0 : (gray ? 150 : (b ? 220 : 30));
+                                px[2] = !(a || b) ? 0 : (gray ? 150 : 30);
                                 px[3] = (a || b) ? 170 : 0;
                             }
                             TextureCreationOptions to;
@@ -1466,6 +1485,10 @@ namespace yr::lw {
                 bakeWarn = String();
                 nestBad.clear();
                 lineColor.clear();
+                linePair.clear();
+                lineSegFirst.clear();
+                segStart.clear();
+                foldPick = -1;
                 // 넓이 없음 곡선 D: U(반대 키)의 점마다 C 구간 위로 다시 사영(U·C 가 바뀌었을 수 있음). U·C 가 없어졌으면 D 도 지움.
                 // 도달 범위 밖 U 점은 reachBad(빨강)와 경고.
                 reachBad[0].clear();
@@ -1593,6 +1616,9 @@ namespace yr::lw {
                             line.count = uint32_t(kernel.points.size() / 4) - line.firstPoint;
                             kernel.lines.pushBack(static_cast<WarpKernelLine&&>(line));
                             lineColor.pushBack(PALETTE[uint32_t(pi) % 8]);
+                            linePair.pushBack(pi);
+                            lineSegFirst.pushBack(uint32_t(segStart.size()));
+                            segStart.pushBack(0);   // 닻 없음: 구간 하나
                             continue;
                         }
                         const bool closed = ca.closed && cb.closed && ca.points.size() >= 3 && cb.points.size() >= 3;
@@ -1657,6 +1683,7 @@ namespace yr::lw {
                             sumLen += (la > lb ? la : lb) / PAIR_STEP + 1.0f;
                         }
                         const float scale = sumLen + 1.0f > float(PAIR_MAX_POINTS) ? float(PAIR_MAX_POINTS - 1) / sumLen : 1.0f;
+                        const size_t segMark = segStart.size();
                         WarpKernelLine line;
                         line.firstPoint = uint32_t(kernel.points.size() / 4);
                         line.closed = closed;
@@ -1666,6 +1693,7 @@ namespace yr::lw {
                             const float la = knotA[g + 1] - knotA[g], lb = knotB[g + 1] - knotB[g];
                             uint32_t c = uint32_t(((la > lb ? la : lb) / PAIR_STEP + 1.0f) * scale);
                             c = c < 1 ? 1 : c;
+                            segStart.pushBack(uint32_t(kernel.points.size() / 4) - line.firstPoint);
                             for (uint32_t j = 0; j < c; ++j) {
                                 const float f = float(j) / float(c);
                                 const vec2 pa = wa.at(knotA[g] + la * f), pb = wb.at(knotB[g] + lb * f);
@@ -1685,10 +1713,13 @@ namespace yr::lw {
                         line.count = uint32_t(kernel.points.size() / 4) - line.firstPoint;
                         if (line.count < (closed ? 3u : 2u)) {
                             kernel.points.resize(size_t(line.firstPoint) * 4);
+                            segStart.resize(segMark);
                             continue;
                         }
                         kernel.lines.pushBack(static_cast<WarpKernelLine&&>(line));
                         lineColor.pushBack(PALETTE[uint32_t(pi) % 8]);
+                        linePair.pushBack(pi);
+                        lineSegFirst.pushBack(uint32_t(segMark));
                     }
                     if (isOuter && kernel.outerBorder) {
                         // 원본 테두리(1 픽셀 안) 귀퉁이끼리 짝.
@@ -1709,6 +1740,9 @@ namespace yr::lw {
                         }
                         kernel.lines.pushBack(static_cast<WarpKernelLine&&>(line));
                         lineColor.pushBack(COLOR_UNPAIRED);
+                        linePair.pushBack(-1);
+                        lineSegFirst.pushBack(uint32_t(segStart.size()));
+                        segStart.pushBack(0);
                     }
                     region.lineCount = uint32_t(kernel.lines.size()) - region.firstLine;
                     // 둥지 검사(spec-47a §2-4): 영역 경계(첫 선)의 A 다각형에 대한 평균값 좌표(MVC)로 안쪽 선의 A 중심을 B 경계로 옮겨
@@ -1784,6 +1818,7 @@ namespace yr::lw {
                     if (isOuter) { kernel.outer = static_cast<WarpKernelRegion&&>(region); }
                     else { kernel.regions.pushBack(static_cast<WarpKernelRegion&&>(region)); }
                 }
+                lineSegFirst.pushBack(uint32_t(segStart.size()));
                 // 덮개 그리기용 사이 그림 선: kernel.lines 차례 그대로(lineColor 와 맞춤), 선 = lerp(A 점, B 점, t).
                 vertices.clear();
                 lines.clear();
@@ -1966,13 +2001,127 @@ namespace yr::lw {
                     self->foldsA += fold[0] ? 1u : 0u;
                     self->foldsB += fold[1] ? 1u : 0u;
                     self->foldBits[size_t(y) * w + x] = uint8_t((fold[0] ? 1u : 0u) | (fold[1] ? 2u : 0u));
-                    const bool a = showA && fold[0], b = showB && fold[1];
+                }
+                // 덩이(spec-47a §2-5): 접힘 픽셀의 4-이웃 연결 성분. 덩이마다 고르게 뽑은 픽셀 몇 개에서 가장 가까운 굽힌 선 점(사이 그림 자리 —
+                // 덮개 그리기용 vertices)을 격자(GRID 픽셀 칸)로 찾아 짝·닻 구간에 귀속. expect occlusion 짝이면 비트 4(회색)·오류 수에서 뺌.
+                self->blobs.clear();
+                self->blobOf.resize(n);
+                for (size_t i = 0; i < n; ++i) { self->blobOf[i] = -1; }
+                self->foldsExpA = self->foldsExpB = 0;
+                self->pairFoldA.resize(self->model.pairs.size());
+                self->pairFoldB.resize(self->model.pairs.size());
+                for (size_t q = 0; q < self->pairFoldA.size(); ++q) { self->pairFoldA[q] = self->pairFoldB[q] = 0; }
+                self->foldPick = -1;
+                self->overlayDirty = true;
+                constexpr uint32_t GRID = 16;
+                const uint32_t gw = (w + GRID - 1) / GRID, gh = (h + GRID - 1) / GRID;
+                Array<uint32_t> cellFirst, cellItems;   // 칸마다 (선, 점) — 점 번호는 vertices 번호
+                Array<uint32_t> vertexLine;
+                cellFirst.resize(size_t(gw) * gh + 1);
+                for (size_t q = 0; q < cellFirst.size(); ++q) { cellFirst[q] = 0; }
+                vertexLine.resize(self->vertices.size());
+                for (uint32_t l = 0; l < self->lines.size(); ++l) {
+                    for (uint32_t i = 0; i < self->lines[l].count; ++i) { vertexLine[self->lines[l].first + i] = l; }
+                }
+                for (const LineFillVertex& v : self->vertices) {
+                    const int cx = int(v.x) / int(GRID), cy = int(v.y) / int(GRID);
+                    if (cx < 0 || cy < 0 || cx >= int(gw) || cy >= int(gh)) { continue; }
+                    ++cellFirst[size_t(cy) * gw + cx + 1];
+                }
+                for (size_t q = 1; q < cellFirst.size(); ++q) { cellFirst[q] += cellFirst[q - 1]; }
+                cellItems.resize(cellFirst[cellFirst.size() - 1]);
+                {
+                    Array<uint32_t> fillAt;
+                    fillAt.resize(cellFirst.size());
+                    for (size_t q = 0; q < cellFirst.size(); ++q) { fillAt[q] = cellFirst[q]; }
+                    for (uint32_t vi = 0; vi < self->vertices.size(); ++vi) {
+                        const int cx = int(self->vertices[vi].x) / int(GRID), cy = int(self->vertices[vi].y) / int(GRID);
+                        if (cx < 0 || cy < 0 || cx >= int(gw) || cy >= int(gh)) { continue; }
+                        cellItems[fillAt[size_t(cy) * gw + cx]++] = vi;
+                    }
+                }
+                Array<uint32_t> stack, pix;
+                for (uint32_t y0 = 0; y0 + 1 < bh; ++y0) for (uint32_t x0 = 0; x0 + 1 < bw; ++x0) {
+                    const size_t i0 = size_t(y0) * w + x0;
+                    if (!(self->foldBits[i0] & 3u) || self->blobOf[i0] >= 0) { continue; }
+                    const int32_t id = int32_t(self->blobs.size());
+                    FoldBlob blob;
+                    pix.clear();
+                    stack.assign(1, uint32_t(i0));
+                    self->blobOf[i0] = id;
+                    while (!stack.empty()) {
+                        const uint32_t i = stack.back();
+                        stack.popBack();
+                        pix.pushBack(i);
+                        blob.countA += (self->foldBits[i] & 1u) ? 1u : 0u;
+                        blob.countB += (self->foldBits[i] & 2u) ? 1u : 0u;
+                        const uint32_t x = i % w, y = i / w;
+                        const uint32_t nb[4] = { x > 0 ? i - 1 : i, x + 2 < bw ? i + 1 : i, y > 0 ? i - w : i, y + 2 < bh ? i + w : i };
+                        for (uint32_t j : nb) {
+                            if (j != i && (self->foldBits[j] & 3u) && self->blobOf[j] < 0) {
+                                self->blobOf[j] = id;
+                                stack.pushBack(j);
+                            }
+                        }
+                    }
+                    // 가장 가까운 선 점: 덩이 픽셀 최대 8 개(고르게)에서, 격자 고리를 넓혀 가며(고리 안쪽 거리가 최선보다 멀면 멈춤).
+                    float best = 3e38f;
+                    uint32_t bestVertex = UINT32_MAX;
+                    const size_t step = pix.size() > 8 ? pix.size() / 8 : 1;
+                    for (size_t k = 0; k < pix.size(); k += step) {
+                        const float px = float(pix[k] % w) + 0.5f, py = float(pix[k] / w) + 0.5f;
+                        const int cx = int(px) / int(GRID), cy = int(py) / int(GRID);
+                        const int maxRing = int(gw > gh ? gw : gh);
+                        for (int ring = 0; ring <= maxRing; ++ring) {
+                            const float inner = float(ring > 0 ? ring - 1 : 0) * float(GRID);
+                            if (inner * inner > best) { break; }
+                            for (int gy = cy - ring; gy <= cy + ring; ++gy) for (int gx = cx - ring; gx <= cx + ring; ++gx) {
+                                if (gx < 0 || gy < 0 || gx >= int(gw) || gy >= int(gh)) { continue; }
+                                if (gx != cx - ring && gx != cx + ring && gy != cy - ring && gy != cy + ring) { continue; }
+                                const size_t cell = size_t(gy) * gw + gx;
+                                for (uint32_t it = cellFirst[cell]; it < cellFirst[cell + 1]; ++it) {
+                                    const LineFillVertex& v = self->vertices[cellItems[it]];
+                                    const float d = (v.x - px) * (v.x - px) + (v.y - py) * (v.y - py);
+                                    if (d < best) {
+                                        best = d;
+                                        bestVertex = cellItems[it];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (bestVertex != UINT32_MAX) {
+                        blob.line = int(vertexLine[bestVertex]);
+                        blob.point = bestVertex - self->lines[size_t(blob.line)].first;
+                        const int pi = size_t(blob.line) < self->linePair.size() ? self->linePair[size_t(blob.line)] : -1;
+                        if (pi >= 0 && size_t(pi) < self->model.pairs.size()) {
+                            blob.expected = self->model.pairs[size_t(pi)].expectOcclusion;
+                            if (!blob.expected) {
+                                self->pairFoldA[size_t(pi)] += blob.countA;
+                                self->pairFoldB[size_t(pi)] += blob.countB;
+                            }
+                        }
+                    }
+                    if (blob.expected) {
+                        for (uint32_t i : pix) { self->foldBits[i] |= 4u; }
+                        self->foldsA -= blob.countA;
+                        self->foldsB -= blob.countB;
+                        self->foldsExpA += blob.countA;
+                        self->foldsExpB += blob.countB;
+                    }
+                    self->blobs.pushBack(blob);
+                }
+                // 칠하기: A 빨강·B 초록·둘 다 노랑, 의도된 것(비트 4)은 회색.
+                for (size_t i = 0; i < n; ++i) {
+                    const uint8_t fb = self->foldBits[i];
+                    const bool a = showA && (fb & 1u), b = showB && (fb & 2u);
                     if (!a && !b) { continue; }
-                    uint8_t* p = &self->foldPixels[(size_t(y) * w + x) * 4];
-                    p[0] = a ? 255 : 30;
-                    p[1] = b ? 220 : 30;
-                    p[2] = 30;
-                    p[3] = 170;
+                    uint8_t* px = &self->foldPixels[i * 4];
+                    const bool gray = (fb & 4u) != 0;
+                    px[0] = gray ? 150 : (a ? 255 : 30);
+                    px[1] = gray ? 150 : (b ? 220 : 30);
+                    px[2] = gray ? 150 : 30;
+                    px[3] = 170;
                 }
                 TextureCreationOptions to;
                 to.width = w;
@@ -2097,6 +2246,36 @@ namespace yr::lw {
                         const uint32_t first = uint32_t(pts.size());
                         for (uint32_t i = 0; i < l.count; ++i) { pts.pushBack(vec2(vertices[l.first + i].x + o.x, vertices[l.first + i].y + o.y)); }
                         ranges.pushBack({ first, l.count, lineColor[k], l.closed, 2.0f });
+                    }
+                }
+                if (foldPick >= 0 && size_t(foldPick) < blobs.size() && blobs[size_t(foldPick)].line >= 0 && size_t(blobs[size_t(foldPick)].line) < lines.size() &&
+                    size_t(blobs[size_t(foldPick)].line) + 1 < lineSegFirst.size()) {
+                    // 고른 접힘 덩이: 가까운 선의 닻 구간을 A·B·결과 칸에 흰색 굵게(닫힌 선의 마지막 구간은 처음 점까지).
+                    const FoldBlob& fb = blobs[size_t(foldPick)];
+                    const uint32_t l = uint32_t(fb.line);
+                    const LineFillLine& ln = lines[l];
+                    uint32_t s0 = 0, s1 = ln.count;
+                    for (uint32_t q = lineSegFirst[l]; q < lineSegFirst[l + 1]; ++q) {
+                        if (segStart[q] <= fb.point) {
+                            s0 = segStart[q];
+                            s1 = q + 1 < lineSegFirst[l + 1] ? segStart[q + 1] + 1 : ln.count;
+                        }
+                    }
+                    const bool wrap = ln.closed && s1 >= ln.count;
+                    s1 = s1 > ln.count ? ln.count : s1;
+                    const WarpKernelLine& kl = kernel.lines[l];
+                    for (uint32_t pane = 0; pane < 3; ++pane) {
+                        const vec2 o = paneOrigin(pane);
+                        const uint32_t first = uint32_t(pts.size());
+                        for (uint32_t i = s0; i < s1 + (wrap ? 1u : 0u); ++i) {
+                            const uint32_t ii = i % ln.count;
+                            if (pane == P_RESULT) { pts.pushBack(vec2(vertices[ln.first + ii].x + o.x, vertices[ln.first + ii].y + o.y)); }
+                            else {
+                                const float* kp = &kernel.points[size_t(kl.firstPoint + ii) * 4 + pane * 2];
+                                pts.pushBack(vec2(kp[0] + o.x, kp[1] + o.y));
+                            }
+                        }
+                        ranges.pushBack({ first, uint32_t(pts.size()) - first, COLOR_SELECT, false, 4.0f });
                     }
                 }
                 Array<Polyline> polys;
@@ -2787,7 +2966,20 @@ namespace yr::lw {
             bool beginStroke(const vec2& cur) {
                 vec2 local;
                 const int s = paneAt(toWorld(cur), &local);
-                if (s < 0) { return false; }
+                if (s < 0) {
+                    // 결과 칸: 그 픽셀의 접힘 덩이를 고름(없으면 고름 풂) — 짝·닻 구간 강조(spec-47a §2-5). 누름은 옮기기로 그대로 감.
+                    const vec2 o = paneOrigin(P_RESULT);
+                    const vec2 wp = toWorld(cur);
+                    const int x = int(std::floor(wp.x - o.x)), y = int(std::floor(wp.y - o.y));
+                    if (x >= 0 && y >= 0 && uint32_t(x) < boxWidth && uint32_t(y) < boxHeight && foldsKnown && blobOf.size() == size_t(canvasWidth) * canvasHeight) {
+                        const int b = blobOf[size_t(y) * canvasWidth + uint32_t(x)];
+                        if (b != foldPick) {
+                            foldPick = b;
+                            overlayDirty = true;
+                        }
+                    }
+                    return false;
+                }
                 liveSide = s;
                 pressLocal = local;
                 pressMoved = false;
@@ -3408,6 +3600,50 @@ namespace yr::lw {
                                   unsigned(std::lround(cyclesSlider->value())));
                 }
                 String s = line;
+                if (foldsKnown && (foldsExpA > 0 || foldsExpB > 0)) {
+                    char ex[96];
+                    std::snprintf(ex, sizeof(ex), " · 의도된(가림) A %u · B %u", foldsExpA, foldsExpB);
+                    s += ex;
+                }
+                if (foldsKnown) {
+                    // 짝별 오류 접힘 수: 많은 차례로 6 개까지.
+                    int top[6] = { -1, -1, -1, -1, -1, -1 };
+                    for (int q = 0; q < int(pairFoldA.size()); ++q) {
+                        const uint32_t v = pairFoldA[size_t(q)] + pairFoldB[size_t(q)];
+                        if (v == 0) { continue; }
+                        for (int k = 0; k < 6; ++k) {
+                            if (top[k] < 0 || v > pairFoldA[size_t(top[k])] + pairFoldB[size_t(top[k])]) {
+                                for (int m = 5; m > k; --m) { top[m] = top[m - 1]; }
+                                top[k] = q;
+                                break;
+                            }
+                        }
+                    }
+                    if (top[0] >= 0) {
+                        s += "\n짝별 접힘:";
+                        for (int k = 0; k < 6 && top[k] >= 0; ++k) {
+                            char one[64];
+                            std::snprintf(one, sizeof(one), " p%d A %u·B %u", top[k], pairFoldA[size_t(top[k])], pairFoldB[size_t(top[k])]);
+                            s += one;
+                        }
+                    }
+                    if (foldPick >= 0 && size_t(foldPick) < blobs.size()) {
+                        const FoldBlob& fb = blobs[size_t(foldPick)];
+                        const int pi = fb.line >= 0 && size_t(fb.line) < linePair.size() ? linePair[size_t(fb.line)] : -1;
+                        uint32_t seg = 0;
+                        if (fb.line >= 0 && size_t(fb.line) + 1 < lineSegFirst.size()) {
+                            for (uint32_t q = lineSegFirst[size_t(fb.line)]; q < lineSegFirst[size_t(fb.line) + 1]; ++q) {
+                                if (segStart[q] <= fb.point) { seg = q - lineSegFirst[size_t(fb.line)]; }
+                            }
+                        }
+                        char pick[128];
+                        if (pi >= 0) {
+                            std::snprintf(pick, sizeof(pick), "\n고른 덩이: 짝 p%d 닻 구간 %u · A %u · B %u%s", pi, seg, fb.countA, fb.countB, fb.expected ? " (의도된 가림)" : "");
+                        }
+                        else { std::snprintf(pick, sizeof(pick), "\n고른 덩이: 테두리 · A %u · B %u", fb.countA, fb.countB); }
+                        s += pick;
+                    }
+                }
                 {
                     char perf[96];
                     std::snprintf(perf, sizeof(perf), "\n프레임 %.1f ms · update %.1f ms", intervalEma, updateEma);
