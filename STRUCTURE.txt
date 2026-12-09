@@ -1059,7 +1059,7 @@ node UI_CORE
 
 node UI_COMPONENTS
   what  기본 성분(Panel·Text·Image·Button·Check·Slider·Progress·ScrollList·Dropdown·Option)
-  needs UI_CORE FONT STRING_TABLE ALGORITHM
+  needs UI_CORE UI_SYNTAX FONT STRING_TABLE ALGORITHM   # UI_SYNTAX: 헤더의 TextArea 가 SyntaxTable 을 씀
   file  src/ui/yr_ui_components.h src/ui/yr_ui_components.cpp src/ui/yr_ui_registry.cpp   # registry.cpp 는 성분 등록표
   test  gpu/ui gpu/uiperf
   work  P
@@ -1088,9 +1088,16 @@ node UI_TEXT_INPUT
   test  gpu/inputgen   # 합성 입력(spec-42 IG-0)으로 입력칸이 받는 쪽 — 손조합기·한/영 키·android 입력칸은 손 확인으로 남음(P 남은 것)
   work  P ME
 
+node UI_SYNTAX
+  what  글 색칠(공통 렉서 lexSyntaxLine + 언어 표 SyntaxTable — 내장 GLSL·JSON·JI, spec-48 ME4)
+  needs CONTAINERS
+  file  src/ui/yr_ui_syntax.h src/ui/yr_ui_syntax.cpp
+  test  unit/syntax
+  work  ME
+
 node UI_TEXT_AREA
   what  여러 줄 글 편집기(TextArea — 줄 배열·되돌리기·고정폭 칸 배치·보이는 줄만 그리기·스크롤 막대, spec-48 ME)
-  needs UI_TEXT_INPUT UI_COMPONENTS UI_CORE FONT TIME ALGORITHM
+  needs UI_TEXT_INPUT UI_COMPONENTS UI_CORE UI_SYNTAX FONT TIME ALGORITHM
   sym   src/ui/yr_ui_components.h TextArea TextPosition
   sym   src/ui/yr_ui_components.cpp TextArea::* TEXT_AREA_WIDE
   test  gpu/textarea gpu/textareainput   # 편집 CPU 검사·그림·합성 입력 — 실제 IME·android 손 확인은 남은 것

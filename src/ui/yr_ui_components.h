@@ -76,6 +76,9 @@
 //   tab-size         탭 멈춤 칸 수(기본 4).   insert-spaces  true(기본) 면 Tab 이 공백을, false 면 탭 문자를 넣음.
 //   undo-limit       되돌리기 묶음 수 한도(기본 1000, 0 이면 끔).
 //   caret-color·selection-color   input 과 같음.   scrollbar-color  기본 "#FFFFFF60".   scrollbar-width  막대 굵기(UI 단위, 기본 6).
+//   syntax           색칠 표 이름(spec-48 ME4 — glsl·json·ji, 없으면 색칠 없음, ui/yr_ui_syntax.h). 코드의 TextArea::setSyntax 가 앞섭니다.
+//   syntax-keyword·syntax-type·syntax-builtin·syntax-number·syntax-string·syntax-comment·syntax-preprocessor·syntax-operator
+//                    종류별 글자 색(없는 종류는 text-color). 조합 중 글은 늘 text-color.
 //
 // 툴 바탕 성분(spec-17 T1 — 게임에도 씀):
 // split     자식 둘을 나란히 놓고 그 사이 손잡이를 끌어 비율을 바꿈(ui::Split). 셋째부터의 자식은 크기 0, 하나뿐이면 그것이 내용 상자를 채움.
@@ -122,6 +125,7 @@
 #include "../core/yr_gfx_resource.h"
 #include "../font/yr_text_layout.h"
 #include "yr_ui_element.h"
+#include "yr_ui_syntax.h"
 
 namespace yr {
     class Font;
@@ -452,6 +456,10 @@ namespace yr::ui {
         float scrollY() const noexcept { return scrollY_; }
         void setScroll(float x, float y);
         Rect caretRect() const override;
+        /// 색칠 표(spec-48 ME4). nullptr 이면 색칠 없음. 표는 이 성분보다 오래 살아야 합니다(내장 표 SYNTAX_GLSL 꼴은 늘 삶).
+        /// 코드가 정한 것이 syntax 속성보다 앞섭니다(속성 글이 바뀌면 다시 속성을 따름).
+        void setSyntax(const SyntaxTable* table);
+        const SyntaxTable* syntax() const noexcept { return syntax_; }
 
     protected:
         void onPropertiesResolved() override;
@@ -525,6 +533,16 @@ namespace yr::ui {
         TextPosition clickAt_, dragFrom_, dragTo_;   // 누른 자리와 그 단위(낱말·줄)의 처음·끝
         bool hasPreferred_ = false;       // 위·아래 이동의 칸 위치
         float preferredCell_ = 0;
+        // 색칠(ME4): 줄마다 끝 상태(lexSyntaxLine), 다시 읽을 첫 줄과 그 편집이 닿은 마지막 줄(여기까지는 끝 상태가 같아도 계속 읽음).
+        // 그리기가 보이는 줄까지만 읽고, 끝 상태가 같아지면 멈춥니다(같아지기 전에 보이는 줄이 끝나면 다음 줄부터 남겨 둠).
+        const SyntaxTable* syntax_ = nullptr;
+        String syntaxName_;               // 마지막으로 따른 syntax 속성 글
+        mutable Array<uint8_t> lineStates_;
+        mutable uint32_t syntaxFrom_ = 0, syntaxTo_ = 0;
+        mutable bool syntaxDirty_ = false;
+        mutable Array<SyntaxKind> kinds_; // 그리기 줄 하나의 종류(재사용)
+        uint32_t syntaxColors_[SYNTAX_KIND_COUNT] = {};
+        uint32_t hasSyntaxColor_ = 0;     // 종류마다 비트(없으면 text-color)
     };
 
     class Split : public Element {

@@ -7,8 +7,12 @@
 // 장면(지움 (16, 24, 40), 상자 배경 #202830, 글 #E0E0E0):
 //   view  300×120, padding 4. 열두 줄(세로 넘침)과 긴 줄(가로 넘침), 탭·한글. 포커스 없음, 선택 (0,4)~(1,5).
 //   edit  300×120, padding 4. 편집 검사 뒤 글을 바꾸고 포커스 + 긴 줄 끝 캐럿(가로 스크롤) + 조합 중 「한」.
+//   code  300×162, padding 4, syntax="glsl"(ME4) — 꼴 초록·키워드 빨강·수 노랑·주석 파랑, 연산자·이름은 text-color. 한 번 그린 뒤 줄 2 머리에
+//         「k\n/*」 를 붙여 넣어(넣은 첫 줄 「k」 는 끝 상태가 그대로라도 넣은 줄 끝까지 읽어야 함) 줄 3~5 가 주석으로 바뀌고(끝 상태가 아래로
+//         번짐) 「*/」 뒤와 줄 6 은 원래 색인지 봅니다(부분 다시 읽기).
 // 그림 검사(성분 차 TOLERANCE 이하 — 칸·줄 자리는 caretRect 로 잼): 선택 사각형(탭 칸·줄 끝 줄바꿈 칸 — 글자 없는 칸)과 선택 밖, 글자 칸에 잉크가
-//   있고 공백 칸은 비어 있음, 한글이 두 칸의 가운데(잉크 범위), 오른쪽·왼쪽 패딩에 글이 새지 않음(가로 스크롤 양쪽), 막대 엄지, 캐럿, 조합 밑줄.
+//   있고 공백 칸은 비어 있음, 한글이 두 칸의 가운데(잉크 범위), 오른쪽·왼쪽 패딩에 글이 새지 않음(가로 스크롤 양쪽), 막대 엄지, 캐럿, 조합 밑줄,
+//   code 글자 칸의 가장 진한 픽셀이 어느 색에 가장 가까운지(바탕에서 그 색 쪽으로 섞인 꼴).
 #include "yr_gputest.h"
 #include "yr_gputest_textarea_yrpack.h"
 #include "../../src/core/yr_gfx.h"
@@ -43,7 +47,15 @@ namespace yr {
             "            width=\"300\" height=\"120\" padding=\"4\" margin=\"20 0 0 20\" focusable=\"true\"/>\n"
             "  <textarea id=\"edit\" font=\"ta/mono ta/kr\" font-mode=\"bitmap\" font-size=\"16\" text-color=\"#e0e0e0\" background=\"#202830\"\n"
             "            width=\"300\" height=\"120\" padding=\"4\" margin=\"20 0 0 340\" focusable=\"true\"/>\n"
+            "  <textarea id=\"code\" font=\"ta/mono ta/kr\" font-mode=\"bitmap\" font-size=\"16\" text-color=\"#e0e0e0\" background=\"#202830\"\n"
+            "            width=\"300\" height=\"162\" padding=\"4\" margin=\"160 0 0 20\" focusable=\"true\" syntax=\"glsl\"\n"
+            "            syntax-type=\"#60ff60\" syntax-keyword=\"#ff6060\" syntax-number=\"#ffff40\" syntax-comment=\"#6080ff\"/>\n"
             "</ui>\n";
+
+        // 색칠 상자: 줄 2 머리에 「k\n/*」 를 붙이기 전
+        const char* const CODE_TEXT = "vec4 a = 1.0;\nout b; // c\nx\ny\n*/ vec4 z;\nout w;";
+        // 칸 색: 0 글(text-color), 1 꼴, 2 키워드, 3 수, 4 주석
+        const uint8_t CODE_COLORS[5][3] = { { 0xE0, 0xE0, 0xE0 }, { 0x60, 0xFF, 0x60 }, { 0xFF, 0x60, 0x60 }, { 0xFF, 0xFF, 0x40 }, { 0x60, 0x80, 0xFF } };
 
         // 열두 줄: 0 "int main() {", 1 탭 + 한글 주석, 2 긴 줄(가로 넘침), 3~11 짧은 줄
         const char* const VIEW_TEXT =
@@ -97,7 +109,9 @@ namespace yr {
                 root.setTarget(ui::Rect{ 0, 0, 640, 360 });
                 view = static_cast<ProbeArea*>(root.find("view"));
                 edit = static_cast<ProbeArea*>(root.find("edit"));
-                if (!view || !edit) { YR_LOG("[textarea] no textarea\n"); return false; }
+                code = static_cast<ProbeArea*>(root.find("code"));
+                if (!view || !edit || !code) { YR_LOG("[textarea] no textarea\n"); return false; }
+                if (code->syntax() != &ui::SYNTAX_GLSL || view->syntax() != nullptr) { YR_LOG("[textarea] syntax property\n"); return false; }
                 root.update();
                 if (!checkEditing()) { return false; }
 
@@ -128,6 +142,17 @@ namespace yr {
                 if (std::fabs(view->caretRect().x - (originX + 20 * cell)) > 1e-3f) { YR_LOG("[textarea] wide width\n"); return false; }
                 view->setCaret(ui::TextPosition{ 0, 4 }, false);
                 view->setCaret(ui::TextPosition{ 1, 5 }, true);
+
+                // 색칠: 한 번 그려 끝 상태를 채운 뒤 줄 2 머리에 「k\n/*」 붙이기(그리기가 고친 줄부터 다시 읽음)
+                code->setProperty("text", CODE_TEXT);
+                root.update();
+                root.buildDrawList(&list);
+                root.setFocus(code);
+                code->setCaret(ui::TextPosition{ 2, 0 }, false);
+                code->paste("k\n/*");
+                if (code->lineCount() != 7 || code->line(3).size() != 3) { YR_LOG("[textarea] code edit\n"); return false; }
+                code->setCaret(ui::TextPosition{ 0, 0 }, false);
+                codeOrigin = code->caretRect();
 
                 root.setFocus(edit);
                 edit->setCaret(ui::TextPosition{ 2, 1000 }, false);   // 줄 끝으로 잘림 → 가로 스크롤
@@ -258,6 +283,46 @@ namespace yr {
                     if (n < 10) {
                         if (fails < 16) { YR_LOG("[textarea] f%u composition glyph ink %u\n", frame, n); }
                         ++fails;
+                    }
+                }
+                // code: 칸의 가장 진한 픽셀(바탕과 성분 차가 가장 큰 것)이 바탕에서 어느 색 쪽으로 섞였는지(최소 제곱 섞임 비 + 남는 차)
+                {
+                    const struct { uint32_t c, line, color; const char* what; } kinds[] = {
+                        { 0, 0, 1, "type vec4" }, { 5, 0, 0, "text a" }, { 7, 0, 0, "operator =" }, { 9, 0, 3, "number 1.0" },
+                        { 0, 1, 2, "keyword out" }, { 7, 1, 4, "line comment" },
+                        { 0, 2, 0, "pasted k" }, { 0, 3, 4, "pasted /*" }, { 2, 3, 4, "x in comment" }, { 0, 4, 4, "y in comment" },
+                        { 0, 5, 4, "*/ closes" }, { 3, 5, 1, "type after */" }, { 0, 6, 2, "keyword after comment" },
+                    };
+                    for (const auto& k : kinds) {
+                        const float x0 = codeOrigin.x + float(k.c) * cell, y0 = codeOrigin.y + float(k.line) * lineH;
+                        int best = -1, bx = 0, by = 0;
+                        for (int y = int(std::floor(y0)); y < int(std::ceil(y0 + lineH)); ++y) {
+                            for (int x = int(std::floor(x0)); x < int(std::ceil(x0 + cell)); ++x) {
+                                const uint8_t* p = at(x, y);
+                                int d = 0;
+                                for (int c = 0; c < 3; ++c) { d = yr::max(d, std::abs(int(p[c]) - int(BG[c]))); }
+                                if (d > best) { best = d; bx = x; by = y; }
+                            }
+                        }
+                        int pick = -1;
+                        float pickErr = 1e9f;
+                        const uint8_t* p = at(bx, by);
+                        for (int m = 0; m < 5; ++m) {
+                            float dot = 0, len = 0;
+                            for (int c = 0; c < 3; ++c) {
+                                const float cc = float(CODE_COLORS[m][c]) - float(BG[c]);
+                                dot += (float(p[c]) - float(BG[c])) * cc;
+                                len += cc * cc;
+                            }
+                            const float a = dot / len;
+                            float err = 0;
+                            for (int c = 0; c < 3; ++c) { err = yr::max(err, std::fabs(float(p[c]) - (float(BG[c]) + a * (float(CODE_COLORS[m][c]) - float(BG[c]))))); }
+                            if (err < pickErr) { pickErr = err; pick = m; }
+                        }
+                        if (best < 80 || pick != int(k.color)) {
+                            if (fails < 16) { YR_LOG("[textarea] f%u code %s (%d,%d) got %u %u %u -> %d want %u\n", frame, k.what, bx, by, p[0], p[1], p[2], pick, k.color); }
+                            ++fails;
+                        }
                     }
                 }
                 if (fails) { YR_LOG("[textarea] f%u %u failed\n", frame, fails); }
@@ -523,8 +588,10 @@ namespace yr {
             AssetRef<ui::Document> document;
             ProbeArea* view = nullptr;
             ProbeArea* edit = nullptr;
+            ProbeArea* code = nullptr;
             float originX = 0, originY = 0, cell = 0, lineH = 0;
             ui::Rect editCaret{};
+            ui::Rect codeOrigin{};   // code 의 (0,0) 캐럿 — 칸 자리 원점
         };
     }
 

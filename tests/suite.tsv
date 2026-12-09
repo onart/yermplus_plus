@@ -189,6 +189,7 @@ unit	shaderstrip	-	-	-	-	-	-	tools/yr_shaderc,tools/yr_pack	-	셰이더 블롭 �
 unit	textconvert	-	-	-	-	-	-	-	-	바탕 TEXT_CONVERT 자기 시험(contract, spec-11 M0)
 unit	path	-	-	-	-	-	-	-	-	바탕 PATH 자기 시험(contract, spec-11 M0)
 unit	textmirror	-	-	-	-	-	-	-	-	IME 버퍼 거울(TEXT_INPUT — android 입력칸 지우기 R2·조합 R4)
+unit	syntax	-	-	-	-	-	-	-	-	글 색칠 렉서·내장 표(UI_SYNTAX — spec-48 ME4)
 unit	inputgen	-	-	-	-	-	-	-	-	합성 입력 자리(spec-42 IG-0): 질의·KeyInput 차례·콜백·터치·조합·클립보드·프레임 나눔·실제 입력 막기, 실제 길과 같은 상태(창 없음)
 unit	inputreplay	-	-	-	-	-	-	-	-	입력 녹화·재생(spec-42 IG-1): 녹화 붙잡기(종류·안 남기는 것·모두 떼기·클립보드·프레임)·저장/읽기·같은 dt 재생 상태 해시·다른 dt 차례·seek·restoreInputState(창 없음)
 unit	inputbehavior	-	-	-	-	-	-	-	-	입력 ↔ 행동 트리(spec-42 IG-2): 각본 빌더(프레임·dt·거절·탭/클릭/글)·각본 재생 잎(끝에 SUCCESS·중단/죽음에 모두 떼기·창 없음/짓기 실패 FAILURE)·InputBoard(바뀐 것만·커서 처음·탭 기준·풀기/소멸/이동 뗌)(창 없음)

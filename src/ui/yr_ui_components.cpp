@@ -1672,6 +1672,12 @@ namespace yr::ui {
         return true;
     }
 
+    void TextArea::setSyntax(const SyntaxTable* table) {
+        syntax_ = table;
+        lineStates_.clear();   // 그리기가 처음부터 다시 읽음
+        markDrawDirty();
+    }
+
     void TextArea::setScroll(float x, float y) {
         scrollX_ = yr::max(0.0f, x);
         scrollY_ = yr::max(0.0f, y);
@@ -1700,6 +1706,8 @@ namespace yr::ui {
         tail.assign(lines_[b.line].data() + b.column, lines_[b.line].size() - b.column);
         lines_[a.line].erase(lines_[a.line].begin() + a.column, lines_[a.line].end());
         if (b.line > a.line) { lines_.erase(lines_.begin() + a.line + 1, lines_.begin() + b.line + 1); }
+        const bool states = lineStates_.size() == lines_.size() + (b.line - a.line);   // 색칠 상태가 줄과 맞물려 있으면 같이 고침
+        if (states && b.line > a.line) { lineStates_.erase(lineStates_.begin() + a.line + 1, lineStates_.begin() + b.line + 1); }
         uint32_t l = a.line;
         size_t start = 0;
         for (size_t i = 0; i <= count; ++i) {
@@ -1707,10 +1715,23 @@ namespace yr::ui {
             lines_[l].insert(lines_[l].end(), chars + start, chars + i);
             if (i == count) { break; }
             lines_.insert(lines_.begin() + l + 1, Array<char32_t>());
+            if (states) { lineStates_.insert(lineStates_.begin() + l + 1, uint8_t(0)); }
             ++l;
             start = i + 1;
         }
         const TextPosition end{ l, uint32_t(lines_[l].size()) };
+        // 색칠: a.line 부터 다시 읽음. 앞에 남은 범위의 끝은 줄 수가 바뀐 만큼 옮김.
+        if (syntaxDirty_) {
+            const int64_t moved = syntaxTo_ > b.line ? int64_t(syntaxTo_) + int64_t(l) - int64_t(b.line) : int64_t(syntaxTo_);
+            syntaxFrom_ = yr::min(syntaxFrom_, a.line);
+            syntaxTo_ = uint32_t(yr::max(moved, int64_t(l)));
+        }
+        else {
+            syntaxFrom_ = a.line;
+            syntaxTo_ = l;
+            syntaxDirty_ = true;
+        }
+        if (!states) { lineStates_.clear(); }   // 맞물리지 않았으면 그리기가 처음부터 다시 만듦
         lines_[l].insert(lines_[l].end(), tail.begin(), tail.end());
         // 되돌리기 기록
         if (record != Record::NONE) {
@@ -1804,14 +1825,14 @@ namespace yr::ui {
         // 조합 중 글은 캐럿 줄을 그만큼 늘림(줄 끝에서 조합하면 그 칸까지 스크롤되게)
         uint32_t compCells = 0;
         for (char32_t c : comp_) {
-            uint32_t w = 1;
+            uint32_t cw = 1;
             if (c >= 0x1100) {
                 for (const auto& range : TEXT_AREA_WIDE) {
                     if (c < range[0]) { break; }
-                    if (c <= range[1]) { w = 2; break; }
+                    if (c <= range[1]) { cw = 2; break; }
                 }
             }
-            compCells += w;
+            compCells += cw;
         }
         const uint32_t caretLineCells = compCells ? cellOf(caret_.line, uint32_t(lines_[caret_.line].size())) + compCells : 0;
         p.contentWidth = float(yr::max(maxCells_, caretLineCells) + 1) * p.cell;
@@ -1941,6 +1962,7 @@ namespace yr::ui {
             hasPreferred_ = false;
             textValid_ = false;
             maxCellsValid_ = false;
+            lineStates_.clear();
             markDrawDirty();
         }
         Text::onPropertiesResolved();
@@ -1952,6 +1974,36 @@ namespace yr::ui {
         scrollbarColor_ = 0x60FFFFFFu;
         scrollbarWidth_ = 6;
         maxCellsValid_ = false;   // 탭 폭이 바뀌었을 수 있음
+        // 색칠 표: 속성 글이 바뀔 때만 따름(코드의 setSyntax 가 앞섬)
+        {
+            const StringView v = property("syntax", &found);
+            const StringView now = found ? v : StringView();
+            if (now != syntaxName_) {
+                syntaxName_.assign(now.data(), now.size());
+                syntax_ = now.empty() ? nullptr : findSyntax(now);
+                if (!now.empty() && !syntax_) { LOGWITH("ui: bad value", type(), id(), "syntax", now); }
+                lineStates_.clear();
+            }
+        }
+        // 종류별 색(없으면 text-color)
+        {
+            static const char* const NAMES[SYNTAX_KIND_COUNT] = { nullptr, "syntax-keyword", "syntax-type", "syntax-builtin", "syntax-number",
+                                                                  "syntax-string", "syntax-comment", "syntax-preprocessor", "syntax-operator" };
+            hasSyntaxColor_ = 0;
+            for (uint32_t k = 1; k < SYNTAX_KIND_COUNT; ++k) {
+                const StringView v = property(NAMES[k], &found);
+                if (!found) { continue; }
+                float c[4];
+                if (!Values::parseColor(v, c)) {
+                    LOGWITH("ui: bad value", type(), id(), NAMES[k], v);
+                    continue;
+                }
+                uint32_t rgba = 0;
+                for (int i = 0; i < 4; ++i) { rgba |= uint32_t(std::lround(c[i] * 255.0f)) << (8 * i); }
+                syntaxColors_[k] = rgba;
+                hasSyntaxColor_ |= 1u << k;
+            }
+        }
         for (const char* name : { "tab-size", "insert-spaces", "undo-limit", "caret-color", "selection-color", "scrollbar-color", "scrollbar-width" }) {
             const StringView n = name;
             const StringView v = property(n, &found);
@@ -2031,6 +2083,34 @@ namespace yr::ui {
         const bool sel = lo.line != hi.line || lo.column != hi.column;
         const float left = p.x - scrollX_;
         const uint32_t tab = yr::max(1u, tabSize_);
+        // 색칠 끝 상태: 줄과 맞물리지 않았으면 처음부터. 다시 읽을 첫 줄부터 보이는 마지막 줄까지 읽되, 편집이 닿은 줄을 지나 끝 상태가
+        // 전과 같아지면 멈춤(아래는 그대로 맞음). 보이는 줄이 먼저 끝나면 그다음 줄부터 남겨 둠.
+        if (syntax_) {
+            if (lineStates_.size() != lines_.size()) {
+                lineStates_.assign(lines_.size(), uint8_t(0xFF));   // 어느 상태와도 다름 — 끝까지 읽게
+                syntaxFrom_ = 0;
+                syntaxTo_ = lastLine;
+                syntaxDirty_ = true;
+            }
+            if (syntaxDirty_ && syntaxFrom_ <= last) {
+                bool done = true;
+                for (uint32_t l = syntaxFrom_; l < lines_.size(); ++l) {
+                    const Array<char32_t>& ln = lines_[l];
+                    kinds_.resize(ln.size());
+                    const uint8_t s = lexSyntaxLine(*syntax_, ln.data(), ln.size(), l ? lineStates_[l - 1] : uint8_t(0), kinds_.data());
+                    const bool same = s == lineStates_[l];
+                    lineStates_[l] = s;
+                    if (l >= syntaxTo_ && same) { break; }
+                    if (l == last && l + 1 < lines_.size()) {
+                        syntaxFrom_ = l + 1;   // 보이지 않는 아래는 다음에(그 줄은 끝 상태가 같아도 한 번은 읽음)
+                        syntaxTo_ = yr::max(syntaxTo_, l + 1);
+                        done = false;
+                        break;
+                    }
+                }
+                if (done) { syntaxDirty_ = false; }
+            }
+        }
         for (uint32_t l = first; l <= last; ++l) {
             const float top = p.y + float(l) * p.lineHeight - scrollY_;
             const Array<char32_t>& ln = lines_[l];
@@ -2047,16 +2127,27 @@ namespace yr::ui {
                     list->add(*this, q);
                 }
             }
+            // 색칠 종류(보이는 줄만 — 앞 줄 끝 상태에서 읽음)
+            if (syntax_) {
+                kinds_.resize(ln.size());
+                lexSyntaxLine(*syntax_, ln.data(), ln.size(), l ? lineStates_[l - 1] : uint8_t(0), kinds_.data());
+            }
             // 글자. 조합 중 글은 캐럿 자리에 끼워 보이고(뒤 글자는 그만큼 밀림) 밑줄을 긋습니다.
             const uint32_t m = l == caret_.line ? uint32_t(comp_.size()) : 0u;
             const uint32_t total = uint32_t(ln.size()) + m;
             uint32_t cell = 0, compStart = 0, compEnd = 0;
             for (uint32_t k = 0; k < total; ++k) {
                 const bool inComp = m && k >= caret_.column && k < caret_.column + m;
-                const char32_t c = inComp ? comp_[k - caret_.column] : ln[k < caret_.column || !m ? k : k - m];
+                const uint32_t at = k < caret_.column || !m ? k : k - m;   // 줄 안 자리(조합 글이 아니면)
+                const char32_t c = inComp ? comp_[k - caret_.column] : ln[at];
+                uint32_t ink = color_;
+                if (syntax_ && !inComp) {
+                    const uint32_t kind = uint32_t(kinds_[at]);
+                    if (hasSyntaxColor_ & (1u << kind)) { ink = syntaxColors_[kind]; }
+                }
                 if (m && k == caret_.column) { compStart = cell; }
                 uint32_t w = 1;
-                if (c == U'	') { w = tab - cell % tab; }
+                if (c == U'\t') { w = tab - cell % tab; }
                 else if (c >= 0x1100) {
                     for (const auto& range : TEXT_AREA_WIDE) {
                         if (c < range[0]) { break; }
@@ -2070,7 +2161,7 @@ namespace yr::ui {
                     if (m && k < caret_.column) { compStart = compEnd = 0; }   // 조합이 상자 밖
                     break;
                 }
-                if (c == U'	' || c == U' ' || x + float(w) * p.cell < box.x) { continue; }
+                if (c == U'\t' || c == U' ' || x + float(w) * p.cell < box.x) { continue; }
                 // 글자를 가진 첫 글꼴(굽기가 있는 것). 대신 쓴 글꼴(한글 등)은 칸 가운데에.
                 for (uint32_t fi = 0; fi < fontCount_; ++fi) {
                     if (!fonts_[fi] || p.strikes[fi] == FONT_NO_STRIKE) { continue; }
@@ -2079,7 +2170,7 @@ namespace yr::ui {
                     if (g == FONT_NO_GLYPH) { continue; }
                     const float adv = float(font.glyph(g).advance) * (p.size / float(font.unitsPerEm()));
                     const float pen = fi == 0 ? x : x + (float(w) * p.cell - adv) * 0.5f;
-                    list->addGlyph(*this, font, p.strikes[fi], g, pen, top + p.ascent, p.size, color_, &box);
+                    list->addGlyph(*this, font, p.strikes[fi], g, pen, top + p.ascent, p.size, ink, &box);
                     break;
                 }
             }
