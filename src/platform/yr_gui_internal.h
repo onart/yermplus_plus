@@ -78,6 +78,14 @@ namespace yr::detail {
     void waitWindowEvents(TimePoint until, bool timed);
     /// 잠든 waitWindowEvents 를 깨웁니다. 아무 스레드에서나(Context::wake).
     void signalWindowEvents();
+#if defined(YR_PLATFORM_WEB)
+    /// 웹의 잠(spec-49 EL). 막아 기다릴 수 없어 메인 루프를 멈추고 timed 면 until 에 다시 켜는 타이머를 겁니다. 잤으면 true —
+    /// 부른 tick 은 그대로 끝내고, 다시 켜진 뒤의 tick 이 사건을 처리합니다. 예정 시각이 지났거나 창이 닫히는 중이면 false.
+    /// 웹에서는 waitWindowEvents 대신 이것을 씁니다.
+    bool pauseWindowEvents(TimePoint until, bool timed);
+    /// JS 쪽 값(숨긴 입력칸 글·놓은 파일·클립보드·파일 고르기·캔버스 크기)이 와서 깨웠는지. 읽으면 내립니다.
+    bool takeWebWake();
+#endif
 
 #if defined(YR_PLATFORM_ANDROID)
     /// 진입점이 넘긴 android_app*. 창보다 먼저 있으므로 창 없이도 씁니다(asset 읽기 등).

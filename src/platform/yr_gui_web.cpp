@@ -1,6 +1,7 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
 #include "../core/yr_log.h"
+#include "../core/yr_app.h"
 
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -15,7 +16,7 @@
 #   error "yr_gui_web.cpp 은 Web (emscripten) 전용입니다. src/gui/sources.cmake 의 플랫폼 선택을 확인하십시오."
 #endif
 
-EM_JS_DEPS(yr_gui_web, "$specialHTMLTargets,$FS");
+EM_JS_DEPS(yr_gui_web, "$specialHTMLTargets,$FS,emscripten_resume_main_loop");
 
 namespace yr {
     // 모바일의 android_app 자리. 웹은 캔버스 하나면 됩니다(spec-46 WS). html5·WebGL·WebGPU 가 모두 이 특수 이름을
@@ -77,6 +78,7 @@ namespace yr {
             return;
         }
         gui.closed = true;
+        detail::wakeNextTick(WakeReason::WINDOW);   // 다음 tick 이 닫기를 처리하게(spec-49 EL)
     }
 
     void Window::destroy(){
@@ -126,16 +128,22 @@ namespace yr {
 
     static void windowCloseCallback(){
         gui.closed = true;
+        detail::wakeNextTick(WakeReason::WINDOW);
+        detail::signalWindowEvents();
     }
 
     static void windowMinimizedCallback(int minimized){
         gui.minimized = (bool)minimized;
         LOGWITH(minimized);
+        detail::wakeNextTick(WakeReason::WINDOW);
+        detail::signalWindowEvents();
     }
 
     static void windowFocusCallback(int focused){
         gui.active = (bool)focused;
         LOGWITH(focused);
+        detail::wakeNextTick(WakeReason::INPUT);
+        detail::signalWindowEvents();
     }
 
     // --- 브라우저 이벤트 -> 위 콜백들 ---
@@ -227,6 +235,8 @@ namespace yr {
             in.down = type == EMSCRIPTEN_EVENT_KEYDOWN;
             in.repeat = e->repeat != 0 && in.down;
         }
+        detail::wakeNextTick(WakeReason::INPUT);   // 잠든 대기 루프를 깨움(spec-49 EL, 늘 도는 꼴에선 원인만)
+        detail::signalWindowEvents();
         // 브라우저 기본 동작(스크롤 등) 차단. 입력칸에 포커스가 있으면 글자가 칸에 들어가야 하므로 막지 않습니다.
         return area ? EM_FALSE : EM_TRUE;
     }
@@ -244,12 +254,16 @@ namespace yr {
             in.code = uint16_t(MAP[e->button]);
             in.down = type == EMSCRIPTEN_EVENT_MOUSEDOWN;
         }
+        detail::wakeNextTick(WakeReason::INPUT);
+        detail::signalWindowEvents();
         return EM_TRUE;
     }
 
     static EM_BOOL onMousePos(int, const EmscriptenMouseEvent* e, void*){
         // 이벤트는 캔버스 CSS 픽셀, 창 좌표는 drawing buffer 픽셀(창 좌표 정책)
         pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX) * gui.pxPerCss[0], float(e->targetY) * gui.pxPerCss[1] };
+        detail::wakeNextTick(WakeReason::INPUT);
+        detail::signalWindowEvents();
         return EM_TRUE;
     }
 
@@ -260,6 +274,8 @@ namespace yr {
         if(e->deltaMode == DOM_DELTA_PIXEL) scale = 1.0 / 100.0;
         else if(e->deltaMode == DOM_DELTA_LINE) scale = 1.0 / 3.0;
         pendingInput.emplaceBack(WebInput{ WebInput::Type::SCROLL }).v = vec2{ float(e->deltaX * scale), float(-e->deltaY * scale) };
+        detail::wakeNextTick(WakeReason::INPUT);
+        detail::signalWindowEvents();
         return EM_TRUE;
     }
 
@@ -275,6 +291,8 @@ namespace yr {
             in.id = t.identifier;
             in.v = vec2{ float(t.targetX) * gui.pxPerCss[0], float(t.targetY) * gui.pxPerCss[1] };
         }
+        detail::wakeNextTick(WakeReason::INPUT);
+        detail::signalWindowEvents();
         return EM_TRUE;
     }
 
@@ -299,6 +317,8 @@ namespace yr {
         double w = 0, h = 0;
         emscripten_get_element_css_size(gui.canvas, &w, &h);
         windowSizeCallback((int)w, (int)h);
+        detail::wakeNextTick(WakeReason::WINDOW);
+        detail::signalWindowEvents();
         return EM_TRUE;
     }
 #endif
@@ -310,6 +330,22 @@ namespace yr {
 
     static void registerCallbacks(){
         const char* c = gui.canvas;
+        // 대기 루프(spec-49 EL). 잠은 메인 루프 멈춤(emscripten_pause_main_loop) + 예정 시각의 setTimeout 입니다(detail::pauseWindowEvents).
+        // Module.yrResume 은 멈춘 루프를 다시 켜고(다음 rAF 에 tick), Module.yrWake 는 JS 쪽에서 값이 왔다는 표시(Module.yrWoken —
+        // 다음 tick 의 ENGINE 원인, detail::takeWebWake)를 남긴 뒤 켭니다. JS 가 값을 쌓는 자리(숨긴 입력칸·놓은 파일·클립보드·파일 고르기·
+        // ResizeObserver)가 부릅니다. 늘 도는 꼴에선 멈추는 일이 없어 표시만 남습니다(읽는 쪽이 없음).
+        EM_ASM({
+            Module.yrSleeping = false;
+            Module.yrWoken = false;
+            Module.yrWakeTimer = 0;
+            Module.yrResume = function() {
+                if (Module.yrWakeTimer) { clearTimeout(Module.yrWakeTimer); Module.yrWakeTimer = 0; }
+                if (!Module.yrSleeping) return;
+                Module.yrSleeping = false;
+                _emscripten_resume_main_loop();
+            };
+            Module.yrWake = function() { Module.yrWoken = true; Module.yrResume(); };
+        });
         const char* w = EMSCRIPTEN_EVENT_TARGET_WINDOW;
 
         emscripten_set_keydown_callback(w, nullptr, EM_TRUE, onKey);
@@ -353,6 +389,7 @@ namespace yr {
                 var s = t.value;
                 t.value = "";
                 for (var ch of s) Module.yrText.push(ch.codePointAt(0));
+                if (s.length) if (Module.yrWake) Module.yrWake();
             };
             Module.yrComp = [];
             Module.yrCompVer = 0;
@@ -361,6 +398,7 @@ namespace yr {
                 Module.yrComp = [];
                 for (var ch of s) Module.yrComp.push(ch.codePointAt(0));
                 Module.yrCompVer++;
+                if (Module.yrWake) Module.yrWake();
             };
             t.addEventListener('input', function(e) { if (!e.isComposing) take(); });
             t.addEventListener('compositionupdate', function(e) { setComp(e.data || ""); });
@@ -405,6 +443,7 @@ namespace yr {
                             try { FS.mkdir(d); } catch (err) {}
                             FS.writeFile(path, new Uint8Array(b));
                             Module.yrDropped.push(path);
+                            if (Module.yrWake) Module.yrWake();
                         };
                     }(dir, dir + '/' + f.name.replace(/[\\/]/g, '_')), function() {});
                 }
@@ -548,6 +587,7 @@ namespace yr {
                 var r2 = window.devicePixelRatio || 1;
                 Module.yrSize = [d ? d.inlineSize : Math.round(r.width * r2), d ? d.blockSize : Math.round(r.height * r2), r.width, r.height];
                 Module.yrSizeVer++;
+                if (Module.yrWake) Module.yrWake();
             });
             try { Module.yrResize.observe(c, { box: 'device-pixel-content-box' }); } catch (err) { Module.yrResize.observe(c); }
         }, options.width, options.height, size);
@@ -650,7 +690,7 @@ namespace yr {
             gui.clipboardReading = true;
             EM_ASM({
                 Module.yrClip = null;
-                var done = function(s) { Module.yrClip = typeof s === 'string' ? s : ""; };
+                var done = function(s) { Module.yrClip = typeof s === 'string' ? s : ""; if (Module.yrWake) Module.yrWake(); };
                 if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done, function() { done(""); });
                 else done("");
             });
@@ -712,6 +752,7 @@ namespace yr {
                         Module.yrOpenInput = null;
                         inp.remove();
                         Module.yrOpen = ({ bytes: bytes, name: name });
+                        if (Module.yrWake) Module.yrWake();
                     };
                     inp.addEventListener('change', function() {
                         var f = inp.files && inp.files[0];
@@ -759,7 +800,10 @@ namespace yr {
             if(size[0] > 0 && size[1] > 0 && size[2] > 0 && size[3] > 0){
                 gui.pxPerCss[0] = size[0] / size[2];
                 gui.pxPerCss[1] = size[1] / size[3];
-                if(int(size[0]) != gui.width || int(size[1]) != gui.height) windowSizeCallback(int(size[0]), int(size[1]));
+                if(int(size[0]) != gui.width || int(size[1]) != gui.height){
+                    windowSizeCallback(int(size[0]), int(size[1]));
+                    detail::addWakeReason(WakeReason::WINDOW);   // 이번 tick 은 반드시 한 장(spec-49 EL)
+                }
             }
         }
 #endif
@@ -859,8 +903,35 @@ namespace yr {
     CursorShape Window::cursor() const { return gui.cursor; }
 
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
-    // 대기 루프(spec-49 EL)는 EL3 에서 붙입니다. 그때까지 이 플랫폼은 늘 도는 루프뿐이라(YR_WAIT_LOOP 는 yr_app.cpp 가 막음) 깨울 것이 없습니다.
-    void detail::signalWindowEvents(){}
+    // 대기 루프(spec-49 EL). 웹은 막아 기다릴 수 없어, 잘 때는 메인 루프를 멈추고 tick 을 그냥 끝냅니다(registerCallbacks 의 Module.yrResume 참고).
+    // 브라우저 콜백(입력·크기·보임·초점·닫기)은 C 라 바로 원인을 쌓고 깨우고, JS 쪽 값은 Module.yrWake 가 깨웁니다.
+    // 단일 스레드(pthread 없음)라 Context::wake 도 메인 스레드에서만 옵니다.
+    void detail::signalWindowEvents(){
+        EM_ASM({ if (Module.yrResume) Module.yrResume(); });
+    }
+
+    bool detail::takeWebWake(){
+        return EM_ASM_INT({ var w = Module.yrWoken ? 1 : 0; Module.yrWoken = false; return w; }) != 0;
+    }
+
+    bool detail::pauseWindowEvents(TimePoint until, bool timed){
+        if(gui.closed || !gui.instance) return false;
+        double ms = -1;
+        if(timed){
+            const Duration d = until - TimePoint::now();
+            if(d <= Duration::zero()) return false;   // 예정 시각
+            ms = double((d.nanoseconds() + 999'999) / 1'000'000);   // 올림 — 일찍 깨면 다시 잠
+        }
+        // 이미 멈춰 있으면(타이머가 일찍 와서 다시 자는 등) 타이머만 새로 겁니다. 멈춤은 이 tick 이 끝난 뒤의 rAF 부터 걸립니다.
+        const bool already = EM_ASM_INT({ return Module.yrSleeping ? 1 : 0; }) != 0;
+        if(!already) emscripten_pause_main_loop();
+        EM_ASM({
+            Module.yrSleeping = true;
+            if (Module.yrWakeTimer) clearTimeout(Module.yrWakeTimer);
+            Module.yrWakeTimer = $0 >= 0 ? setTimeout(function() { Module.yrWakeTimer = 0; Module.yrResume(); }, $0) : 0;
+        }, ms);
+        return true;
+    }
 
     detail::NativeHandle detail::nativeHandle(const Window& w){
         NativeHandle h{};
