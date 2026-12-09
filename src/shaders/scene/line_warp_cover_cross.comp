@@ -1,9 +1,9 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 비틀어 섞기 덮개(LineWarpCover, spec-47b MK1) 건너기 찍기: 선분마다 한 스레드가 자기가 가로지르는 픽셀 행(중심 y + 0.5)마다, 교차 x 보다
+// 비틀어 섞기 덮개(LineWarpCover, spec-47b MK1·MK2) 건너기 찍기: 선분마다 한 스레드가 자기가 가로지르는 픽셀 행(중심 y + 0.5)마다, 교차 x 보다
 // 중심이 오른쪽인 첫 픽셀(c = floor(x − 0.5) + 1, 0 아래면 0)에 그 선분 영역의 비트를 atomicXor. 행 걸침은 반열림((ay ≤ y) ≠ (by ≤ y)) —
 // 꼭짓점이 행 위에 놓여도 두 번 세지 않음. 다음 훑기(line_warp_cover_scan.comp)가 행마다 왼쪽부터 XOR 을 쌓으면 짝홀 규칙의 안.
-// 세트 0 = 선분(ends = (ax, ay, bx, by) 픽셀 연속 좌표, info.x = 비트), 세트 1 = 덮개. push.a: x = 너비, y = 높이, z = 선분 수.
+// 세트 0 = 선분(ends = (ax, ay, bx, by) 픽셀 연속 좌표, info.x = 비트, info.y = 면 0 ~ 2), 세트 1 = 덮개. push.a: x = 너비, y = 높이, z = 선분 수.
 layout(local_size_x = 64) in;
 
 struct YrCoverSegment {
@@ -31,6 +31,6 @@ void main() {
         float x = e.x + t * (e.z - e.x);
         int c = max(int(floor(x - 0.5)) + 1, 0);
         if (c >= W) { continue; }
-        atomicXor(cover.m[uint(r * W + c)], bit);
+        atomicXor(cover.m[segments.s[i].info.y * uint(W * H) + uint(r * W + c)], bit);
     }
 }

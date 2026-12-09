@@ -1,0 +1,42 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 비틀어 섞기 덮개(LineWarpCover, spec-47b MK2 ②) 믿음: 픽셀마다 섞기가 고를 칸 s(영역 비트의 가장 높은 비트, 없으면 바탕 칸)의 장에서
+// 앞 차분 야코비안(가장자리는 뒤 차분) det J_A·det J_B 를 구해 c = smoothstep(0, 문턱_s, det) 을 면 3·4 에 씀. 칸이 음수(항등)면 1.
+// 세트 0 = 장(칸 이어 붙임, 픽셀마다 vec4), 세트 1 = 덮개(면 0 읽기, 면 3·4 쓰기), 세트 2 = 칸 매개변수(칸마다 vec4: x = 문턱, y = 흐림 σ px).
+// push.a: x = 너비, y = 높이, z = 바탕 칸(음수 = 항등), w = 칸 수.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer WarpField { vec4 uv[]; } field;
+layout(set = 1, binding = 0, std430) buffer Cover { uint m[]; } cover;
+layout(set = 2, binding = 0, std430) readonly buffer Params { vec4 p[]; } params;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = pc.a.x, H = pc.a.y;
+    if (p.x >= W || p.y >= H) { return; }
+    uint n = uint(W * H);
+    uint i = uint(p.y * W + p.x);
+    uint bits = cover.m[i];
+    int s = bits != 0u ? findMSB(bits) : pc.a.z;
+    s = min(s, pc.a.w - 1);
+    float cA = 1.0, cB = 1.0;
+    if (s >= 0) {
+        uint base = uint(s) * n;
+        int xa = p.x + 1 < W ? p.x : p.x - 1;
+        int ya = p.y + 1 < H ? p.y : p.y - 1;
+        if (xa >= 0 && ya >= 0) {
+            vec4 f0 = field.uv[base + uint(p.y * W + xa)];
+            vec4 fx = field.uv[base + uint(p.y * W + xa + 1)] - f0;
+            vec4 g0 = field.uv[base + uint(ya * W + p.x)];
+            vec4 fy = field.uv[base + uint((ya + 1) * W + p.x)] - g0;
+            float detA = fx.x * fy.y - fy.x * fx.y;
+            float detB = fx.z * fy.w - fy.z * fx.w;
+            float thr = max(params.p[s].x, 1e-6);
+            cA = smoothstep(0.0, thr, detA);
+            cB = smoothstep(0.0, thr, detB);
+        }
+    }
+    cover.m[3u * n + i] = floatBitsToUint(cA);
+    cover.m[4u * n + i] = floatBitsToUint(cB);
+}

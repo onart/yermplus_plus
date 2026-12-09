@@ -695,7 +695,7 @@ node LINE_WARP_BLEND
   work  SI
 
 node LINE_WARP_COVER
-  what  비틀어 섞기 덮개 LineWarpCover(spec-47b MK1): 영역 경계 고리 → 픽셀마다 영역 비트(짝홀, 행 건너기 atomicXor + 행 XOR 누적) 컴퓨트, 굽힌 커널 펴기 lineWarpBuild(영역마다 LineFill 단위·덮개 영역·바탕 칸)
+  what  비틀어 섞기 덮개 LineWarpCover(spec-47b MK1·MK2): 영역 경계 고리 → 픽셀마다 영역 비트(짝홀, 행 건너기 atomicXor + 행 XOR 누적), 가림 덮개(넓이 없음 짝 폐선 A·B 납작 비트 — 넓이 있는 쪽 100%, 야코비안 믿음 smoothstep + 가우시안 흐림) 컴퓨트, 굽힌 커널 펴기 lineWarpBuild(영역마다 LineFill 단위·덮개 영역·납작 폐선·칸 문턱·흐림·바탕 칸)
   needs LINE_FILL_GPU WARP_KERNEL GFX LOG
   file  src/scene/yr_line_warp_cover.h src/scene/yr_line_warp_cover.cpp src/shaders/scene/line_warp_cover_*
   test  # MK1 시험은 승인 뒤

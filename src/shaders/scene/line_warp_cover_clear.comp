@@ -1,6 +1,7 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 비틀어 섞기 덮개(LineWarpCover, spec-47b MK1) 비우기: 픽셀마다 덮개 비트를 0 으로. push.a: x = 너비, y = 높이.
+// 비틀어 섞기 덮개(LineWarpCover, spec-47b) 비우기: 픽셀마다 면 0 ~ 2(영역 비트·A 납작 비트·B 납작 비트)를 0, 면 3·4(믿음 cA·cB)를 1.0 으로.
+// 면 p 는 p × 너비 × 높이 부터(yr_line_warp_cover.h 「결과」). push.a: x = 너비, y = 높이.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, std430) writeonly buffer Cover { uint m[]; } cover;
@@ -9,5 +10,11 @@ layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= pc.a.x || p.y >= pc.a.y) { return; }
-    cover.m[uint(p.y * pc.a.x + p.x)] = 0u;
+    uint n = uint(pc.a.x * pc.a.y);
+    uint i = uint(p.y * pc.a.x + p.x);
+    cover.m[i] = 0u;
+    cover.m[n + i] = 0u;
+    cover.m[2u * n + i] = 0u;
+    cover.m[3u * n + i] = floatBitsToUint(1.0);
+    cover.m[4u * n + i] = floatBitsToUint(1.0);
 }

@@ -1,0 +1,38 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 비틀어 섞기 덮개(LineWarpCover, spec-47b MK2 ②) 믿음 흐림: 가우시안 한 방향. σ 는 픽셀마다 그 픽셀이 고를 칸의 흐림(σ ≤ 0 이면 그대로 옮김,
+// 반지름 = min(ceil(3σ), 16)), 그림 밖은 가장자리로 붙음. 가로는 면 3·4 → 면 5·6, 세로는 면 5·6 → 면 3·4.
+// 세트 0 = 덮개, 세트 1 = 칸 매개변수(칸마다 vec4: y = σ). push.a: x = 너비, y = 높이, z = 바탕 칸, w = 칸 수. push.b.x: 0 = 가로, 1 = 세로.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer Cover { uint m[]; } cover;
+layout(set = 1, binding = 0, std430) readonly buffer Params { vec4 p[]; } params;
+layout(push_constant) uniform Push { ivec4 a; ivec4 b; vec4 c; vec4 d; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = pc.a.x, H = pc.a.y;
+    if (p.x >= W || p.y >= H) { return; }
+    uint n = uint(W * H);
+    uint i = uint(p.y * W + p.x);
+    bool vertical = pc.b.x != 0;
+    uint src = vertical ? 5u : 3u;
+    uint dst = vertical ? 3u : 5u;
+    uint bits = cover.m[i];
+    int s = bits != 0u ? findMSB(bits) : pc.a.z;
+    s = min(s, pc.a.w - 1);
+    float sigma = s >= 0 ? params.p[s].y : 0.0;
+    vec2 sum = vec2(0.0);
+    float wsum = 0.0;
+    int radius = sigma > 0.0 ? min(int(ceil(3.0 * sigma)), 16) : 0;
+    for (int k = -radius; k <= radius; ++k) {
+        ivec2 q = vertical ? ivec2(p.x, clamp(p.y + k, 0, H - 1)) : ivec2(clamp(p.x + k, 0, W - 1), p.y);
+        uint j = uint(q.y * W + q.x);
+        float w = radius > 0 ? exp(-0.5 * float(k * k) / (sigma * sigma)) : 1.0;
+        sum += w * vec2(uintBitsToFloat(cover.m[src * n + j]), uintBitsToFloat(cover.m[(src + 1u) * n + j]));
+        wsum += w;
+    }
+    sum /= wsum;
+    cover.m[dst * n + i] = floatBitsToUint(sum.x);
+    cover.m[(dst + 1u) * n + i] = floatBitsToUint(sum.y);
+}

@@ -13,6 +13,8 @@
 //   칸     (spec-47b MK1) 장은 칸 slots 개를 잇댄 것이어도 됨(LineFill 단위 — 칸 s 는 픽셀 s × width × height 부터). 덮개 cover(LineWarpCover —
 //          픽셀마다 영역 비트)를 주면 켜진 가장 높은 비트 r 의 칸 r(가장 앞 영역)을, 비트가 없는 픽셀은 바탕 칸 baseSlot 을 씁니다. baseSlot 이
 //          음수면 장 대신 항등(장 = 픽셀 중심 — A·B 를 비틀지 않고 t 로 섞음). 덮개가 없으면 모든 픽셀이 바탕 칸(기본 0 — 칸 하나 장의 옛 꼴).
+//   가림   (spec-47b MK2) 덮개가 있으면 섞기의 B 무게를 덮개의 면으로 정합니다(yr_line_warp_cover.h 「납작」·「믿음」): 고른 칸의 넓이 없음 짝
+//          폐선 안이면 넓이 있는 쪽 100%, 아니면 w = t·cB / ((1 − t)·cA + t·cB). 덮개가 없거나 항등 픽셀은 t.
 //   접힘   장의 야코비안 det J ≤ 0 인 픽셀(선이 꼬여 사이 그림이 원본을 뒤집어 읽음)은 고치지 않고 그대로 그립니다(사용자 2026-12-06 「감지·통계만」).
 //          lineWarpCountFolds 가 CPU 에서 셉니다(시험·측정용 — 장을 읽어 와서).
 //   그리기 전체 화면 삼각형 하나(정점 scene/line_warp_blend.vert, 조각 scene/line_warp_blend.frag), gl_FragCoord 행 = 장의 행 = 출력 텍스처 메모리 행.
