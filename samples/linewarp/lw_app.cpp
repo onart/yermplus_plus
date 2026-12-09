@@ -982,7 +982,8 @@ namespace yr::lw {
             uint32_t readParts = 0;                       // 남은 읽기(장·덮개)
             bool readFailed = false;
             Array<float> readField;                       // 읽어 온 장(칸 readSlots 개)
-            Array<uint32_t> readCover;                    // 읽어 온 덮개 비트
+            Array<uint32_t> readCover;                    // 읽어 온 덮개 면 0 ~ COVER_READ_PLANES−1(0 영역 비트, 3·4 믿음 cA·cB float 비트)
+            static constexpr uint32_t COVER_READ_PLANES = 5;
             uint32_t readSlots = 0;
             int32_t readBase = -1;
             uint32_t foldsA = 0, foldsB = 0;          // 오류 접힘(의도된 것은 뺌)
@@ -1118,6 +1119,7 @@ namespace yr::lw {
                         if (ev.type != ui::EventType::CHANGE) { return false; }
                         if (foldsKnown && foldBits.size() == size_t(canvasWidth) * canvasHeight) {
                             const bool showA = foldsCheck->checked(), showB = foldsBCheck->checked();
+                            const bool haveC = readCover.size() >= foldBits.size() * COVER_READ_PLANES;
                             for (size_t i = 0; i < foldBits.size(); ++i) {
                                 const bool a = showA && (foldBits[i] & 1u), b = showB && (foldBits[i] & 2u);
                                 const bool gray = (foldBits[i] & 4u) != 0;
@@ -1126,6 +1128,18 @@ namespace yr::lw {
                                 px[1] = !(a || b) ? 0 : (gray ? 150 : (b ? 220 : 30));
                                 px[2] = !(a || b) ? 0 : (gray ? 150 : 30);
                                 px[3] = (a || b) ? 170 : 0;
+                                if ((a || b) || !haveC) { continue; }
+                                // 축 9: 엔진 덮개의 믿음(면 3 cA·4 cB) — 1 보다 작으면 키 색으로 옅게(알파 ∝ 1 − c).
+                                float c[2];
+                                std::memcpy(&c[0], &readCover[foldBits.size() * 3 + i], 4);
+                                std::memcpy(&c[1], &readCover[foldBits.size() * 4 + i], 4);
+                                const float la = showA ? 1.0f - c[0] : 0.0f, lb = showB ? 1.0f - c[1] : 0.0f;
+                                const float l = la > lb ? la : lb;
+                                if (!(l > 0.02f)) { continue; }
+                                px[0] = la > lb ? 255 : 30;
+                                px[1] = la > lb ? 30 : 220;
+                                px[2] = 30;
+                                px[3] = uint8_t(120.0f * (l > 1.0f ? 1.0f : l));
                             }
                             TextureCreationOptions to;
                             to.width = canvasWidth;
@@ -1444,6 +1458,7 @@ namespace yr::lw {
                 if (!fill.create()) { fail("LineFill (COMPUTE·STORAGE_BUFFER)"); return false; }
                 if (!cover.create()) { fail("LineWarpCover (COMPUTE·STORAGE_BUFFER)"); return false; }
                 if (!warp.create()) { fail("LineWarpBlend"); return false; }
+                cover.setPredecessor(0, &fill);   // 덮개가 장을 읽어 믿음 cA·cB 를 셈(spec-47b MK2)
                 warp.setPredecessor(0, &fill);
                 warp.setPredecessor(1, &cover);
 
@@ -2056,6 +2071,14 @@ namespace yr::lw {
                 ci.lineCount = uint32_t(built.lines.size());
                 ci.regions = built.coverRegions.empty() ? nullptr : built.coverRegions.data();
                 ci.regionCount = uint32_t(built.coverRegions.size());
+                // MK2: 넓이 없음 짝 폐선(납작)·장(믿음)·칸마다 문턱·흐림(단위 blend → 전역 → 기본값은 lineWarpBuild 가 폄).
+                ci.flats = built.flats.empty() ? nullptr : built.flats.data();
+                ci.flatCount = uint32_t(built.flats.size());
+                ci.field = fill.output();
+                ci.slots = fill.slotCount();
+                ci.baseSlot = built.units.empty() ? 0 : built.baseSlot;
+                ci.threshold = built.threshold.size() >= fill.slotCount() ? built.threshold.data() : nullptr;
+                ci.blur = built.blur.size() >= fill.slotCount() ? built.blur.data() : nullptr;
                 if (!cover.setInput(ci)) {
                     LOGERROR("[linewarp] LineWarpCover setInput", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     note = "덮개 입력 실패";
@@ -2110,20 +2133,20 @@ namespace yr::lw {
                 readParts = 2;
                 const uint64_t n = uint64_t(canvasWidth) * canvasHeight;
                 Graphics::readback(fill.output(), 0, n * 16 * readSlots, onField, nullptr);
-                Graphics::readback(cover.output(), 0, n * 4, onCover, nullptr);
+                Graphics::readback(cover.output(), 0, n * 4 * COVER_READ_PLANES, onCover, nullptr);
             }
 
             static void onCover(const ReadbackResult& rr, void*) {
                 LwApp* self = gApp;
                 if (!self) { return; }
                 const size_t n = size_t(self->canvasWidth) * self->canvasHeight;
-                if (rr.result != GfxResult::OK || rr.size < n * 4) {
+                if (rr.result != GfxResult::OK || rr.size < n * 4 * COVER_READ_PLANES) {
                     LOGERROR("[linewarp] cover readback", unsigned(rr.result), uint64_t(rr.size));
                     self->readFailed = true;
                 }
                 else {
-                    self->readCover.resize(n);
-                    std::memcpy(self->readCover.data(), rr.data, n * 4);
+                    self->readCover.resize(n * COVER_READ_PLANES);
+                    std::memcpy(self->readCover.data(), rr.data, n * 4 * COVER_READ_PLANES);
                 }
                 if (--self->readParts == 0) { self->countFolds(); }
             }
@@ -2150,7 +2173,7 @@ namespace yr::lw {
                 const uint32_t w = self->canvasWidth, h = self->canvasHeight;
                 const size_t n = size_t(w) * h;
                 if (self->readGeneration != self->generation) { return; }   // 그새 바뀜: buildFill 이 다시 걸어 둠
-                if (self->readFailed || self->readField.size() < n * 4 * self->readSlots || self->readCover.size() < n) { return; }
+                if (self->readFailed || self->readField.size() < n * 4 * self->readSlots || self->readCover.size() < n * COVER_READ_PLANES) { return; }
                 const float* field = self->readField.data();
                 const uint32_t* coverBits = self->readCover.data();
                 const TimePoint tFold = TimePoint::now();
@@ -2296,7 +2319,21 @@ namespace yr::lw {
                 for (size_t i = 0; i < n; ++i) {
                     const uint8_t fb = self->foldBits[i];
                     const bool a = showA && (fb & 1u), b = showB && (fb & 2u);
-                    if (!a && !b) { continue; }
+                    if (!a && !b) {
+                        // 축 9: 엔진 덮개의 믿음(면 3 cA·4 cB) — 1 보다 작으면 키 색으로 옅게(알파 ∝ 1 − c).
+                        float c[2];
+                        std::memcpy(&c[0], &coverBits[n * 3 + i], 4);
+                        std::memcpy(&c[1], &coverBits[n * 4 + i], 4);
+                        const float la = showA ? 1.0f - c[0] : 0.0f, lb = showB ? 1.0f - c[1] : 0.0f;
+                        const float l = la > lb ? la : lb;
+                        if (!(l > 0.02f)) { continue; }
+                        uint8_t* pl = &self->foldPixels[i * 4];
+                        pl[0] = la > lb ? 255 : 30;
+                        pl[1] = la > lb ? 30 : 220;
+                        pl[2] = 30;
+                        pl[3] = uint8_t(120.0f * (l > 1.0f ? 1.0f : l));
+                        continue;
+                    }
                     uint8_t* px = &self->foldPixels[i * 4];
                     const bool gray = (fb & 4u) != 0;
                     px[0] = gray ? 150 : (a ? 255 : 30);
