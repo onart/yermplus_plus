@@ -116,6 +116,10 @@ namespace yr::lw {
         constexpr uint32_t PALETTE[8] = { 0xFF3070FFu, 0xFF40D040u, 0xFFFF9030u, 0xFF20E0F0u, 0xFFF050E0u, 0xFFFFE060u, 0xFF8080FFu, 0xFF60FFC0u };
         constexpr uint32_t COLOR_UNPAIRED = 0xFF909090u;
         constexpr uint32_t COLOR_LIVE = 0xFFFFFFFFu;
+        /// 키 수 상한(spec-47a 축 3·WK6 — 키별 자료는 이 크기 배열, 화면 칸 둘은 viewKey 로 키를 가리킴).
+        constexpr int MAX_KEYS = 8;
+        constexpr const char* KEY_NAMES[MAX_KEYS] = { "A", "B", "C", "D", "E", "F", "G", "H" };     // 키 id(파일 keys[].id·화면)
+        constexpr const char* KEY_LETTERS[MAX_KEYS] = { "a", "b", "c", "d", "e", "f", "g", "h" };   // 곡선 id 머리(파일 curves[].id)
 
         /// 곡선 연산(spec-47a §2-4·축 8): HULL = 볼록 껍질(닫힌 곡선만, 감김은 원래대로), SMOOTH = 호 길이 가우시안(value = σ 픽셀),
         /// SIMPLIFY = 더글러스–포이커(value = ε 픽셀).
@@ -151,15 +155,18 @@ namespace yr::lw {
             int subpath = -1;      ///< VT_SUBPATH: 윤곽 번호(VT 결과 차례)
             float fpArea = 0.0f;   ///< VT 지문: 부호 넓이·경계 상자(x0, y0, x1, y1)
             float fpBox[4] = {};
-            int degenerateOf = -1; ///< DEGENERATE: 반대 키의 곡선 번호(U)
+            int degenerateKey = -1;///< DEGENERATE: U 의 키(키 둘이면 반대 키)
+            int degenerateOf = -1; ///< DEGENERATE: U 의 곡선 번호(degenerateKey 안)
             int alongCurve = -1;   ///< DEGENERATE: 이 키의 가림 윤곽 곡선 번호(C)
             vec2 alongRange[2];    ///< DEGENERATE: C 위 구간 양끝(좌표 — C 의 점 차례로 [0] → [1], 읽을 때 C 로 투영)
         };
 
-        /// 짝: 키마다 곡선 하나 + 닻(키마다 같은 수, 좌표 — 굽힐 때 곡선 위 가장 가까운 점으로 투영, spec-47a 축 6).
+        /// 짝(n-튜플, spec-47a 축 3): 키마다 곡선 하나(빈 키는 −1) + 닻(넓이 있는 키마다 같은 수, 좌표 — 굽힐 때 곡선 위 가장 가까운 점으로
+        /// 투영, 축 6). 산 곡선이 둘 이상이면 산 짝, 모든 키가 차야 굽힘(WK6).
         struct CurvePair {
-            int curve[2] = { -1, -1 };
-            Array<vec2> anchors[2];
+            static_assert(MAX_KEYS == 8, "curve 처음 값");
+            int curve[MAX_KEYS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+            Array<vec2> anchors[MAX_KEYS];
             bool dead = false;
             bool expectOcclusion = false;   ///< 파일 expect "occlusion" — 넓이 없음 짝이면 켬(이 짝 둘레 접힘은 의도된 것)
         };
@@ -712,35 +719,62 @@ namespace yr::lw {
         /// 편집 모델(spec-47a): 키 둘의 곡선·짝·영역. 지운 것은 표시만 하고(번호가 그대로라 짝·영역이 가리키는 번호가 안 바뀜), 쓰는 쪽은
         /// curveLive·pairLive 로 거릅니다. 현으로 나눈 원래 곡선은 hidden 이라 그 곡선의 짝은 죽은 셈이고, 합치면 되살아남.
         struct EditModel {
-            Array<Curve> curves[2];
+            Array<Curve> curves[MAX_KEYS];   ///< 키마다 곡선(키 번호로 — 화면 칸 번호 아님)
+            int keyCount = 2;
             Array<CurvePair> pairs;
             Array<Region> regions;
             WarpKernelBlend blend;        ///< 전역 섞기(파일 맨 위 blend — 음수면 엔진 기본값)
             WarpKernelBlend outerBlend;   ///< 바깥 커널 덮어쓰기(파일 outer.blend — 앱에는 고치는 칸이 없음, 열고 저장만)
 
             void clear() {
-                curves[0].clear();
-                curves[1].clear();
+                for (Array<Curve>& cs : curves) { cs.clear(); }
                 pairs.clear();
                 regions.clear();
                 blend = WarpKernelBlend();
                 outerBlend = WarpKernelBlend();
             }
 
-            bool curveLive(int s, int c) const {
-                return c >= 0 && c < int(curves[s].size()) && !curves[s][c].dead && !curves[s][c].hidden;
+            bool curveLive(int k, int c) const {
+                return k >= 0 && k < keyCount && c >= 0 && c < int(curves[k].size()) && !curves[k][c].dead && !curves[k][c].hidden;
             }
 
+            /// 짝 i 가 키 k 에 산 곡선을 가짐.
+            bool pairHas(int i, int k) const { return curveLive(k, pairs[i].curve[k]); }
+
+            /// 산 짝: 지우지 않았고 산 곡선이 둘 이상.
             bool pairLive(int i) const {
-                return i >= 0 && i < int(pairs.size()) && !pairs[i].dead && curveLive(0, pairs[i].curve[0]) && curveLive(1, pairs[i].curve[1]);
+                if (i < 0 || i >= int(pairs.size()) || pairs[i].dead) { return false; }
+                int n = 0;
+                for (int k = 0; k < keyCount; ++k) { n += pairHas(i, k) ? 1 : 0; }
+                return n >= 2;
             }
 
-            bool pairClosed(int i) const { return curves[0][pairs[i].curve[0]].closed && curves[1][pairs[i].curve[1]].closed; }
+            /// 모든 키가 찬 산 짝(굽는 짝).
+            bool pairComplete(int i) const {
+                if (!pairLive(i)) { return false; }
+                for (int k = 0; k < keyCount; ++k) {
+                    if (!pairHas(i, k)) { return false; }
+                }
+                return true;
+            }
 
-            /// 칸 s 의 곡선 c 를 쓰는 산 짝(없으면 −1).
-            int pairOf(int s, int c) const {
+            /// 두 키(화면 칸 둘)에 다 산 곡선이 있는 산 짝 — 편집은 이것만 봄.
+            bool pairShown(int i, int ka, int kb) const { return pairLive(i) && pairHas(i, ka) && pairHas(i, kb); }
+
+            /// 산 넓이 있는 곡선이 모두 닫힘(넓이 없음 곡선은 U 를 따름).
+            bool pairClosed(int i) const {
+                for (int k = 0; k < keyCount; ++k) {
+                    if (!pairHas(i, k)) { continue; }
+                    const Curve& cv = curves[k][pairs[i].curve[k]];
+                    if (cv.source != CurveSource::DEGENERATE && !cv.closed) { return false; }
+                }
+                return true;
+            }
+
+            /// 키 k 의 곡선 c 를 쓰는 산 짝(없으면 −1).
+            int pairOf(int k, int c) const {
                 for (int i = 0; i < int(pairs.size()); ++i) {
-                    if (pairLive(i) && pairs[i].curve[s] == c) { return i; }
+                    if (pairLive(i) && pairs[i].curve[k] == c) { return i; }
                 }
                 return -1;
             }
@@ -758,7 +792,7 @@ namespace yr::lw {
                 return -1;
             }
 
-            /// 칸 s 에서 q 에 가장 가까운 산 곡선(tol 안, 없으면 −1). sOut 에 그 곡선 위 호 길이.
+            /// 키 s 에서 q 에 가장 가까운 산 곡선(tol 안, 없으면 −1). sOut 에 그 곡선 위 호 길이.
             int pick(int s, const vec2& q, float tol, float* sOut) const {
                 int best = -1;
                 float bestD = tol;
@@ -882,7 +916,9 @@ namespace yr::lw {
                 String name;
                 String hash;     // 연 파일 바이트의 "fnv1a64:…"(만든 무늬는 빈 글)
             };
-            Image image[2];
+            Image image[MAX_KEYS];                 // 키마다 원본
+            int viewKey[2] = { 0, 1 };             // 화면 칸 둘(왼쪽 = 섞기 a, 오른쪽 = 섞기 b)이 보이는 키(WK6 — 서로 다름)
+            ui::Dropdown* keyPick[2] = {};         // 키 띠: 왼쪽·오른쪽 칸에 보일 키
             EditModel model;
             Curve live;          // 그리는 중인 곡선(그리기 모드)
             int liveSide = -1;   // 누르고 있는 칸(0 = A, 1 = B — 모든 모드), 아니면 −1
@@ -904,7 +940,7 @@ namespace yr::lw {
             bool outerEnabled = true;           // 바깥 커널(파일 outer.enabled — 앱에는 켜고 끄기가 없음)
             float overlayZoom = 0.0f;           // 덮개를 만든 때의 zoom(닻 네모 크기가 화면 픽셀이라 zoom 이 바뀌면 다시 만듦)
             // ---- VT 윤곽(WK3) ----
-            TraceKey trace[2];
+            TraceKey trace[MAX_KEYS];               // 키마다 VT 따기
             RegionPicker picker;
             CurveShaper shaper;
             ui::Slider* thresholdSlider[2] = {};
@@ -1134,13 +1170,104 @@ namespace yr::lw {
                     fillDirty = true;
                     return false;
                 });
+                // 키 띠(WK6): 왼쪽·오른쪽 칸의 키(같은 키를 고르면 두 칸을 바꿈), 키 더하기(그림 열기 → 새 키를 오른쪽에), 마지막 키 빼기.
+                const char* const keyIds[2] = { "key-left", "key-right" };
+                for (int s = 0; s < 2; ++s) {
+                    keyPick[s] = dynamic_cast<ui::Dropdown*>(root.find(keyIds[s]));
+                    if (!keyPick[s]) { fail("ui key pick"); return false; }
+                    keyPick[s]->setEventHandler([this, s](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE) { return false; }
+                        const int k = int(keyPick[s]->selected());
+                        if (k < 0 || k >= model.keyCount || k == viewKey[s]) { return true; }
+                        if (k == viewKey[1 - s]) { viewKey[1 - s] = viewKey[s]; }
+                        viewKey[s] = k;
+                        // 칸에 걸린 고름·두드림은 칸 번호라 키가 바뀌면 버림.
+                        pendSide = pendCurve = pendPair = -1;
+                        selPair = selAnchor = -1;
+                        pickSide = pickCurve = selCurveSide = selCurve = -1;
+                        degPair = degDrag = -1;
+                        for (Array<vec2>& rb : reachBad) { rb.clear(); }
+                        if (mode == Mode::TRACE) {
+                            for (int v = 0; v < 2; ++v) {
+                                TraceKey& tk = trace[viewKey[v]];
+                                const Image& im = image[viewKey[v]];
+                                if (!tk.valid && !tk.running && im.width > 0) { tk.start(im.rgba.data(), im.width, im.height); }
+                            }
+                        }
+                        showKeys();
+                        return true;
+                    });
+                }
+                root.find("key-add")->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CLICK) { return false; }
+                    if (model.keyCount >= MAX_KEYS) {
+                        note = String("키는 ") + String::number(uint32_t(MAX_KEYS)).view() + " 개까지";
+                        return true;
+                    }
+                    Window::getMainWindow().requestOpenFile("png;jpg;jpeg;bmp;gif;tga;psd", [this](const uint8_t* data, size_t size, const char* name) {
+                        if (!data || model.keyCount >= MAX_KEYS) { return; }
+                        const int k = model.keyCount;
+                        image[k].width = image[k].height = 0;   // 못 읽으면 0 으로 남아 알 수 있게
+                        trace[k].tracer.reset();
+                        trace[k].running = trace[k].valid = false;
+                        trace[k].svgHash = String();
+                        loadImage(k, data, size, name);
+                        if (image[k].width == 0) {
+                            note = String("키 그림을 읽지 못함: ") + name;
+                            return;
+                        }
+                        model.keyCount = k + 1;
+                        if (viewKey[0] == k) { viewKey[0] = 0; }
+                        viewKey[1] = k;
+                        if (viewKey[0] == k) { viewKey[0] = k == 0 ? 1 : 0; }
+                        note = String("키 ") + KEY_NAMES[k] + " 더함 — 짝마다 이 키의 곡선을 그리거나 짝 모드로 넣어야 굽힘";
+                        showKeys();
+                    });
+                    return true;
+                });
+                root.find("key-remove")->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CLICK) { return false; }
+                    if (model.keyCount <= 2) {
+                        note = "키는 둘 이상";
+                        return true;
+                    }
+                    // 마지막 키: 곡선을 버리고 짝 칸을 비움(곡선이 하나만 남은 짝은 지움), 그 키를 U 로 하는 넓이 없음 곡선도 지움.
+                    const int k = model.keyCount - 1;
+                    for (int j = 0; j < k; ++j) {
+                        for (Curve& cv : model.curves[j]) {
+                            if (cv.source == CurveSource::DEGENERATE && cv.degenerateKey == k) { cv.dead = true; }
+                        }
+                    }
+                    for (int i = 0; i < int(model.pairs.size()); ++i) {
+                        if (model.pairs[size_t(i)].curve[k] >= 0) { leavePair(i, k); }
+                    }
+                    model.curves[k].clear();
+                    model.keyCount = k;
+                    trace[k].tracer.reset();
+                    trace[k].running = trace[k].valid = false;
+                    trace[k].pts.clear();
+                    trace[k].ends.clear();
+                    trace[k].svgHash = String();
+                    for (int s = 0; s < 2; ++s) {
+                        if (viewKey[s] == k) { viewKey[s] = -1; }
+                    }
+                    if (viewKey[0] < 0) { viewKey[0] = viewKey[1] == 0 ? 1 : 0; }
+                    if (viewKey[1] < 0) { viewKey[1] = viewKey[0] == k - 1 ? (k >= 2 ? k - 2 : 0) : k - 1; }
+                    pendSide = pendCurve = pendPair = -1;
+                    selPair = selAnchor = -1;
+                    pickSide = pickCurve = selCurveSide = selCurve = -1;
+                    degPair = degDrag = -1;
+                    note = String("키 ") + KEY_NAMES[k] + " 뺌";
+                    showKeys();
+                    return true;
+                });
                 const char* const openIds[2] = { "open-a", "open-b" };
                 for (int s = 0; s < 2; ++s) {
                     root.find(openIds[s])->setEventHandler([this, s](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK) { return false; }
                         Window::getMainWindow().requestOpenFile("png;jpg;jpeg;bmp;gif;tga;psd", [this, s](const uint8_t* data, size_t size, const char* name) {
                             if (!data) { return; }
-                            loadImage(s, data, size, name);
+                            loadImage(viewKey[s], data, size, name);   // 칸 s 가 보이는 키의 그림을 바꿈
                         });
                         return true;
                     });
@@ -1149,11 +1276,12 @@ namespace yr::lw {
                 for (int s = 0; s < 2; ++s) {
                     root.find(undoIds[s])->setEventHandler([this, s](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK) { return false; }
-                        // 칸 s 의 마지막 산 곡선을 뺌(조각이면 현을 지워 합침).
-                        for (int c = int(model.curves[s].size()) - 1; c >= 0; --c) {
-                            if (!model.curveLive(s, c)) { continue; }
-                            if (model.curves[s][size_t(c)].splitOf >= 0) { model.merge(s, c); }
-                            else { model.curves[s][size_t(c)].dead = true; }
+                        // 칸 s 가 보이는 키의 마지막 산 곡선을 뺌(조각이면 현을 지워 합침).
+                        const int k = viewKey[s];
+                        for (int c = int(model.curves[k].size()) - 1; c >= 0; --c) {
+                            if (!model.curveLive(k, c)) { continue; }
+                            if (model.curves[k][size_t(c)].splitOf >= 0) { model.merge(k, c); }
+                            else { model.curves[k][size_t(c)].dead = true; }
                             break;
                         }
                         pendSide = pendCurve = pendPair = -1;
@@ -1184,7 +1312,8 @@ namespace yr::lw {
                         if (mode != Mode::TRACE) { selCurveSide = selCurve = -1; }
                         // 윤곽 모드에 처음 들어오면 키마다 따기 시작(프레임마다 나눠 땀).
                         for (int s = 0; mode == Mode::TRACE && s < 2; ++s) {
-                            if (!trace[s].valid && !trace[s].running && image[s].width > 0) { trace[s].start(image[s].rgba.data(), image[s].width, image[s].height); }
+                            const int k = viewKey[s];
+                            if (!trace[k].valid && !trace[k].running && image[k].width > 0) { trace[k].start(image[k].rgba.data(), image[k].width, image[k].height); }
                         }
                         overlayDirty = true;
                         return true;
@@ -1193,10 +1322,11 @@ namespace yr::lw {
                 root.find("remove-sel")->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type != ui::EventType::CLICK) { return false; }
                     // 고른 닻 → 고른 영역 → 짝·닻·현 모드의 첫 두드림 차례로 뺌.
-                    if (selPair >= 0 && selAnchor >= 0 && selAnchor < int(model.pairs[size_t(selPair)].anchors[0].size())) {
-                        for (int s = 0; s < 2; ++s) {
-                            Array<vec2>& an = model.pairs[size_t(selPair)].anchors[s];
-                            an.erase(an.data() + selAnchor);
+                    if (selPair >= 0 && selAnchor >= 0 && selAnchor < int(model.pairs[size_t(selPair)].anchors[viewKey[0]].size())) {
+                        // 닻은 n-튜플: 모든 키에서 같은 번호를 뺌.
+                        for (int k = 0; k < model.keyCount; ++k) {
+                            Array<vec2>& an = model.pairs[size_t(selPair)].anchors[k];
+                            if (selAnchor < int(an.size())) { an.erase(an.data() + selAnchor); }
                         }
                         selPair = selAnchor = -1;
                         fillDirty = true;
@@ -1220,9 +1350,10 @@ namespace yr::lw {
                     thresholdSlider[s]->setEventHandler([this, s](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CHANGE) { return false; }
                         const int32_t v = int32_t(std::lround(thresholdSlider[s]->value()));
-                        if (v != trace[s].threshold && image[s].width > 0) {
-                            trace[s].threshold = v;
-                            trace[s].start(image[s].rgba.data(), image[s].width, image[s].height);
+                        const int k = viewKey[s];
+                        if (v != trace[k].threshold && image[k].width > 0) {
+                            trace[k].threshold = v;
+                            trace[k].start(image[k].rgba.data(), image[k].width, image[k].height);
                             overlayDirty = true;
                         }
                         return false;
@@ -1232,11 +1363,11 @@ namespace yr::lw {
                 for (int k = 0; k < 2; ++k) {
                     root.find(opIds[k])->setEventHandler([this, k](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK) { return false; }
-                        if (selCurveSide < 0 || !model.curveLive(selCurveSide, selCurve)) {
+                        if (selCurveSide < 0 || !model.curveLive(viewKey[selCurveSide], selCurve)) {
                             note = "윤곽 모드에서 곡선을 먼저 고름";
                             return true;
                         }
-                        Curve& cv = model.curves[selCurveSide][size_t(selCurve)];
+                        Curve& cv = model.curves[viewKey[selCurveSide]][size_t(selCurve)];
                         if (cv.raw.empty()) { cv.raw.assign(cv.points.data(), cv.points.size()); }
                         cv.ops.clear();
                         if (k == 0) {
@@ -1332,7 +1463,7 @@ namespace yr::lw {
 
             // ---------------------------------------------------------------- 원본
 
-            /// 만든 무늬(파일 없이 시작): A = 바둑판 + 빨간 원, B = 다른 크기 바둑판 + 초록 사각.
+            /// 만든 무늬(파일 없이 시작, 키 s): 0 = 바둑판 + 빨간 원, 그 밖 = 다른 크기 바둑판 + 초록 사각.
             void makeDefault(int s) {
                 Image& im = image[s];
                 im.width = s == 0 ? 256 : 224;
@@ -1356,7 +1487,7 @@ namespace yr::lw {
                     }
                     p[3] = 255;
                 }
-                im.name = s == 0 ? "무늬 A" : "무늬 B";
+                im.name = String("무늬 ") + KEY_NAMES[s];
                 im.hash = String();
                 uploadImage(s);
             }
@@ -1380,7 +1511,7 @@ namespace yr::lw {
                 im.rgba.resize(size_t(w) * size_t(h) * 4);
                 std::memcpy(im.rgba.data(), px, im.rgba.size());
                 stbi_image_free(px);
-                im.name = name && *name ? name : (s == 0 ? "A" : "B");
+                im.name = name && *name ? name : KEY_NAMES[s];
                 {
                     uint64_t h = 1469598103934665603ull;   // FNV-1a 64(커널 파일 keys[].hash — 같은 그림인지 견줌)
                     for (size_t i = 0; i < size; ++i) {
@@ -1393,7 +1524,7 @@ namespace yr::lw {
                 }
                 note = String();
                 uploadImage(s);
-                LOGWITH("[linewarp] opened", s == 0 ? "A" : "B", im.name, im.width, im.height);
+                LOGWITH("[linewarp] opened key", KEY_NAMES[s], im.name, im.width, im.height);
             }
 
             void uploadImage(int s) {
@@ -1411,25 +1542,48 @@ namespace yr::lw {
                 to.data = im.rgba.data();
                 to.defaultSampler = nearest;
                 im.texture = Graphics::createTexture(to);
-                if (!im.texture || !paneMat[s].setTexture(&im.texture, &nearest)) {
-                    LOGERROR("[linewarp] source texture", im.width, im.height, "reason", unsigned(Graphics::lastReason()));
+                if (!im.texture) { LOGERROR("[linewarp] source texture", im.width, im.height, "reason", unsigned(Graphics::lastReason())); }
+                showKeys();
+            }
+
+            /// 칸 둘에 보이는 키(viewKey)의 그림을 걸고 이름 줄·키 고르기 칸·문턱 칸을 맞춥니다(키를 바꾸거나 그림을 바꾼 뒤).
+            void showKeys() {
+                for (int s = 0; s < 2; ++s) {
+                    const Image& im = image[viewKey[s]];
+                    if (im.texture && !paneMat[s].setTexture(&im.texture, &nearest)) { LOGERROR("[linewarp] pane texture", s); }
+                    if (thresholdSlider[s]) { thresholdSlider[s]->setValue(float(trace[viewKey[s]].threshold)); }
                 }
                 fillDirty = true;
                 fitMode = true;
-                nameText->setText(String("A: ") + image[0].name.view() + "  " + String::number(image[0].width) + "x" + String::number(image[0].height) +
-                                  "\nB: " + image[1].name.view() + "  " + String::number(image[1].width) + "x" + String::number(image[1].height));
+                overlayDirty = true;
+                String names;
+                for (int s = 0; s < 2; ++s) {
+                    const Image& im = image[viewKey[s]];
+                    names += String(s == 0 ? "왼쪽 " : "\n오른쪽 ") + KEY_NAMES[viewKey[s]] + ": " + im.name.view() + "  " + String::number(im.width).view() + "x" +
+                             String::number(im.height).view();
+                }
+                names += String("\n키 ") + String::number(uint32_t(model.keyCount)).view() + " 개";
+                nameText->setText(names.view());
+                for (int s = 0; s < 2; ++s) {
+                    if (!keyPick[s]) { continue; }
+                    Array<String> opts;
+                    for (int k = 0; k < model.keyCount; ++k) { opts.pushBack(String(KEY_NAMES[k]) + " " + image[k].name.view()); }
+                    keyPick[s]->setOptions(opts);
+                    keyPick[s]->setSelected(uint32_t(viewKey[s]));
+                }
             }
 
             /// 칸의 월드 원점(A·B·결과).
             vec2 paneOrigin(uint32_t p) const {
                 const float gap = gapWorld();
                 if (p == P_A) { return vec2(0, 0); }
-                if (p == P_B) { return vec2(float(image[0].width) + gap, 0); }
-                return vec2(float(image[0].width) + gap + float(image[1].width) + gap, 0);
+                const float w0 = float(image[viewKey[0]].width), w1 = float(image[viewKey[1]].width);
+                if (p == P_B) { return vec2(w0 + gap, 0); }
+                return vec2(w0 + gap + w1 + gap, 0);
             }
 
             float gapWorld() const {
-                const uint32_t m = image[0].width > image[1].width ? image[0].width : image[1].width;
+                const uint32_t m = image[viewKey[0]].width > image[viewKey[1]].width ? image[viewKey[0]].width : image[viewKey[1]].width;
                 const float g = 0.06f * float(m);
                 return g < 8.0f ? 8.0f : g;
             }
@@ -1462,24 +1616,31 @@ namespace yr::lw {
                 const float t = tSlider->value();
                 // 캔버스(노드 크기)는 두 원본의 큰 너비·높이로 고정 — t 를 끌 때마다 LineFill 버퍼·섞기 패스를 다시 만들면 프레임마다 수십 ms(Debug).
                 // 보이는 것은 사이 그림 상자(lerp 크기)만: 상자 밖 띠는 노이만 상수 연장이라 뜻이 없고 접힘으로 잡힘.
-                canvasWidth = image[0].width > image[1].width ? image[0].width : image[1].width;
-                canvasHeight = image[0].height > image[1].height ? image[0].height : image[1].height;
-                const float bw = float(image[0].width) + (float(image[1].width) - float(image[0].width)) * t;
-                const float bh = float(image[0].height) + (float(image[1].height) - float(image[0].height)) * t;
+                const Image& ia = image[viewKey[0]];
+                const Image& ib = image[viewKey[1]];
+                canvasWidth = ia.width > ib.width ? ia.width : ib.width;
+                canvasHeight = ia.height > ib.height ? ia.height : ib.height;
+                const float bw = float(ia.width) + (float(ib.width) - float(ia.width)) * t;
+                const float bh = float(ia.height) + (float(ib.height) - float(ia.height)) * t;
                 boxWidth = uint32_t(std::lround(bw)) < 2 ? 2u : uint32_t(std::lround(bw));
                 boxHeight = uint32_t(std::lround(bh)) < 2 ? 2u : uint32_t(std::lround(bh));
                 boxWidth = boxWidth > canvasWidth ? canvasWidth : boxWidth;
                 boxHeight = boxHeight > canvasHeight ? canvasHeight : boxHeight;
-                // 편집 모델 → 굽힌 커널(spec-47a §1-4): 산 영역마다(z 차례) 경계 짝(BOUNDARY) + 안쪽 짝(INNER), 바깥 커널은 영역에 들지 않은 짝(INNER) +
-                // 모든 영역 경계(BOUNDARY — 구멍 경계) + 「테두리 고정」이면 BORDER. 짝마다 닫힌 짝은 B 의 감김을 A 에 맞추고, 닻 사이를 호 길이로 다시 찍음.
+                // 편집 모델 → 굽힌 커널(spec-47a §1-4): 키 n 개(축 3 — 위상은 모든 키 공통), 산 영역마다(z 차례) 경계 짝(BOUNDARY) + 안쪽 짝(INNER),
+                // 바깥 커널은 영역에 들지 않은 짝(INNER) + 모든 영역 경계(BOUNDARY — 구멍 경계) + 「테두리 고정」이면 BORDER. 모든 키가 찬 짝만 굽고
+                // (빈 키가 있는 짝은 경고하고 뺌), 짝마다 닫힌 짝은 넓이 있는 키들의 감김을 첫 넓이 있는 키에 맞추고, 닻 사이를 호 길이로 다시 찍음.
+                // 넓이 없음 키는 그 곡선의 U 키 점을 C 구간에 사영(축 7 (d)) — 선의 flat 비트.
+                const uint32_t K = uint32_t(model.keyCount);
+                const uint32_t PS = K * 2;   // 굽힌 점 하나의 수 개수(키마다 x, y)
+                const int ka = viewKey[0], kb = viewKey[1];
                 kernel = WarpKernel();
-                for (int s = 0; s < 2; ++s) {
+                for (uint32_t k = 0; k < K; ++k) {
                     WarpKernelKey key;
-                    key.id = s == 0 ? "A" : "B";
-                    key.image = image[s].name.clone();
-                    key.width = image[s].width;
-                    key.height = image[s].height;
-                    key.hash = image[s].hash.clone();
+                    key.id = KEY_NAMES[k];
+                    key.image = image[k].name.clone();
+                    key.width = image[k].width;
+                    key.height = image[k].height;
+                    key.hash = image[k].hash.clone();
                     kernel.keys.pushBack(static_cast<WarpKernelKey&&>(key));
                 }
                 bakeWarn = String();
@@ -1489,41 +1650,55 @@ namespace yr::lw {
                 lineSegFirst.clear();
                 segStart.clear();
                 foldPick = -1;
-                // 넓이 없음 곡선 D: U(반대 키)의 점마다 C 구간 위로 다시 사영(U·C 가 바뀌었을 수 있음). U·C 가 없어졌으면 D 도 지움.
-                // 도달 범위 밖 U 점은 reachBad(빨강)와 경고.
+                // 넓이 없음 곡선 D: U(degenerateKey 의 곡선)의 점마다 C 구간 위로 다시 사영(U·C 가 바뀌었을 수 있음). U·C 가 없어졌으면 D 도 지움.
+                // 보이는 키의 U 점 가운데 도달 범위 밖은 reachBad(빨강)와 경고.
                 reachBad[0].clear();
                 reachBad[1].clear();
-                for (int s = 0; s < 2; ++s) {
-                    for (int c = 0; c < int(model.curves[s].size()); ++c) {
-                        Curve& d = model.curves[s][size_t(c)];
+                for (int k = 0; k < int(K); ++k) {
+                    for (int c = 0; c < int(model.curves[k].size()); ++c) {
+                        Curve& d = model.curves[k][size_t(c)];
                         if (d.dead || d.source != CurveSource::DEGENERATE) { continue; }
-                        if (!model.curveLive(1 - s, d.degenerateOf) || !model.curveLive(s, d.alongCurve)) {
+                        const int uk = d.degenerateKey;
+                        if (uk < 0 || uk >= int(K) || uk == k || !model.curveLive(uk, d.degenerateOf) || !model.curveLive(k, d.alongCurve)) {
                             d.dead = true;
                             continue;
                         }
-                        const Curve& u = model.curves[1 - s][size_t(d.degenerateOf)];
-                        if (!projector.build(model.curves[s][size_t(d.alongCurve)], d.alongRange)) { continue; }
+                        const Curve& u = model.curves[uk][size_t(d.degenerateOf)];
+                        if (!projector.build(model.curves[k][size_t(d.alongCurve)], d.alongRange)) { continue; }
                         d.closed = u.closed;
                         d.points.clear();
                         uint32_t bad = 0;
                         for (const vec2& q : u.points) {
                             d.points.pushBack(projector.project(q));
                             if (projector.outOfReach(q)) {
-                                reachBad[1 - s].pushBack(q);
+                                if (uk == ka) { reachBad[0].pushBack(q); }
+                                else if (uk == kb) { reachBad[1].pushBack(q); }
                                 ++bad;
                             }
                         }
                         if (bad > 0) {
-                            bakeWarn += String("넓이 없음 ") + (s == 0 ? "a" : "b") + String::number(uint32_t(c)).view() + " 도달 범위 밖 점 " + String::number(bad).view() + ". ";
+                            bakeWarn += String("넓이 없음 ") + KEY_LETTERS[k] + String::number(uint32_t(c)).view() + " 도달 범위 밖 점 " + String::number(bad).view() + ". ";
                         }
                     }
                 }
+                // 짝 수 = 모든 키가 찬 산 짝. 빈 키가 있는 짝은 경고(굽기에서 뺌 — WK6 결정).
                 pairCount = 0;
-                for (int i = 0; i < int(model.pairs.size()); ++i) { pairCount += model.pairLive(i) ? 1u : 0u; }
-                // 영역 차례: z 오름차순, 같으면 번호 차례.
+                for (int i = 0; i < int(model.pairs.size()); ++i) {
+                    if (!model.pairLive(i)) { continue; }
+                    if (model.pairComplete(i)) {
+                        ++pairCount;
+                        continue;
+                    }
+                    String missing;
+                    for (uint32_t k = 0; k < K; ++k) {
+                        if (!model.pairHas(i, int(k))) { missing += KEY_NAMES[k]; }
+                    }
+                    bakeWarn += String("짝 p") + String::number(uint32_t(i)).view() + " 키 " + missing.view() + " 비어 있음(굽지 않음). ";
+                }
+                // 영역 차례: z 오름차순, 같으면 번호 차례. 경계 짝이 모든 키에 차야 굽힘.
                 Array<int> order;
                 for (int r = 0; r < int(model.regions.size()); ++r) {
-                    if (!model.regionLive(r)) { continue; }
+                    if (!model.regionLive(r) || !model.pairComplete(model.regions[r].boundary)) { continue; }
                     size_t at = order.size();
                     while (at > 0 && model.regions[order[at - 1]].z > model.regions[r].z) { --at; }
                     order.insert(order.data() + at, r);
@@ -1541,8 +1716,10 @@ namespace yr::lw {
                 kernel.blend = model.blend;
                 kernel.outerBorder = borderCheck->checked();
                 // 굽는 차례: 영역들, 그다음 바깥(있으면). 단위마다 (짝, 역할) 목록을 모아 선으로 굽힘.
-                ArcWalk wa, wb;
-                Array<float> knotA, knotB;
+                ArcWalk walk[MAX_KEYS];
+                Array<float> knot[MAX_KEYS];
+                CurveProjector proj[MAX_KEYS];
+                vec2 ptAt[MAX_KEYS];
                 Array<int> unitPairs;
                 Array<WarpKernelRole> unitRoles;
                 for (uint32_t u = 0; u <= regionCount; ++u) {
@@ -1559,7 +1736,7 @@ namespace yr::lw {
                             unitRoles.pushBack(WarpKernelRole::BOUNDARY);
                         }
                         for (int i = 0; i < int(model.pairs.size()); ++i) {
-                            if (model.pairLive(i) && !inRegion[size_t(i)]) {
+                            if (model.pairComplete(i) && !inRegion[size_t(i)]) {
                                 unitPairs.pushBack(i);
                                 unitRoles.pushBack(WarpKernelRole::INNER);
                             }
@@ -1573,7 +1750,7 @@ namespace yr::lw {
                         unitPairs.pushBack(rg.boundary);
                         unitRoles.pushBack(WarpKernelRole::BOUNDARY);
                         for (int p : rg.inner) {
-                            if (p != rg.boundary && model.pairLive(p)) {
+                            if (p != rg.boundary && model.pairComplete(p)) {
                                 unitPairs.pushBack(p);
                                 unitRoles.pushBack(WarpKernelRole::INNER);
                             }
@@ -1582,137 +1759,138 @@ namespace yr::lw {
                     region.firstLine = uint32_t(kernel.lines.size());
                     for (size_t up = 0; up < unitPairs.size(); ++up) {
                         const int pi = unitPairs[up];
+                        if (!model.pairComplete(pi)) { continue; }
                         const CurvePair& pr = model.pairs[size_t(pi)];
-                        const Curve& ca = model.curves[0][size_t(pr.curve[0])];
-                        const Curve& cb = model.curves[1][size_t(pr.curve[1])];
-                        if (ca.source == CurveSource::DEGENERATE || cb.source == CurveSource::DEGENERATE) {
-                            // 곡선 사영 짝(축 7 (d)): U 를 호 길이로 다시 찍고 점마다 C 구간 위 사영이 D 쪽 점. 납작한 키 = D 의 키(flat).
-                            const int flatSide = ca.source == CurveSource::DEGENERATE ? 0 : 1;
-                            const Curve& dc = flatSide == 0 ? ca : cb;
-                            const Curve& uc = flatSide == 0 ? cb : ca;
-                            if (!projector.build(model.curves[flatSide][size_t(dc.alongCurve)], dc.alongRange) || uc.points.size() < 2) { continue; }
-                            const bool uClosed = uc.closed && uc.points.size() >= 3;
-                            ArcWalk wu;
-                            wu.build(uc.points, uClosed, false);
-                            uint32_t c = uint32_t(wu.total / PAIR_STEP) + 1;
-                            c = c > PAIR_MAX_POINTS - 1 ? PAIR_MAX_POINTS - 1 : c;
-                            c = c < (uClosed ? 3u : 1u) ? (uClosed ? 3u : 1u) : c;
-                            const float h = wu.total / float(c);
-                            WarpKernelLine line;
-                            line.firstPoint = uint32_t(kernel.points.size() / 4);
-                            line.closed = uClosed;
-                            line.role = unitRoles[up];
-                            line.pair = String("p") + String::number(uint32_t(pi)).view();
-                            line.flatKeys = 1u << uint32_t(flatSide);
-                            for (uint32_t j = 0; j < c + (uClosed ? 0u : 1u); ++j) {
-                                const vec2 q = wu.at(float(j) * h);
-                                const vec2 f = projector.project(q);
-                                const vec2 pa = flatSide == 0 ? f : q, pb = flatSide == 0 ? q : f;
-                                kernel.points.pushBack(pa.x);
-                                kernel.points.pushBack(pa.y);
-                                kernel.points.pushBack(pb.x);
-                                kernel.points.pushBack(pb.y);
+                        // 넓이 있는 키(첫 것 = ref)와 넓이 없는 키(flat 비트 — U 가 같은 짝의 넓이 있는 키여야 함).
+                        int ref = -1;
+                        uint32_t flat = 0;
+                        bool closed = true, ok = true;
+                        for (uint32_t k = 0; k < K && ok; ++k) {
+                            const Curve& cv = model.curves[k][size_t(pr.curve[k])];
+                            if (cv.source == CurveSource::DEGENERATE) {
+                                const int uk = cv.degenerateKey;
+                                flat |= 1u << k;
+                                ok = uk >= 0 && uk < int(K) && pr.curve[uk] == cv.degenerateOf && model.curves[uk][size_t(cv.degenerateOf)].source != CurveSource::DEGENERATE &&
+                                     proj[k].build(model.curves[k][size_t(cv.alongCurve)], cv.alongRange);
                             }
-                            line.count = uint32_t(kernel.points.size() / 4) - line.firstPoint;
-                            kernel.lines.pushBack(static_cast<WarpKernelLine&&>(line));
-                            lineColor.pushBack(PALETTE[uint32_t(pi) % 8]);
-                            linePair.pushBack(pi);
-                            lineSegFirst.pushBack(uint32_t(segStart.size()));
-                            segStart.pushBack(0);   // 닻 없음: 구간 하나
+                            else {
+                                ref = ref < 0 ? int(k) : ref;
+                                closed = closed && cv.closed && cv.points.size() >= 3;
+                            }
+                        }
+                        if (!ok || ref < 0) {
+                            bakeWarn += String("짝 p") + String::number(uint32_t(pi)).view() + " 넓이 없음 곡선의 U 가 같은 짝에 없음(굽지 않음). ";
                             continue;
                         }
-                        const bool closed = ca.closed && cb.closed && ca.points.size() >= 3 && cb.points.size() >= 3;
-                        wa.build(ca.points, closed, false);
-                        wb.build(cb.points, false, false);
-                        bool reverseB = false;
-                        if (closed) {
-                            wb.build(cb.points, true, false);
-                            reverseB = (wa.area() > 0.0f) != (wb.area() > 0.0f);
+                        // 넓이 있는 키마다 걷기: 닫힌 짝은 감김을 ref 에 맞춤(넓이 부호).
+                        walk[ref].build(model.curves[ref][size_t(pr.curve[ref])].points, closed, false);
+                        for (uint32_t k = 0; k < K; ++k) {
+                            if ((flat & (1u << k)) || int(k) == ref) { continue; }
+                            const Array<vec2>& pts = model.curves[k][size_t(pr.curve[k])].points;
+                            walk[k].build(pts, closed, false);
+                            if (closed && (walk[k].area() > 0.0f) != (walk[ref].area() > 0.0f)) { walk[k].build(pts, true, true); }
                         }
-                        wb.build(cb.points, closed, reverseB);
-                        // 닻 → 두 곡선 위 호 길이(투영). A 호 길이 차례로 늘어놓고, B 도 같은 (순환) 차례인지 봄.
-                        knotA.clear();
-                        knotB.clear();
-                        const size_t na = pr.anchors[0].size() < pr.anchors[1].size() ? pr.anchors[0].size() : pr.anchors[1].size();
+                        // 닻 → 넓이 있는 키마다 곡선 위 호 길이(투영). ref 호 길이 차례로 늘어놓고, 다른 키도 같은 (순환) 차례인지 봄.
+                        size_t na = SIZE_MAX;
+                        for (uint32_t k = 0; k < K; ++k) {
+                            if (flat & (1u << k)) { continue; }
+                            knot[k].clear();
+                            na = pr.anchors[k].size() < na ? pr.anchors[k].size() : na;
+                        }
                         for (size_t i = 0; i < na; ++i) {
-                            const float sa = wa.project(pr.anchors[0][i], nullptr);
-                            const float sb = wb.project(pr.anchors[1][i], nullptr);
-                            size_t at = knotA.size();
-                            while (at > 0 && knotA[at - 1] > sa) { --at; }
-                            knotA.insert(knotA.data() + at, sa);
-                            knotB.insert(knotB.data() + at, sb);
+                            const float sr = walk[ref].project(pr.anchors[ref][i], nullptr);
+                            size_t pos = knot[ref].size();
+                            while (pos > 0 && knot[ref][pos - 1] > sr) { --pos; }
+                            for (uint32_t k = 0; k < K; ++k) {
+                                if (flat & (1u << k)) { continue; }
+                                knot[k].insert(knot[k].data() + pos, int(k) == ref ? sr : walk[k].project(pr.anchors[k][i], nullptr));
+                            }
                         }
                         bool orderOk = true;
-                        for (size_t i = 1; i < knotA.size(); ++i) {
-                            if (closed) {
-                                // 순환: 첫 닻에서 잰 B 거리가 늘어야 함.
-                                float d0 = knotB[i - 1] - knotB[0], d1 = knotB[i] - knotB[0];
-                                d0 = d0 < 0.0f ? d0 + wb.total : d0;
-                                d1 = d1 < 0.0f ? d1 + wb.total : d1;
-                                orderOk = orderOk && d1 > d0 && knotA[i] > knotA[i - 1];
+                        for (uint32_t k = 0; k < K; ++k) {
+                            if (flat & (1u << k)) { continue; }
+                            for (size_t i = 1; i < knot[k].size(); ++i) {
+                                if (closed) {
+                                    // 순환: 첫 닻에서 잰 거리가 늘어야 함.
+                                    float d0 = knot[k][i - 1] - knot[k][0], d1 = knot[k][i] - knot[k][0];
+                                    d0 = d0 < 0.0f ? d0 + walk[k].total : d0;
+                                    d1 = d1 < 0.0f ? d1 + walk[k].total : d1;
+                                    orderOk = orderOk && d1 > d0;
+                                }
+                                else { orderOk = orderOk && knot[k][i] > knot[k][i - 1]; }
                             }
-                            else { orderOk = orderOk && knotB[i] > knotB[i - 1] && knotA[i] > knotA[i - 1]; }
                         }
                         if (!orderOk) {
                             bakeWarn += String("짝 p") + String::number(uint32_t(pi)).view() + " 닻 차례가 엇갈림(닻 무시). ";
-                            knotA.clear();
-                            knotB.clear();
+                            for (uint32_t k = 0; k < K; ++k) { knot[k].clear(); }
                         }
                         // 구간 끝 목록: 열린 짝은 양 끝이 닻을 겸함(처음·끝), 닫힌 짝은 첫 닻에서 한 바퀴(닻 없으면 0 에서).
-                        if (closed) {
-                            if (knotA.empty()) {
-                                knotA.pushBack(0.0f);
-                                knotB.pushBack(0.0f);
+                        for (uint32_t k = 0; k < K; ++k) {
+                            if (flat & (1u << k)) { continue; }
+                            Array<float>& kn = knot[k];
+                            if (closed) {
+                                if (kn.empty()) { kn.pushBack(0.0f); }
+                                const float k0 = kn[0];
+                                for (size_t i = 1; i < kn.size(); ++i) { kn[i] = kn[i] < k0 ? kn[i] + walk[k].total : kn[i]; }
+                                kn.pushBack(k0 + walk[k].total);
                             }
-                            const float a0 = knotA[0], b0 = knotB[0];
-                            for (size_t i = 1; i < knotB.size(); ++i) { knotB[i] = knotB[i] < b0 ? knotB[i] + wb.total : knotB[i]; }
-                            knotA.pushBack(a0 + wa.total);
-                            knotB.pushBack(b0 + wb.total);
+                            else {
+                                kn.insert(kn.data(), 0.0f);
+                                kn.pushBack(walk[k].total);
+                            }
                         }
-                        else {
-                            knotA.insert(knotA.data(), 0.0f);
-                            knotB.insert(knotB.data(), 0.0f);
-                            knotA.pushBack(wa.total);
-                            knotB.pushBack(wb.total);
-                        }
-                        // 구간마다 점 수 = 긴 쪽 길이 / PAIR_STEP(+1), 합이 PAIR_MAX_POINTS 를 넘으면 비례로 줄임.
-                        const size_t segs = knotA.size() - 1;
+                        // 구간마다 점 수 = 가장 긴 키 길이 / PAIR_STEP(+1), 합이 PAIR_MAX_POINTS 를 넘으면 비례로 줄임.
+                        const size_t segs = knot[ref].size() - 1;
                         float sumLen = 0.0f;
                         for (size_t g = 0; g < segs; ++g) {
-                            const float la = knotA[g + 1] - knotA[g], lb = knotB[g + 1] - knotB[g];
-                            sumLen += (la > lb ? la : lb) / PAIR_STEP + 1.0f;
+                            float lm = 0.0f;
+                            for (uint32_t k = 0; k < K; ++k) {
+                                if (flat & (1u << k)) { continue; }
+                                const float l = knot[k][g + 1] - knot[k][g];
+                                lm = l > lm ? l : lm;
+                            }
+                            sumLen += lm / PAIR_STEP + 1.0f;
                         }
                         const float scale = sumLen + 1.0f > float(PAIR_MAX_POINTS) ? float(PAIR_MAX_POINTS - 1) / sumLen : 1.0f;
                         const size_t segMark = segStart.size();
                         WarpKernelLine line;
-                        line.firstPoint = uint32_t(kernel.points.size() / 4);
+                        line.firstPoint = uint32_t(kernel.points.size() / PS);
                         line.closed = closed;
                         line.role = unitRoles[up];
                         line.pair = String("p") + String::number(uint32_t(pi)).view();
-                        for (size_t g = 0; g < segs; ++g) {
-                            const float la = knotA[g + 1] - knotA[g], lb = knotB[g + 1] - knotB[g];
-                            uint32_t c = uint32_t(((la > lb ? la : lb) / PAIR_STEP + 1.0f) * scale);
+                        line.flatKeys = flat;
+                        // 점 하나 = 키마다 (x, y): 넓이 있는 키는 호 길이 자리, 넓이 없는 키는 U 키 점의 사영.
+                        for (size_t g = 0; g <= segs; ++g) {
+                            const bool tail = g == segs;
+                            if (tail && closed) { break; }
+                            float lm = 0.0f;
+                            for (uint32_t k = 0; k < K && !tail; ++k) {
+                                if (flat & (1u << k)) { continue; }
+                                const float l = knot[k][g + 1] - knot[k][g];
+                                lm = l > lm ? l : lm;
+                            }
+                            uint32_t c = tail ? 1u : uint32_t((lm / PAIR_STEP + 1.0f) * scale);
                             c = c < 1 ? 1 : c;
-                            segStart.pushBack(uint32_t(kernel.points.size() / 4) - line.firstPoint);
+                            if (!tail) { segStart.pushBack(uint32_t(kernel.points.size() / PS) - line.firstPoint); }
                             for (uint32_t j = 0; j < c; ++j) {
                                 const float f = float(j) / float(c);
-                                const vec2 pa = wa.at(knotA[g] + la * f), pb = wb.at(knotB[g] + lb * f);
-                                kernel.points.pushBack(pa.x);
-                                kernel.points.pushBack(pa.y);
-                                kernel.points.pushBack(pb.x);
-                                kernel.points.pushBack(pb.y);
+                                for (uint32_t k = 0; k < K; ++k) {
+                                    if (flat & (1u << k)) { continue; }
+                                    ptAt[k] = tail ? walk[k].at(walk[k].total) : walk[k].at(knot[k][g] + (knot[k][g + 1] - knot[k][g]) * f);
+                                }
+                                for (uint32_t k = 0; k < K; ++k) {
+                                    if (!(flat & (1u << k))) { continue; }
+                                    ptAt[k] = proj[k].project(ptAt[model.curves[k][size_t(pr.curve[k])].degenerateKey]);
+                                }
+                                for (uint32_t k = 0; k < K; ++k) {
+                                    kernel.points.pushBack(ptAt[k].x);
+                                    kernel.points.pushBack(ptAt[k].y);
+                                }
                             }
                         }
-                        if (!closed) {
-                            const vec2 pa = wa.at(wa.total), pb = wb.at(wb.total);
-                            kernel.points.pushBack(pa.x);
-                            kernel.points.pushBack(pa.y);
-                            kernel.points.pushBack(pb.x);
-                            kernel.points.pushBack(pb.y);
-                        }
-                        line.count = uint32_t(kernel.points.size() / 4) - line.firstPoint;
+                        line.count = uint32_t(kernel.points.size() / PS) - line.firstPoint;
                         if (line.count < (closed ? 3u : 2u)) {
-                            kernel.points.resize(size_t(line.firstPoint) * 4);
+                            kernel.points.resize(size_t(line.firstPoint) * PS);
                             segStart.resize(segMark);
                             continue;
                         }
@@ -1722,21 +1900,17 @@ namespace yr::lw {
                         lineSegFirst.pushBack(uint32_t(segMark));
                     }
                     if (isOuter && kernel.outerBorder) {
-                        // 원본 테두리(1 픽셀 안) 귀퉁이끼리 짝.
+                        // 원본 테두리(1 픽셀 안) 귀퉁이끼리 짝(키마다 그 원본 크기).
                         WarpKernelLine line;
-                        line.firstPoint = uint32_t(kernel.points.size() / 4);
+                        line.firstPoint = uint32_t(kernel.points.size() / PS);
                         line.count = 4;
                         line.closed = true;
                         line.role = WarpKernelRole::BORDER;
-                        const float ax[4] = { 1.0f, float(image[0].width) - 1.0f, float(image[0].width) - 1.0f, 1.0f };
-                        const float ay[4] = { 1.0f, 1.0f, float(image[0].height) - 1.0f, float(image[0].height) - 1.0f };
-                        const float bx[4] = { 1.0f, float(image[1].width) - 1.0f, float(image[1].width) - 1.0f, 1.0f };
-                        const float by[4] = { 1.0f, 1.0f, float(image[1].height) - 1.0f, float(image[1].height) - 1.0f };
                         for (int j = 0; j < 4; ++j) {
-                            kernel.points.pushBack(ax[j]);
-                            kernel.points.pushBack(ay[j]);
-                            kernel.points.pushBack(bx[j]);
-                            kernel.points.pushBack(by[j]);
+                            for (uint32_t k = 0; k < K; ++k) {
+                                kernel.points.pushBack(j == 1 || j == 2 ? float(image[k].width) - 1.0f : 1.0f);
+                                kernel.points.pushBack(j >= 2 ? float(image[k].height) - 1.0f : 1.0f);
+                            }
                         }
                         kernel.lines.pushBack(static_cast<WarpKernelLine&&>(line));
                         lineColor.pushBack(COLOR_UNPAIRED);
@@ -1745,72 +1919,77 @@ namespace yr::lw {
                         segStart.pushBack(0);
                     }
                     region.lineCount = uint32_t(kernel.lines.size()) - region.firstLine;
-                    // 둥지 검사(spec-47a §2-4): 영역 경계(첫 선)의 A 다각형에 대한 평균값 좌표(MVC)로 안쪽 선의 A 중심을 B 경계로 옮겨
-                    // 실제 B 중심과 견줌. 차가 B 경계 상자 대각의 NEST_LIMIT 넘으면 경고하고 nestBad 에 둠.
+                    // 둥지 검사(spec-47a §2-4): 영역 경계(첫 선)의 키 0 다각형에 대한 평균값 좌표(MVC)로 안쪽 선의 키 0 중심을 키 k 경계로 옮겨
+                    // 실제 키 k 중심과 견줌(k = 1 … n − 1). 차가 키 k 경계 상자 대각의 NEST_LIMIT 넘으면 경고하고 nestBad 에 둠(짝마다 한 번).
                     if (!isOuter && region.lineCount > 1 && kernel.lines[region.firstLine].role == WarpKernelRole::BOUNDARY) {
                         const WarpKernelLine& bl = kernel.lines[region.firstLine];
-                        const float* bp = &kernel.points[size_t(bl.firstPoint) * 4];
-                        float bx0 = 3e38f, by0 = 3e38f, bx1 = -3e38f, by1 = -3e38f;
-                        for (uint32_t i = 0; i < bl.count; ++i) {
-                            bx0 = bp[4 * i + 2] < bx0 ? bp[4 * i + 2] : bx0;
-                            by0 = bp[4 * i + 3] < by0 ? bp[4 * i + 3] : by0;
-                            bx1 = bp[4 * i + 2] > bx1 ? bp[4 * i + 2] : bx1;
-                            by1 = bp[4 * i + 3] > by1 ? bp[4 * i + 3] : by1;
-                        }
-                        const float diag = std::sqrt((bx1 - bx0) * (bx1 - bx0) + (by1 - by0) * (by1 - by0));
+                        const float* bp = &kernel.points[size_t(bl.firstPoint) * PS];
                         for (uint32_t l = region.firstLine + 1; l < region.firstLine + region.lineCount; ++l) {
                             const WarpKernelLine& il = kernel.lines[l];
-                            const float* ip = &kernel.points[size_t(il.firstPoint) * 4];
-                            float ax = 0.0f, ay = 0.0f, cbx = 0.0f, cby = 0.0f;
+                            const float* ip = &kernel.points[size_t(il.firstPoint) * PS];
+                            float ax = 0.0f, ay = 0.0f;
                             for (uint32_t i = 0; i < il.count; ++i) {
-                                ax += ip[4 * i];
-                                ay += ip[4 * i + 1];
-                                cbx += ip[4 * i + 2];
-                                cby += ip[4 * i + 3];
+                                ax += ip[PS * i];
+                                ay += ip[PS * i + 1];
                             }
                             ax /= float(il.count);
                             ay /= float(il.count);
-                            cbx /= float(il.count);
-                            cby /= float(il.count);
-                            // MVC: w_i = (tan(α_{i−1}/2) + tan(α_i/2)) / r_i, tan(α/2) = cross / (r_i r_{i+1} + dot).
-                            double sw = 0.0, mx = 0.0, my = 0.0;
-                            bool onVertex = false;
-                            for (uint32_t i = 0; i < bl.count && !onVertex; ++i) {
-                                const uint32_t ip0 = (i + bl.count - 1) % bl.count, ip1 = (i + 1) % bl.count;
-                                const double dx = double(bp[4 * i]) - ax, dy = double(bp[4 * i + 1]) - ay;
-                                const double r = std::sqrt(dx * dx + dy * dy);
-                                if (r < 1e-6) {
-                                    mx = bp[4 * i + 2];
-                                    my = bp[4 * i + 3];
-                                    sw = 1.0;
-                                    onVertex = true;
+                            for (uint32_t k = 1; k < K; ++k) {
+                                float bx0 = 3e38f, by0 = 3e38f, bx1 = -3e38f, by1 = -3e38f;
+                                for (uint32_t i = 0; i < bl.count; ++i) {
+                                    const float x = bp[PS * i + 2 * k], y = bp[PS * i + 2 * k + 1];
+                                    bx0 = x < bx0 ? x : bx0;
+                                    by0 = y < by0 ? y : by0;
+                                    bx1 = x > bx1 ? x : bx1;
+                                    by1 = y > by1 ? y : by1;
+                                }
+                                const float diag = std::sqrt((bx1 - bx0) * (bx1 - bx0) + (by1 - by0) * (by1 - by0));
+                                float cbx = 0.0f, cby = 0.0f;
+                                for (uint32_t i = 0; i < il.count; ++i) {
+                                    cbx += ip[PS * i + 2 * k];
+                                    cby += ip[PS * i + 2 * k + 1];
+                                }
+                                cbx /= float(il.count);
+                                cby /= float(il.count);
+                                // MVC: w_i = (tan(α_{i−1}/2) + tan(α_i/2)) / r_i, tan(α/2) = cross / (r_i r_{i+1} + dot).
+                                double sw = 0.0, mx = 0.0, my = 0.0;
+                                for (uint32_t i = 0; i < bl.count; ++i) {
+                                    const uint32_t ip0 = (i + bl.count - 1) % bl.count, ip1 = (i + 1) % bl.count;
+                                    const double dx = double(bp[PS * i]) - ax, dy = double(bp[PS * i + 1]) - ay;
+                                    const double r = std::sqrt(dx * dx + dy * dy);
+                                    if (r < 1e-6) {
+                                        mx = bp[PS * i + 2 * k];
+                                        my = bp[PS * i + 2 * k + 1];
+                                        sw = 1.0;
+                                        break;
+                                    }
+                                    const double px = double(bp[PS * ip0]) - ax, py = double(bp[PS * ip0 + 1]) - ay;
+                                    const double nx = double(bp[PS * ip1]) - ax, ny = double(bp[PS * ip1 + 1]) - ay;
+                                    const double rp = std::sqrt(px * px + py * py), rn = std::sqrt(nx * nx + ny * ny);
+                                    const double dp = rp * r + px * dx + py * dy, dn = r * rn + dx * nx + dy * ny;
+                                    const double tp = dp > 1e-12 ? (px * dy - py * dx) / dp : 0.0;
+                                    const double tn = dn > 1e-12 ? (dx * ny - dy * nx) / dn : 0.0;
+                                    const double wgt = (tp + tn) / r;
+                                    sw += wgt;
+                                    mx += wgt * bp[PS * i + 2 * k];
+                                    my += wgt * bp[PS * i + 2 * k + 1];
+                                }
+                                if (std::fabs(sw) < 1e-12 || diag <= 0.0f) { continue; }
+                                const float ex = float(mx / sw) - cbx, ey = float(my / sw) - cby;
+                                const float off = std::sqrt(ex * ex + ey * ey) / diag;
+                                if (off > NEST_LIMIT) {
+                                    int pairIndex = -1;
+                                    for (int i = 0; i < int(model.pairs.size()); ++i) {
+                                        if (il.pair.view() == (String("p") + String::number(uint32_t(i)).view()).view()) { pairIndex = i; break; }
+                                    }
+                                    char w[112];
+                                    std::snprintf(w, sizeof(w), "영역 %s 안쪽 %s 둥지 어긋남(키 %s) %.0f%%. ", region.id.cStr(), il.pair.cStr(), KEY_NAMES[k], double(off) * 100.0);
+                                    bakeWarn += w;
+                                    if (pairIndex >= 0) {
+                                        nestBad.pushBack(order[u]);
+                                        nestBad.pushBack(pairIndex);
+                                    }
                                     break;
-                                }
-                                const double px = double(bp[4 * ip0]) - ax, py = double(bp[4 * ip0 + 1]) - ay;
-                                const double nx = double(bp[4 * ip1]) - ax, ny = double(bp[4 * ip1 + 1]) - ay;
-                                const double rp = std::sqrt(px * px + py * py), rn = std::sqrt(nx * nx + ny * ny);
-                                const double dp = rp * r + px * dx + py * dy, dn = r * rn + dx * nx + dy * ny;
-                                const double tp = dp > 1e-12 ? (px * dy - py * dx) / dp : 0.0;
-                                const double tn = dn > 1e-12 ? (dx * ny - dy * nx) / dn : 0.0;
-                                const double wgt = (tp + tn) / r;
-                                sw += wgt;
-                                mx += wgt * bp[4 * i + 2];
-                                my += wgt * bp[4 * i + 3];
-                            }
-                            if (std::fabs(sw) < 1e-12 || diag <= 0.0f) { continue; }
-                            const float ex = float(mx / sw) - cbx, ey = float(my / sw) - cby;
-                            const float off = std::sqrt(ex * ex + ey * ey) / diag;
-                            if (off > NEST_LIMIT) {
-                                int pairIndex = -1;
-                                for (int i = 0; i < int(model.pairs.size()); ++i) {
-                                    if (il.pair.view() == (String("p") + String::number(uint32_t(i)).view()).view()) { pairIndex = i; break; }
-                                }
-                                char w[96];
-                                std::snprintf(w, sizeof(w), "영역 %s 안쪽 %s 둥지 어긋남 %.0f%%. ", region.id.cStr(), il.pair.cStr(), double(off) * 100.0);
-                                bakeWarn += w;
-                                if (pairIndex >= 0) {
-                                    nestBad.pushBack(order[u]);
-                                    nestBad.pushBack(pairIndex);
                                 }
                             }
                         }
@@ -1819,7 +1998,7 @@ namespace yr::lw {
                     else { kernel.regions.pushBack(static_cast<WarpKernelRegion&&>(region)); }
                 }
                 lineSegFirst.pushBack(uint32_t(segStart.size()));
-                // 덮개 그리기용 사이 그림 선: kernel.lines 차례 그대로(lineColor 와 맞춤), 선 = lerp(A 점, B 점, t).
+                // 덮개 그리기용 사이 그림 선: kernel.lines 차례 그대로(lineColor 와 맞춤), 선 = lerp(왼쪽 키 점, 오른쪽 키 점, t).
                 vertices.clear();
                 lines.clear();
                 for (uint32_t l = 0; l < kernel.lines.size(); ++l) {
@@ -1829,20 +2008,22 @@ namespace yr::lw {
                     line.count = kl.count;
                     line.closed = kl.closed;
                     for (uint32_t i = 0; i < kl.count; ++i) {
-                        const float* p = &kernel.points[size_t(kl.firstPoint + i) * 4];
+                        const float* p = &kernel.points[size_t(kl.firstPoint + i) * PS];
+                        const float* pa = p + 2 * ka;
+                        const float* pb = p + 2 * kb;
                         LineFillVertex v;
-                        v.x = p[0] + (p[2] - p[0]) * t;
-                        v.y = p[1] + (p[3] - p[1]) * t;
-                        v.value[0] = p[0];
-                        v.value[1] = p[1];
-                        v.value[2] = p[2];
-                        v.value[3] = p[3];
+                        v.x = pa[0] + (pb[0] - pa[0]) * t;
+                        v.y = pa[1] + (pb[1] - pa[1]) * t;
+                        v.value[0] = pa[0];
+                        v.value[1] = pa[1];
+                        v.value[2] = pb[0];
+                        v.value[3] = pb[1];
                         vertices.pushBack(v);
                     }
                     lines.pushBack(line);
                 }
                 // 굽힌 커널 → 엔진 입력(spec-47b MK1): 영역(z 차례)·바깥 단위, 덮개 영역 = 영역마다 BOUNDARY 선, 바탕 칸 = 바깥 단위.
-                if (!lineWarpBuild(kernel, 0, 1, t, &built)) {
+                if (!lineWarpBuild(kernel, uint32_t(ka), uint32_t(kb), t, &built)) {
                     note = "엔진 펴기 실패(영역이 32 개 넘음?)";
                     return;
                 }
@@ -1857,10 +2038,10 @@ namespace yr::lw {
                 LineFillParams params;
                 params.cycles = uint32_t(std::lround(cyclesSlider->value()));
                 // 선이 없으면 장 = 기본값(그림 가운데를 가리킴).
-                params.defaultValue[0] = 0.5f * float(image[0].width);
-                params.defaultValue[1] = 0.5f * float(image[0].height);
-                params.defaultValue[2] = 0.5f * float(image[1].width);
-                params.defaultValue[3] = 0.5f * float(image[1].height);
+                params.defaultValue[0] = 0.5f * float(ia.width);
+                params.defaultValue[1] = 0.5f * float(ia.height);
+                params.defaultValue[2] = 0.5f * float(ib.width);
+                params.defaultValue[3] = 0.5f * float(ib.height);
                 if (!fill.setInput(in, params, built.units.empty() ? nullptr : built.units.data(), uint32_t(built.units.size()))) {
                     LOGERROR("[linewarp] LineFill setInput", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     note = "채우기 입력 실패";
@@ -1888,8 +2069,8 @@ namespace yr::lw {
                 wi.baseSlot = built.units.empty() ? 0 : built.baseSlot;
                 wi.width = canvasWidth;
                 wi.height = canvasHeight;
-                wi.a = image[0].texture;
-                wi.b = image[1].texture;
+                wi.a = ia.texture;
+                wi.b = ib.texture;
                 wi.format = TextureFormat::RGBA8_UNORM;   // 원본을 UNORM 으로 올려 그대로 보임(선형·sRGB 를 가리지 않음)
                 const LineWarpBlendInput& old = warp.getInput();
                 if (old.field.get() != wi.field.get() || old.cover.get() != wi.cover.get() || old.slots != wi.slots || old.baseSlot != wi.baseSlot ||
@@ -1905,8 +2086,8 @@ namespace yr::lw {
                     shownOutput = warp.output().get();
                     if (!paneMat[P_RESULT].setTexture(&warp.output(), &nearest)) { LOGERROR("[linewarp] result texture"); }
                 }
-                placeSprite(P_A, image[0].width, image[0].height, true);
-                placeSprite(P_B, image[1].width, image[1].height, true);
+                placeSprite(P_A, ia.width, ia.height, true);
+                placeSprite(P_B, ib.width, ib.height, true);
                 placeSprite(P_RESULT, boxWidth, boxHeight, true);
                 ++generation;
                 foldDue = true;
@@ -2151,10 +2332,11 @@ namespace yr::lw {
                 const bool regionSel = mode == Mode::REGION && model.regionLive(selRegion);
                 for (int s = 0; s < 2; ++s) {
                     const vec2 o = paneOrigin(uint32_t(s));
-                    for (int c = 0; c < int(model.curves[s].size()); ++c) {
-                        if (!model.curveLive(s, c)) { continue; }
-                        const Curve& cv = model.curves[s][size_t(c)];
-                        const int p = model.pairOf(s, c);
+                    const int ks = viewKey[s];   // 칸 s 가 보이는 키
+                    for (int c = 0; c < int(model.curves[ks].size()); ++c) {
+                        if (!model.curveLive(ks, c)) { continue; }
+                        const Curve& cv = model.curves[ks][size_t(c)];
+                        const int p = model.pairOf(ks, c);
                         uint32_t color = p >= 0 ? PALETTE[uint32_t(p) % 8] : COLOR_UNPAIRED;
                         float width = 2.0f;
                         if (p >= 0 && model.regionOfBoundary(p) >= 0) { width = 4.0f; }
@@ -2175,9 +2357,9 @@ namespace yr::lw {
                         for (const vec2& q : cv.points) { pts.pushBack(vec2(q.x + o.x, q.y + o.y)); }
                         ranges.pushBack({ first, uint32_t(cv.points.size()), color, cv.closed, width });
                     }
-                    if (mode == Mode::TRACE && trace[s].valid) {
+                    if (mode == Mode::TRACE && trace[ks].valid) {
                         // VT 윤곽(흐리게, 1 픽셀).
-                        const TraceKey& tk = trace[s];
+                        const TraceKey& tk = trace[ks];
                         for (uint32_t i = 0; i < tk.ends.size(); ++i) {
                             const uint32_t from = i == 0 ? 0 : tk.ends[i - 1];
                             const uint32_t first = uint32_t(pts.size());
@@ -2188,8 +2370,8 @@ namespace yr::lw {
                     // 닻: 네모(화면 ANCHOR_PX), 짝 색, 고른 닻은 흰색. 첫 두드림 자리(닻·현 모드)도 흰 네모.
                     const float h = ANCHOR_PX / (zoom > 0.0f ? zoom : 1.0f);
                     for (int p = 0; p < int(model.pairs.size()); ++p) {
-                        if (!model.pairLive(p)) { continue; }
-                        const Array<vec2>& an = model.pairs[size_t(p)].anchors[s];
+                        if (!model.pairLive(p) || !model.pairHas(p, ks)) { continue; }
+                        const Array<vec2>& an = model.pairs[size_t(p)].anchors[ks];
                         for (int i = 0; i < int(an.size()); ++i) {
                             const uint32_t first = uint32_t(pts.size());
                             pts.pushBack(vec2(an[size_t(i)].x + o.x - h, an[size_t(i)].y + o.y - h));
@@ -2199,9 +2381,9 @@ namespace yr::lw {
                             ranges.pushBack({ first, 4, (p == selPair && i == selAnchor) ? COLOR_SELECT : PALETTE[uint32_t(p) % 8], true, 2.0f });
                         }
                     }
-                    if (mode == Mode::DEGENERATE && model.pairLive(degPair)) {
-                        const Curve& d = model.curves[s][size_t(model.pairs[size_t(degPair)].curve[s])];
-                        if (d.source == CurveSource::DEGENERATE && projector.build(model.curves[s][size_t(d.alongCurve)], d.alongRange)) {
+                    if (mode == Mode::DEGENERATE && model.pairLive(degPair) && model.pairHas(degPair, ks)) {
+                        const Curve& d = model.curves[ks][size_t(model.pairs[size_t(degPair)].curve[ks])];
+                        if (d.source == CurveSource::DEGENERATE && projector.build(model.curves[ks][size_t(d.alongCurve)], d.alongRange)) {
                             const uint32_t first = uint32_t(pts.size());
                             for (const vec2& q : projector.sub) { pts.pushBack(vec2(q.x + o.x, q.y + o.y)); }
                             ranges.pushBack({ first, uint32_t(projector.sub.size()), COLOR_SELECT, false, 4.0f });
@@ -2271,7 +2453,7 @@ namespace yr::lw {
                             const uint32_t ii = i % ln.count;
                             if (pane == P_RESULT) { pts.pushBack(vec2(vertices[ln.first + ii].x + o.x, vertices[ln.first + ii].y + o.y)); }
                             else {
-                                const float* kp = &kernel.points[size_t(kl.firstPoint + ii) * 4 + pane * 2];
+                                const float* kp = &kernel.points[size_t(kl.firstPoint + ii) * kernel.keys.size() * 2 + size_t(viewKey[pane]) * 2];
                                 pts.pushBack(vec2(kp[0] + o.x, kp[1] + o.y));
                             }
                         }
@@ -2338,7 +2520,9 @@ namespace yr::lw {
                     return;
                 }
                 EditModel got;
-                int32_t vtThreshold[2] = { trace[0].threshold, trace[1].threshold };
+                int32_t vtThreshold[MAX_KEYS];
+                for (int k = 0; k < MAX_KEYS; ++k) { vtThreshold[k] = trace[k].threshold; }
+                int gotKeys = 2;   // 프로토는 키 둘
                 bool border = borderCheck->checked();
                 bool outerOn = true;
                 String warn;
@@ -2379,10 +2563,11 @@ namespace yr::lw {
                         note = String("커널 꼴이 틀림(WarpKernelResult ") + String::number(unsigned(r)).view() + "): " + name;
                         return;
                     }
-                    if (check.keys.size() != 2) {
-                        note = String("키가 셋 이상인 커널은 아직 못 엶(WK6): ") + name;
+                    if (check.keys.size() < 2 || check.keys.size() > size_t(MAX_KEYS)) {
+                        note = String("키 수가 2 ~ ") + String::number(uint32_t(MAX_KEYS)).view() + " 밖: " + name;
                         return;
                     }
+                    gotKeys = int(check.keys.size());
                     const Json* curves = f.find("curves");
                     const Json* pairs = f.find("pairs");
                     const Json* regions = f.find("regions");
@@ -2390,14 +2575,15 @@ namespace yr::lw {
                         note = String("커널 편집 몫이 없음(curves·pairs·regions): ") + name;
                         return;
                     }
-                    // 곡선: 파일 차례대로 그 키의 칸에(조각은 원래 곡선 뒤에 있어야 함). curveSide·curveIndex = 파일 번호 → (칸, 모델 번호).
+                    // 곡선: 파일 차례대로 그 키에(조각은 원래 곡선 뒤에 있어야 함). curveSide·curveIndex = 파일 번호 → (키, 모델 번호).
                     Array<int> curveSide, curveIndex;
                     Array<int> degenerateFile;   // 넓이 없음 곡선의 파일 번호(이름은 곡선을 다 읽은 뒤 풂)
                     for (size_t c = 0; c < curves->size(); ++c) {
                         const Json& cj = curves->at(c);
                         const Json* pts = cj.find("points");
                         const char* key = cj.value("key", "");
-                        const int s = std::strcmp(key, check.keys[0].id.cStr()) == 0 ? 0 : (std::strcmp(key, check.keys[1].id.cStr()) == 0 ? 1 : -1);
+                        int s = -1;
+                        for (int k = 0; k < gotKeys && s < 0; ++k) { s = std::strcmp(key, check.keys[size_t(k)].id.cStr()) == 0 ? k : -1; }
                         if (!pts || !pts->isArray() || s < 0) {
                             note = String("곡선 꼴이 틀림(") + String::number(uint64_t(c)).view() + "): " + name;
                             return;
@@ -2486,7 +2672,7 @@ namespace yr::lw {
                         curveIndex.pushBack(int(got.curves[s].size()));
                         got.curves[s].pushBack(static_cast<Curve&&>(cv));
                     }
-                    // 넓이 없음 곡선: of(반대 칸)·along.curve(같은 칸) 이름 → 모델 번호, range 양끝.
+                    // 넓이 없음 곡선: of(다른 키 — 그 키가 U 의 키)·along.curve(같은 키) 이름 → 모델 번호, range 양끝.
                     for (int c : degenerateFile) {
                         const Json* dj = curves->at(size_t(c)).find("source")->find("degenerate");
                         const Json* along = dj->isObject() ? dj->find("along") : nullptr;
@@ -2494,10 +2680,13 @@ namespace yr::lw {
                         const char* of = dj->isObject() ? dj->value("of", "") : "";
                         const char* alongName = along && along->isObject() ? along->value("curve", "") : "";
                         const int s = curveSide[size_t(c)];
-                        int ofIndex = -1, alongIndex = -1;
+                        int ofIndex = -1, ofKey = -1, alongIndex = -1;
                         for (size_t q = 0; q < curves->size(); ++q) {
                             const char* id = curves->at(q).value("id", "");
-                            if (curveSide[q] == 1 - s && std::strcmp(id, of) == 0) { ofIndex = curveIndex[q]; }
+                            if (curveSide[q] != s && std::strcmp(id, of) == 0) {
+                                ofIndex = curveIndex[q];
+                                ofKey = curveSide[q];
+                            }
                             if (curveSide[q] == s && std::strcmp(id, alongName) == 0) { alongIndex = curveIndex[q]; }
                         }
                         bool ok = ofIndex >= 0 && alongIndex >= 0 && range && range->isArray() && range->size() == 2;
@@ -2511,19 +2700,21 @@ namespace yr::lw {
                             note = String("넓이 없음 곡선 꼴이 틀림(") + String::number(uint64_t(c)).view() + "): " + name;
                             return;
                         }
+                        cv.degenerateKey = ofKey;
                         cv.degenerateOf = ofIndex;
                         cv.alongCurve = alongIndex;
                     }
-                    // 짝: curves = [A 곡선 id, B 곡선 id], anchors = [[[ax, ay], [bx, by]]…].
+                    // 짝(n-튜플): curves = [키마다 곡선 id 또는 null(빈 키)], anchors = [[키마다 [x, y] 또는 null]…].
                     for (size_t p = 0; p < pairs->size(); ++p) {
                         const Json& pj = pairs->at(p);
                         const Json* names = pj.find("curves");
-                        if (!names || !names->isArray() || names->size() != 2) {
+                        if (!names || !names->isArray() || names->size() != size_t(gotKeys)) {
                             note = String("짝 꼴이 틀림(") + String::number(uint64_t(p)).view() + "): " + name;
                             return;
                         }
                         CurvePair cp;
-                        for (int s = 0; s < 2; ++s) {
+                        for (int s = 0; s < gotKeys; ++s) {
+                            if (names->at(size_t(s)).isNull()) { continue; }   // 빈 키
                             const char* want = names->at(size_t(s)).isString() ? names->at(size_t(s)).asString() : "";
                             size_t found = curves->size();
                             for (size_t c = 0; c < curves->size(); ++c) {
@@ -2538,16 +2729,18 @@ namespace yr::lw {
                         const Json* anchors = pj.find("anchors");
                         for (size_t i = 0; anchors && anchors->isArray() && i < anchors->size(); ++i) {
                             const Json& aj = anchors->at(i);
-                            bool ok = aj.isArray() && aj.size() == 2;
-                            for (size_t s = 0; ok && s < 2; ++s) {
+                            bool ok = aj.isArray() && aj.size() == size_t(gotKeys);
+                            for (size_t s = 0; ok && s < size_t(gotKeys); ++s) {
                                 const Json& xy = aj.at(s);
-                                ok = xy.isArray() && xy.size() == 2 && xy.at(0).isNumber() && xy.at(1).isNumber();
+                                ok = xy.isNull() || (xy.isArray() && xy.size() == 2 && xy.at(0).isNumber() && xy.at(1).isNumber());
                             }
                             if (!ok) {
                                 note = String("닻 꼴이 틀림(짝 ") + String::number(uint64_t(p)).view() + "): " + name;
                                 return;
                             }
-                            for (size_t s = 0; s < 2; ++s) { cp.anchors[s].pushBack(vec2(aj.at(s).at(0).asFloat(), aj.at(s).at(1).asFloat())); }
+                            for (size_t s = 0; s < size_t(gotKeys); ++s) {
+                                if (!aj.at(s).isNull()) { cp.anchors[s].pushBack(vec2(aj.at(s).at(0).asFloat(), aj.at(s).at(1).asFloat())); }
+                            }
                         }
                         cp.expectOcclusion = std::strcmp(pj.value("expect", ""), "occlusion") == 0;
                         got.pairs.pushBack(static_cast<CurvePair&&>(cp));
@@ -2596,24 +2789,36 @@ namespace yr::lw {
                     for (size_t v = 0; vts && vts->isArray() && v < vts->size(); ++v) {
                         const Json& vj = vts->at(v);
                         const char* key = vj.value("key", "");
-                        const int s = std::strcmp(key, check.keys[0].id.cStr()) == 0 ? 0 : (std::strcmp(key, check.keys[1].id.cStr()) == 0 ? 1 : -1);
+                        int s = -1;
+                        for (int k = 0; k < gotKeys && s < 0; ++k) { s = std::strcmp(key, check.keys[size_t(k)].id.cStr()) == 0 ? k : -1; }
                         const Json* params = vj.find("params");
                         if (s < 0 || !params || !params->isObject()) { continue; }
                         vtThreshold[s] = int32_t(params->value("threshold", int64_t(-1)));
                     }
                     if (check.stale) { warn += "굽힌 몫이 편집 몫과 다름(다시 저장하면 맞춤). "; }
-                    for (int s = 0; s < 2; ++s) {
+                    for (int s = 0; s < gotKeys; ++s) {
                         const WarpKernelKey& key = check.keys[size_t(s)];
+                        if (image[s].width == 0) {
+                            // 그림이 없는 키(앱에 키가 모자람): 만든 무늬로 채우고 알림 — 칸에 보이게 한 뒤 「열기」로 그림을 넣음.
+                            makeDefault(s);
+                            warn += String(KEY_NAMES[s]) + " 그림 없음(만든 무늬 — 커널: " + key.image.view() + "). ";
+                            continue;
+                        }
                         const bool sizeDiffers = key.width != image[s].width || key.height != image[s].height;
                         const bool hashDiffers = !key.hash.empty() && key.hash.view() != image[s].hash.view();
                         if (sizeDiffers || hashDiffers) {
-                            warn += String(s == 0 ? "A" : "B") + " 그림이 커널과 다름(커널: " + key.image.view() + " " + String::number(key.width).view() + "x" +
+                            warn += String(KEY_NAMES[s]) + " 그림이 커널과 다름(커널: " + key.image.view() + " " + String::number(key.width).view() + "x" +
                                     String::number(key.height).view() + "). ";
                         }
                     }
                 }
-                model.curves[0] = static_cast<Array<Curve>&&>(got.curves[0]);
-                model.curves[1] = static_cast<Array<Curve>&&>(got.curves[1]);
+                for (int k = 0; k < MAX_KEYS; ++k) { model.curves[k] = static_cast<Array<Curve>&&>(got.curves[k]); }
+                model.keyCount = gotKeys;
+                for (int s = 0; s < 2; ++s) {
+                    if (viewKey[s] >= gotKeys) { viewKey[s] = -1; }
+                }
+                if (viewKey[0] < 0) { viewKey[0] = viewKey[1] == 0 ? 1 : 0; }
+                if (viewKey[1] < 0) { viewKey[1] = viewKey[0] == 1 ? 0 : 1; }
                 model.pairs = static_cast<Array<CurvePair>&&>(got.pairs);
                 model.regions = static_cast<Array<Region>&&>(got.regions);
                 model.blend = got.blend;
@@ -2624,28 +2829,29 @@ namespace yr::lw {
                 outerEnabled = outerOn;
                 pickSide = pickCurve = selCurveSide = selCurve = -1;
                 degPair = degDrag = -1;
-                for (int s = 0; s < 2; ++s) {
+                for (int s = 0; s < model.keyCount; ++s) {
                     // 문턱이 바뀌었거나 VT 곡선이 있는데 따 둔 것이 없으면 다시 땀(끝나면 VT 곡선을 다시 이음).
                     bool hasVt = false;
-                    for (const Curve& cv : model.curves[s]) { hasVt = hasVt || (!cv.dead && cv.source != CurveSource::HAND); }
+                    for (const Curve& cv : model.curves[s]) { hasVt = hasVt || (!cv.dead && cv.source != CurveSource::HAND && cv.source != CurveSource::DEGENERATE); }
                     if ((vtThreshold[s] != trace[s].threshold || (hasVt && !trace[s].valid)) && image[s].width > 0) {
                         trace[s].threshold = vtThreshold[s];
-                        if (vtThreshold[s] >= 0) { thresholdSlider[s]->setValue(float(vtThreshold[s])); }
                         trace[s].start(image[s].rgba.data(), image[s].width, image[s].height);
                     }
                 }
+                showKeys();
                 borderCheck->setChecked(border);
                 fillDirty = true;
                 note = String("커널 열림: ") + name;
                 if (!warn.empty()) { note += String("\n") + warn.view(); }
-                LOGWITH("[linewarp] kernel opened", name, "curves A", uint32_t(model.curves[0].size()), "B", uint32_t(model.curves[1].size()), "pairs",
+                LOGWITH("[linewarp] kernel opened", name, "keys", model.keyCount, "curves A", uint32_t(model.curves[0].size()), "B", uint32_t(model.curves[1].size()), "pairs",
                         uint32_t(model.pairs.size()), "regions", uint32_t(model.regions.size()), "warn", warn);
             }
 
             /// 편집 몫 + 굽힌 몫을 JSON 한 줄로 저장합니다. 저장 전에 곡선·현 끝·닻 좌표를 1/1000 px 로 반올림하고 다시 구워, 연 뒤 다시 구워도
             /// 같은 바이트가 나오게 합니다. 지운 곡선·짝·영역은 쓰지 않고, 나뉜 원래 곡선과 그 짝은 씁니다(합치면 되살아나게).
             void saveKernel() {
-                for (int s = 0; s < 2; ++s) {
+                const int K = model.keyCount;
+                for (int s = 0; s < K; ++s) {
                     for (Curve& cv : model.curves[s]) {
                         for (vec2& p : cv.points) {
                             p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
@@ -2667,7 +2873,7 @@ namespace yr::lw {
                     }
                 }
                 for (CurvePair& cp : model.pairs) {
-                    for (int s = 0; s < 2; ++s) {
+                    for (int s = 0; s < K; ++s) {
                         for (vec2& p : cp.anchors[s]) {
                             p = vec2(float(double(std::llround(double(p.x) * 1000.0)) / 1000.0), float(double(std::llround(double(p.y) * 1000.0)) / 1000.0));
                         }
@@ -2678,9 +2884,9 @@ namespace yr::lw {
                 f["format"] = "yr.warpkernel";
                 f["version"] = 1;
                 Json keys = Json::array();
-                for (int s = 0; s < 2; ++s) {
+                for (int s = 0; s < K; ++s) {
                     Json kj = Json::object();
-                    kj["id"] = s == 0 ? "A" : "B";
+                    kj["id"] = KEY_NAMES[s];
                     kj["image"] = image[s].name.cStr();
                     kj["size"] = Json::array({ Json(image[s].width), Json(image[s].height) });
                     kj["hash"] = image[s].hash.cStr();
@@ -2690,11 +2896,11 @@ namespace yr::lw {
                 f["keys"] = static_cast<Json&&>(keys);
                 // vt[]: 키마다 따낸 정보(지금 문턱·매끄러움·SVG 해시). 따지 않았으면 연 파일에서 받은 것 — 둘 다 없으면 뺌.
                 Json vts = Json::array();
-                for (int s = 0; s < 2; ++s) {
+                for (int s = 0; s < K; ++s) {
                     if (trace[s].svgHash.empty()) { continue; }
                     Json vj = Json::object();
-                    vj["id"] = s == 0 ? "vt_A" : "vt_B";
-                    vj["key"] = s == 0 ? "A" : "B";
+                    vj["id"] = (String("vt_") + KEY_NAMES[s]).cStr();
+                    vj["key"] = KEY_NAMES[s];
                     Json params = Json::object();
                     params["threshold"] = trace[s].threshold;
                     params["smooth"] = double(TraceKey::SMOOTH);
@@ -2703,23 +2909,23 @@ namespace yr::lw {
                     vts.pushBack(static_cast<Json&&>(vj));
                 }
                 f["vt"] = static_cast<Json&&>(vts);
-                // 곡선 id: A 는 a<번호>, B 는 b<번호>, 현 조각은 <원래 id>#<조각>(조각은 원래 곡선보다 뒤 번호라 차례대로 셈).
-                Array<String> cid[2];
-                for (int s = 0; s < 2; ++s) {
+                // 곡선 id: 키 A 는 a<번호>, B 는 b<번호>…, 현 조각은 <원래 id>#<조각>(조각은 원래 곡선보다 뒤 번호라 차례대로 셈).
+                Array<String> cid[MAX_KEYS];
+                for (int s = 0; s < K; ++s) {
                     for (int c = 0; c < int(model.curves[s].size()); ++c) {
                         const Curve& cv = model.curves[s][size_t(c)];
                         cid[s].pushBack(cv.splitOf >= 0 ? cid[s][size_t(cv.splitOf)] + "#" + String::number(uint32_t(cv.piece)).view()
-                                                        : String(s == 0 ? "a" : "b") + String::number(uint32_t(c)).view());
+                                                        : String(KEY_LETTERS[s]) + String::number(uint32_t(c)).view());
                     }
                 }
                 Json curves = Json::array();
-                for (int s = 0; s < 2; ++s) {
+                for (int s = 0; s < K; ++s) {
                     for (int c = 0; c < int(model.curves[s].size()); ++c) {
                         const Curve& cv = model.curves[s][size_t(c)];
                         if (cv.dead) { continue; }
                         Json cj = Json::object();
                         cj["id"] = cid[s][size_t(c)].cStr();
-                        cj["key"] = s == 0 ? "A" : "B";
+                        cj["key"] = KEY_NAMES[s];
                         if (cv.splitOf >= 0) {
                             Json split = Json::object();
                             split["of"] = cid[s][size_t(cv.splitOf)].cStr();
@@ -2731,13 +2937,13 @@ namespace yr::lw {
                             cj["source"] = static_cast<Json&&>(source);
                         }
                         else if (cv.source == CurveSource::DEGENERATE) {
-                            // 곡선 사영(축 7 (d)): of = 반대 키 곡선 U, along = { curve: 가림 윤곽 C, range: C 위 구간 양끝 }.
+                            // 곡선 사영(축 7 (d)): of = 다른 키(degenerateKey)의 곡선 U, along = { curve: 가림 윤곽 C, range: C 위 구간 양끝 }.
                             Json along = Json::object();
                             along["curve"] = cid[s][size_t(cv.alongCurve)].cStr();
                             along["range"] = Json::array({ Json::array({ Json(double(cv.alongRange[0].x)), Json(double(cv.alongRange[0].y)) }),
                                                            Json::array({ Json(double(cv.alongRange[1].x)), Json(double(cv.alongRange[1].y)) }) });
                             Json degenerate = Json::object();
-                            degenerate["of"] = cid[1 - s][size_t(cv.degenerateOf)].cStr();
+                            degenerate["of"] = cid[cv.degenerateKey][size_t(cv.degenerateOf)].cStr();
                             degenerate["along"] = static_cast<Json&&>(along);
                             Json source = Json::object();
                             source["degenerate"] = static_cast<Json&&>(degenerate);
@@ -2750,7 +2956,7 @@ namespace yr::lw {
                         }
                         else {
                             Json source = Json::object();
-                            source["vt"] = s == 0 ? "vt_A" : "vt_B";
+                            source["vt"] = (String("vt_") + KEY_NAMES[s]).cStr();
                             if (cv.source == CurveSource::VT_PICKS) {
                                 Json picks = Json::array();
                                 for (const vec2& q : cv.picks) { picks.pushBack(Json::array({ Json(double(q.x)), Json(double(q.y)) })); }
@@ -2787,21 +2993,41 @@ namespace yr::lw {
                     }
                 }
                 f["curves"] = static_cast<Json&&>(curves);
-                // 짝: 지우지 않았고 두 곡선이 다 남은 것(나뉜 원래 곡선 포함). id = p<번호>.
+                // 짝(n-튜플): 지우지 않았고 곡선이 둘 이상 남은 것(나뉜 원래 곡선 포함, 빈 키는 null). id = p<번호>.
                 Array<uint8_t> written(model.pairs.size());
                 Json pairs = Json::array();
                 for (int i = 0; i < int(model.pairs.size()); ++i) {
                     const CurvePair& cp = model.pairs[size_t(i)];
-                    written[size_t(i)] = !cp.dead && !model.curves[0][size_t(cp.curve[0])].dead && !model.curves[1][size_t(cp.curve[1])].dead;
+                    int alive = 0;
+                    for (int k = 0; k < K; ++k) { alive += (cp.curve[k] >= 0 && !model.curves[k][size_t(cp.curve[k])].dead) ? 1 : 0; }
+                    written[size_t(i)] = !cp.dead && alive >= 2;
                     if (!written[size_t(i)]) { continue; }
                     Json pj = Json::object();
                     pj["id"] = (String("p") + String::number(uint32_t(i)).view()).cStr();
-                    pj["curves"] = Json::array({ Json(cid[0][size_t(cp.curve[0])].cStr()), Json(cid[1][size_t(cp.curve[1])].cStr()) });
-                    pj["closed"] = model.curves[0][size_t(cp.curve[0])].closed && model.curves[1][size_t(cp.curve[1])].closed;
+                    Json names = Json::array();
+                    bool closed = true;
+                    size_t anchorCount = SIZE_MAX;
+                    for (int k = 0; k < K; ++k) {
+                        const bool has = cp.curve[k] >= 0 && !model.curves[k][size_t(cp.curve[k])].dead;
+                        names.pushBack(has ? Json(cid[k][size_t(cp.curve[k])].cStr()) : Json());
+                        if (!has) { continue; }
+                        const Curve& cv = model.curves[k][size_t(cp.curve[k])];
+                        closed = closed && (cv.closed || cv.source == CurveSource::DEGENERATE);
+                        if (cv.source != CurveSource::DEGENERATE && cp.anchors[k].size() < anchorCount) { anchorCount = cp.anchors[k].size(); }
+                    }
+                    pj["curves"] = static_cast<Json&&>(names);
+                    pj["closed"] = closed;
+                    // 닻: 넓이 있는 키마다 같은 수 — 키마다 [x, y], 빈 키·넓이 없음 키는 null.
                     Json anchors = Json::array();
-                    for (size_t k = 0; k < cp.anchors[0].size() && k < cp.anchors[1].size(); ++k) {
-                        anchors.pushBack(Json::array({ Json::array({ Json(double(cp.anchors[0][k].x)), Json(double(cp.anchors[0][k].y)) }),
-                                                       Json::array({ Json(double(cp.anchors[1][k].x)), Json(double(cp.anchors[1][k].y)) }) }));
+                    for (size_t a = 0; anchorCount != SIZE_MAX && a < anchorCount; ++a) {
+                        Json row = Json::array();
+                        for (int k = 0; k < K; ++k) {
+                            if (a < cp.anchors[k].size() && cp.curve[k] >= 0 && !model.curves[k][size_t(cp.curve[k])].dead) {
+                                row.pushBack(Json::array({ Json(double(cp.anchors[k][a].x)), Json(double(cp.anchors[k][a].y)) }));
+                            }
+                            else { row.pushBack(Json()); }
+                        }
+                        anchors.pushBack(static_cast<Json&&>(row));
                     }
                     pj["anchors"] = static_cast<Json&&>(anchors);
                     if (cp.expectOcclusion) { pj["expect"] = "occlusion"; }
@@ -2882,9 +3108,9 @@ namespace yr::lw {
                         lj["closed"] = kl.closed;
                         Json pts = Json::array();
                         for (uint32_t i = 0; i < kl.count; ++i) {
-                            const float* p = &kernel.points[size_t(kl.firstPoint + i) * 4];
+                            const float* p = &kernel.points[size_t(kl.firstPoint + i) * size_t(K) * 2];
                             Json pt = Json::array();
-                            for (int c = 0; c < 4; ++c) { pt.pushBack(Json(double(std::llround(double(p[c]) * 1000.0)) / 1000.0)); }
+                            for (int c = 0; c < K * 2; ++c) { pt.pushBack(Json(double(std::llround(double(p[c]) * 1000.0)) / 1000.0)); }
                             pts.pushBack(static_cast<Json&&>(pt));
                         }
                         lj["points"] = static_cast<Json&&>(pts);
@@ -2924,7 +3150,7 @@ namespace yr::lw {
                 if (fitMode) {
                     const vec2 o = paneOrigin(P_RESULT);
                     const float worldW = o.x + float(canvasWidth);
-                    const float worldH = float(canvasHeight > image[0].height ? (canvasHeight > image[1].height ? canvasHeight : image[1].height) : image[0].height);
+                    const float worldH = float(canvasHeight > image[viewKey[0]].height ? (canvasHeight > image[viewKey[1]].height ? canvasHeight : image[viewKey[1]].height) : image[viewKey[0]].height);
                     const float zx = r.width / worldW, zy = r.height / worldH;
                     zoom = 0.95f * (zx < zy ? zx : zy);
                     offset = vec2(r.x + 0.5f * (r.width - zoom * worldW), r.y + 0.5f * (r.height - zoom * worldH));
@@ -2945,7 +3171,7 @@ namespace yr::lw {
                 for (int s = 0; s < 2; ++s) {
                     const vec2 o = paneOrigin(uint32_t(s));
                     const vec2 l(world.x - o.x, world.y - o.y);
-                    if (l.x >= 0 && l.y >= 0 && l.x <= float(image[s].width) && l.y <= float(image[s].height)) {
+                    if (l.x >= 0 && l.y >= 0 && l.x <= float(image[viewKey[s]].width) && l.y <= float(image[viewKey[s]].height)) {
                         *local = l;
                         return s;
                     }
@@ -2993,10 +3219,10 @@ namespace yr::lw {
                     live.closed = false;
                     live.points.pushBack(local);
                 }
-                else if (mode == Mode::DEGENERATE && model.pairLive(degPair)) {
+                else if (mode == Mode::DEGENERATE && model.pairLive(degPair) && model.pairHas(degPair, viewKey[s])) {
                     // 고른 넓이 없음 짝의 D 쪽 칸이면 구간 끝(PICK_PX 안) 잡기.
                     const CurvePair& dp = model.pairs[size_t(degPair)];
-                    const Curve& d = model.curves[s][size_t(dp.curve[s])];
+                    const Curve& d = model.curves[viewKey[s]][size_t(dp.curve[viewKey[s]])];
                     if (d.source == CurveSource::DEGENERATE) {
                         for (int e = 0; e < 2; ++e) {
                             const float dx = d.alongRange[e].x - local.x, dy = d.alongRange[e].y - local.y;
@@ -3014,7 +3240,7 @@ namespace yr::lw {
                     int bp = -1, ba = -1;
                     for (int p = 0; p < int(model.pairs.size()); ++p) {
                         if (!model.pairLive(p)) { continue; }
-                        const Array<vec2>& an = model.pairs[size_t(p)].anchors[s];
+                        const Array<vec2>& an = model.pairs[size_t(p)].anchors[viewKey[s]];
                         for (int i = 0; i < int(an.size()); ++i) {
                             const float d = std::sqrt((an[size_t(i)].x - local.x) * (an[size_t(i)].x - local.x) + (an[size_t(i)].y - local.y) * (an[size_t(i)].y - local.y));
                             if (d <= best) {
@@ -3040,8 +3266,8 @@ namespace yr::lw {
                 const vec2 o = paneOrigin(uint32_t(liveSide));
                 const vec2 wp = toWorld(cur);
                 vec2 local(wp.x - o.x, wp.y - o.y);
-                local.x = local.x < 0 ? 0 : (local.x > float(image[liveSide].width) ? float(image[liveSide].width) : local.x);
-                local.y = local.y < 0 ? 0 : (local.y > float(image[liveSide].height) ? float(image[liveSide].height) : local.y);
+                local.x = local.x < 0 ? 0 : (local.x > float(image[viewKey[liveSide]].width) ? float(image[viewKey[liveSide]].width) : local.x);
+                local.y = local.y < 0 ? 0 : (local.y > float(image[viewKey[liveSide]].height) ? float(image[viewKey[liveSide]].height) : local.y);
                 const float moved = std::sqrt((local.x - pressLocal.x) * (local.x - pressLocal.x) + (local.y - pressLocal.y) * (local.y - pressLocal.y)) * zoom;
                 pressMoved = pressMoved || moved > TAP_PX;
                 if (mode == Mode::DRAW) {
@@ -3052,20 +3278,20 @@ namespace yr::lw {
                         overlayDirty = true;
                     }
                 }
-                else if (mode == Mode::DEGENERATE && dragging && pressMoved && model.pairLive(degPair) && degDrag >= 0) {
-                    Curve& d = model.curves[liveSide][size_t(model.pairs[size_t(degPair)].curve[liveSide])];
-                    const Curve& cc = model.curves[liveSide][size_t(d.alongCurve)];
+                else if (mode == Mode::DEGENERATE && dragging && pressMoved && model.pairLive(degPair) && model.pairHas(degPair, viewKey[liveSide]) && degDrag >= 0) {
+                    Curve& d = model.curves[viewKey[liveSide]][size_t(model.pairs[size_t(degPair)].curve[viewKey[liveSide]])];
+                    const Curve& cc = model.curves[viewKey[liveSide]][size_t(d.alongCurve)];
                     ArcWalk w;
                     w.build(cc.points, cc.closed, false);
                     d.alongRange[degDrag] = w.at(w.project(local, nullptr));
                     fillDirty = true;   // 다시 사영·굽기(점이 적어 끄는 동안도 가벼움)
                 }
-                else if (mode == Mode::ANCHOR && dragging && pressMoved && model.pairLive(selPair)) {
-                    const Curve& cv = model.curves[liveSide][size_t(model.pairs[size_t(selPair)].curve[liveSide])];
+                else if (mode == Mode::ANCHOR && dragging && pressMoved && model.pairLive(selPair) && model.pairHas(selPair, viewKey[liveSide])) {
+                    const Curve& cv = model.curves[viewKey[liveSide]][size_t(model.pairs[size_t(selPair)].curve[viewKey[liveSide]])];
                     ArcWalk w;
                     w.build(cv.points, cv.closed, false);
                     const vec2 q = w.at(w.project(local, nullptr));
-                    Array<vec2>& an = model.pairs[size_t(selPair)].anchors[liveSide];
+                    Array<vec2>& an = model.pairs[size_t(selPair)].anchors[viewKey[liveSide]];
                     if (selAnchor >= 0 && selAnchor < int(an.size()) && (an[size_t(selAnchor)].x != q.x || an[size_t(selAnchor)].y != q.y)) {
                         an[size_t(selAnchor)] = q;
                         overlayDirty = true;
@@ -3075,6 +3301,59 @@ namespace yr::lw {
 
             /// 누름을 끝냅니다. keep 이 아니면(두 손가락 등) 버림. 그리기: 점이 둘 이상이면 곡선으로 넣고(끝이 처음과 CLOSE_PX 안이면 닫힘)
             /// 반대쪽의 짝 없는 첫 곡선과 짝. 다른 모드: 움직이지 않고 뗐으면 두드림(모드 머리말 「Mode」).
+            /// 새 곡선(키 k, 번호 c)을 키 ko 의 곡선과 짝 지움: 짝이 이 키를 비워 둔 곡선이면 그 짝에 넣고(n-튜플 채우기), 아니면 짝 없는 첫
+            /// 곡선과 새 짝. 이미 닻이 있는 짝에 들어가면 그 짝의 닻은 지움(키마다 같은 수여야 해서 — 알림).
+            void autoPair(int k, int c, int ko) {
+                for (int o = 0; o < int(model.curves[ko].size()); ++o) {
+                    if (!model.curveLive(ko, o)) { continue; }
+                    const int q = model.pairOf(ko, o);
+                    if (q >= 0 && !model.pairHas(q, k)) {
+                        joinPair(q, k, c);
+                        return;
+                    }
+                }
+                for (int o = 0; o < int(model.curves[ko].size()); ++o) {
+                    if (!model.curveLive(ko, o) || model.pairOf(ko, o) >= 0) { continue; }
+                    CurvePair np;
+                    np.curve[k] = c;
+                    np.curve[ko] = o;
+                    model.pairs.pushBack(static_cast<CurvePair&&>(np));
+                    return;
+                }
+            }
+
+            /// 짝 q 의 키 k 칸에 곡선 c 를 넣음. 닻이 있으면 키 k 의 닻은 다른 넓이 있는 키의 첫 곡선 위 같은 호 비율 자리로 채움(그 키를 칸에 띄워 옮김).
+            void joinPair(int q, int k, int c) {
+                CurvePair& cp = model.pairs[size_t(q)];
+                cp.curve[k] = c;
+                cp.anchors[k].clear();
+                int ref = -1;
+                for (int j = 0; j < model.keyCount && ref < 0; ++j) {
+                    if (j != k && model.pairHas(q, j) && model.curves[j][size_t(cp.curve[j])].source != CurveSource::DEGENERATE) { ref = j; }
+                }
+                if (ref < 0 || cp.anchors[ref].empty()) { return; }
+                const Curve& rc = model.curves[ref][size_t(cp.curve[ref])];
+                const Curve& kc = model.curves[k][size_t(c)];
+                ArcWalk wr, wk;
+                wr.build(rc.points, rc.closed, false);
+                wk.build(kc.points, kc.closed, false);
+                for (const vec2& a : cp.anchors[ref]) {
+                    const float f = wr.total > 0.0f ? wr.project(a, nullptr) / wr.total : 0.0f;
+                    cp.anchors[k].pushBack(wk.at(f * wk.total));
+                }
+                note = String("짝 p") + String::number(uint32_t(q)).view() + " 에 키 " + KEY_NAMES[k] + " 넣음 — 닻은 같은 호 비율 자리(옮겨 맞춤)";
+            }
+
+            /// 짝 q 에서 키 k 를 뺌(곡선이 둘 미만이 되면 짝을 지움).
+            void leavePair(int q, int k) {
+                CurvePair& cp = model.pairs[size_t(q)];
+                cp.curve[k] = -1;
+                cp.anchors[k].clear();
+                int n = 0;
+                for (int j = 0; j < model.keyCount; ++j) { n += model.pairHas(q, j) ? 1 : 0; }
+                if (n < 2) { cp.dead = true; }
+            }
+
             void endStroke(bool keep) {
                 const int s = liveSide;
                 liveSide = -1;
@@ -3088,17 +3367,10 @@ namespace yr::lw {
                             live.points.popBack();
                             live.closed = true;
                         }
-                        model.curves[s].pushBack(static_cast<Curve&&>(live));
+                        model.curves[viewKey[s]].pushBack(static_cast<Curve&&>(live));
                         live = Curve();
-                        const int c = int(model.curves[s].size()) - 1;
-                        for (int o = 0; o < int(model.curves[1 - s].size()); ++o) {
-                            if (!model.curveLive(1 - s, o) || model.pairOf(1 - s, o) >= 0) { continue; }
-                            CurvePair p;
-                            p.curve[s] = c;
-                            p.curve[1 - s] = o;
-                            model.pairs.pushBack(static_cast<CurvePair&&>(p));
-                            break;
-                        }
+                        const int c = int(model.curves[viewKey[s]].size()) - 1;
+                        autoPair(viewKey[s], c, viewKey[1 - s]);
                         fillDirty = true;
                     }
                     live.points.clear();
@@ -3114,7 +3386,7 @@ namespace yr::lw {
                 // 두드림.
                 const vec2 q = pressLocal;
                 float at = 0.0f;
-                const int c = model.pick(s, q, PICK_PX / zoom, &at);
+                const int c = model.pick(viewKey[s], q, PICK_PX / zoom, &at);
                 if (mode == Mode::PAIR) {
                     if (c < 0) { pendSide = pendCurve = -1; return; }
                     if (pendSide < 0 || pendSide == s) {
@@ -3122,20 +3394,36 @@ namespace yr::lw {
                         pendCurve = c;
                         return;
                     }
-                    // 두 곡선이 쓰던 짝은 죽이고 새 짝. 둘 다 현 조각이면 현 끝을 닻으로(첫 두드림 끝 ↔ 첫 두드림 끝).
+                    // 한쪽 짝이 다른 쪽 키를 비워 두었으면 그 짝에 넣음(n-튜플 채우기, 넣는 곡선은 쓰던 짝에서 뺌). 아니면 두 곡선을 쓰던 짝에서
+                    // 빼고 새 짝. 둘 다 현 조각이면 현 끝을 닻으로(첫 두드림 끝 ↔ 첫 두드림 끝).
                     const int a = pendSide == 0 ? pendCurve : c, b = pendSide == 0 ? c : pendCurve;
-                    for (int i = 0; i < int(model.pairs.size()); ++i) {
-                        if (model.pairs[size_t(i)].curve[0] == a || model.pairs[size_t(i)].curve[1] == b) { model.pairs[size_t(i)].dead = true; }
+                    const int ka = viewKey[0], kb = viewKey[1];
+                    const int pa = model.pairOf(ka, a), pb = model.pairOf(kb, b);
+                    pendSide = pendCurve = -1;
+                    if (pa >= 0 && pa == pb) { return; }
+                    if (pb >= 0 && !model.pairHas(pb, ka)) {
+                        if (pa >= 0) { leavePair(pa, ka); }
+                        joinPair(pb, ka, a);
+                        fillDirty = true;
+                        return;
                     }
+                    if (pa >= 0 && !model.pairHas(pa, kb)) {
+                        if (pb >= 0) { leavePair(pb, kb); }
+                        joinPair(pa, kb, b);
+                        fillDirty = true;
+                        return;
+                    }
+                    if (pa >= 0) { leavePair(pa, ka); }
+                    if (pb >= 0) { leavePair(pb, kb); }
                     CurvePair p;
-                    p.curve[0] = a;
-                    p.curve[1] = b;
-                    const Curve& ca = model.curves[0][size_t(a)];
-                    const Curve& cb = model.curves[1][size_t(b)];
+                    p.curve[viewKey[0]] = a;
+                    p.curve[viewKey[1]] = b;
+                    const Curve& ca = model.curves[viewKey[0]][size_t(a)];
+                    const Curve& cb = model.curves[viewKey[1]][size_t(b)];
                     if (ca.splitOf >= 0 && cb.splitOf >= 0) {
                         for (int e = 0; e < 2; ++e) {
-                            p.anchors[0].pushBack(ca.chord[e]);
-                            p.anchors[1].pushBack(cb.chord[e]);
+                            p.anchors[viewKey[0]].pushBack(ca.chord[e]);
+                            p.anchors[viewKey[1]].pushBack(cb.chord[e]);
                         }
                     }
                     model.pairs.pushBack(static_cast<CurvePair&&>(p));
@@ -3144,21 +3432,32 @@ namespace yr::lw {
                 }
                 else if (mode == Mode::ANCHOR) {
                     selPair = selAnchor = -1;
-                    const int p = c >= 0 ? model.pairOf(s, c) : -1;
-                    if (p < 0) {
+                    const int p = c >= 0 ? model.pairOf(viewKey[s], c) : -1;
+                    if (p < 0 || !model.pairHas(p, viewKey[1 - s])) {
                         pendSide = pendPair = -1;
-                        if (c >= 0) { note = "짝 없는 곡선에는 닻을 못 둠"; }
+                        if (c >= 0) { note = "두 칸에 짝이 없는 곡선에는 닻을 못 둠"; }
                         return;
                     }
-                    const Curve& cv = model.curves[s][size_t(c)];
+                    const Curve& cv = model.curves[viewKey[s]][size_t(c)];
                     ArcWalk w;
                     w.build(cv.points, cv.closed, false);
                     const vec2 point = w.at(at);
                     if (pendPair == p && pendSide == 1 - s) {
-                        model.pairs[size_t(p)].anchors[pendSide].pushBack(pendPoint);
-                        model.pairs[size_t(p)].anchors[s].pushBack(point);
+                        CurvePair& ap = model.pairs[size_t(p)];
+                        ap.anchors[viewKey[pendSide]].pushBack(pendPoint);
+                        ap.anchors[viewKey[s]].pushBack(point);
+                        // 보이지 않는 키(셋 이상): 이 키 곡선 위 호 비율과 같은 자리(그 키를 칸에 띄워 옮김).
+                        const float frac = w.total > 0.0f ? at / w.total : 0.0f;
+                        for (int k = 0; k < model.keyCount; ++k) {
+                            if (k == viewKey[0] || k == viewKey[1] || !model.pairHas(p, k)) { continue; }
+                            const Curve& kc = model.curves[k][size_t(ap.curve[k])];
+                            if (kc.source == CurveSource::DEGENERATE) { continue; }
+                            ArcWalk wk;
+                            wk.build(kc.points, kc.closed, false);
+                            ap.anchors[k].pushBack(wk.at(frac * wk.total));
+                        }
                         selPair = p;
-                        selAnchor = int(model.pairs[size_t(p)].anchors[s].size()) - 1;
+                        selAnchor = int(model.pairs[size_t(p)].anchors[viewKey[s]].size()) - 1;
                         pendSide = pendPair = -1;
                         fillDirty = true;
                         return;
@@ -3168,8 +3467,8 @@ namespace yr::lw {
                     pendPoint = point;
                 }
                 else if (mode == Mode::CHORD) {
-                    if (c < 0 || !model.curves[s][size_t(c)].closed) { pendSide = pendCurve = -1; return; }
-                    const Curve& cv = model.curves[s][size_t(c)];
+                    if (c < 0 || !model.curves[viewKey[s]][size_t(c)].closed) { pendSide = pendCurve = -1; return; }
+                    const Curve& cv = model.curves[viewKey[s]][size_t(c)];
                     if (pendSide < 0 && cv.splitOf >= 0) {
                         // 현 선분 가까이 두드림 = 합치기.
                         const vec2 e0 = cv.chord[0], e1 = cv.chord[1];
@@ -3180,52 +3479,70 @@ namespace yr::lw {
                         if (f > 0.05f && f < 0.95f && std::sqrt(px * px + py * py) <= PICK_PX / zoom) {
                             // 조각 짝의 닻은 원래 곡선 짝으로 옮김(spec-47a §2-2).
                             const int parent = cv.splitOf;
+                            const int ks = viewKey[s];
                             for (int i = 0; i < int(model.pairs.size()); ++i) {
                                 CurvePair& pp = model.pairs[size_t(i)];
-                                if (pp.dead || model.curves[s][size_t(pp.curve[s])].splitOf != parent) { continue; }
-                                const int other = model.curves[1 - s][size_t(pp.curve[1 - s])].splitOf;
+                                if (pp.dead || !model.pairHas(i, ks) || model.curves[ks][size_t(pp.curve[ks])].splitOf != parent) { continue; }
                                 for (int j = 0; j < int(model.pairs.size()); ++j) {
                                     CurvePair& pq = model.pairs[size_t(j)];
-                                    if (pq.dead || pq.curve[s] != parent || (pq.curve[1 - s] != other && pq.curve[1 - s] != pp.curve[1 - s])) { continue; }
-                                    for (size_t k = 0; k < pp.anchors[0].size() && k < pp.anchors[1].size(); ++k) {
-                                        pq.anchors[0].pushBack(pp.anchors[0][k]);
-                                        pq.anchors[1].pushBack(pp.anchors[1][k]);
+                                    if (j == i || pq.dead || pq.curve[ks] != parent) { continue; }
+                                    // 다른 키마다 pq 곡선 = pp 곡선 또는 그 원래 곡선.
+                                    bool same = true;
+                                    for (int k = 0; k < model.keyCount && same; ++k) {
+                                        if (k == ks || pp.curve[k] < 0) { continue; }
+                                        const int other = model.curves[k][size_t(pp.curve[k])].splitOf;
+                                        same = pq.curve[k] == pp.curve[k] || pq.curve[k] == other;
+                                    }
+                                    if (!same) { continue; }
+                                    size_t m = SIZE_MAX;
+                                    for (int k = 0; k < model.keyCount; ++k) {
+                                        if (pp.curve[k] >= 0 && pp.anchors[k].size() < m) { m = pp.anchors[k].size(); }
+                                    }
+                                    for (int k = 0; k < model.keyCount; ++k) {
+                                        for (size_t e = 0; pp.curve[k] >= 0 && m != SIZE_MAX && e < m; ++e) { pq.anchors[k].pushBack(pp.anchors[k][e]); }
                                     }
                                     break;
                                 }
                                 pp.dead = true;
                             }
-                            model.merge(s, c);
+                            model.merge(viewKey[s], c);
                             fillDirty = true;
                             return;
                         }
                     }
                     if (pendSide == s && pendCurve == c) {
-                        if (!model.split(s, c, pendS, at)) {
+                        if (!model.split(viewKey[s], c, pendS, at)) {
                             note = "현이 너무 짧음";
                             pendSide = pendCurve = -1;
                             return;
                         }
                         pendSide = pendCurve = -1;
                         // 원래 곡선의 짝 상대도 이미 나뉘었으면 조각끼리 짝(조각 k ↔ 조각 k, 현 끝이 닻).
-                        const int n = int(model.curves[s].size());
+                        const int ks = viewKey[s];
+                        const int n = int(model.curves[ks].size());
                         for (int i = 0; i < int(model.pairs.size()); ++i) {
-                            const CurvePair& pp = model.pairs[size_t(i)];
-                            if (pp.dead || pp.curve[s] != c) { continue; }
-                            const int o = pp.curve[1 - s];
-                            int piece[2] = { -1, -1 };
-                            for (int k = 0; k < int(model.curves[1 - s].size()); ++k) {
-                                const Curve& ck = model.curves[1 - s][size_t(k)];
-                                if (!ck.dead && ck.splitOf == o) { piece[ck.piece] = k; }
+                            if (model.pairs[size_t(i)].dead || model.pairs[size_t(i)].curve[ks] != c) { continue; }
+                            int piece[MAX_KEYS][2];
+                            bool all = true;
+                            for (int k = 0; k < model.keyCount; ++k) {
+                                piece[k][0] = piece[k][1] = -1;
+                                if (k == ks || !model.pairHas(i, k)) { continue; }
+                                const int o = model.pairs[size_t(i)].curve[k];
+                                for (int j = 0; j < int(model.curves[k].size()); ++j) {
+                                    const Curve& cj = model.curves[k][size_t(j)];
+                                    if (!cj.dead && cj.splitOf == o) { piece[k][cj.piece] = j; }
+                                }
+                                all = all && piece[k][0] >= 0 && piece[k][1] >= 0;
                             }
-                            if (piece[0] < 0 || piece[1] < 0) { continue; }
-                            for (int k = 0; k < 2; ++k) {
+                            if (!all) { continue; }
+                            for (int g = 0; g < 2; ++g) {
                                 CurvePair np;
-                                np.curve[s] = n - 2 + k;
-                                np.curve[1 - s] = piece[k];
-                                for (int e = 0; e < 2; ++e) {
-                                    np.anchors[s].pushBack(model.curves[s][size_t(n - 2 + k)].chord[e]);
-                                    np.anchors[1 - s].pushBack(model.curves[1 - s][size_t(piece[k])].chord[e]);
+                                np.curve[ks] = n - 2 + g;
+                                for (int e = 0; e < 2; ++e) { np.anchors[ks].pushBack(model.curves[ks][size_t(n - 2 + g)].chord[e]); }
+                                for (int k = 0; k < model.keyCount; ++k) {
+                                    if (k == ks || piece[k][g] < 0) { continue; }
+                                    np.curve[k] = piece[k][g];
+                                    for (int e = 0; e < 2; ++e) { np.anchors[k].pushBack(model.curves[k][size_t(piece[k][g])].chord[e]); }
                                 }
                                 model.pairs.pushBack(static_cast<CurvePair&&>(np));
                             }
@@ -3249,20 +3566,20 @@ namespace yr::lw {
                         pickSide = pickCurve = -1;
                         return;
                     }
-                    if (!trace[s].valid) {
-                        note = trace[s].running ? "윤곽 따는 중" : "윤곽 없음(윤곽 모드를 다시 누르면 땀)";
+                    if (!trace[viewKey[s]].valid) {
+                        note = trace[viewKey[s]].running ? "윤곽 따는 중" : "윤곽 없음(윤곽 모드를 다시 누르면 땀)";
                         return;
                     }
-                    if (trace[s].contourAt(q) < 0) {
+                    if (trace[viewKey[s]].contourAt(q) < 0) {
                         selCurveSide = selCurve = -1;
                         pickSide = pickCurve = -1;
                         return;
                     }
-                    if (!altDown && pickSide == s && model.curveLive(s, pickCurve)) {
+                    if (!altDown && pickSide == s && model.curveLive(viewKey[s], pickCurve)) {
                         // 같은 칸을 잇따라: 누른 점을 더해 합집합으로 다시 만듦.
-                        Curve& cv = model.curves[s][size_t(pickCurve)];
+                        Curve& cv = model.curves[viewKey[s]][size_t(pickCurve)];
                         cv.picks.pushBack(q);
-                        if (!picker.rebuild(trace[s], image[s].width, image[s].height, &cv, &shaper)) {
+                        if (!picker.rebuild(trace[viewKey[s]], image[viewKey[s]].width, image[viewKey[s]].height, &cv, &shaper)) {
                             cv.picks.popBack();
                             note = "윤곽을 만들지 못함";
                         }
@@ -3273,29 +3590,22 @@ namespace yr::lw {
                     cv.closed = true;
                     if (altDown) {
                         // 윤곽 하나: 지문을 그 윤곽으로 두고 다시 잇기로 만듦.
-                        const int k = trace[s].contourAt(q);
+                        const int k = trace[viewKey[s]].contourAt(q);
                         cv.source = CurveSource::VT_SUBPATH;
-                        for (int j = 0; j < 4; ++j) { cv.fpBox[j] = trace[s].box[4 * uint32_t(k) + uint32_t(j)]; }
-                        cv.fpArea = trace[s].area[uint32_t(k)];
+                        for (int j = 0; j < 4; ++j) { cv.fpBox[j] = trace[viewKey[s]].box[4 * uint32_t(k) + uint32_t(j)]; }
+                        cv.fpArea = trace[viewKey[s]].area[uint32_t(k)];
                     }
                     else {
                         cv.source = CurveSource::VT_PICKS;
                         cv.picks.pushBack(q);
                     }
-                    if (!picker.rebuild(trace[s], image[s].width, image[s].height, &cv, &shaper)) {
+                    if (!picker.rebuild(trace[viewKey[s]], image[viewKey[s]].width, image[viewKey[s]].height, &cv, &shaper)) {
                         note = "윤곽을 만들지 못함";
                         return;
                     }
-                    model.curves[s].pushBack(static_cast<Curve&&>(cv));
-                    const int nc = int(model.curves[s].size()) - 1;
-                    for (int o = 0; o < int(model.curves[1 - s].size()); ++o) {
-                        if (!model.curveLive(1 - s, o) || model.pairOf(1 - s, o) >= 0) { continue; }
-                        CurvePair np;
-                        np.curve[s] = nc;
-                        np.curve[1 - s] = o;
-                        model.pairs.pushBack(static_cast<CurvePair&&>(np));
-                        break;
-                    }
+                    model.curves[viewKey[s]].pushBack(static_cast<Curve&&>(cv));
+                    const int nc = int(model.curves[viewKey[s]].size()) - 1;
+                    autoPair(viewKey[s], nc, viewKey[1 - s]);
                     selCurveSide = s;
                     selCurve = nc;
                     pickSide = altDown ? -1 : s;
@@ -3307,26 +3617,29 @@ namespace yr::lw {
                         degPair = -1;
                         return;
                     }
-                    const Curve& tapped = model.curves[s][size_t(c)];
-                    const int p = model.pairOf(s, c);
+                    const Curve& tapped = model.curves[viewKey[s]][size_t(c)];
+                    const int p = model.pairOf(viewKey[s], c);
                     // 고른 넓이 없음 짝이 있고 D 쪽 칸의 다른 곡선이면 C 를 바꿈(구간은 U 를 그 곡선에 사영한 범위로 다시).
-                    const bool retarget = model.pairLive(degPair) && model.curves[s][size_t(model.pairs[size_t(degPair)].curve[s])].source == CurveSource::DEGENERATE &&
-                                          model.pairs[size_t(degPair)].curve[s] != c && tapped.source != CurveSource::DEGENERATE;
-                    if (!retarget && p >= 0) {
+                    const bool retarget = model.pairLive(degPair) && model.pairHas(degPair, viewKey[s]) &&
+                                          model.curves[viewKey[s]][size_t(model.pairs[size_t(degPair)].curve[viewKey[s]])].source == CurveSource::DEGENERATE &&
+                                          model.pairs[size_t(degPair)].curve[viewKey[s]] != c && tapped.source != CurveSource::DEGENERATE;
+                    if (!retarget && p >= 0 && model.pairHas(p, viewKey[1 - s])) {
                         // 넓이 없음 짝의 U·D 를 두드리면 고름, 다른 짝이면 알림.
-                        const CurvePair& pp = model.pairs[size_t(p)];
-                        const bool isDeg = model.curves[0][size_t(pp.curve[0])].source == CurveSource::DEGENERATE || model.curves[1][size_t(pp.curve[1])].source == CurveSource::DEGENERATE;
+                        bool isDeg = false;
+                        for (int k = 0; k < model.keyCount; ++k) {
+                            isDeg = isDeg || (model.pairHas(p, k) && model.curves[k][size_t(model.pairs[size_t(p)].curve[k])].source == CurveSource::DEGENERATE);
+                        }
                         if (isDeg) { degPair = p; }
                         else { note = "짝 있는 곡선 — 짝 없는 곡선을 두드림"; }
                         return;
                     }
-                    // U(짝 없는 곡선, 칸 us)와 C(반대 칸 cs 의 곡선) 정하기.
-                    int us = s, uc = c, cs = 1 - s, cc = -1, dIndex = -1;
+                    // U(반대 칸 키에 짝이 없는 곡선, 키 us)와 C(반대 칸 키 cs 의 곡선) 정하기 — us·cs 는 키 번호.
+                    int us = viewKey[s], uc = c, cs = viewKey[1 - s], cc = -1, dIndex = -1;
                     if (retarget) {
-                        dIndex = model.pairs[size_t(degPair)].curve[s];
-                        us = 1 - s;
-                        uc = model.curves[s][size_t(dIndex)].degenerateOf;
-                        cs = s;
+                        dIndex = model.pairs[size_t(degPair)].curve[viewKey[s]];
+                        us = model.curves[viewKey[s]][size_t(dIndex)].degenerateKey;
+                        uc = model.curves[viewKey[s]][size_t(dIndex)].degenerateOf;
+                        cs = viewKey[s];
                         cc = c;
                     }
                     else {
@@ -3336,28 +3649,29 @@ namespace yr::lw {
                         ctr = vec2(ctr.x / float(tapped.points.size()), ctr.y / float(tapped.points.size()));
                         vec2 mapped = ctr;
                         for (const WarpKernelLine& bl : kernel.lines) {
-                            if (bl.role != WarpKernelRole::BOUNDARY || !bl.closed) { continue; }
-                            const float* bp = &kernel.points[size_t(bl.firstPoint) * 4];
+                            if (bl.role != WarpKernelRole::BOUNDARY || !bl.closed || kernel.keys.size() != size_t(model.keyCount)) { continue; }
+                            const size_t PS = kernel.keys.size() * 2;
+                            const float* bp = &kernel.points[size_t(bl.firstPoint) * PS];
                             bool in = false;
                             for (uint32_t i = 0; i < bl.count; ++i) {
                                 const uint32_t j = (i + 1) % bl.count;
-                                const float uy = bp[4 * i + 2 * us + 1], vy = bp[4 * j + 2 * us + 1], ux = bp[4 * i + 2 * us], vx = bp[4 * j + 2 * us];
+                                const float uy = bp[PS * i + 2 * us + 1], vy = bp[PS * j + 2 * us + 1], ux = bp[PS * i + 2 * us], vx = bp[PS * j + 2 * us];
                                 if ((uy > ctr.y) != (vy > ctr.y) && ctr.x < ux + (vx - ux) * (ctr.y - uy) / (vy - uy)) { in = !in; }
                             }
                             if (!in) { continue; }
                             double sw = 0.0, mx = 0.0, my = 0.0;
                             for (uint32_t i = 0; i < bl.count; ++i) {
                                 const uint32_t i0 = (i + bl.count - 1) % bl.count, i1 = (i + 1) % bl.count;
-                                const double dx = double(bp[4 * i + 2 * us]) - ctr.x, dy = double(bp[4 * i + 2 * us + 1]) - ctr.y;
+                                const double dx = double(bp[PS * i + 2 * us]) - ctr.x, dy = double(bp[PS * i + 2 * us + 1]) - ctr.y;
                                 const double r = std::sqrt(dx * dx + dy * dy);
                                 if (r < 1e-6) { continue; }
-                                const double px = double(bp[4 * i0 + 2 * us]) - ctr.x, py = double(bp[4 * i0 + 2 * us + 1]) - ctr.y;
-                                const double nx = double(bp[4 * i1 + 2 * us]) - ctr.x, ny = double(bp[4 * i1 + 2 * us + 1]) - ctr.y;
+                                const double px = double(bp[PS * i0 + 2 * us]) - ctr.x, py = double(bp[PS * i0 + 2 * us + 1]) - ctr.y;
+                                const double nx = double(bp[PS * i1 + 2 * us]) - ctr.x, ny = double(bp[PS * i1 + 2 * us + 1]) - ctr.y;
                                 const double dp = std::sqrt(px * px + py * py) * r + px * dx + py * dy, dn = r * std::sqrt(nx * nx + ny * ny) + dx * nx + dy * ny;
                                 const double wgt = ((dp > 1e-12 ? (px * dy - py * dx) / dp : 0.0) + (dn > 1e-12 ? (dx * ny - dy * nx) / dn : 0.0)) / r;
                                 sw += wgt;
-                                mx += wgt * bp[4 * i + 2 * cs];
-                                my += wgt * bp[4 * i + 2 * cs + 1];
+                                mx += wgt * bp[PS * i + 2 * cs];
+                                my += wgt * bp[PS * i + 2 * cs + 1];
                             }
                             if (std::fabs(sw) > 1e-12) { mapped = vec2(float(mx / sw), float(my / sw)); }
                             break;
@@ -3405,22 +3719,29 @@ namespace yr::lw {
                         }
                     }
                     if (dIndex < 0) {
-                        // 새 D: U 가 쓰던 짝은 지우고 D·짝을 만듦(expect occlusion 켬).
-                        for (int i = 0; i < int(model.pairs.size()); ++i) {
-                            if (model.pairs[size_t(i)].curve[us] == uc) { model.pairs[size_t(i)].dead = true; }
-                        }
+                        // 새 D: U 의 짝이 있으면(키 cs 가 빈 짝) 거기 넣고, 없으면 새 짝(둘 다 expect occlusion 켬).
                         Curve d;
                         d.source = CurveSource::DEGENERATE;
+                        d.degenerateKey = us;
                         d.degenerateOf = uc;
                         d.closed = uCurve.closed;
                         model.curves[cs].pushBack(static_cast<Curve&&>(d));
                         dIndex = int(model.curves[cs].size()) - 1;
-                        CurvePair np;
-                        np.curve[us] = uc;
-                        np.curve[cs] = dIndex;
-                        np.expectOcclusion = true;
-                        model.pairs.pushBack(static_cast<CurvePair&&>(np));
-                        degPair = int(model.pairs.size()) - 1;
+                        const int up = model.pairOf(us, uc);
+                        if (up >= 0) {
+                            model.pairs[size_t(up)].curve[cs] = dIndex;
+                            model.pairs[size_t(up)].anchors[cs].clear();
+                            model.pairs[size_t(up)].expectOcclusion = true;
+                            degPair = up;
+                        }
+                        else {
+                            CurvePair np;
+                            np.curve[us] = uc;
+                            np.curve[cs] = dIndex;
+                            np.expectOcclusion = true;
+                            model.pairs.pushBack(static_cast<CurvePair&&>(np));
+                            degPair = int(model.pairs.size()) - 1;
+                        }
                     }
                     Curve& d = model.curves[cs][size_t(dIndex)];
                     d.alongCurve = cc;
@@ -3429,7 +3750,7 @@ namespace yr::lw {
                     fillDirty = true;
                 }
                 else if (mode == Mode::REGION) {
-                    const int p = c >= 0 ? model.pairOf(s, c) : -1;
+                    const int p = c >= 0 ? model.pairOf(viewKey[s], c) : -1;
                     if (p < 0) { selRegion = -1; return; }
                     if (model.regionLive(selRegion)) {
                         Region& rg = model.regions[size_t(selRegion)];
@@ -3750,7 +4071,7 @@ namespace yr::lw {
                         const vec2 cur(w.cursorPos().x * k, w.cursorPos().y * k);
                         const int s = paneAt(toWorld(cur), &local) == 1 ? 1 : 0;
                         Array<uint8_t> bytes;
-                        if (readFile(path.cStr(), &bytes)) { loadImage(s, bytes.data(), bytes.size(), baseName(path.cStr())); }
+                        if (readFile(path.cStr(), &bytes)) { loadImage(viewKey[s], bytes.data(), bytes.size(), baseName(path.cStr())); }
                         else { LOGERROR("[linewarp] cannot read dropped", path); }
                     }
                 }

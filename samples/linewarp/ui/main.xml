@@ -1,10 +1,20 @@
-<!-- 선 비틀기 앱 UI(SI-H4, 커널 편집 spec-47a WK2): 조절 판(스크롤 목록 — 세로 화면에서는 위쪽 일부 높이, 나머지가 보기 자리; 열기·t·모드·윤곽 문턱·곡선 연산·획 지우기·커널 열기·저장·보기 선택 — WK3 윤곽) + 보기 자리(view — 그리기는 2D 장면이 함: A | B | 결과). -->
+<!-- 선 비틀기 앱 UI(SI-H4, 커널 편집 spec-47a WK2): 조절 판(스크롤 목록 — 세로 화면에서는 위쪽 일부 높이, 나머지가 보기 자리; 키 띠(왼쪽·오른쪽 칸의 키, 키 더하기·빼기 — WK6)·열기·t·모드·윤곽 문턱·곡선 연산·획 지우기·커널 열기·저장·보기 선택 — WK3 윤곽) + 보기 자리(view — 그리기는 2D 장면이 함: A | B | 결과). -->
 <ui style="lw/style" font="lw/font" font-mode="bitmap" font-size="14">
   <panel id="main" width="fill" height="fill" layout="row" hit="pass">
     <scroll id="side" class="side" width="300" height="fill" padding="8" gap="6">
+      <panel class="row" width="fill" layout="row" gap="6">
+        <text class="label">왼쪽</text>
+        <dropdown id="key-left" class="dropdown" focusable="true"/>
+        <text class="label">오른쪽</text>
+        <dropdown id="key-right" class="dropdown" focusable="true"/>
+      </panel>
       <panel width="fill" layout="row" gap="6">
-        <button id="open-a" class="btn" focusable="true">A 열기</button>
-        <button id="open-b" class="btn" focusable="true">B 열기</button>
+        <button id="key-add" class="btn" focusable="true">키 더하기</button>
+        <button id="key-remove" class="btn" focusable="true">마지막 키 빼기</button>
+      </panel>
+      <panel width="fill" layout="row" gap="6">
+        <button id="open-a" class="btn" focusable="true">왼쪽 열기</button>
+        <button id="open-b" class="btn" focusable="true">오른쪽 열기</button>
       </panel>
       <text id="name" class="info" width="fill" wrap="true"/>
       <panel class="row" width="fill" layout="row" gap="6">
@@ -23,9 +33,9 @@
         <check id="strokes" class="check" checked="true"/>
         <text class="label">획 보기</text>
         <check id="folds" class="check" checked="true"/>
-        <text class="label">A 접힘</text>
+        <text class="label">왼쪽 접힘</text>
         <check id="folds-b" class="check" checked="true"/>
-        <text class="label">B 접힘</text>
+        <text class="label">오른쪽 접힘</text>
       </panel>
       <panel width="fill" layout="row" gap="6">
         <button id="mode-draw" class="btn" focusable="true">그리기</button>
@@ -43,11 +53,11 @@
         <button id="mode-degenerate" class="btn" focusable="true">넓이 없음</button>
       </panel>
       <panel class="row" width="fill" layout="row" gap="6">
-        <text class="label">A 문턱</text>
+        <text class="label">왼쪽 문턱</text>
         <slider id="threshold-a" class="slider" width="fill" min="1" max="254" step="1" value="128"/>
       </panel>
       <panel class="row" width="fill" layout="row" gap="6">
-        <text class="label">B 문턱</text>
+        <text class="label">오른쪽 문턱</text>
         <slider id="threshold-b" class="slider" width="fill" min="1" max="254" step="1" value="128"/>
       </panel>
       <panel width="fill" layout="row" gap="6">
@@ -71,8 +81,8 @@
         <text class="label">고른 영역만(영역 모드)</text>
       </panel>
       <panel width="fill" layout="row" gap="6">
-        <button id="undo-a" class="btn" focusable="true">A 획 빼기</button>
-        <button id="undo-b" class="btn" focusable="true">B 획 빼기</button>
+        <button id="undo-a" class="btn" focusable="true">왼쪽 획 빼기</button>
+        <button id="undo-b" class="btn" focusable="true">오른쪽 획 빼기</button>
       </panel>
       <panel width="fill" layout="row" gap="6">
         <button id="clear" class="btn" focusable="true">획 모두 지우기</button>
