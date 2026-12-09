@@ -5001,7 +5001,10 @@ namespace yr {
                 b->loadedIndex = index;
             }
         }
+        // 앞 디스패치의 UAV·SRV 를 풂: 같은 노드 안에서 앞 디스패치가 읽기(SRV)로 묶은 버퍼를 이번에 쓰기(UAV)로 묶으면, 이번 파이프라인이 그 t 칸을
+        // 다시 묶지 않는 한 SRV 가 남아 디버그 층이 「still bound on input」으로 그 SRV 를 강제로 비웁니다(동작은 같지만 디스패치마다 경고).
         c->CSSetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, NULL_UAVS, nullptr);
+        if(d->srvEnd) { c->CSSetShaderResources(0, d->srvEnd, NULL_SRVS); d->srvEnd = 0; }
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!po->declared[s]) continue;
             const RenderPassObject::WantedSet& w = d->wanted[s];
@@ -5173,7 +5176,10 @@ namespace yr {
                 b->loadedIndex = index;
             }
         }
+        // 앞 디스패치의 UAV·SRV 를 풂: 같은 노드 안에서 앞 디스패치가 읽기(SRV)로 묶은 버퍼를 이번에 쓰기(UAV)로 묶으면, 이번 파이프라인이 그 t 칸을
+        // 다시 묶지 않는 한 SRV 가 남아 디버그 층이 「still bound on input」으로 그 SRV 를 강제로 비웁니다(동작은 같지만 디스패치마다 경고).
         c->CSSetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, NULL_UAVS, nullptr);
+        if(d->srvEnd) { c->CSSetShaderResources(0, d->srvEnd, NULL_SRVS); d->srvEnd = 0; }
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!po->declared[s]) continue;
             const RenderPassObject::WantedSet& w = d->wanted[s];
