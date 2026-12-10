@@ -55,8 +55,8 @@ gpu	uiperf	-	121	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 �
 gpu	debugparam	-	-	2	0	0	-	-	-	Debug Parameter UI 미러링(spec-11 M3) — 블록 안 CPU 검사 + 손으로 센 픽셀
 gpu	inputgen	-	-	0	0	0	-	-	-	합성 입력(spec-42 IG-0) → 실제 pollEvents → ui::Input → 입력칸, 실제 입력 막음 — 블록 자기 검사가 판정, 그림은 지움 색뿐
 gpu	inputreplay	-	-	0	0	0	-	-	-	입력 녹화·재생(spec-42 IG-1): 실제 pollEvents 로 녹화(inputgen 각본) → 저장·읽기 → 둘째 UI 에 TL 재생, 프레임마다 입력칸 글·포커스·조합이 같음 — 블록 자기 검사가 판정, 그림은 지움 색뿐
-gpu	textarea	-	-	0	0	0	-	externals/fonts/notosansmono/**,externals/fonts/notosanskr/**	-	여러 줄 편집기(spec-48 ME3): 실제 글꼴 비트맵(RAW) 사각형 그리기라 백엔드끼리 같아야 함 — 편집 CPU 검사 + 손으로 정한 픽셀 검사
-gpu	textareainput	-	-	0	0	0	-	externals/fonts/notosansmono/**,externals/fonts/notosanskr/**	-	여러 줄 편집기 합성 입력(spec-48 ME3, IG): 실제 pollEvents → ui::Input → TextArea — 블록 자기 검사가 판정
+gpu	textarea	-	-	0	0	0	-	externals/fonts/notosansmono/**,externals/fonts/notosanskr/**	android_tol:1	여러 줄 편집기(spec-48 ME3): 실제 글꼴 비트맵(RAW) 사각형 그리기라 백엔드끼리 같아야 함 — 편집 CPU 검사 + 손으로 정한 픽셀 검사 — android(S23 Adreno)는 글자 가장자리·반투명 섞기에서 성분 1 차(기기 vulkan·gles3 는 같음)라 android_tol:1
+gpu	textareainput	-	-	0	0	0	-	externals/fonts/notosansmono/**,externals/fonts/notosanskr/**	android_tol:1	여러 줄 편집기 합성 입력(spec-48 ME3, IG): 실제 pollEvents → ui::Input → TextArea — 블록 자기 검사가 판정 — android(S23 Adreno)는 글자 가장자리·반투명 섞기에서 성분 1 차(기기 vulkan·gles3 는 같음)라 android_tol:1
 gpu	litreset	-	-	0	0	0	-	-	noref	LitPipeline::reset 의 종류 다시 씀(spec-27) — 블록 자기 검사가 판정, 그림은 방출 사각형 하나(백엔드 사이 대조는 안 봄)
 unit	gpuprofile	-	-	-	-	-	-	-	-	GPU 측정 모듈 공통(spec-29 GT ①): 가짜 백엔드·시계로 링·늦게 읽기·이름 묶기·1 초 창·구간·켬/끔
 gpu	gpuprofile	-	-	0	0	0	-	-	noref,skip=avd	GPU 측정(spec-29 GT ①·②a·②b·②c) — 블록 자기 검사가 판정(win 넷·android 둘·web 둘 시간, 노드 통계(GLES·웹은 없음)·구간 SCOPE_STATS(웹은 구간 없음)·타일 표시), 그림은 빈 바탕. avd 는 아직 안 봄
