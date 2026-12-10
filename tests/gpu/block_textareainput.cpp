@@ -7,7 +7,9 @@
 //   5 "foXY\n1한o bar\nbaz", Ctrl+Z(「1한」 한 묶음) → 6 "foXY\no bar\nbaz", (1,3) 누름 → 7 캐럿 (1,3), 다시 누름(다음 프레임 —
 //   한 프레임의 누름·뗌 둘은 하나로 보임) (+ Shift 누름) → 8 낱말 「bar」 선택, (2,1) 누름·Shift 뗌 → 9 선택 (1,2)~(2,1), (0,0) 누름 →
 //   10 캐럿 (0,0), (2,2) 로 끌기(프레임마다 — 한 프레임의 커서 이동은 마지막 하나로 보임) → 11 선택 (0,0)~(2,2), 뗌 → 12 선택 그대로,
-//   Ctrl+V(+ 주입 "p\r\nq") → 13 요청만 → 14 "p\nqz", Tab → 15 "p\nq   z", 편집기 밖 누름 → 16 포커스 잃음·글 그대로·실제 입력 막음 유지.
+//   Ctrl+V(+ 주입 "p\r\nq") → 13 요청만 → 14 "p\nqz", Tab → 15 "p\nq   z", 여백(줄 번호 칸, ME5) 줄 0 누름·뗌 → 16 줄 0 선택 (0,0)~(1,0),
+//   여백 줄 1 누름 → 17 (1,0)~(1,5)(끝 줄은 줄 끝까지), 여백 줄 0 으로 끌기 → 18 줄 단위로 넓힘 (1,5)~(0,0), 뗌 → 19 그대로,
+//   편집기 밖 누름 → 20 포커스 잃음·글 그대로·실제 입력 막음 유지.
 // 검사는 CPU(편집기 글·캐럿·선택·포커스·창 조합)이고 그림은 지움 색과 편집기(대조는 testrec). 실패는 passed() 로(종료 코드 2).
 #include "yr_gputest.h"
 #include "yr_gputest_textarea_yrpack.h"
@@ -165,11 +167,30 @@ namespace yr {
                 }
                 else if (frame == 15) {
                     if (!expectText(frame, "p\nq   z") || !expectSelection(frame, 1, 4, 1, 4)) { return; }
-                    w.injectInput(at(InputEvent::Kind::CURSOR, vec2(600, 340)));
+                    w.injectInput(at(InputEvent::Kind::CURSOR, gutter(0)));
                     w.injectInput(button(InputEvent::Kind::MOUSE_DOWN));
                     w.injectInput(button(InputEvent::Kind::MOUSE_UP));
                 }
                 else if (frame == 16) {
+                    if (!expectSelection(frame, 0, 0, 1, 0)) { return; }
+                    w.injectInput(at(InputEvent::Kind::CURSOR, gutter(1)));
+                    w.injectInput(button(InputEvent::Kind::MOUSE_DOWN));
+                }
+                else if (frame == 17) {
+                    if (!expectSelection(frame, 1, 0, 1, 5)) { return; }
+                    w.injectInput(at(InputEvent::Kind::CURSOR, gutter(0)));
+                }
+                else if (frame == 18) {
+                    if (!expectSelection(frame, 1, 5, 0, 0)) { return; }
+                    w.injectInput(button(InputEvent::Kind::MOUSE_UP));
+                }
+                else if (frame == 19) {
+                    if (!expectSelection(frame, 1, 5, 0, 0) || !expectText(frame, "p\nq   z")) { return; }
+                    w.injectInput(at(InputEvent::Kind::CURSOR, vec2(600, 340)));
+                    w.injectInput(button(InputEvent::Kind::MOUSE_DOWN));
+                    w.injectInput(button(InputEvent::Kind::MOUSE_UP));
+                }
+                else if (frame == 20) {
                     if (root.focus() == area) { fail(frame, "area kept focus"); return; }
                     if (!expectText(frame, "p\nq   z")) { return; }
                     if (!w.isRealInputBlocked()) { fail(frame, "block lost"); return; }
@@ -193,6 +214,8 @@ namespace yr {
             vec2 spot(uint32_t line, uint32_t column) const {
                 return vec2(originX + (float(column) + 0.2f) * cell, originY + (float(line) + 0.5f) * lineH);
             }
+            /// 여백(줄 번호 칸) 안 줄 line 의 가운데 — 글 상자 왼쪽에서 1.5 칸 왼쪽.
+            vec2 gutter(uint32_t line) const { return vec2(originX - 1.5f * cell, originY + (float(line) + 0.5f) * lineH); }
             void click(Window& w, uint32_t line, uint32_t column) {
                 w.injectInput(at(InputEvent::Kind::CURSOR, spot(line, column)));
                 w.injectInput(button(InputEvent::Kind::MOUSE_DOWN));

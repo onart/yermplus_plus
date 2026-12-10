@@ -79,6 +79,9 @@
 //   syntax           색칠 표 이름(spec-48 ME4 — glsl·json·ji, 없으면 색칠 없음, ui/yr_ui_syntax.h). 코드의 TextArea::setSyntax 가 앞섭니다.
 //   syntax-keyword·syntax-type·syntax-builtin·syntax-number·syntax-string·syntax-comment·syntax-preprocessor·syntax-operator
 //                    종류별 글자 색(없는 종류는 text-color). 조합 중 글은 늘 text-color.
+//   line-numbers     여백(줄 번호 칸)을 보일지(spec-48 ME5, 기본 true). 폭은 자릿수(최소 2) + 2 칸 — 왼쪽 한 칸은 표식 막대(TextArea::setMarks).
+//                    여백을 누르면 그 줄을 고르고, 끌면 줄 단위로 넓힘.
+//   gutter-color     줄 번호 색(기본 text-color 의 알파 반).   gutter-background  여백 배경(기본 없음 — 상자 배경).
 //
 // 툴 바탕 성분(spec-17 T1 — 게임에도 씀):
 // split     자식 둘을 나란히 놓고 그 사이 손잡이를 끌어 비율을 바꿈(ui::Split). 셋째부터의 자식은 크기 0, 하나뿐이면 그것이 내용 상자를 채움.
@@ -433,6 +436,17 @@ namespace yr::ui {
         uint32_t column = 0;
     };
 
+    /// 여백 표식(spec-48 ME5 — 오류 줄 등). 색은 RGBA8(R 이 낮은 바이트), 0 이면 그것은 안 칠함.
+    struct TextMark {
+        uint32_t line = 0;
+        /// 여백 왼쪽 칸에 칠하는 막대 색(line-numbers 가 꺼져 여백이 없으면 안 보임).
+        uint32_t gutterColor = 0;
+        /// 그 줄 배경 색(선택·글자 뒤).
+        uint32_t lineColor = 0;
+        /// 앱이 markAt 으로 읽는 글(성분은 그리지 않음).
+        StringView message;
+    };
+
     class TextArea : public TextInput {
     public:
         /// 지금 글 전체(UTF-8, 줄은 '\n' 으로 이음, 조합 중 글은 뺌). 편집 뒤 처음 부를 때 만들고 다음 편집까지 유효합니다.
@@ -460,6 +474,13 @@ namespace yr::ui {
         /// 코드가 정한 것이 syntax 속성보다 앞섭니다(속성 글이 바뀌면 다시 속성을 따름).
         void setSyntax(const SyntaxTable* table);
         const SyntaxTable* syntax() const noexcept { return syntax_; }
+        /// 여백 표식(ME5)을 통째로 바꿉니다(message 글은 복사). 글을 고치면 표식 줄이 따라 움직이고, 표식 줄이 통째로 지워지면 표식도 지웁니다.
+        /// text 속성으로 글을 통째로 바꾸면 표식을 비웁니다(그 뒤에 다시 다세요). 되돌리기는 지운 표식을 살리지 않습니다.
+        void setMarks(const TextMark* marks, size_t count);
+        /// 줄 line 의 첫 표식(없으면 nullptr). 돌려준 것과 그 message 는 다음 setMarks·편집까지 유효합니다.
+        const TextMark* markAt(uint32_t line) const noexcept;
+        const TextMark* marks() const noexcept { return marks_.data(); }
+        uint32_t markCount() const noexcept { return uint32_t(marks_.size()); }
 
     protected:
         void onPropertiesResolved() override;
@@ -474,6 +495,9 @@ namespace yr::ui {
         struct Place {
             /// 글 보기 상자(내용 상자에서 스크롤 막대를 뺀 것).
             float x = 0, y = 0, width = 0, height = 0;
+            /// 여백(줄 번호 칸) 왼쪽 끝과 폭(line-numbers 가 꺼지면 0)·줄 번호 자릿수. x 는 여백 오른쪽에서 시작.
+            float gutterX = 0, gutter = 0;
+            uint32_t digits = 0;
             /// 칸 너비·줄 높이·줄 위에서 기준선까지·글자 크기.
             float cell = 0, lineHeight = 0, ascent = 0, size = 0;
             /// 글꼴마다 쓸 굽기(FONT_NO_STRIKE 면 그 글꼴은 안 씀).
@@ -543,6 +567,12 @@ namespace yr::ui {
         mutable Array<SyntaxKind> kinds_; // 그리기 줄 하나의 종류(재사용)
         uint32_t syntaxColors_[SYNTAX_KIND_COUNT] = {};
         uint32_t hasSyntaxColor_ = 0;     // 종류마다 비트(없으면 text-color)
+        // 여백(ME5): 줄 번호·표식. 표식 message 는 markText_ 안을 가리킴.
+        bool lineNumbers_ = true;
+        uint32_t gutterColor_ = 0, gutterBackground_ = 0;
+        bool hasGutterColor_ = false;
+        Array<TextMark> marks_;
+        String markText_;
     };
 
     class Split : public Element {

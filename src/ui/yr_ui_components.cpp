@@ -1672,6 +1672,29 @@ namespace yr::ui {
         return true;
     }
 
+    void TextArea::setMarks(const TextMark* marks, size_t count) {
+        size_t total = 0;
+        for (size_t i = 0; i < count; ++i) { total += marks[i].message.size(); }
+        markText_.clear();
+        markText_.reserve(total);
+        for (size_t i = 0; i < count; ++i) { markText_.append(marks[i].message.data(), marks[i].message.size()); }
+        marks_.assign(marks, count);
+        size_t at = 0;
+        for (TextMark& mk : marks_) {
+            const size_t n = mk.message.size();
+            mk.message = StringView(markText_.data() + at, n);
+            at += n;
+        }
+        markDrawDirty();
+    }
+
+    const TextMark* TextArea::markAt(uint32_t line) const noexcept {
+        for (const TextMark& mk : marks_) {
+            if (mk.line == line) { return &mk; }
+        }
+        return nullptr;
+    }
+
     void TextArea::setSyntax(const SyntaxTable* table) {
         syntax_ = table;
         lineStates_.clear();   // 그리기가 처음부터 다시 읽음
@@ -1720,6 +1743,25 @@ namespace yr::ui {
             start = i + 1;
         }
         const TextPosition end{ l, uint32_t(lines_[l].size()) };
+        // 표식(ME5): b 뒤 줄은 줄 수가 바뀐 만큼 옮김. a~b 사이에서 통째로 지워진 줄(a 뒤 ~ b 앞, b 줄은 남는 글이 없을 때,
+        // 여러 줄에 걸쳐 열 0 부터 지운 a 줄)은 지움.
+        // b 줄의 남은 글은 줄 l 로 감. a 줄을 머리(열 0)부터 고쳐 a 줄의 글이 모두 l 로 내려가면 표식도 l 로.
+        if (!marks_.empty()) {
+            uint32_t kept = 0;
+            for (uint32_t i = 0; i < marks_.size(); ++i) {
+                TextMark mk = marks_[i];
+                if (mk.line > b.line) { mk.line = uint32_t(int64_t(mk.line) + int64_t(l) - int64_t(b.line)); }
+                else if (mk.line == b.line && b.line > a.line) {
+                    if (tail.empty()) { continue; }
+                    mk.line = l;
+                }
+                else if (mk.line > a.line && mk.line < b.line) { continue; }
+                else if (mk.line == a.line && b.line > a.line && a.column == 0) { continue; }   // a 줄 글이 머리부터 모두 지워짐
+                else if (mk.line == a.line && a.line == b.line && a.column == 0 && !tail.empty()) { mk.line = l; }
+                marks_[kept++] = mk;
+            }
+            marks_.resize(kept);
+        }
         // 색칠: a.line 부터 다시 읽음. 앞에 남은 범위의 끝은 줄 수가 바뀐 만큼 옮김.
         if (syntaxDirty_) {
             const int64_t moved = syntaxTo_ > b.line ? int64_t(syntaxTo_) + int64_t(l) - int64_t(b.line) : int64_t(syntaxTo_);
@@ -1816,6 +1858,16 @@ namespace yr::ui {
             p.lineHeight = std::round(p.lineHeight);
         }
         if (!(p.cell > 0) || !(p.lineHeight > 0)) { return false; }
+        // 여백: 표식 한 칸 + 줄 번호 자릿수(최소 2) + 띄움 한 칸
+        p.gutterX = p.x;
+        if (lineNumbers_) {
+            uint32_t d = 1;
+            for (size_t n = lines_.size(); n >= 10; n /= 10) { ++d; }
+            p.digits = yr::max(2u, d);
+            p.gutter = yr::min(w, float(p.digits + 2) * p.cell);
+            p.x += p.gutter;
+            w -= p.gutter;
+        }
         // 내용 크기(끝 캐럿 자리로 한 칸 더)와 막대
         if (!maxCellsValid_) {
             maxCells_ = 0;
@@ -1963,6 +2015,8 @@ namespace yr::ui {
             textValid_ = false;
             maxCellsValid_ = false;
             lineStates_.clear();
+            marks_.clear();   // 글을 통째로 바꾸면 표식도 비움
+            markText_.clear();
             markDrawDirty();
         }
         Text::onPropertiesResolved();
@@ -1984,6 +2038,35 @@ namespace yr::ui {
                 if (!now.empty() && !syntax_) { LOGWITH("ui: bad value", type(), id(), "syntax", now); }
                 lineStates_.clear();
             }
+        }
+        // 여백
+        lineNumbers_ = true;
+        hasGutterColor_ = false;
+        gutterBackground_ = 0;
+        for (const char* name : { "line-numbers", "gutter-color", "gutter-background" }) {
+            const StringView n = name;
+            const StringView v = property(n, &found);
+            if (!found) { continue; }
+            bool bad = false;
+            if (n == "line-numbers") {
+                if (v == "true") { lineNumbers_ = true; }
+                else if (v == "false") { lineNumbers_ = false; }
+                else { bad = true; }
+            }
+            else {
+                float c[4];
+                if (Values::parseColor(v, c)) {
+                    uint32_t rgba = 0;
+                    for (int i = 0; i < 4; ++i) { rgba |= uint32_t(std::lround(c[i] * 255.0f)) << (8 * i); }
+                    if (n == "gutter-color") {
+                        gutterColor_ = rgba;
+                        hasGutterColor_ = true;
+                    }
+                    else { gutterBackground_ = rgba; }
+                }
+                else { bad = true; }
+            }
+            if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
         // 종류별 색(없으면 text-color)
         {
@@ -2111,9 +2194,50 @@ namespace yr::ui {
                 if (done) { syntaxDirty_ = false; }
             }
         }
+        // 여백: 배경, 표식 막대(왼쪽 한 칸), 줄 번호(오른쪽 맞춤, 띄움 한 칸 앞에서 끝남). 세로로만 스크롤.
+        if (p.gutter > 0) {
+            const Rect gbox{ p.gutterX, p.y, p.gutter, p.height };
+            if (gutterBackground_) {
+                Quad q;
+                q.rect = gbox;
+                q.color = gutterBackground_;
+                list->add(*this, q);
+            }
+            for (const TextMark& mk : marks_) {
+                if (!mk.gutterColor || mk.line < first || mk.line > last) { continue; }
+                const float top = p.y + float(mk.line) * p.lineHeight - scrollY_;
+                const float y0 = yr::max(gbox.y, top), y1 = yr::min(gbox.y + gbox.height, top + p.lineHeight);
+                if (!(y1 > y0)) { continue; }
+                Quad q;
+                q.rect = Rect{ p.gutterX, y0, yr::min(p.cell, p.gutter), y1 - y0 };
+                q.color = mk.gutterColor;
+                list->add(*this, q);
+            }
+            const uint32_t numberColor = hasGutterColor_ ? gutterColor_ : (color_ & 0x00FFFFFFu) | (((color_ >> 24) / 2) << 24);
+            const Font& font = *fonts_[0];
+            for (uint32_t l = first; l <= last; ++l) {
+                const float top = p.y + float(l) * p.lineHeight - scrollY_;
+                float x = p.gutterX + float(p.digits + 1) * p.cell;
+                for (uint32_t n = l + 1; n > 0; n /= 10) {
+                    x -= p.cell;
+                    const uint32_t g = font.glyphIndex(char32_t(U'0' + n % 10));
+                    if (g != FONT_NO_GLYPH) { list->addGlyph(*this, font, p.strikes[0], g, x, top + p.ascent, p.size, numberColor, &gbox); }
+                }
+            }
+        }
         for (uint32_t l = first; l <= last; ++l) {
             const float top = p.y + float(l) * p.lineHeight - scrollY_;
             const Array<char32_t>& ln = lines_[l];
+            // 표식 줄 배경(선택 뒤)
+            for (const TextMark& mk : marks_) {
+                if (mk.line != l || !mk.lineColor) { continue; }
+                const float y0 = yr::max(box.y, top), y1 = yr::min(box.y + box.height, top + p.lineHeight);
+                if (!(y1 > y0)) { continue; }
+                Quad q;
+                q.rect = Rect{ box.x, y0, box.width, y1 - y0 };
+                q.color = mk.lineColor;
+                list->add(*this, q);
+            }
             // 선택(글 뒤). 선택이 줄을 넘으면 줄 끝에 한 칸(줄바꿈)을 더 칠함.
             if (sel && l >= lo.line && l <= hi.line) {
                 const uint32_t c0 = l == lo.line ? cellOf(l, lo.column) : 0;
@@ -2640,6 +2764,7 @@ namespace yr::ui {
                     const double now = TimePoint::now().sinceEpoch().seconds();
                     const bool again = now - lastClick_ < 0.4 && hit.line == clickAt_.line && hit.column == clickAt_.column && !shift_;
                     clicks_ = again ? uint8_t(clicks_ % 3 + 1) : uint8_t(1);
+                    if (p.gutter > 0 && at.x < p.x) { clicks_ = 3; }   // 여백: 그 줄을 고르고 끌면 줄 단위
                     lastClick_ = now;
                     clickAt_ = hit;
                 }

@@ -1098,7 +1098,7 @@ node UI_SYNTAX
 node UI_TEXT_AREA
   what  여러 줄 글 편집기(TextArea — 줄 배열·되돌리기·고정폭 칸 배치·보이는 줄만 그리기·스크롤 막대, spec-48 ME)
   needs UI_TEXT_INPUT UI_COMPONENTS UI_CORE UI_SYNTAX FONT TIME ALGORITHM
-  sym   src/ui/yr_ui_components.h TextArea TextPosition
+  sym   src/ui/yr_ui_components.h TextArea TextPosition TextMark
   sym   src/ui/yr_ui_components.cpp TextArea::* TEXT_AREA_WIDE
   test  gpu/textarea gpu/textareainput   # 편집 CPU 검사·그림·합성 입력 — 실제 IME·android 손 확인은 남은 것
   work  ME

@@ -9,7 +9,9 @@
 //   edit  300×120, padding 4. 편집 검사 뒤 글을 바꾸고 포커스 + 긴 줄 끝 캐럿(가로 스크롤) + 조합 중 「한」.
 //   code  300×162, padding 4, syntax="glsl"(ME4) — 꼴 초록·키워드 빨강·수 노랑·주석 파랑, 연산자·이름은 text-color. 한 번 그린 뒤 줄 2 머리에
 //         「k\n/*」 를 붙여 넣어(넣은 첫 줄 「k」 는 끝 상태가 그대로라도 넣은 줄 끝까지 읽어야 함) 줄 3~5 가 주석으로 바뀌고(끝 상태가 아래로
-//         번짐) 「*/」 뒤와 줄 6 은 원래 색인지 봅니다(부분 다시 읽기).
+//         번짐) 「*/」 뒤와 줄 6 은 원래 색인지 봅니다(부분 다시 읽기). 여백 표식(ME5): 줄 1 막대·줄 2 배경을 달고 붙이기 뒤 배경이 줄 3 으로.
+// 여백(ME5, line-numbers 기본 켬): 세 상자 모두 줄 번호 칸이 있음. 편집 검사에 표식 이동(위에 줄 넣기·표식 줄 머리 Enter·표식 줄 지우기·
+//   여러 줄 지우기)·message 복사, 그림 검사에 막대·줄 배경·줄 번호 칸 잉크.
 // 그림 검사(성분 차 TOLERANCE 이하 — 칸·줄 자리는 caretRect 로 잼): 선택 사각형(탭 칸·줄 끝 줄바꿈 칸 — 글자 없는 칸)과 선택 밖, 글자 칸에 잉크가
 //   있고 공백 칸은 비어 있음, 한글이 두 칸의 가운데(잉크 범위), 오른쪽·왼쪽 패딩에 글이 새지 않음(가로 스크롤 양쪽), 막대 엄지, 캐럿, 조합 밑줄,
 //   code 글자 칸의 가장 진한 픽셀이 어느 색에 가장 가까운지(바탕에서 그 색 쪽으로 섞인 꼴).
@@ -55,7 +57,9 @@ namespace yr {
         // 색칠 상자: 줄 2 머리에 「k\n/*」 를 붙이기 전
         const char* const CODE_TEXT = "vec4 a = 1.0;\nout b; // c\nx\ny\n*/ vec4 z;\nout w;";
         // 칸 색: 0 글(text-color), 1 꼴, 2 키워드, 3 수, 4 주석
-        const uint8_t CODE_COLORS[5][3] = { { 0xE0, 0xE0, 0xE0 }, { 0x60, 0xFF, 0x60 }, { 0xFF, 0x60, 0x60 }, { 0xFF, 0xFF, 0x40 }, { 0x60, 0x80, 0xFF } };
+        // 여백 표식 색(RGBA8, R 이 낮은 바이트): 막대 빨강(불투명), 줄 배경 파랑 알파 0x80
+        const uint32_t CODE_BAR = 0xFF0000FFu, CODE_LINE = 0x80C04020u;
+        const uint8_t CODE_COLORS[5][3] ={ { 0xE0, 0xE0, 0xE0 }, { 0x60, 0xFF, 0x60 }, { 0xFF, 0x60, 0x60 }, { 0xFF, 0xFF, 0x40 }, { 0x60, 0x80, 0xFF } };
 
         // 열두 줄: 0 "int main() {", 1 탭 + 한글 주석, 2 긴 줄(가로 넘침), 3~11 짧은 줄
         const char* const VIEW_TEXT =
@@ -146,11 +150,20 @@ namespace yr {
                 // 색칠: 한 번 그려 끝 상태를 채운 뒤 줄 2 머리에 「k\n/*」 붙이기(그리기가 고친 줄부터 다시 읽음)
                 code->setProperty("text", CODE_TEXT);
                 root.update();
+                // 여백 표식(ME5): 줄 1 막대, 줄 2 배경 — 붙이기가 줄 2 머리에 들어가 줄 2 글 「x」 가 줄 3 으로 가므로 배경 표식도 줄 3 으로
+                {
+                    const ui::TextMark marks[2] = { { 1, CODE_BAR, 0, StringView("bar") }, { 2, 0, CODE_LINE, StringView("line") } };
+                    code->setMarks(marks, 2);
+                }
                 root.buildDrawList(&list);
                 root.setFocus(code);
                 code->setCaret(ui::TextPosition{ 2, 0 }, false);
                 code->paste("k\n/*");
                 if (code->lineCount() != 7 || code->line(3).size() != 3) { YR_LOG("[textarea] code edit\n"); return false; }
+                if (!code->markAt(1) || code->markAt(2) || !code->markAt(3) || code->markAt(3)->message != StringView("line")) {
+                    YR_LOG("[textarea] code marks after paste\n");
+                    return false;
+                }
                 code->setCaret(ui::TextPosition{ 0, 0 }, false);
                 codeOrigin = code->caretRect();
 
@@ -259,7 +272,7 @@ namespace yr {
                 const float thumb[3] = { blend(255, 0x60, BG[0]), blend(255, 0x60, BG[1]), blend(255, 0x60, BG[2]) };
                 expect(int(vr.x + vr.width) - 4 - 3, int(vr.y) + 4 + 2, thumb[0], thumb[1], thumb[2], "view vertical thumb");
                 expect(int(vr.x + vr.width) - 4 - 3, int(vr.y + vr.height) - 4 - 6 - 2, BG[0], BG[1], BG[2], "view vertical track");
-                expect(int(vr.x) + 4 + 2, int(vr.y + vr.height) - 4 - 3, thumb[0], thumb[1], thumb[2], "view horizontal thumb");
+                expect(int(originX) + 2, int(vr.y + vr.height) - 4 - 3, thumb[0], thumb[1], thumb[2], "view horizontal thumb");   // 막대는 여백 오른쪽(글 상자)부터
                 // edit: 가로 스크롤됨 → 왼쪽 패딩에 글이 새지 않음, 캐럿(글 색), 조합 「한」 밑줄(조합 칸 폭의 한 줄이 모두 글 색)
                 const ui::Rect er = edit->rect();
                 for (int y = int(er.y) + 4; y < int(er.y + er.height) - 4 - 6; ++y) {
@@ -321,6 +334,30 @@ namespace yr {
                         }
                         if (best < 80 || pick != int(k.color)) {
                             if (fails < 16) { YR_LOG("[textarea] f%u code %s (%d,%d) got %u %u %u -> %d want %u\n", frame, k.what, bx, by, p[0], p[1], p[2], pick, k.color); }
+                            ++fails;
+                        }
+                    }
+                }
+                // code 여백(ME5, 7 줄 → 자릿수 2, 폭 4 칸 = 막대 칸 + 두 자리 + 띄움): 줄 1 막대(빨강), 줄 0 막대 칸은 빔, 줄 번호 「1」 은
+                // 둘째 자리 칸에 잉크(첫째 자리 칸·띄움 칸은 빔), 줄 3 배경(붙이기로 줄 2 에서 옮겨 옴 — 글자 없는 칸 10)
+                {
+                    const float gx = codeOrigin.x - 4.0f * cell;
+                    auto rowY = [&](uint32_t line) { return int(std::floor(codeOrigin.y + (float(line) + 0.5f) * lineH)); };
+                    expect(int(gx + 0.5f * cell), rowY(1), 0xFF, 0x00, 0x00, "gutter mark bar");
+                    expect(int(gx + 0.5f * cell), rowY(0), BG[0], BG[1], BG[2], "gutter no mark");
+                    expect(int(gx + 0.5f * cell), rowY(2), BG[0], BG[1], BG[2], "gutter mark moved off line 2");
+                    const float a8 = float(CODE_LINE >> 24);
+                    expect(int(codeOrigin.x + 10.5f * cell), rowY(3), blend(float(CODE_LINE & 0xFF), a8, BG[0]), blend(float((CODE_LINE >> 8) & 0xFF), a8, BG[1]),
+                           blend(float((CODE_LINE >> 16) & 0xFF), a8, BG[2]), "mark line background");
+                    expect(int(codeOrigin.x + 10.5f * cell), rowY(2), BG[0], BG[1], BG[2], "no line background on line 2");
+                    const struct { float c; uint32_t line; bool inked; const char* what; } gcells[] = {
+                        { 2, 0, true, "number 1" }, { 1, 0, false, "number leading cell" }, { 3, 0, false, "gutter spacing" }, { 2, 6, true, "number 7" },
+                    };
+                    for (const auto& k : gcells) {
+                        const float top = codeOrigin.y + float(k.line) * lineH;
+                        const uint32_t n = ink(gx + k.c * cell, top, gx + (k.c + 1) * cell, top + lineH, bg, nullptr);
+                        if ((n > 0) != k.inked) {
+                            if (fails < 16) { YR_LOG("[textarea] f%u %s ink %u\n", frame, k.what, n); }
                             ++fails;
                         }
                     }
@@ -522,6 +559,42 @@ namespace yr {
                 root.setFocus(nullptr);
                 ok(expectText("blur commits", "\xEA\xB0\x80"));
                 root.setFocus(edit);
+                // 여백 표식(ME5): 글을 고치면 줄을 따라가고, 줄 글이 통째로 지워지면 표식도 지움. message 는 복사본.
+                {
+                    reset("a\nb\nc\nd\ne");
+                    char msg[3][8] = { "one", "three", "four" };
+                    const ui::TextMark in[3] = { { 1, 0xFF0000FFu, 0x40000080u, StringView(msg[0]) }, { 3, 0xFF00FF00u, 0, StringView(msg[1]) },
+                                                 { 4, 0, 0x40008000u, StringView(msg[2]) } };
+                    edit->setMarks(in, 3);
+                    std::memset(msg, 'x', sizeof(msg));   // 넘긴 글을 지워도 표식 글은 남아야 함
+                    auto markIs = [&](uint32_t line, const char* want) {
+                        const ui::TextMark* mk = edit->markAt(line);
+                        if (want ? (mk && mk->message == StringView(want)) : !mk) { return true; }
+                        YR_LOG("[textarea] mark line %u: %s want %s\n", line, mk ? "found" : "none", want ? want : "none");
+                        return false;
+                    };
+                    ok(edit->markCount() == 3 && markIs(1, "one") && markIs(3, "three") && markIs(4, "four") && markIs(0, nullptr));
+                    ok(edit->markAt(1) && edit->markAt(1)->gutterColor == 0xFF0000FFu && edit->markAt(1)->lineColor == 0x40000080u);
+                    edit->setCaret(ui::TextPosition{ 0, 1 }, false);
+                    press(Key::ENTER);   // 위에 줄 하나 → 모두 한 줄 아래
+                    ok(expectText("mark enter above", "a\n\nb\nc\nd\ne"));
+                    ok(markIs(1, nullptr) && markIs(2, "one") && markIs(4, "three") && markIs(5, "four"));
+                    edit->setCaret(ui::TextPosition{ 2, 0 }, false);
+                    press(Key::ENTER);   // 표식 줄 머리에서 Enter → 글과 함께 내려감
+                    ok(markIs(2, nullptr) && markIs(3, "one") && markIs(5, "three") && markIs(6, "four"));
+                    edit->setCaret(ui::TextPosition{ 5, 0 }, false);
+                    edit->setCaret(ui::TextPosition{ 6, 0 }, true);
+                    press(Key::BACKSPACE);   // 「d\n」 지움 → three 지움, four 는 줄 5 로
+                    ok(expectText("mark delete line", "a\n\n\nb\nc\ne"));
+                    ok(edit->markCount() == 2 && markIs(5, "four") && markIs(3, "one"));
+                    edit->setCaret(ui::TextPosition{ 0, 1 }, false);
+                    edit->setCaret(ui::TextPosition{ 4, 0 }, true);
+                    press(Key::BACKSPACE);   // 줄 0 끝 ~ 줄 4 머리 → one(줄 3) 지움, four 는 5 − 4 = 줄 1
+                    ok(expectText("mark delete lines", "ac\ne"));
+                    ok(edit->markCount() == 1 && markIs(1, "four"));
+                    edit->setMarks(nullptr, 0);
+                    ok(edit->markCount() == 0);
+                }
                 reset("");
                 if (bad == 0) { YR_LOG("[textarea] editing ok\n"); }
                 return bad == 0;
