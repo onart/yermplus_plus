@@ -34,6 +34,7 @@ namespace yr {
         Array<UpdateSlot*> perFrame;  // 주기 0. (priority, seq) 정렬 유지
         bool perFrameDirty = false;
         bool noPresent = false;             // 이번 update 에 notifyNoPresent 가 불렸음
+        bool presented = false;             // 이번 update 에 detail::notifyPresented 가 불렸음(spec-49 EL)
 
         // 최소 힙이므로 비교자는 "a 가 뒤에 와야 하면 true".
         // 소유자가 죽어도 키는 슬롯에 남으므로 비교 결과가 도중에 바뀌지 않습니다.
@@ -92,6 +93,8 @@ namespace yr {
     bool detail::wakePending(){
         return pendingWake.load(std::memory_order_acquire) != 0;
     }
+
+    void detail::notifyPresented(){ presented = true; }
 
     uint32_t detail::frameHoldCount(){
         return holdCount;
@@ -160,6 +163,7 @@ namespace yr {
         checkThread("Updator::update");
         const TimePoint wallStart = TimePoint::now();
         noPresent = false;
+        presented = false;
         if(dt < ns::zero()) dt = ns::zero();
         if(idle < ns::zero()) idle = ns::zero();
         if(idle > dt)       idle = dt;
@@ -216,7 +220,10 @@ namespace yr {
         // 3) 표시가 없었으면 쉼. 다음 주기 작업 예정 시각(논리 시각 차이를 실시간으로 옮김)과
         //    시작 + 1/60초 중 이른 쪽까지. 맨 앞의 묘비는 예정 시각을 당기지 않게 먼저 걷어 냅니다.
 #if defined(YR_WAIT_LOOP)
-        if(noPresent && detail::frameHoldCount() == 0) noPresent = false;   // 쥔 홀드가 없으면 tick 앞의 대기가 맡음(spec-49 EL)
+        // 쥔 홀드가 없으면 tick 앞의 대기가 맡음(spec-49 EL). 쥐었는데 표시가 없었으면 쉼 — 표시 싱크가 없으면 notifyNoPresent 를
+        // 부를 자리(FrameTrigger)도 없어, 그리지 않고 홀드만 쥔 앱이 최대 속도로 돌았음(EL4 waitloop 홀드 단계에서 PC 초당 약 90만 tick).
+        if(detail::frameHoldCount() == 0) noPresent = false;
+        else if(!presented) noPresent = true;
 #endif
 #if !defined(YR_PLATFORM_WEB)
         if(noPresent){
@@ -251,6 +258,7 @@ namespace yr {
         Array<UpdateSlot*>{}.swap(perFrame);
         perFrameDirty = false;
         noPresent = false;
+        presented = false;
         logicalNow = ns::zero();
         if(holdCount){ LOGWITH("FrameHold", holdCount, "should have been released"); }
         pendingWake.store(0);

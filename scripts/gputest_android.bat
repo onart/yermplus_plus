@@ -3,6 +3,8 @@ rem Run one GPU test block on android Vulkan and GLES3, twice each, and compare
 rem the images (spec-04n G8d). Does not build the APKs; build them first:
 rem   android\gradlew.bat -p android assembleVulkanDebug assembleGles3Debug -Pyrgputest
 rem (output in android\app\build-gputest\, package onart.yermplus.gputest)
+rem YR_GPUTEST_APP=gputest_wait runs the wait-mode test app instead (spec-49 EL4,
+rem -Pyrgputestwait, android\app\build-gputestwait\, package onart.yermplus.gputestwait).
 rem
 rem   gputest_android.bat <block> [WxH] [frames] [Debug|Release]
 rem
@@ -60,13 +62,17 @@ set "DTOL_SET="
 if defined YR_GPUTEST_DEPTH_TOL set "DTOL_SET=1"
 call "%~dp0_suite_tol.bat" %BLOCK% android
 if not defined DTOL_SET if "%YR_GPUTEST_DEPTH_TOL%"=="0" set "YR_GPUTEST_DEPTH_TOL=0.000001"
-\1
+rem No suite row: the defaults (83b291ca had left a stray line here, so TOL was empty).
+if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
+if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"
 if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=0"
 if not defined YR_GPUTEST_TIMEOUT set "YR_GPUTEST_TIMEOUT=120"
 
 where adb >nul 2>&1 || (echo [gputest_android] adb not found in PATH. & set "RC=1" & goto :finish)
 
-set "PKG=onart.yermplus.gputest"
+if not defined YR_GPUTEST_APP set "YR_GPUTEST_APP=gputest"
+set "APPID=%YR_GPUTEST_APP:_=%"
+set "PKG=onart.yermplus.%APPID%"
 set "DEV=/sdcard/Android/data/%PKG%/files/gputest"
 set "CMP=%YR_ROOT%\build\tools\yr_imgcmp\bin\yr_imgcmp.exe"
 set "OUT=%YR_ROOT%\build\gputest\%BLOCK%_%SIZE%_android"
@@ -130,7 +136,7 @@ goto :env_loop
 :env_done
 echo ---------------------------------------------------------------- %BLOCK% %SIZE% frames %FRAMES% [%CONFIG%]!EXTRA!
 for %%b in (vulkan gles3) do (
-    set "APK=%YR_ROOT%\android\app\build-gputest\outputs\apk\%%b\%CFG%\app-%%b-%CFG%.apk"
+    set "APK=%YR_ROOT%\android\app\build-%APPID%\outputs\apk\%%b\%CFG%\app-%%b-%CFG%.apk"
     if not exist "!APK!" (
         echo [gputest_android] not built: !APK!
         set /a FAILS+=1

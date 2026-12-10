@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/probeconv	platform=win	config=Debug
 # size=640x360	frames=1752	tol=0	depth_tol=0
-# allow=0	suite=598192663117	own=c0d9b9e30171	tree=03adb21b4a84f4833cf39fa5105916ea5dcc588e
-# commit=7537c9496ec5bb0169904784d50a8384f9754721	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-06T12:20:42	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:58,cov_d3d11:27,cov_d3d12:28,cov_gl3:28	mut=-
+# allow=0	suite=598192663117	own=c0d9b9e30171	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
+# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-10T20:28:40	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	probeconv_vulkan_f1752	pass	0,0	6093,5957	0	same	dcc9b7444602ca0d	ref	-	-	same	03adb21b4a84	7537c9496ec5	2026-12-06
-d3d11	probeconv_d3d11_f1752	pass	0,0	135,135	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	03adb21b4a84	7537c9496ec5	2026-12-06
-d3d12	probeconv_d3d12_f1752	pass	0,0	6753,6185	0	same	dcc9b7444602ca0d	same	0	0	same	03adb21b4a84	7537c9496ec5	2026-12-06
-gl3	probeconv_opengl3_f1752	pass	0,0	155,154	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	03adb21b4a84	7537c9496ec5	2026-12-06
+vulkan	probeconv_vulkan_f1752	pass	0,0	47215,15313	0	same	dcc9b7444602ca0d	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+d3d11	probeconv_d3d11_f1752	pass	0,0	160,154	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+d3d12	probeconv_d3d12_f1752	pass	0,0	7307,17425	0	same	dcc9b7444602ca0d	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+gl3	probeconv_opengl3_f1752	pass	0,0	606,330	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	787127c24bd2	1a1305c86fcd+	2026-12-10

@@ -8,30 +8,37 @@ def yrGpuTest = project.hasProperty('yrgputest')
 if (yrGpuTest) {
     project.layout.buildDirectory.set(file('build-gputest'))
 }
+// 대기 꼴 시험 앱(spec-49 EL4): -Pyrgputestwait 면 .so 를 yerm_gputest_wait_<b> 로, 패키지에 .gputestwait 를 붙이고 산출물은 build-gputestwait/.
+// 다른 대상 속성과 함께 줄 수 없습니다(scripts/gputest_android 는 YR_GPUTEST_APP=gputest_wait 로 고름).
+def yrGpuTestWait = project.hasProperty('yrgputestwait')
+if (yrGpuTestWait && yrGpuTest) { throw new GradleException('-Pyrgputest 와 -Pyrgputestwait 는 함께 줄 수 없습니다') }
+if (yrGpuTestWait) {
+    project.layout.buildDirectory.set(file('build-gputestwait'))
+}
 // 라이팅 실험장(spec-27, samples/lightlab): -Pyrlightlab 이면 .so 를 yerm_lightlab_<b> 로, 패키지에 .lightlab 을 붙이고 산출물은 build-lightlab/.
 // 시험 앱(-Pyrgputest)과 함께 줄 수 없습니다.
 def yrLightLab = project.hasProperty('yrlightlab')
-if (yrLightLab && yrGpuTest) { throw new GradleException('-Pyrgputest 와 -Pyrlightlab 은 함께 줄 수 없습니다') }
+if (yrLightLab && (yrGpuTest || yrGpuTestWait)) { throw new GradleException('-Pyrgputest·-Pyrgputestwait 와 -Pyrlightlab 은 함께 줄 수 없습니다') }
 if (yrLightLab) {
     project.layout.buildDirectory.set(file('build-lightlab'))
 }
 // 벡터 트레이스 앱(spec-43 VT2, samples/vectrace): -Pyrvectrace 면 .so 를 yerm_vectrace_<b> 로, 패키지에 .vectrace 를 붙이고 산출물은 build-vectrace/.
 // 시험 앱·실험장과 함께 줄 수 없습니다.
 def yrVecTrace = project.hasProperty('yrvectrace')
-if (yrVecTrace && (yrGpuTest || yrLightLab)) { throw new GradleException('-Pyrvectrace 는 -Pyrgputest·-Pyrlightlab 과 함께 줄 수 없습니다') }
+if (yrVecTrace && (yrGpuTest || yrGpuTestWait || yrLightLab)) { throw new GradleException('-Pyrvectrace 는 -Pyrgputest·-Pyrlightlab 과 함께 줄 수 없습니다') }
 if (yrVecTrace) {
     project.layout.buildDirectory.set(file('build-vectrace'))
 }
 // 선 비틀기 앱(spec-47 SI-H4, samples/linewarp): -Pyrlinewarp 면 .so 를 yerm_linewarp_<b> 로, 패키지에 .linewarp 를 붙이고 산출물은 build-linewarp/.
 // 다른 앱 속성과 함께 줄 수 없습니다.
 def yrLineWarp = project.hasProperty('yrlinewarp')
-if (yrLineWarp && (yrGpuTest || yrLightLab || yrVecTrace)) { throw new GradleException('-Pyrlinewarp 는 -Pyrgputest·-Pyrlightlab·-Pyrvectrace 와 함께 줄 수 없습니다') }
+if (yrLineWarp && (yrGpuTest || yrGpuTestWait || yrLightLab || yrVecTrace)) { throw new GradleException('-Pyrlinewarp 는 -Pyrgputest·-Pyrgputestwait·-Pyrlightlab·-Pyrvectrace 와 함께 줄 수 없습니다') }
 if (yrLineWarp) {
     project.layout.buildDirectory.set(file('build-linewarp'))
 }
 // 홈 화면 이름: 벡터 트레이스·선 비틀기 앱만 따로(사용자 2026-12-05), 나머지는 res 의 app_name.
 def yrLabel = yrVecTrace ? '벡터 트레이스' : yrLineWarp ? '선 비틀기' : '@string/app_name'
-def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : "yerm_${b}" }
+def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrGpuTestWait ? "yerm_gputest_wait_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : "yerm_${b}" }
 // GPU 측정 모듈(spec-29 GT ②b): 대상을 고른 빌드(시험 앱·실험장)도 함께 지어 APK 에 넣음(엔진이 dlopen — 본 앱은 대상을 고르지 않아 늘 들어감).
 def yrProfileLib = 'yr_gpuprofile'
 
@@ -47,6 +54,7 @@ android {
         versionCode 1
         versionName "1.0"
         if (yrGpuTest) { applicationIdSuffix ".gputest" }
+        if (yrGpuTestWait) { applicationIdSuffix ".gputestwait" }
         if (yrLightLab) { applicationIdSuffix ".lightlab" }
         if (yrVecTrace) { applicationIdSuffix ".vectrace" }
         if (yrLineWarp) { applicationIdSuffix ".linewarp" }
@@ -67,6 +75,7 @@ android {
             externalNativeBuild { cmake {
                 arguments "-DYERM_ANDROID_BACKEND=vulkan"
                 if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
+                if (yrGpuTestWait) { arguments "-DYERM_GPU_TEST_WAIT_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
                 if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
                 if (yrVecTrace) { arguments "-DYERM_VECTRACE_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
                 if (yrLineWarp) { arguments "-DYERM_LINEWARP_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
@@ -78,6 +87,7 @@ android {
             externalNativeBuild { cmake {
                 arguments "-DYERM_ANDROID_BACKEND=gles3"
                 if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("gles3"), yrProfileLib }
+                if (yrGpuTestWait) { arguments "-DYERM_GPU_TEST_WAIT_APP=ON"; targets yrLib("gles3"), yrProfileLib }
                 if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("gles3"), yrProfileLib }
                 if (yrVecTrace) { arguments "-DYERM_VECTRACE_APP=ON"; targets yrLib("gles3"), yrProfileLib }
                 if (yrLineWarp) { arguments "-DYERM_LINEWARP_APP=ON"; targets yrLib("gles3"), yrProfileLib }

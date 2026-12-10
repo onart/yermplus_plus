@@ -2,6 +2,8 @@
 rem Run one GPU test block on every Windows backend, twice, and compare the
 rem images (spec-04n G8c). Does not build the test apps; build them first:
 rem   cmake --build build\windows-debug --target yerm_gputest_vulkan yerm_gputest_d3d11 yerm_gputest_d3d12 yerm_gputest_gl3
+rem YR_GPUTEST_APP=gputest_wait runs the wait-mode test app yerm_gputest_wait_<b>
+rem instead (spec-49 EL4, YR_WAIT_LOOP - only the waitloop block).
 rem
 rem   gputest.bat <block> [WxH] [frames] [Debug|Release]
 rem
@@ -59,6 +61,7 @@ if "%YR_GPUTEST_SHOW%"=="1" set "SHOWARG=--show"
 set "BIN=%YR_ROOT%\build\windows-%CFG%\bin\%CONFIG%"
 set "CMP=%YR_ROOT%\build\tools\yr_imgcmp\bin\yr_imgcmp.exe"
 set "OUT=%YR_ROOT%\build\gputest\%BLOCK%_%SIZE%"
+if not defined YR_GPUTEST_APP set "YR_GPUTEST_APP=gputest"
 
 rem The compare tool is a host tool built apart from the engine, like the others.
 if not exist "%CMP%" (
@@ -80,7 +83,7 @@ set "FAILS=0"
 
 echo ---------------------------------------------------------------- %BLOCK% %SIZE% frames %FRAMES% [%CONFIG%]
 for %%b in (vulkan d3d11 d3d12 gl3) do (
-    set "EXE=%BIN%\yerm_gputest_%%b.exe"
+    set "EXE=%BIN%\yerm_%YR_GPUTEST_APP%_%%b.exe"
     if not exist "!EXE!" (
         echo [gputest] not built: !EXE!
         set /a FAILS+=1

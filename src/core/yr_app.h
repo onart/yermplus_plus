@@ -101,6 +101,10 @@ namespace yr {
         uint32_t frameHoldCount();
         /// tick 시작(잠 뒤, pollEvents 앞): 쌓인 원인을 비워 이번 tick 의 원인으로 삼고, 홀드면 HOLD 를 더합니다(tick 스레드).
         void beginWakeReasons();
+        /// 이번 update 에 화면 표시가 있었음(그래픽스 FrameTrigger 가 부름, tick 스레드). 대기 꼴(spec-49 EL)에서 FrameHold 를 쥐었는데
+        /// 이것이 없으면 update 끝에서 notifyNoPresent 처럼 쉽니다 — 표시 싱크가 하나도 없어 notifyNoPresent 를 부를 자리가 없을 때도
+        /// tick 이 최대 속도로 돌지 않게. 늘 도는 꼴에서는 뜻이 없습니다(표시 없는 오프스크린 일·시험은 그대로 최대 속도).
+        void notifyPresented();
     }
 }
 

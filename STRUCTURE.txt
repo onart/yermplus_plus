@@ -272,7 +272,7 @@ node WAIT_LOOP
   file  src/core/yr_wake_signal.h src/core/yr_wake_signal.cpp
   sym   src/core/yr_app.h WakeReason FrameHold
   sym   src/core/yr_update.cpp FrameHold::* Context::wakeReasons detail::wakeNextTick detail::addWakeReason detail::wakePending detail::frameHoldCount detail::beginWakeReasons Updator::nextDue
-  test  unit/waitloop
+  test  unit/waitloop   # GPU 쪽 waitloop 블록은 대기판 시험 앱 yerm_gputest_wait_<b> 에서만(YR_GPUTEST_APP=gputest_wait 로 gputest*.bat) — testrec 묶음 밖
   work  EL
 
 node GENERIC_UPDATE
@@ -350,7 +350,7 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
   work  CORE C
 
@@ -1110,8 +1110,8 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake
-  work  CORE BE WS
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake
+  work  CORE BE WS EL
 
 node WEB_SHELL
   what  웹 앱 꼴의 페이지(spec-46 WS): 최소 셸·모듈 꼴의 예시 받는 페이지(YERM_WEB_SHELL, cmake/YrBackend.cmake 의 yr_web_app)
@@ -1197,6 +1197,13 @@ node LINEWARP_APP
   file  samples/linewarp/*.h samples/linewarp/*.cpp samples/linewarp/ui/*
   work  SI
 
+node WAITCLOCK_APP
+  what  대기 루프 견본 시계(spec-49 EL4 — samples/waitclock: 7 획 숫자 시계, 1 초 주기·누르면 색 바꿈). 같은 소스를 대기 꼴 yerm_waitclock_<b> 와
+  what  늘 도는 꼴 yerm_waitclock_busy_<b> 로 지어 놀 때 tick·CPU 를 견줌(--seconds N 요약 줄). PC·웹만
+  needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D OWNERSHIP CONTAINERS LOG TIME WAIT_LOOP
+  file  samples/waitclock/*.h samples/waitclock/*.cpp
+  work  EL
+
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)
   file  tools/yr_gpulock/**
@@ -1214,7 +1221,7 @@ node GPU_TEST_FRAME
   what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표·GPU 측정 결과 줄 — spec-29 GT ④b) — 모든 gpu 시험이 거침
   needs APP GFX COPY WINDOW UPDATE STB ALGORITHM GPU_PROFILE
   file  tests/gpu/yr_gputest.h tests/gpu/yr_gputest.cpp tests/gpu/yr_gputest_blocks.cpp tests/gpu/yr_gputest_image.h tests/gpu/yr_gputest_lock.h tests/gpu/yr_gputest_lock.cpp tests/gpu/yr_gputest_stb.cpp
-  work  G8 GT
+  work  G8 GT EL
 
 node GPU_TEST_STAGE
   what  장 블록 도우미(yr_gputest_stage_material.h: 시험 머티리얼을 장에서 부름) — shadow·lighting·deferred·script 블록과 J4 의 motionvec·reproject·ssao·ssr·screenmsaa·probegi·probeconv, J4 묶음 2 의 contactshadow·contactlit·ssaolit·ssrlit·rtshadow·rtmask·rtmaskpath·rtmaskgi 가 씀
@@ -1227,7 +1234,7 @@ node GPUTEST_SCRIPTS
   what  GPU 시험 실행 스크립트(win·android·web·서버)
   needs GPU_TEST_FRAME IMGCMP GPULOCK BUILD_SCRIPTS TESTREC
   file  scripts/gputest.bat scripts/gputest.sh scripts/gputest_android.bat scripts/gputest_android.sh scripts/gputest_web.bat scripts/gputest_web.sh scripts/gputest_server.py scripts/gputest_web_headless.py scripts/_suite_tol.bat scripts/_suite_tol.sh
-  work  G8
+  work  G8 EL
 
 node TESTREC
   what  시험 기록 실행기·묶음 정의·이 구조 파일(spec-23)

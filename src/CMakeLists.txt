@@ -395,6 +395,56 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
     endforeach()
 endif()
 
+# 대기 꼴 시험 앱 yerm_gputest_wait_<b>(spec-49 EL4): 같은 틀(yr_gputest·잠금·요약 줄·플랫폼 배관)을 대기 꼴(yr_wait_loop_app)로 지어
+# 대기 블록(block_waitloop)만 둡니다(yr_gputest_blocks.cpp 의 YR_WAIT_LOOP 표). 루프 꼴은 앱마다 빌드 때 정하므로 늘 도는 시험 앱과 따로입니다.
+# PC·웹은 늘 만들고, android 는 gradle -Pyrgputestwait 가 넘기는 YERM_GPU_TEST_WAIT_APP 일 때만. 동적 꼴은 받지 않습니다.
+option(YERM_GPU_TEST_WAIT_APP "android: 대기 꼴 시험 앱 yerm_gputest_wait_<b> 를 만듭니다(gradle -Pyrgputestwait)." OFF)
+if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_WAIT_APP) AND NOT YR_ENGINE_DYNAMIC)
+    get_filename_component(_gputest_wait_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)
+    set(_gputest_wait_sources
+        ${_gputest_wait_dir}/yr_gputest.cpp
+        ${_gputest_wait_dir}/yr_gputest_blocks.cpp
+        ${_gputest_wait_dir}/yr_gputest_lock.cpp
+        ${_gputest_wait_dir}/yr_gputest_stb.cpp
+        ${_gputest_wait_dir}/block_waitloop.cpp)
+    if(MSVC)
+        set_property(SOURCE ${_gputest_wait_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+    endif()
+    # 대기 블록은 진짜 OS 입력을 넣으려 창의 네이티브 핸들(HWND·android_app)을 봅니다(yr_gui_internal.h) — 이 파일에만 내부 표지.
+    set_property(SOURCE ${_gputest_wait_dir}/block_waitloop.cpp APPEND PROPERTY COMPILE_DEFINITIONS YR_INTERNAL)
+    foreach(b ${YR_BACKENDS})
+        set(app yerm_gputest_wait_${b})
+        if(YR_PLATFORM STREQUAL "android")
+            add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_wait_sources})
+            target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
+        else()
+            add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_wait_sources})
+        endif()
+        target_include_directories(${app} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
+        get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
+        target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
+        if(_app_link_options)
+            target_link_options(${app} PRIVATE ${_app_link_options})
+        endif()
+        target_compile_definitions(${app} PRIVATE YR_GPU_TEST)
+        yr_wait_loop_app(${app})
+        target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
+        set_target_properties(${app} PROPERTIES FOLDER "test")
+        yr_target_shaders(${app} yr_test_shaders ${b})
+        yr_target_shaders(${app} yr_scene_shaders ${b})
+        yr_target_shaders(${app} yr_sprite_shaders ${b})
+        yr_target_shaders(${app} yr_ui_shaders ${b})
+        if(YR_PLATFORM STREQUAL "web")
+            yr_web_app(${app})
+        elseif(NOT YR_PLATFORM STREQUAL "android")
+            add_custom_command(TARGET ${app} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
+                VERBATIM)
+        endif()
+    endforeach()
+endif()
+
 # ------------------------------------------------------------------ 라이팅 실험장 (spec-27, 모든 플랫폼 — 손 앱)
 # GPU 측정 모듈(spec-29 GT ①·②a·②b): win DLL 하나(Vulkan·D3D11·D3D12·GL)(실행 파일 옆 — 같은 출력 폴더), android .so 하나
 # (Vulkan·GLES — APK 에 앱 .so 와 함께, gradle 이 대상에 넣음), 엔진·그래픽스 라이브러리에 링크하지 않음.
@@ -450,6 +500,7 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/lightlab/lightlab.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/vectrace/vectrace.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/linewarp/linewarp.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/waitclock/waitclock.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 if(YR_PLATFORM STREQUAL "windows")

@@ -45,6 +45,8 @@ OPEN=(--open); [[ -n "${YR_GPUTEST_NO_OPEN:-}" ]] && OPEN=()
 
 BIN="$ROOT/build/web-$cfg/bin/$CONFIG"
 OUT="$ROOT/build/gputest/${BLOCK}_${SIZE}_web"
+# YR_GPUTEST_APP=gputest_wait 면 대기 꼴 시험 앱 yerm_gputest_wait_<b> 를 돌립니다(spec-49 EL4, YR_WAIT_LOOP — waitloop 블록만).
+APP="${YR_GPUTEST_APP:-gputest}"
 REF="$ROOT/build/gputest/${BLOCK}_${SIZE}/run1"
 
 CMP="$ROOT/build/tools/yr_imgcmp/bin/yr_imgcmp"
@@ -85,10 +87,10 @@ fails=0
 
 echo "---------------------------------------------------------------- $BLOCK $SIZE frames $FRAMES [$CONFIG]"
 for b in webgl webgpu; do
-    if [[ ! -f "$BIN/yerm_gputest_$b.html" ]]; then echo "[gputest_web] 빌드되지 않음: $BIN/yerm_gputest_$b.html"; fails=$((fails + 1)); continue; fi
+    if [[ ! -f "$BIN/yerm_${APP}_$b.html" ]]; then echo "[gputest_web] 빌드되지 않음: $BIN/yerm_${APP}_$b.html"; fails=$((fails + 1)); continue; fi
     for r in run1 run2; do
         echo "$b $r"
-        "$PY" "$ROOT/scripts/gputest_server.py" --root "$BIN" --page "yerm_gputest_$b.html" \
+        "$PY" "$ROOT/scripts/gputest_server.py" --root "$BIN" --page "yerm_${APP}_$b.html" \
             --args "--block $BLOCK --size $SIZE --frames $FRAMES" --out "$OUT/$r" --port "$PORT" "${OPEN[@]}" \
             || { echo "[gputest_web] $b $r 실패"; fails=$((fails + 1)); }
     done

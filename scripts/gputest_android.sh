@@ -41,7 +41,10 @@ DTOL="${YR_GPUTEST_DEPTH_TOL:-$SUITE_DTOL}"
 ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"
 TIMEOUT="${YR_GPUTEST_TIMEOUT:-120}"
 
-PKG=onart.yermplus.gputest
+# YR_GPUTEST_APP=gputest_wait 면 대기 꼴 시험 앱(spec-49 EL4, -Pyrgputestwait, 산출물 build-gputestwait/, 패키지 onart.yermplus.gputestwait).
+APP="${YR_GPUTEST_APP:-gputest}"
+APPID="${APP//_/}"
+PKG="onart.yermplus.$APPID"
 DEV="/sdcard/Android/data/$PKG/files/gputest"
 OUT="$ROOT/build/gputest/${BLOCK}_${SIZE}_android"
 REF="$ROOT/build/gputest/${BLOCK}_${SIZE}/run1"
@@ -89,7 +92,7 @@ extra=""
 for e in ${YR_GPUTEST_ENV:-}; do extra="$extra --env $e"; done
 echo "---------------------------------------------------------------- $BLOCK $SIZE frames $FRAMES [$CONFIG]$extra"
 for b in vulkan gles3; do
-    apk="$ROOT/android/app/build-gputest/outputs/apk/$b/$cfg/app-$b-$cfg.apk"
+    apk="$ROOT/android/app/build-$APPID/outputs/apk/$b/$cfg/app-$b-$cfg.apk"
     if [[ ! -f "$apk" ]]; then echo "[gputest_android] 빌드되지 않음: $apk"; fails=$((fails + 1)); continue; fi
     adb install -r "$apk" >/dev/null || { echo "[gputest_android] $b 설치 실패"; fails=$((fails + 1)); continue; }
     for r in run1 run2; do

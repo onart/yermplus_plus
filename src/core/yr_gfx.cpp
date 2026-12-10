@@ -145,7 +145,8 @@ namespace yr {
                     }
                 }
                 detail::flushGraphicsFrame();   // 싱크가 조인하지 않은 병렬 노드(표시하지 못한 프레임 등)를 냄
-                if(!presented) Updator::notifyNoPresent();
+                if(presented) detail::notifyPresented();   // 대기 꼴의 홀드 중 쉼 판단(spec-49 EL)
+                else Updator::notifyNoPresent();
                 running = false;
                 sinks.erase(yr::removeIf(sinks.begin(), sinks.end(), [&](const auto& e_) { return e_ == nullptr; }), sinks.end());
                 if(sinks.empty()){ inst = nullptr; delete this; }   // 자기 update 안의 파괴는 안전(설계 01)

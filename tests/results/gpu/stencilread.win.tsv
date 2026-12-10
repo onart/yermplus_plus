@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/stencilread	platform=win	config=Debug
 # size=256x64	frames=3	tol=0	depth_tol=0
-# allow=0	suite=0783f482eb1e	own=1a45582e2a61	tree=ba114732051f253221744a47fe6c2328680aa426
-# commit=45fba60eb95beb8cd46afbd771d9c8b4be5e9a16	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-05T18:22:53	build_s=msvc_vulkan:23,msvc_d3d11:115,msvc_d3d12:112,msvc_gl3:115	mut=4/6,stale 3
+# allow=0	suite=0783f482eb1e	own=1a45582e2a61	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
+# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-10T20:21:23	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=4/6,stale 3
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	stencilread_vulkan_f3	pass	0,0	22,21	0	same	497d4e5273419d99	ref	-	-	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d11	stencilread_d3d11_f3	pass	0,0	12,11	0	same	497d4e5273419d99	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-d3d12	stencilread_d3d12_f3	pass	0,0	33,31	0	same	497d4e5273419d99	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
-gl3	stencilread_opengl3_f3	pass	0,0	19,11	0	same	497d4e5273419d99	same	0	0	same	ba114732051f	45fba60eb95b+	2026-12-05
+vulkan	stencilread_vulkan_f3	pass	0,0	28,25	0	same	497d4e5273419d99	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+d3d11	stencilread_d3d11_f3	pass	0,0	14,12	0	same	497d4e5273419d99	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+d3d12	stencilread_d3d12_f3	pass	0,0	42,41	0	same	497d4e5273419d99	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+gl3	stencilread_opengl3_f3	pass	0,0	13,12	0	same	497d4e5273419d99	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10

@@ -34,6 +34,8 @@ ALLOW="${YR_GPUTEST_ALLOW:-$SUITE_ALLOW}"
 BIN="${YR_GPUTEST_BIN:-$ROOT/build/linux-$cfg/bin/$CONFIG}"
 BACKENDS="${YR_GPUTEST_BACKENDS:-vulkan gl3}"
 OUT="$ROOT/build/gputest/${BLOCK}_${SIZE}"
+# YR_GPUTEST_APP=gputest_wait 면 대기 꼴 시험 앱 yerm_gputest_wait_<b> 를 돌립니다(spec-49 EL4, YR_WAIT_LOOP — waitloop 블록만).
+APP="${YR_GPUTEST_APP:-gputest}"
 SHOWARG=(); [[ "${YR_GPUTEST_SHOW:-}" == 1 ]] && SHOWARG=(--show)
 
 # 백엔드 타깃 이름 → 파일 이름에 쓰는 backendName()
@@ -58,7 +60,7 @@ fails=0
 
 echo "---------------------------------------------------------------- $BLOCK $SIZE frames $FRAMES [$CONFIG]"
 for b in $BACKENDS; do
-    exe="$BIN/yerm_gputest_$b"
+    exe="$BIN/yerm_${APP}_$b"
     [[ -f "$exe.exe" ]] && exe="$exe.exe"
     if [[ ! -f "$exe" ]]; then echo "[gputest] 빌드되지 않음: $exe"; fails=$((fails + 1)); continue; fi
     for r in run1 run2; do

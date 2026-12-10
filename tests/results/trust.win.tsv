@@ -1,183 +1,183 @@
-# testrec_trust=1	platform=win	tree=fbea9d0ea82348425baec76666efa000a0ab0ddd	commit=ca6953d925da1177660ee8f90eea3a8e7d5fe0e2
-# dirty=1	date=2026-12-09T21:03:30
+# testrec_trust=1	platform=win	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156	commit=1a1305c86fcd7216ceaee887b0242525529ac4ac
+# dirty=1	date=2026-12-10T20:41:28
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/shadow	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 19
-gpu/sprite	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/shape2d	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/polyline2d	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/spriteanim	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/nineslice	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/pattern	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/shadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/sprite	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/shape2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/polyline2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/spriteanim	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/nineslice	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/tilemap	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/tileasset	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/gradient2d	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/scissor2d	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/mask2d	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/hl_lit	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/hl_shadow	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/hl_shadow_horizon	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/hl_shadow_horizon_fragment	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/hl_budget	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/camera2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/tilemap	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/tileasset	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/gradient2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/scissor2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/mask2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/hl_lit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/hl_shadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/hl_shadow_horizon	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/hl_shadow_horizon_fragment	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/hl_budget	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/hlperf	excluded	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	기본 제외(perf)
-gpu/glyph	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
+gpu/glyph	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
+gpu/ktx2	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/gbuffer	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/gbuffer_tm	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/lighting	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 19
-gpu/lighting_tm	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 19
-gpu/deferred	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 19
-gpu/deferred_tm	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 19
+gpu/subpass	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/gbuffer	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/gbuffer_tm	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/lighting	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/lighting_tm	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/deferred_tm	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 17
+gpu/ui	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/inputgen	stale	2a0b1604e5f2	b5940e466a06+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 20
-gpu/inputreplay	stale	4ff4dae91754	3412bfb62d2f+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 17
-gpu/litreset	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-unit/gpuprofile	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 7
-gpu/gpuprofile	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/viewray	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/proxybox	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/rayquery	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/rtshadow	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/rtmask	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/rtmaskpath	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/rtmaskgi	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
+gpu/debugparam	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/inputgen	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/inputreplay	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/litreset	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/gpuprofile	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/gpuprofile	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/viewray	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/proxybox	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/rayquery	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/rtshadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/rtmask	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/rtmaskpath	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/rtmaskgi	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/storagecopy	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/seedfill	stale	b70ad07ad2b4	85c8e5a7a476	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/seedfill_gather	stale	b70ad07ad2b4	85c8e5a7a476	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/seedfill_gauss	stale	b70ad07ad2b4	85c8e5a7a476	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/seedfill_fl	stale	b70ad07ad2b4	85c8e5a7a476	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/seedfill_pullpush	stale	b70ad07ad2b4	85c8e5a7a476	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 8
+gpu/storagearray	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/storagecopy	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/seedfill	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/seedfill_gather	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/seedfill_gauss	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/seedfill_fl	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/seedfill_pullpush	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/seedfillperf	excluded	-	-	-	-	기본 제외(perf)
-gpu/setdisturb	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/drawindirect	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/dispatchindirect	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/dispatchindirect_samenode	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/indirectcull	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/indirectcull_fallback	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/texturetable	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/tableset	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/setdisturb	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/drawindirect	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/dispatchindirect	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/dispatchindirect_samenode	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/indirectcull	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/indirectcull_fallback	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/texturetable	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/tableset	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/indirectperf	excluded	caf4c8568330	b452e6cc4e3e	2026-11-29	-	기본 제외(perf)
-gpu/safearea	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	구조에 안 붙은 시험
-gpu/intformat	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/limits	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/temporal	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/taa	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/depthpyramid	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/texturetarget	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	구조에 안 붙은 시험
-gpu/mipgen	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/mipgen_draw	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	suite 줄 바뀜
-gpu/texupdate	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/stencilread	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/readbackorder	stale	bc2654b6134c	47ddf6508ec6+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 14
-gpu/depthpyramid_nearest	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssao	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssaolit	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssaolit_deferred	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssaolit_probe	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssaolit_deferred_probe	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssr	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssrlit	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssrlit_deferred	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssrlit_probe	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssrlit_deferred_probe	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssrlit_ao	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/ssrlit_deferred_ao	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactshadow	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactlit	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactlit_deferred	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactlit_probe	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactlit_ao	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactlit_deferred_ao	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/contactlit_ao_ssr	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/motionvec	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/reproject	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/screenmsaa	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/safearea	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/intformat	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/limits	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/temporal	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/taa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/depthpyramid	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/texturetarget	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/mipgen	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/mipgen_draw	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/texupdate	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/stencilread	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/readbackorder	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/depthpyramid_nearest	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssaolit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssaolit_deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssaolit_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssaolit_deferred_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssr	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssrlit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssrlit_deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssrlit_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssrlit_deferred_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssrlit_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ssrlit_deferred_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactshadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactlit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactlit_deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactlit_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactlit_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactlit_deferred_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/contactlit_ao_ssr	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/motionvec	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/reproject	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/screenmsaa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/mesh_flat	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 18
-gpu/mesh_expand	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 18
-gpu/datamesh	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/msaa	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/msaaresolve	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/chainmsaa	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	구조에 안 붙은 시험
-gpu/chainmsaa_unmerged	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	구조에 안 붙은 시험
+gpu/mesh	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/mesh_flat	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/mesh_expand	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/datamesh	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/msaa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/msaaresolve	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/chainmsaa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/chainmsaa_unmerged	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	stale	31f9b0eea6cd	c17ea714b262+	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/script	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 30
-gpu/probesynth	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/probegi	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/probeconv	stale	03adb21b4a84	7537c9496ec5	2026-12-06	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/stage	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/script	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/probesynth	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/probegi	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/probeconv	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/spriteanim	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 16
-unit/camera2d	stale	890fc8f03959	6065faa4f368	2026-12-05	-	자기 파일 바뀜(지문 다름) — tests/unit/camera2d/build.bat
-unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/vectrace/vectrace.cmake src/CMakeLists.txt (유예 커밋 ca6953d925da+)
-unit/nineslice	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 16
-unit/mask2d	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 15
-unit/hl_tiles	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 15
-unit/gradient2d	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 16
-unit/tilemap	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 16
-unit/triangulate	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 16
+unit/spriteanim	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/camera2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/vectrace/vectrace.cmake samples/waitclock/sources.cmake (유예 커밋 ca6953d925da+)
+unit/nineslice	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/mask2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/hl_tiles	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/gradient2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/tilemap	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/triangulate	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
 unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/random	deferred	f050739a3f97	f82f94757b58+	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/behavior	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 2
-unit/timeline	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 2
+unit/behavior	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/timeline	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/depthload	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 8
-unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← src/core/sources.cmake (유예 커밋 ca6953d925da+)
-unit/journal	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 24
-unit/export	stale	890fc8f03959	6065faa4f368	2026-12-05	-	자기 파일 바뀜(지문 다름) — tests/unit/export/build.bat
-unit/inttex	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 14
-unit/raymask	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 15
+unit/depthload	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake (유예 커밋 ca6953d925da+)
+unit/journal	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/export	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/inttex	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/raymask	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/stage	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 3
-unit/scripting	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	지난 기록이 통과 아님
+unit/stage	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/scripting	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/scripting_perf	excluded	890fc8f03959	6065faa4f368	2026-12-05	-	기본 제외(perf)
-unit/storagetex	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 14
-unit/indirectargs	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 14
-unit/tableslots	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 14
-unit/tableshader	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 14
-unit/tensor	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTEXT ← src/core/yr_app.h 외 2
+unit/storagetex	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/indirectargs	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/tableslots	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/tableshader	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/tensor	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/containers	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/ownership	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/algorithm	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
 unit/function	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
 unit/time	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
-unit/bitscan	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 1
-unit/waitloop	ran	fbea9d0ea823	ca6953d925da+	2026-12-09	-	이 트리에서 돎
+unit/bitscan	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/waitloop	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/mutex	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/published	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/mpscqueue	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/meta	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/log	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/shaderstrip	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 2
+unit/shaderstrip	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/textconvert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/path	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/textmirror	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/inputgen	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	지난 기록이 통과 아님
-unit/inputreplay	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 3
-unit/inputbehavior	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 3
-unit/debugparam	ran	fbea9d0ea823	ca6953d925da+	2026-12-09	-	이 트리에서 돎
-unit/updateprofile	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 BIT_SCAN ← src/core/yr_system.cpp 외 1
+unit/inputgen	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/inputreplay	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/inputbehavior	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/debugparam	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/updateprofile	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-gpu/lighting_cluster	stale	ba114732051f	45fba60eb95b+	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 15
-tool/capture	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 32
-tool/hot_reload	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 26
-tool/cli_mcp	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 27
-tool/journal	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 26
-tool/export	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 29
+gpu/lighting_cluster	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/capture	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/hot_reload	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/cli_mcp	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/journal	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/export	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
 tool/dynamic	excluded	c1a39803c0b2	70c9237e1f58	2026-12-06	-	기본 제외(manual)
-tool/lightlab	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 APP ← src/core/yr_app.cpp 외 29
-tool/workmap	stale	7754809b58d3	81e71de2e584+	2026-12-05	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
-tool/lsp	stale	890fc8f03959	6065faa4f368	2026-12-05	-	노드 LOG ← src/core/yr_log.cpp 외 3
+tool/lightlab	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/workmap	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/lsp	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎

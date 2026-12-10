@@ -67,6 +67,9 @@ where python >nul 2>&1 || (echo [gputest_web] python is required. & set "RC=1" &
 set "BIN=%YR_ROOT%\build\web-%CFG%\bin\%CONFIG%"
 set "CMP=%YR_ROOT%\build\tools\yr_imgcmp\bin\yr_imgcmp.exe"
 set "OUT=%YR_ROOT%\build\gputest\%BLOCK%_%SIZE%_web"
+rem YR_GPUTEST_APP=gputest_wait runs the wait-mode test app yerm_gputest_wait_<b>
+rem instead (spec-49 EL4, YR_WAIT_LOOP - only the waitloop block).
+if not defined YR_GPUTEST_APP set "YR_GPUTEST_APP=gputest"
 set "REF=%YR_ROOT%\build\gputest\%BLOCK%_%SIZE%\run1"
 
 if not exist "%CMP%" (
@@ -112,13 +115,13 @@ set "FAILS=0"
 
 echo ---------------------------------------------------------------- %BLOCK% %SIZE% frames %FRAMES% [%CONFIG%]
 for %%b in (webgl webgpu) do (
-    if not exist "%BIN%\yerm_gputest_%%b.html" (
-        echo [gputest_web] not built: %BIN%\yerm_gputest_%%b.html
+    if not exist "%BIN%\yerm_%YR_GPUTEST_APP%_%%b.html" (
+        echo [gputest_web] not built: %BIN%\yerm_%YR_GPUTEST_APP%_%%b.html
         set /a FAILS+=1
     ) else (
         for %%r in (run1 run2) do (
             echo %%b %%r
-            python "%~dp0gputest_server.py" --root "%BIN%" --page yerm_gputest_%%b.html --args "--block %BLOCK% --size %SIZE% --frames %FRAMES%" --out "%OUT%\%%r" --port %YR_GPUTEST_PORT% %OPEN%
+            python "%~dp0gputest_server.py" --root "%BIN%" --page yerm_%YR_GPUTEST_APP%_%%b.html --args "--block %BLOCK% --size %SIZE% --frames %FRAMES%" --out "%OUT%\%%r" --port %YR_GPUTEST_PORT% %OPEN%
             if errorlevel 1 (
                 echo [gputest_web] %%b %%r failed
                 set /a FAILS+=1

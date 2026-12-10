@@ -123,6 +123,9 @@ namespace yr {
             bool finished = false;       // 블록·노드를 놓음(웹은 보내기를 기다리는 중일 수 있음)
             bool closed = false;         // 창을 닫음
             TimePoint waitStart;   // 마지막 찍은 프레임 뒤 기다리기 시작한 시각
+            // 대기 꼴(spec-49 EL): 틀이 일하는 동안(장치 기다림·찍기·읽기·끝내기) 루프가 돌게 쥡니다. 찍기와 읽기가 끝나 블록만 일할 때(busy)는
+            // 놓아 블록이 잠·깨움을 잴 수 있게 합니다(블록은 끝나면 Context::wake). 늘 도는 꼴에서는 아무 일도 하지 않습니다.
+            UniquePtr<FrameHold> hold = makeUnique<FrameHold>();
             TimePoint finishTime;
             static constexpr int DEVICE_WAIT_S = 15;   // 장치 준비 한도(초)
 
@@ -133,6 +136,7 @@ namespace yr {
             }
 
             void release() {
+                hold.reset();
                 block.reset();
                 node.reset();
                 colorTarget = {};
@@ -362,6 +366,9 @@ namespace yr {
 
             void update(Duration) override {
                 if(closed) { return; }
+                const bool blockOnly = !finished && block && frame > args.frames.back() && pending == 0 && block->busy();
+                if(blockOnly) { hold.reset(); }
+                else if(!hold) { hold = makeUnique<FrameHold>(); }
                 if(finished) {
 #ifdef __EMSCRIPTEN__
                     if(yr_gputest_pending() > 0 && TimePoint::now() - finishTime < Duration::s(30)) { return; }

@@ -38,6 +38,16 @@ public class MainActivity extends GameActivity {
     /// 네이티브 대기 루프(spec-49 EL)를 깨움 — 고르기가 끝나 다음 pollEvents 가 결과를 꺼내 가게(src/platform/yr_gui_mobile.cpp).
     private static native void yrWake();
 
+    /// 시험용(spec-49 EL4, tests/gpu/block_waitloop.cpp): 키 하나를 눌렀다 뗀 것을 UI 스레드에서 이 액티비티에 보냅니다 — 실제 키와 같은
+    /// dispatchKeyEvent → GameActivity → 글루 길(커널·InputDispatcher 만 건너뜀). 자기 창 주입(Instrumentation)은 INJECT_EVENTS 권한이 있어야 해서.
+    public void yrTestKey(final int keyCode) {
+        runOnUiThread(() -> {
+            final long t = android.os.SystemClock.uptimeMillis();
+            dispatchKeyEvent(new android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, keyCode, 0));
+            dispatchKeyEvent(new android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_UP, keyCode, 0));
+        });
+    }
+
     /// extensions: ';' 로 가른 확장자(점 없이). 이미 고르는 중이면 false.
     public boolean yrRequestOpenFile(String extensions) {
         synchronized (yrFileLock) {

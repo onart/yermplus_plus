@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/storagetex	tree=f36de6c539cd2f7bf6d47b37e4ef2feb147c2402	commit=e1788499d73edf6e4a93f2a711d1e72ff186830e
+# testrec_cov=1	test=unit/storagetex	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156	commit=1a1305c86fcd7216ceaee887b0242525529ac4ac
 # files=29
 path	kind	blob	hit	funcs
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-

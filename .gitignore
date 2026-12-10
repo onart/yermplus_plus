@@ -5,6 +5,7 @@
 /android/app/build/
 /android/app/.cxx/
 /android/app/build-gputest/
+/android/app/build-gputestwait/
 /android/app/build-lightlab/
 /android/app/build-vectrace/
 /android/app/build-linewarp/

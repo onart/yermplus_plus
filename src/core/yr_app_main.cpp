@@ -15,6 +15,8 @@
 #include "../../samples/vectrace/vt_app.h"      // 벡터 트레이스 앱 yerm_vectrace_<b> 만(samples/vectrace/vectrace.cmake, spec-43)
 #elif defined(YR_LINEWARP)
 #include "../../samples/linewarp/lw_app.h"      // 선 비틀기 앱 yerm_linewarp_<b> 만(samples/linewarp/linewarp.cmake, SI-H4)
+#elif defined(YR_WAITCLOCK)
+#include "../../samples/waitclock/wc_app.h"     // 대기 루프 견본 시계 yerm_waitclock_<b>·_busy_<b> 만(samples/waitclock/waitclock.cmake, spec-49)
 #endif
 
 // 앱 들머리(spec-17 T5 에서 yr_app.cpp 에서 나눔): 앱마다(일반·GPU 시험·툴·게임 호스트) 걸이를 고르고 boot 를 부릅니다. 동적 꼴에서는 엔진 DLL 이
@@ -38,6 +40,8 @@ namespace yr {
         const WindowCreationOptions options = vt::VectorTraceApp::windowOptions(argc, argv);  // 벡터 트레이스 앱(spec-43)
 #elif defined(YR_LINEWARP)
         const WindowCreationOptions options = lw::LineWarpApp::windowOptions(argc, argv);  // 선 비틀기 앱(SI-H4)
+#elif defined(YR_WAITCLOCK)
+        const WindowCreationOptions options = wc::WaitClockApp::windowOptions(argc, argv);  // 대기 루프 견본 시계(spec-49)
 #else
         WindowCreationOptions options{};
 #endif
@@ -73,6 +77,8 @@ namespace yr {
         vt::VectorTraceApp::start(argc, argv);
 #elif defined(YR_LINEWARP)
         lw::LineWarpApp::start(argc, argv);
+#elif defined(YR_WAITCLOCK)
+        wc::WaitClockApp::start(argc, argv);
 #endif
         boot();
 
@@ -88,6 +94,8 @@ namespace yr {
         return vt::VectorTraceApp::exitCode();
 #elif defined(YR_LINEWARP)
         return lw::LineWarpApp::exitCode();
+#elif defined(YR_WAITCLOCK)
+        return wc::WaitClockApp::exitCode();
 #else
         return 0;
 #endif

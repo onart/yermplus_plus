@@ -1,7 +1,16 @@
 #include "yr_gputest.h"
 
 // 블록 등록 표. 블록을 더하면 생성 함수를 선언하고 여기에 한 줄 적습니다(sources.cmake 에 파일도).
+// 대기 꼴 시험 앱(yerm_gputest_wait_<b>, YR_WAIT_LOOP — spec-49 EL4)은 루프가 다른 앱이라 대기 블록만 둡니다(src/CMakeLists.txt 가 파일을 고름).
 namespace yr {
+#if defined(YR_WAIT_LOOP)
+    GpuTestBlock* createWaitLoopBlock();
+
+    const GpuTest::Entry GpuTest::blocks[] = {
+        { "waitloop", "spec-49 EL4 wait loop (wait-mode app only): after the capture the harness lets go of its hold; sleep 2 s with no periodic work or hold, then a wake from another thread (web: timer) - stray ticks <= 2, reason WAKE, latency <= 50 ms, idleTime >= 1.8 s, FrameStats.idleTime > 0, process CPU time logged; 100 ms periodic Updatee x10 - reason TIMER, wall lateness <= 50 ms; real OS key input 300 ms later (windows PostMessage, android Instrumentation, web dispatchEvent, linux skipped) - reason INPUT, latency <= 50 ms; injectInput -> next tick ENGINE, injectClipboard + requestClipboardText -> callback within 2 ticks; FrameHold 500 ms -> >= 10 ticks, all HOLD; --frames 1", createWaitLoopBlock },
+        { nullptr, nullptr, nullptr },
+    };
+#else
     GpuTestBlock* createPatternBlock();
     GpuTestBlock* createShadowBlock();
     GpuTestBlock* createSpriteBlock();
@@ -198,4 +207,5 @@ namespace yr {
         { "readbackorder", "readback order: a parallel compute node stamps the frame number into a storage buffer, the serial capture pass reads it back inside its record callback (Graphics::readback) - every read must hold that frame's stamp (every frame the node runs, at least 2); parallel recording with YR_GFX_RECORD_THREADS (Vulkan/D3D12), others run serially; GLES/WebGL2 check the UNSUPPORTED path", createReadbackOrderBlock },
         { nullptr, nullptr, nullptr },
     };
+#endif
 }
