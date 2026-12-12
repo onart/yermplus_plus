@@ -5,17 +5,21 @@
 #   add_subdirectory(engine)                     # 엔진(서브모듈) — 시험·샘플·툴 대상은 끔(YERM_ENGINE_TARGETS 기본 OFF)
 #   add_subdirectory(apps/hello)                 # 그 안에서 yr_add_app(hello SOURCES hello.cpp …)
 #
-#   yr_add_app(<이름> SOURCES <앱 소스…> [ASSETS <폴더>] [BACKENDS <백엔드…>])
+#   yr_add_app(<이름> SOURCES <앱 소스…> [ASSETS <폴더>] [SHADERS <묶음…>] [PACKS <팩…>] [BACKENDS <백엔드…>])
 #       백엔드마다 앱 <이름>_<백엔드>(PC·웹은 실행 파일, android 는 공유 라이브러리). 엔진 소스를 앱 타깃마다 함께 컴파일하는 것은
 #       엔진 안의 앱들(샘플·GPU 시험 앱)과 같은 꼴입니다. 앱 소스는 들머리 셋 yr::app::windowOptions·start·exitCode 를 정의합니다
 #       (src/core/yr_app_entry.h — yr_app_main.cpp 가 YR_APP 일 때 부름). 엔진 헤더는 <엔진>/src 기준(#include "core/yr_app.h").
 #       ASSETS: 앱 자기 런타임 파일 폴더. 엔진 assets/ 와 함께 앱의 assets/ 로 갑니다(PC 는 실행 파일 옆으로 복사 — 같은 이름이면
 #       앱 것이 이김, 웹은 --preload-file 로 /assets 에 함께 실음).
+#       SHADERS: 앱이 yr_add_shaders 로 구운 묶음 이름. 백엔드마다 yr_target_shaders(앱, 묶음, 백엔드)로 붙임(Release 류는 그 백엔드
+#       블롭만 — YERM_SHADER_STRIP). 빌트인 묶음(yr_scene_shaders 등)은 늘 붙으므로 적지 않습니다.
+#       PACKS: 앱이 yr_add_pack 으로 구운 팩 이름. 백엔드마다 yr_target_pack(앱, 팩) — EMBED 면 링크, 아니면 PC 복사·웹 preload.
+#       셋 다 앱 폴더 기준 경로로 굽고(ROOT 를 부른 쪽 기준으로 받음) 산출은 앱 리포 빌드 폴더에 둡니다(spec-50 SM3).
 #       BACKENDS: 지을 백엔드(기본: 이 플랫폼에서 구성된 것 모두 — YR_BACKENDS).
 #   동적 꼴(YERM_ENGINE_DLL)은 받지 않습니다 — 그 꼴은 저작도구가 게임 DLL 을 올리는 길(yr_add_game_dll)입니다.
 
 function(yr_add_app name)
-    cmake_parse_arguments(A "" "ASSETS" "SOURCES;BACKENDS" ${ARGN})
+    cmake_parse_arguments(A "" "ASSETS" "SOURCES;SHADERS;PACKS;BACKENDS" ${ARGN})
     if(NOT A_SOURCES)
         message(FATAL_ERROR "yr_add_app(${name}): SOURCES 가 필요합니다.")
     endif()
@@ -33,6 +37,11 @@ function(yr_add_app name)
     foreach(b ${backends})
         if(NOT b IN_LIST YR_BACKENDS)
             message(FATAL_ERROR "yr_add_app(${name}): 백엔드 ${b} 가 이 구성에 없습니다(${YR_BACKENDS}).")
+        endif()
+    endforeach()
+    foreach(t ${A_SHADERS} ${A_PACKS})
+        if(NOT TARGET ${t})
+            message(FATAL_ERROR "yr_add_app(${name}): SHADERS·PACKS 의 ${t} 가 없습니다 — yr_add_shaders·yr_add_pack 을 먼저 부르십시오.")
         endif()
     endforeach()
     if(A_ASSETS)
@@ -82,6 +91,12 @@ function(yr_add_app name)
         yr_target_shaders(${app} yr_scene_shaders ${b})
         yr_target_shaders(${app} yr_sprite_shaders ${b})
         yr_target_shaders(${app} yr_ui_shaders ${b})
+        foreach(s ${A_SHADERS})
+            yr_target_shaders(${app} ${s} ${b})
+        endforeach()
+        foreach(p ${A_PACKS})
+            yr_target_pack(${app} ${p})
+        endforeach()
 
         # Windows 비콘솔 빌드: 서브시스템을 GUI 로 바꾸되 진입점은 main() 그대로(yr_add_backend 의 기본 앱과 같음)
         if(YR_PLATFORM STREQUAL "windows" AND NOT YERM_USE_CONSOLE)

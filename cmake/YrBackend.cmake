@@ -71,9 +71,11 @@ endfunction()
 #            정의되어 창이 document.title 을 건드리지 않고 캔버스 크기는 받는 쪽 CSS 크기 × devicePixelRatio 를 따름(yr_gui_web.cpp).
 #            예시 받는 페이지 <앱>.html(src/platform/web/yr_module_host.html.in)을 옆에 둠 — GPU 시험 길(gputest_web)이 그대로 염.
 # assets 가 바뀌면 다시 링크하도록 LINK_DEPENDS 도 겁니다(--preload-file 은 링크 때 싣고, 목록은 구성 시점 기준).
-set(YR_WEB_SHELL_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/platform/web)
+# 엔진 디렉터리 범위 변수(YR_ASSET_DIR 등)는 바깥 앱 리포의 앱 폴더에서 부르면 보이지 않으므로(spec-50 SM) 이 파일 위치에서 셈합니다.
 function(yr_web_app app)
-    file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
+    get_filename_component(YR_WEB_SHELL_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/platform/web" ABSOLUTE)
+    get_filename_component(_asset_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../assets" ABSOLUTE)
+    file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${_asset_dir}/*)
     set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
     if(YERM_WEB_SHELL STREQUAL "default")
         set_target_properties(${app} PROPERTIES SUFFIX ".html")
