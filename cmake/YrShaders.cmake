@@ -17,9 +17,9 @@
 # 다시 굽는 판단은 CMake 의 DEPFILE(도구가 include 까지 적음)과 도구 실행 파일의 시각만 봅니다.
 
 if(CMAKE_HOST_WIN32)
-    set(_yr_tool_default "${CMAKE_SOURCE_DIR}/build/tools/yr_shaderc/bin/yr_shaderc.exe")
+    set(_yr_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_shaderc/bin/yr_shaderc.exe")
 else()
-    set(_yr_tool_default "${CMAKE_SOURCE_DIR}/build/tools/yr_shaderc/bin/yr_shaderc")
+    set(_yr_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_shaderc/bin/yr_shaderc")
 endif()
 set(YR_SHADER_TOOL "${_yr_tool_default}" CACHE FILEPATH "호스트용 셰이더 도구(tools/yr_shaderc) 실행 파일")
 if(NOT EXISTS "${YR_SHADER_TOOL}")

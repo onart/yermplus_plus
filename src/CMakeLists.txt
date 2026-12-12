@@ -82,9 +82,11 @@ elseif(YR_PLATFORM STREQUAL "linux")
     find_package(Threads REQUIRED)
     yr_add_backend(vulkan API VULKAN DIR gfx/vulkan LINK yr::vulkan)
     yr_add_backend(gl3    API GL3    DIR gfx/gl     LINK yr::glad OpenGL::GL)
-    foreach(b vulkan gl3)
-        target_link_libraries(yerm_${b} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
-    endforeach()
+    if(YERM_ENGINE_TARGETS)
+        foreach(b vulkan gl3)
+            target_link_libraries(yerm_${b} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+        endforeach()
+    endif()
 
 elseif(YR_PLATFORM STREQUAL "android")
     # 어느 백엔드를 만들지는 gradle product flavor가 넘겨줍니다.
@@ -120,6 +122,21 @@ elseif(YR_PLATFORM STREQUAL "web")
         LINK    yr::emdawnwebgpu
         APP_LINK_OPTIONS ${YR_WEB_COMMON_LINK_OPTIONS}
     )
+endif()
+
+# ------------------------------------------------------------------ 앱 재료 (spec-50 SM — cmake/YrApp.cmake 의 yr_add_app)
+# 앱 리포(엔진 밖 디렉터리)가 yr_add_app 으로 앱을 만들 때 쓰는 것. 변수는 이 디렉터리 범위라 전역 속성으로 둡니다.
+#   YR_APP_SOURCES     엔진 소스(앱 타깃마다 함께 컴파일 — 이 디렉터리의 앱들과 같은 꼴)
+#   YR_APP_SOURCE_DIR  그 소스 속성(YR_INTERNAL·SIMD 플래그·HEADER_FILE_ONLY)이 붙은 디렉터리 — 소스 속성은 디렉터리 범위라
+#                      yr_add_app 이 앱 디렉터리로 옮겨 붙임
+#   yr_app_platform    플랫폼 링크(YR_PLATFORM_LINK). game-activity·Threads 처럼 이 디렉터리에서 찾은 가져온 대상은 바깥 디렉터리에서
+#                      이름으로 안 보이므로 여기서 묶어 둠(링크 이름은 묶은 디렉터리에서 풀림)
+set_property(GLOBAL PROPERTY YR_APP_SOURCES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
+set_property(GLOBAL PROPERTY YR_APP_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+add_library(yr_app_platform INTERFACE)
+target_link_libraries(yr_app_platform INTERFACE ${YR_PLATFORM_LINK})
+if(YR_PLATFORM STREQUAL "linux")
+    target_link_libraries(yr_app_platform INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
 
 # ------------------------------------------------------------------ 셰이더 굽기
@@ -201,6 +218,9 @@ foreach(b ${YR_BACKENDS})
         set(app yerm_${b})
     endif()
     yr_target_shaders(yr_gfx_${b} yr_gfx_shaders ${b})
+    if(NOT TARGET ${app})
+        continue()   # 서브모듈 꼴(YERM_ENGINE_TARGETS OFF)은 기본 앱 yerm_<b> 이 없음
+    endif()
     yr_target_shaders(${app} yr_test_shaders ${b})
     yr_target_shaders(${app} yr_scene_shaders ${b})
     yr_target_shaders(${app} yr_sprite_shaders ${b})
@@ -213,7 +233,7 @@ endforeach()
 # PC·웹은 늘 만들고, android 는 gradle 속성 -Pyrgputest 가 넘기는 YERM_GPU_TEST_APP 일 때만 만듭니다(gradle 은 모든 타깃을 빌드하므로).
 # 동적 꼴(YERM_ENGINE_DLL, spec-17 T5)에서는 만들지 않습니다(엔진을 정적으로 품는 앱이라).
 option(YERM_GPU_TEST_APP "android: GPU 시험 앱 yerm_gputest_<b> 를 만듭니다(gradle -Pyrgputest)." OFF)
-if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_DYNAMIC)
+if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_DYNAMIC AND YERM_ENGINE_TARGETS)
     yr_read_sources(_gputest_sources ../tests/gpu)
     yr_glob_headers(_gputest_headers ../tests/gpu)
     get_filename_component(_gputest_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)
@@ -408,7 +428,7 @@ endif()
 # 대기 블록(block_waitloop)만 둡니다(yr_gputest_blocks.cpp 의 YR_WAIT_LOOP 표). 루프 꼴은 앱마다 빌드 때 정하므로 늘 도는 시험 앱과 따로입니다.
 # PC·웹은 늘 만들고, android 는 gradle -Pyrgputestwait 가 넘기는 YERM_GPU_TEST_WAIT_APP 일 때만. 동적 꼴은 받지 않습니다.
 option(YERM_GPU_TEST_WAIT_APP "android: 대기 꼴 시험 앱 yerm_gputest_wait_<b> 를 만듭니다(gradle -Pyrgputestwait)." OFF)
-if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_WAIT_APP) AND NOT YR_ENGINE_DYNAMIC)
+if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_WAIT_APP) AND NOT YR_ENGINE_DYNAMIC AND YERM_ENGINE_TARGETS)
     get_filename_component(_gputest_wait_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)
     set(_gputest_wait_sources
         ${_gputest_wait_dir}/yr_gputest.cpp
@@ -504,6 +524,11 @@ elseif(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
         set_target_properties(yr_gpuprofile_${b} PROPERTIES FOLDER "engine")
         target_link_libraries(yr_gfx_${b} PUBLIC yr_gpuprofile_${b})
     endforeach()
+endif()
+
+# 샘플·저작도구는 엔진을 최상위로 지을 때만(spec-50 SM 축 2 — 서브모듈 꼴은 YERM_ENGINE_TARGETS OFF)
+if(NOT YERM_ENGINE_TARGETS)
+    return()
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/lightlab/lightlab.cmake)

@@ -12,9 +12,9 @@
 # 도구는 yr_add_fonts 를 부를 때만 찾습니다(굽는 글꼴이 없는 구성은 도구 없이도 됩니다).
 
 if(CMAKE_HOST_WIN32)
-    set(_yr_font_tool_default "${CMAKE_SOURCE_DIR}/build/tools/yr_fontbake/bin/yr_fontbake.exe")
+    set(_yr_font_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_fontbake/bin/yr_fontbake.exe")
 else()
-    set(_yr_font_tool_default "${CMAKE_SOURCE_DIR}/build/tools/yr_fontbake/bin/yr_fontbake")
+    set(_yr_font_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_fontbake/bin/yr_fontbake")
 endif()
 set(YR_FONT_TOOL "${_yr_font_tool_default}" CACHE FILEPATH "호스트용 글꼴 굽는 도구(tools/yr_fontbake) 실행 파일")
 

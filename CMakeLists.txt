@@ -7,9 +7,12 @@ endif()
 
 project(yermplus_plus LANGUAGES C CXX)
 
-if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
-    message(FATAL_ERROR "yermplus_plus는 최상위 프로젝트로만 구성합니다.")
-endif()
+# 엔진 루트(spec-50 SM). 최상위로 지을 때와 앱 리포가 add_subdirectory(engine) 으로 물 때(서브모듈) 모두 이 폴더입니다.
+# CMAKE_SOURCE_DIR 는 서브모듈 꼴에서 앱 리포 루트이므로 엔진 파일을 가리킬 때는 이것을 씁니다.
+set(YERM_ROOT ${CMAKE_CURRENT_LIST_DIR})
+# 엔진의 GPU 시험 앱·샘플·저작도구·기본 앱 yerm_<b>(spec-50 SM 축 2). 최상위면 켜고, 앱 리포가 서브모듈로 물면 끕니다.
+# 엔진 라이브러리(yr_gfx_<b>)·빌트인 셰이더·GPU 측정 모듈은 늘 짓고, 앱은 yr_add_app(cmake/YrApp.cmake)으로 만듭니다.
+option(YERM_ENGINE_TARGETS "엔진의 시험·샘플·툴 대상을 짓습니다(최상위 기본 ON, 서브모듈 기본 OFF)." ${PROJECT_IS_TOP_LEVEL})
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/cmake)
 include(YrMsvcDeps)   # 한국어 cl 의 /showIncludes 접두어를 빌드(65001) 바이트로 — 백로그 ND
@@ -82,7 +85,21 @@ include(YrPacks)
 include(YrTextures)
 include(YrGltf)
 include(YrScripting)
+include(YrApp)
 
 add_subdirectory(src)
 
 yr_report_backends()
+
+# 서브모듈 꼴(spec-50 SM): 앱 리포의 최상위 디렉터리가 엔진과 같은 설정으로 앱 대상을 만들도록 디렉터리 범위 변수를 올려 줍니다.
+#   CMAKE_MSVC_RUNTIME_LIBRARY·CMAKE_CXX_FLAGS  CRT(/MT·/MD)와 /EHsc 걷기(cmake/YrPlatform.cmake) — 엔진 라이브러리와 같아야 링크됨
+#   CMAKE_*_CL_SHOWINCLUDES_PREFIX               ninja 는 최상위 디렉터리의 것만 읽음(cmake/YrMsvcDeps.cmake)
+#   CMAKE_*_OUTPUT_DIRECTORY                     앱 exe 가 엔진의 DLL(yr_gpuprofile 등)과 같은 bin/$<CONFIG> 에 놓이게
+#   YERM_ROOT·YR_PLATFORM·YR_ENGINE_DYNAMIC      앱 쪽에서 부르는 yr_add_app·yr_add_shaders 류가 읽음
+if(NOT PROJECT_IS_TOP_LEVEL)
+    foreach(v YERM_ROOT YR_PLATFORM YR_ENGINE_DYNAMIC CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_CXX_FLAGS
+              CMAKE_CL_SHOWINCLUDES_PREFIX CMAKE_C_CL_SHOWINCLUDES_PREFIX CMAKE_CXX_CL_SHOWINCLUDES_PREFIX
+              CMAKE_RUNTIME_OUTPUT_DIRECTORY CMAKE_ARCHIVE_OUTPUT_DIRECTORY CMAKE_LIBRARY_OUTPUT_DIRECTORY)
+        set(${v} "${${v}}" PARENT_SCOPE)
+    endforeach()
+endif()

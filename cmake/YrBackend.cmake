@@ -169,6 +169,13 @@ function(yr_add_backend name)
         return()
     endif()
 
+    # 서브모듈 꼴(spec-50 SM, YERM_ENGINE_TARGETS OFF): 기본 앱 yerm_<b> 은 만들지 않습니다 — 앱 리포가 yr_add_app 으로 자기 앱을 만듦.
+    if(NOT YERM_ENGINE_TARGETS)
+        list(APPEND YR_BACKENDS ${name})
+        set(YR_BACKENDS "${YR_BACKENDS}" CACHE INTERNAL "구성된 백엔드 목록")
+        return()
+    endif()
+
     set(app yerm_${name})
     if(YR_PLATFORM STREQUAL "android")
         add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
@@ -222,7 +229,7 @@ function(yr_report_backends)
     foreach(b ${YR_BACKENDS})
         if(YR_ENGINE_DYNAMIC)
             message(STATUS "[yerm]   yerm_engine_${b}")
-        else()
+        elseif(TARGET yerm_${b})   # 서브모듈 꼴(YERM_ENGINE_TARGETS OFF)은 기본 앱이 없음
             message(STATUS "[yerm]   yerm_${b}")
         endif()
     endforeach()

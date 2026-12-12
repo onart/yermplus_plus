@@ -19,9 +19,9 @@
 # 도구는 yr_add_textures 를 부를 때만 찾습니다.
 
 if(CMAKE_HOST_WIN32)
-    set(_yr_ktx_tool_default "${CMAKE_SOURCE_DIR}/build/tools/ktx/bin/ktx.exe")
+    set(_yr_ktx_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/ktx/bin/ktx.exe")
 else()
-    set(_yr_ktx_tool_default "${CMAKE_SOURCE_DIR}/build/tools/ktx/bin/ktx")
+    set(_yr_ktx_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/ktx/bin/ktx")
 endif()
 set(YR_KTX_TOOL "${_yr_ktx_tool_default}" CACHE FILEPATH "호스트용 KTX2 도구(tools/ktx, KTX-Software 의 ktx) 실행 파일")
 

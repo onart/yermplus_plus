@@ -350,9 +350,16 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP APP_ENTRY
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
   work  CORE C
+
+node APP_ENTRY
+  what  바깥 앱 들머리(spec-50 SM): 앱 리포가 엔진을 서브모듈로 물고 yr_add_app(cmake/YrApp.cmake)으로 만든 앱이 정의하는 yr::app::windowOptions·start·exitCode
+  needs BUILD
+  file  src/core/yr_app_entry.h
+  test  # 없음(빈틈) — 견본 앱 리포(yerm_apps)의 앱을 지어 돌려 확인
+  work  SM
 
 # ================================================================== 묶음 2: 그래픽스
 # 앞면(src/core/yr_gfx*.h·.cpp)과 백엔드(src/gfx/<b>/)마다 큰 .cpp 하나. 기능은 클래스·함수 이름으로 가릅니다(sym 의 경로는 glob).
@@ -1141,7 +1148,7 @@ node UI_RENDERER
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
   file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake
-  work  CORE BE WS EL
+  work  CORE BE WS EL SM
 
 node WEB_SHELL
   what  웹 앱 꼴의 페이지(spec-46 WS): 최소 셸·모듈 꼴의 예시 받는 페이지(YERM_WEB_SHELL, cmake/YrBackend.cmake 의 yr_web_app)

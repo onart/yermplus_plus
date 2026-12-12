@@ -23,7 +23,7 @@ endif()
 # 굽기 꼴은 여섯 — bitmap(UI 가 쓰는 글자만 비트맵 8 크기, 1.4 MB 안팎) / sdf16·sdf24·sdf32(한글 전체 SDF, R8) / sdf24-uastc·sdf32-uastc
 # (같은 것을 UASTC 로 — 기기에서 BC4·ASTC·EAC). 앱 팩에는 VECTRACE_UI_FONT_BAKE 하나만 담고, 여섯을 나란히 견줄 때는
 # vectrace_font_variants 타겟(ALL 아님)을 지음 → <빌드>/vectrace_font_variants/. 구운 .yrfont 는 플랫폼과 무관해 교차 빌드도 호스트에서 구운 같은 파일.
-set(VECTRACE_UI_FONT_FILE "${CMAKE_SOURCE_DIR}/externals/fonts/notosanskr/NotoSansKR-Regular.otf" CACHE FILEPATH "벡터 트레이스 앱 UI 글꼴(TTF·OTF·TTC). 빌드 때 tools/yr_fontbake 로 굽습니다.")
+set(VECTRACE_UI_FONT_FILE "${YERM_ROOT}/externals/fonts/notosanskr/NotoSansKR-Regular.otf" CACHE FILEPATH "벡터 트레이스 앱 UI 글꼴(TTF·OTF·TTC). 빌드 때 tools/yr_fontbake 로 굽습니다.")
 set(_vt_font_bakes bitmap sdf16 sdf24 sdf32 sdf24-uastc sdf32-uastc)
 set(VECTRACE_UI_FONT_BAKE "bitmap" CACHE STRING "벡터 트레이스 앱 팩에 담는 UI 글꼴 굽기: bitmap | sdf16 | sdf24 | sdf32 | sdf24-uastc | sdf32-uastc")
 set_property(CACHE VECTRACE_UI_FONT_BAKE PROPERTY STRINGS ${_vt_font_bakes})
@@ -65,14 +65,14 @@ set(_vt_license_entry "")
 if(YR_PLATFORM STREQUAL "web")
     set(VT_LICENSES_VISIBLE true)
     set(VECTRACE_LICENSE_FILES
-        "yermplus_plus (Apache-2.0)|${CMAKE_SOURCE_DIR}/LICENSE"
-        "Noto Sans KR (SIL OFL 1.1)|${CMAKE_SOURCE_DIR}/externals/fonts/notosanskr/LICENSE"
-        "stb (MIT / Public Domain)|${CMAKE_SOURCE_DIR}/externals/stb/LICENSE"
-        "miniaudio (MIT-0 / Public Domain)|${CMAKE_SOURCE_DIR}/externals/miniaudio/LICENSE"
-        "Basis Universal transcoder (Apache-2.0) — NOTICE|${CMAKE_SOURCE_DIR}/externals/basisu/NOTICE"
-        "Basis Universal transcoder (Apache-2.0) — LICENSE|${CMAKE_SOURCE_DIR}/externals/basisu/LICENSE"
-        "Zstandard (BSD)|${CMAKE_SOURCE_DIR}/externals/zstd/LICENSE"
-        "LZ4 (BSD-2-Clause)|${CMAKE_SOURCE_DIR}/externals/lz4/LICENSE"
+        "yermplus_plus (Apache-2.0)|${YERM_ROOT}/LICENSE"
+        "Noto Sans KR (SIL OFL 1.1)|${YERM_ROOT}/externals/fonts/notosanskr/LICENSE"
+        "stb (MIT / Public Domain)|${YERM_ROOT}/externals/stb/LICENSE"
+        "miniaudio (MIT-0 / Public Domain)|${YERM_ROOT}/externals/miniaudio/LICENSE"
+        "Basis Universal transcoder (Apache-2.0) — NOTICE|${YERM_ROOT}/externals/basisu/NOTICE"
+        "Basis Universal transcoder (Apache-2.0) — LICENSE|${YERM_ROOT}/externals/basisu/LICENSE"
+        "Zstandard (BSD)|${YERM_ROOT}/externals/zstd/LICENSE"
+        "LZ4 (BSD-2-Clause)|${YERM_ROOT}/externals/lz4/LICENSE"
         "Emscripten (MIT / UIUC)|${EMSCRIPTEN_ROOT_PATH}/LICENSE"
         "libc++ (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libcxx/LICENSE.TXT"
         "libc++abi (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libcxxabi/LICENSE.TXT"

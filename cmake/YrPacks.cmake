@@ -19,9 +19,9 @@
 # 목록 파일은 구성 때 내용이 바뀔 때만 다시 씁니다(file(CONFIGURE)).
 
 if(CMAKE_HOST_WIN32)
-    set(_yr_pack_tool_default "${CMAKE_SOURCE_DIR}/build/tools/yr_pack/bin/yr_pack.exe")
+    set(_yr_pack_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_pack/bin/yr_pack.exe")
 else()
-    set(_yr_pack_tool_default "${CMAKE_SOURCE_DIR}/build/tools/yr_pack/bin/yr_pack")
+    set(_yr_pack_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_pack/bin/yr_pack")
 endif()
 set(YR_PACK_TOOL "${_yr_pack_tool_default}" CACHE FILEPATH "호스트용 애셋 팩 굽는 도구(tools/yr_pack) 실행 파일")
 
