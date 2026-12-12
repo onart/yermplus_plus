@@ -210,6 +210,23 @@ JDK 17이 필요합니다. `android/app/build.gradle`이 리포 루트의 `CMake
 product flavor(`vulkan` / `gles3`)가 `-DYERM_ANDROID_BACKEND=`로 넘깁니다. 제너레이터는
 Android Gradle Plugin이 정합니다.
 
+## 앱 리포에서 서브모듈로 (spec-50 SM)
+
+새 앱은 이 리포가 아니라 앱 리포에서 짓습니다. 앱 리포가 최상위이고 이 엔진을 `engine/` 서브모듈로 물어
+`add_subdirectory(engine)` 합니다. 견본은 앱 모음 리포 yerm_apps(`apps/<앱>/`, `scripts/build.bat`, README)입니다.
+
+- 서브모듈로 들어가면 엔진의 시험·샘플·툴 대상과 기본 앱 `yerm_<백엔드>` 은 만들지 않습니다(`YERM_ENGINE_TARGETS`, 최상위면 ON).
+- 앱은 `yr_add_app(<이름> SOURCES … [ASSETS <폴더>] [SHADERS <묶음…>] [PACKS <팩…>] [BACKENDS …])`(`cmake/YrApp.cmake`)로 만들고,
+  앱 소스가 `yr::app::windowOptions`·`start`·`exitCode`(`src/core/yr_app_entry.h`)를 정의합니다. 셰이더·팩·텍스처는 앱 폴더 기준
+  경로로 `yr_add_shaders`·`yr_add_pack` 등을 불러 앱 리포 빌드 폴더에 굽습니다. 엔진 루트는 `YERM_ROOT`.
+- 호스트 도구는 앱 리포마다 짓지 않고 전역 폴더 `YERM_TOOLS_DIR`(기본 `%USERPROFILE%\.yerm\tools`)의
+  `<도구>/<해시>/bin` 을 나눠 씁니다(`cmake/YrTools.cmake`). 해시는 도구가 실제로 읽은 엔진 파일 목록(`inputs.txt`)으로 정하므로
+  엔진 커밋이 달라도 도구 입력이 같으면 같은 판입니다. 빠진 판은 `scripts/tools.bat`(·`tools.sh`)이 짓습니다 — 구성이 없는 도구를
+  알리고 멈추면 이것을 부르십시오. 최상위로 지을 때는 지금처럼 `build/tools/` 를 씁니다.
+- android 는 앱마다 이 `android/` 를 틀로 복사합니다(앱 id·이름만 바꿈). 액티비티 Java·`assets/` 는 엔진 것을 참조합니다 —
+  네이티브가 JNI 이름 `Java_onart_yermplus_MainActivity_*` 로 부르므로 클래스 이름은 그대로 둡니다.
+- GPU 자원은 `Graphics::isDeviceReady()` 가 참이 된 뒤 만듭니다(WebGPU 는 장치가 비동기로 와서 `start` 때는 아직 없음).
+
 ## 디렉터리
 
 ```
