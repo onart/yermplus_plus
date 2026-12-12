@@ -226,7 +226,11 @@ namespace yr {
             /// 엔티티에 붙이고(있으면 그것) 객체 주소를 돌려줌. 다음 dense 변경 전까지 유효합니다.
             void* (*add)(void* context, const Entity& e) = nullptr;
             /// 붙어 있으면 객체 주소, 없으면 nullptr.
-            void* (*get)(const Entity& e) = nullptr;
+            void* (*get)(void* context, const Entity& e) = nullptr;
+            /// 떼기(있으면). 해석 런타임(spec-51)이 저장 꼴을 모른 채 부품에 닿는 길(add·get·remove·each)입니다. 없으면 그 길로 못 뗌.
+            void (*remove)(void* context, const Entity& e) = nullptr;
+            /// 붙어 있는 것마다 fn(user, 객체 주소, 엔티티)(있으면). 도는 동안 원소를 옮기지 않습니다(Manager::each). 없으면 그 길로 못 훑음.
+            void (*each)(void* context, void (*fn)(void* user, void* part, const Entity& e), void* user) = nullptr;
             /// 노드의 부품을 다 붙이고 칸을 채운 뒤 부품 순으로 부름(있으면). parent 는 노드의 부모 엔티티(없으면 빈 핸들).
             /// false 면 칸 오류로 셉니다(BAD_VALUE). 빌트인이 Transform 잇기·씬 등록에 씁니다. 참조 풀기·준비 훅보다 먼저입니다.
             bool (*finish)(void* context, void* part, const Entity& e, const Entity& parent) = nullptr;
@@ -724,11 +728,15 @@ namespace yr {
         if (editing_) {
             // 편집 표식: update 를 돌리지 않고 준비 훅을 부르지 않음
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, NEVER, priority, reap>().operator->(); };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<T, NEVER, priority, reap>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<T, NEVER, priority, reap>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<T, NEVER, priority, reap>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<T, NEVER, priority, reap>::each(fn, user); };
             return registerPart(std::move(p));
         }
         p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, periodMS, priority, reap>().operator->(); };
-        p.get = +[](const Entity& e) -> void* { return e.getComponent<T, periodMS, priority, reap>().operator->(); };
+        p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<T, periodMS, priority, reap>().operator->(); };
+        p.remove = +[](void*, const Entity& e) { e.removeComponent<T, periodMS, priority, reap>(); };
+        p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<T, periodMS, priority, reap>::each(fn, user); };
         if constexpr (tmp::has_onReady_v<T, void(const Entity&)>) {
             p.ready = +[](void* part, const Entity& e) { static_cast<T*>(part)->onReady(e); };
         }

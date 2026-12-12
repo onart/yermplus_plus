@@ -439,7 +439,9 @@ namespace yr {
                 }
                 return t;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageTransform, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageTransform, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             // 부모 노드에 Transform 이 있으면 그 자식으로 잇습니다. addChild 는 전역을 보존하므로(지역을 역산) 지역 칸 값을 다시 넣습니다.
             p.finish = +[](void*, void* part, const Entity&, const Entity& parent) -> bool {
                 StageTransform& t = *static_cast<StageTransform*>(part);
@@ -555,7 +557,9 @@ namespace yr {
                 }
                 return r;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageRenderItem, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             // 기하·경계를 메시에서 채우고, 노드의 Transform 에 출처를 붙이고, 씬에 등록합니다.
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
@@ -760,7 +764,9 @@ namespace yr {
                 }
                 return l;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageLight, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageLight, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageLight, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageLight, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
                 StageLight& l = *static_cast<StageLight*>(part);
@@ -798,7 +804,9 @@ namespace yr {
                 }
                 return o;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageOccluder, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
                 StageOccluder& o = *static_cast<StageOccluder*>(part);
@@ -828,7 +836,9 @@ namespace yr {
                 StageRegistry::field<&StageCamera::height>("height"),
             };
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageCamera, NEVER, 0, Reap::MarkCompact>().operator->(); };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageCamera, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageCamera, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
                 StageCamera& cam = *static_cast<StageCamera*>(part);
                 const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();

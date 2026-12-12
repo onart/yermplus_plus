@@ -519,7 +519,7 @@ static void testEditingMarker() {
     p.typeId = typeId<Builtin>();
     p.fields = { StageRegistry::field<&Builtin::n>("n") };
     p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<Builtin, NEVER>().operator->(); };
-    p.get = +[](const Entity& e) -> void* { return e.getComponent<Builtin, NEVER>().operator->(); };
+    p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<Builtin, NEVER>().operator->(); };
     p.ready = +[](void*, const Entity&) { ++g_builtinReady; };
     CHECK(edit.registerPart(std::move(p)));
     const char* text = R"({ "stage": 1, "nodes": [ { "key": "t", "parts": [ { "type": "Ticker", "n": 5 }, { "type": "Builtin" } ] } ] })";

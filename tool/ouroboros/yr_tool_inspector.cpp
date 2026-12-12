@@ -561,7 +561,7 @@ namespace yr::tool {
             CowArray<String> parts;   // 핸들러가 잡음(공유)
             for (size_t i = 0; i < reg.partCount(); ++i) {
                 const StageRegistry::Part* p = reg.partAt(i);
-                if (p->get(view.entity)) { continue; }
+                if (p->get(p->context, view.entity)) { continue; }
                 names.pushBack(shown(p->name));
                 parts.edit()->pushBack(p->name.clone());
             }

@@ -681,7 +681,7 @@ namespace yr {
                 for (uint32_t i = 0; i < placed.partCount; ++i) {
                     const StageRegistry::Part* desc = parts[placed.firstPart + i];
                     if (!desc->finish) { continue; }
-                    void* object = desc->get(entity);
+                    void* object = desc->get(desc->context, entity);
                     if (!object) { continue; }
                     if (!desc->finish(desc->context, object, entity, parentEntity)) {
                         YR_STAGE_DATA_ALERT("stage: part finish failed", desc->name, placed.path);
@@ -755,7 +755,7 @@ namespace yr {
                     const StageRegistry::Part* desc = parts[nodes[ni].firstPart + pi];
                     if (!desc->expand) { continue; }
                     const Entity host = *nodes[ni].owner.get();
-                    void* object = desc->get(host);
+                    void* object = desc->get(desc->context, host);
                     if (!object) { continue; }
                     kids.clear();
                     if (!desc->expand(desc->context, object, host, &kids)) {
@@ -799,7 +799,7 @@ namespace yr {
                         kidNodes.pushBack(index);
                         ++stats_.expanded;
                         // 앞 부름이 같은 컴포넌트를 아이에 붙였을 수 있어 다시 찾습니다.
-                        void* hostObject = desc->get(host);
+                        void* hostObject = desc->get(desc->context, host);
                         if (!hostObject || !desc->expandBuild(desc->context, hostObject, k, child, parentEntity)) {
                             YR_STAGE_DATA_ALERT("stage: expanded node build failed", desc->name, prefix, c.name);
                             ++failures_;
@@ -823,7 +823,7 @@ namespace yr {
                     continue;
                 }
                 const Entity owner = *nodes[p.node].owner.get();
-                void* object = p.part->get(owner);
+                void* object = p.part->get(p.part->context, owner);
                 if (!object) { continue; }
                 const Entity target = *nodes[it->second].owner.get();
                 if (p.field->address) { *static_cast<Entity*>(p.field->address(object)) = target; }
@@ -844,7 +844,7 @@ namespace yr {
             for (uint32_t i = 0; i < n.partCount; ++i) {
                 const StageRegistry::Part* desc = parts[n.firstPart + i];
                 if (!desc->ready) { continue; }
-                void* object = desc->get(e);
+                void* object = desc->get(desc->context, e);
                 if (!object) { continue; }
                 desc->ready(object, e);
                 ++stats_.readyCalls;
@@ -951,7 +951,7 @@ namespace yr {
                         for (uint32_t q = 0; q < src.partCount; ++q) { if (parts[src.firstPart + q] == desc) { placed = true; break; } }
                         if (placed) { continue; }
                     }
-                    void* object = desc->get(e);
+                    void* object = desc->get(desc->context, e);
                     if (!object) { continue; }   // 런타임에 떼어졌거나 붙지 않은 부품
                     Json o = Json::object();
                     if (isOverride) { o["node"] = src.path.substr(n.path.size() + 1).cStr(); }
@@ -1218,7 +1218,7 @@ namespace yr {
                 const uint32_t source = findId(l.sourceScope, l.sourceId);
                 const StageRegistry::Part* desc = registry.find(l.part);
                 if (source == NONE || !desc) { continue; }
-                void* object = desc->get(*nodes[source].owner.get());
+                void* object = desc->get(desc->context, *nodes[source].owner.get());
                 const StageFieldDesc* fd = nullptr;
                 for (const StageFieldDesc& c : desc->fields) { if (c.name == l.field) { fd = &c; break; } }
                 if (!object || !fd || fd->type != StageFieldType::NODE_REF) { continue; }
@@ -1260,7 +1260,7 @@ namespace yr {
             const Entity e = *n.owner.get();
             for (uint32_t k = 0; k < n.partCount; ++k) {
                 const StageRegistry::Part* desc = parts[n.firstPart + k];
-                void* object = desc->get(e);
+                void* object = desc->get(desc->context, e);
                 if (!object) { continue; }
                 for (const StageFieldDesc& fd : desc->fields) {
                     if (fd.type != StageFieldType::NODE_REF) { continue; }
@@ -1412,7 +1412,7 @@ namespace yr {
         if (desc) {
             for (const StageFieldDesc& c : desc->fields) { if (c.name == field) { fdp = &c; break; } }
         }
-        void* object = (state_ == State::READY && node < nodes.size() && nodes[node].owner && desc) ? desc->get(*nodes[node].owner.get()) : nullptr;
+        void* object = (state_ == State::READY && node < nodes.size() && nodes[node].owner && desc) ? desc->get(desc->context, *nodes[node].owner.get()) : nullptr;
         if (!object || !fdp) {
             YR_DEBUG_ALERT("stage edit: setField on a missing node, part or field", node, String(part), String(field));
             reason_ = Reason::EDIT;
@@ -1599,7 +1599,7 @@ namespace yr {
         if (!desc) { return false; }
         const StageFieldDesc* fdp = nullptr;
         for (const StageFieldDesc& c : desc->fields) { if (c.name == field) { fdp = &c; break; } }
-        const void* object = desc->get(*n.owner.get());
+        const void* object = desc->get(desc->context, *n.owner.get());
         if (!fdp || !object) { return false; }
         const StageFieldDesc& fd = *fdp;
         StageValue v;
@@ -1706,7 +1706,7 @@ namespace yr {
         reason_ = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         if (state_ != State::READY || !desc || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
-            desc->get(*nodes[node].owner.get())) {
+            desc->get(desc->context, *nodes[node].owner.get())) {
             YR_DEBUG_ALERT("stage edit: addPart on a node that cannot be edited, unknown part or part already there", node, String(part));
             reason_ = Reason::EDIT;
             return NONE;
@@ -1736,7 +1736,7 @@ namespace yr {
         reason_ = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         if (state_ != State::READY || !desc || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
-            !desc->get(*nodes[node].owner.get())) {
+            !desc->get(desc->context, *nodes[node].owner.get())) {
             YR_DEBUG_ALERT("stage edit: removePart on a node that cannot be edited or without that part", node, String(part));
             reason_ = Reason::EDIT;
             return NONE;

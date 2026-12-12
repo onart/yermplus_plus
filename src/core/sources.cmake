@@ -22,6 +22,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_update_profile.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gpu_profile.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_generic_update.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_soft_manager.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_behavior.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_transform.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_exec_graph.cpp

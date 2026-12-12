@@ -508,8 +508,12 @@ namespace yr {
         /// 풀은 Manager 보다 오래 살아서, Manager 가 없을 때도 트림 패스가 돌봐야 합니다.
         static void registerPoolTrim(void (*trim)());
 
+        /// 목록에서 지금 빠집니다(소멸 때는 다시 빼지 않음). 스스로 사라지지 않는 저장소(SoftManager, spec-51)의 finalize 가 씁니다.
+        void leaveManagers();
+
     private:
-        /// 종료. onDestroy 없이 비우고 **스스로 사라집니다.**
+        /// 종료. onDestroy 없이 비우고 **스스로 사라집니다**(SoftManager 는 비우고 leaveManagers 로 목록에서만 빠짐).
+        /// ManagerManager::finalize 는 목록이 빌 때까지 머리의 것을 부르므로 끝에서 반드시 목록에서 빠져야 합니다.
         virtual void finalize() = 0;
         /// 사망자의 컴포넌트를 뗍니다. 비었으면 **끝에서 스스로 사라집니다.**
         virtual void reap(const detail::DeathList& deaths) = 0;
@@ -519,6 +523,8 @@ namespace yr {
         /// 살아 있는 Manager 목록(등록 순서, 머리·꼬리는 cpp)의 앞·뒤 이웃.
         ManagedManager* prevManaged = nullptr;
         ManagedManager* nextManaged = nullptr;
+        /// 목록에 들어 있는가(leaveManagers 뒤 false).
+        bool managedLinked = true;
     };
 
     /// 수거·트림·종료를 Manager 들에 전파합니다.
@@ -663,6 +669,22 @@ namespace yr {
         static Stats stats() noexcept {
             if (!inst) { return Stats{ false, 0, 0, 0 }; }
             return Stats{ true, inst->live, inst->dense.size(), inst->tombs };
+        }
+
+        /// 붙어 있는 컴포넌트마다 fn(user, &값, 엔티티)를 dense 순으로 부릅니다(저장소가 없으면 아무것도 안 함). 도는 동안 원소를 옮기지 않습니다 —
+        /// tickAll 과 같은 규칙(그 동안의 제거는 끝에서, 추가는 다음 훑기부터 보임). 해석 런타임이 Part 기술로 훑는 길(spec-51 JR1). tick 스레드에서만.
+        static void each(void (*fn)(void* user, void* part, const Entity& e), void* user) {
+            if (!inst) { return; }
+            Manager& m = *inst;
+            const size_t n = m.dense.size();
+            ++m.busy;
+            for (size_t i = 0; i < n; ++i) {
+                Slot& s = m.dense[i];
+                if constexpr (MARKS) { if (!s.cell) { continue; } }
+                fn(user, &s.value, s.e);
+            }
+            --m.busy;
+            m.settle();
         }
 
     private:

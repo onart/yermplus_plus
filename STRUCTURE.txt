@@ -288,6 +288,13 @@ node UPDATE_PROFILE
   test  unit/updateprofile
   work  V
 
+node SOFT_MANAGER
+  what  타입 지운 부품 저장소(spec-51 JR1): SoftManager — 크기·정렬·ops 표만으로 도는 컴포넌트 저장소, 해석 부품 타입마다 하나(만든 쪽이 소유), 주기·priority·수거 정책은 런타임 값, 셀 풀 하나 공용. Manager 와 같은 수거·트림 패스·스케줄러 길
+  needs GENERIC_UPDATE UPDATE LOG
+  file  src/core/yr_soft_manager.h src/core/yr_soft_manager.cpp
+  test  unit/softmanager
+  work  JR
+
 node TRANSFORM
   what  Transform(부모 사슬·월드 행렬)
   needs MATH LOG

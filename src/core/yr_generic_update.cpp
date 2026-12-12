@@ -89,11 +89,24 @@ namespace yr {
     }
 
     ManagedManager::~ManagedManager() {
+        if (!managedLinked) { return; }   // leaveManagers 로 이미 빠짐
         auto& l = managers();
         if (prevManaged) { prevManaged->nextManaged = nextManaged; }
         else { l.head = nextManaged; }
         if (nextManaged) { nextManaged->prevManaged = prevManaged; }
         else { l.tail = prevManaged; }
+    }
+
+    void ManagedManager::leaveManagers() {
+        if (!managedLinked) { return; }
+        auto& l = managers();
+        if (prevManaged) { prevManaged->nextManaged = nextManaged; }
+        else { l.head = nextManaged; }
+        if (nextManaged) { nextManaged->prevManaged = prevManaged; }
+        else { l.tail = prevManaged; }
+        prevManaged = nullptr;
+        nextManaged = nullptr;
+        managedLinked = false;
     }
 
     void ManagedManager::registerPoolTrim(void (*trim)()) {

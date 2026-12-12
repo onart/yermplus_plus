@@ -176,7 +176,7 @@ static void registerAll(StageRegistry* r) {
         p.name = "Link";
         p.typeId = typeId<Link>();
         p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<Link, NEVER>().operator->(); };
-        p.get = +[](const Entity& e) -> void* { return e.getComponent<Link, NEVER>().operator->(); };
+        p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<Link, NEVER>().operator->(); };
         StageFieldDesc to;
         to.name = "to";
         to.type = StageFieldType::NODE_REF;
@@ -1041,7 +1041,7 @@ static void testRegistry() {
         p.name = "Raw";
         p.typeId = typeId<HookA>();
         p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<HookA, NEVER>().operator->(); };
-        p.get = +[](const Entity& e) -> void* { return e.getComponent<HookA, NEVER>().operator->(); };
+        p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<HookA, NEVER>().operator->(); };
         return p;
     };
     {
