@@ -11,11 +11,8 @@
 # 다시 굽는 판단은 CMake 의 DEPFILE(도구가 설정·글꼴 파일을 적음)과 도구 실행 파일의 시각만 봅니다.
 # 도구는 yr_add_fonts 를 부를 때만 찾습니다(굽는 글꼴이 없는 구성은 도구 없이도 됩니다).
 
-if(CMAKE_HOST_WIN32)
-    set(_yr_font_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_fontbake/bin/yr_fontbake.exe")
-else()
-    set(_yr_font_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_fontbake/bin/yr_fontbake")
-endif()
+# 기본 자리는 cmake/YrTools.cmake 가 정함(최상위 <엔진>/build/tools, 서브모듈 꼴은 전역 폴더 YERM_TOOLS_DIR — spec-50 SM2)
+set(_yr_font_tool_default "${YR_TOOL_BIN_yr_fontbake}/yr_fontbake${_yr_tool_suffix}")
 set(YR_FONT_TOOL "${_yr_font_tool_default}" CACHE FILEPATH "호스트용 글꼴 굽는 도구(tools/yr_fontbake) 실행 파일")
 
 function(yr_add_fonts name)

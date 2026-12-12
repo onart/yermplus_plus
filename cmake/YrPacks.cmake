@@ -18,11 +18,8 @@
 # 다시 굽는 판단은 CMake 의 DEPFILE(도구가 목록·애셋 파일을 적음)과 도구 실행 파일의 시각만 봅니다.
 # 목록 파일은 구성 때 내용이 바뀔 때만 다시 씁니다(file(CONFIGURE)).
 
-if(CMAKE_HOST_WIN32)
-    set(_yr_pack_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_pack/bin/yr_pack.exe")
-else()
-    set(_yr_pack_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_pack/bin/yr_pack")
-endif()
+# 기본 자리는 cmake/YrTools.cmake 가 정함(최상위 <엔진>/build/tools, 서브모듈 꼴은 전역 폴더 YERM_TOOLS_DIR — spec-50 SM2)
+set(_yr_pack_tool_default "${YR_TOOL_BIN_yr_pack}/yr_pack${_yr_tool_suffix}")
 set(YR_PACK_TOOL "${_yr_pack_tool_default}" CACHE FILEPATH "호스트용 애셋 팩 굽는 도구(tools/yr_pack) 실행 파일")
 
 function(yr_add_pack name)

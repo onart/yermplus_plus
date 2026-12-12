@@ -18,11 +18,8 @@
 # 다시 굽는 판단은 설정 파일·원본·도구의 시각입니다. 원본 목록이 바뀌면 구성을 다시 합니다(설정 파일이 CMAKE_CONFIGURE_DEPENDS).
 # 도구는 yr_add_textures 를 부를 때만 찾습니다.
 
-if(CMAKE_HOST_WIN32)
-    set(_yr_ktx_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/ktx/bin/ktx.exe")
-else()
-    set(_yr_ktx_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/ktx/bin/ktx")
-endif()
+# 기본 자리는 cmake/YrTools.cmake 가 정함(최상위 <엔진>/build/tools, 서브모듈 꼴은 전역 폴더 YERM_TOOLS_DIR — spec-50 SM2)
+set(_yr_ktx_tool_default "${YR_TOOL_BIN_ktx}/ktx${_yr_tool_suffix}")
 set(YR_KTX_TOOL "${_yr_ktx_tool_default}" CACHE FILEPATH "호스트용 KTX2 도구(tools/ktx, KTX-Software 의 ktx) 실행 파일")
 
 function(yr_add_textures name)

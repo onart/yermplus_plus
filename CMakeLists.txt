@@ -79,6 +79,7 @@ option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(
 include(YrPlatform)
 include(YrExternals)
 include(YrBackend)
+include(YrTools)    # 호스트 도구 자리(spec-50 SM2) — 아래 굽는 모듈들보다 먼저
 include(YrShaders)
 include(YrFonts)
 include(YrPacks)

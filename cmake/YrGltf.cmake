@@ -9,11 +9,8 @@
 #
 # 다시 굽는 판단은 도구가 쓰는 depfile(glTF·버퍼·이미지·기술 파일)과 도구 실행 파일의 시각입니다. 텍스처 굽기는 KTX 도구(YR_KTX_TOOL)를 씁니다.
 
-if(CMAKE_HOST_WIN32)
-    set(_yr_gltf_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_gltf/bin/yr_gltf.exe")
-else()
-    set(_yr_gltf_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_gltf/bin/yr_gltf")
-endif()
+# 기본 자리는 cmake/YrTools.cmake 가 정함(최상위 <엔진>/build/tools, 서브모듈 꼴은 전역 폴더 YERM_TOOLS_DIR — spec-50 SM2)
+set(_yr_gltf_tool_default "${YR_TOOL_BIN_yr_gltf}/yr_gltf${_yr_tool_suffix}")
 set(YR_GLTF_TOOL "${_yr_gltf_tool_default}" CACHE FILEPATH "호스트용 glTF 가져오기 도구(tools/yr_gltf) 실행 파일")
 
 function(yr_add_gltf name)

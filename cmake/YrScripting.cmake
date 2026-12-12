@@ -12,11 +12,8 @@
 #
 # 산출은 내용이 바뀔 때만 다시 써서, 몸체만 바뀐 스크립트는 그것을 쓰는 C++ 를 다시 짓지 않습니다(OUTPUT 은 표지 파일, 산출은 BYPRODUCTS).
 
-if(CMAKE_HOST_WIN32)
-    set(_yr_scripting_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_scripting/bin/yr_scripting.exe")
-else()
-    set(_yr_scripting_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_scripting/bin/yr_scripting")
-endif()
+# 기본 자리는 cmake/YrTools.cmake 가 정함(최상위 <엔진>/build/tools, 서브모듈 꼴은 전역 폴더 YERM_TOOLS_DIR — spec-50 SM2)
+set(_yr_scripting_tool_default "${YR_TOOL_BIN_yr_scripting}/yr_scripting${_yr_tool_suffix}")
 get_filename_component(_yr_scripting_tool_default "${_yr_scripting_tool_default}" ABSOLUTE)
 get_filename_component(_yr_scripting_src "${CMAKE_CURRENT_LIST_DIR}/../src" ABSOLUTE)
 set(YR_SCRIPTING_TOOL "${_yr_scripting_tool_default}" CACHE FILEPATH "호스트용 굽는 스크립트 생성기(tools/yr_scripting) 실행 파일")

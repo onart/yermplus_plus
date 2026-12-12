@@ -1158,10 +1158,10 @@ node WEB_SHELL
   work  WS
 
 node BUILD_SCRIPTS
-  what  빌드·실행 스크립트(build·build_all·run·_env·_targets)
+  what  빌드·실행 스크립트(build·build_all·run·_env·_targets), 호스트 도구를 전역 폴더에 짓는 tools(spec-50 SM2)
   needs BUILD
-  file  scripts/_env.bat scripts/_targets.bat scripts/_targets.sh scripts/build.bat scripts/build.sh scripts/build_all.bat scripts/build_all.sh scripts/run.bat scripts/run.sh
-  work  CORE BE
+  file  scripts/_env.bat scripts/_targets.bat scripts/_targets.sh scripts/build.bat scripts/build.sh scripts/build_all.bat scripts/build_all.sh scripts/run.bat scripts/run.sh scripts/tools.bat scripts/tools.sh
+  work  CORE BE SM
 
 node ANDROID_APP
   what  android 꾸러미(gradle·매니페스트·MainActivity — 파일 고르기 끝에 yrWake 로 대기 루프를 깨움, spec-49 EL)

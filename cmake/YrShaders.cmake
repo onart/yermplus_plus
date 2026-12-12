@@ -16,11 +16,8 @@
 #
 # 다시 굽는 판단은 CMake 의 DEPFILE(도구가 include 까지 적음)과 도구 실행 파일의 시각만 봅니다.
 
-if(CMAKE_HOST_WIN32)
-    set(_yr_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_shaderc/bin/yr_shaderc.exe")
-else()
-    set(_yr_tool_default "${CMAKE_CURRENT_LIST_DIR}/../build/tools/yr_shaderc/bin/yr_shaderc")
-endif()
+# 기본 자리는 cmake/YrTools.cmake 가 정함(최상위 <엔진>/build/tools, 서브모듈 꼴은 전역 폴더 YERM_TOOLS_DIR — spec-50 SM2)
+set(_yr_tool_default "${YR_TOOL_BIN_yr_shaderc}/yr_shaderc${_yr_tool_suffix}")
 set(YR_SHADER_TOOL "${_yr_tool_default}" CACHE FILEPATH "호스트용 셰이더 도구(tools/yr_shaderc) 실행 파일")
 if(NOT EXISTS "${YR_SHADER_TOOL}")
     message(FATAL_ERROR
