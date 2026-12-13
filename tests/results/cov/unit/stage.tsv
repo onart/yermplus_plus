@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/stage	tree=346ddee2fd31f48123fc27e36624263f0122b677	commit=8a93939db056373716125463fe645cc041a3c13a
-# files=99
+# testrec_cov=1	test=unit/stage	tree=d1ae56efdfb8ad17e69ef9a7033ac4a42fa43fd9	commit=e66ae2eac9a6fc63d859d4fe6fa1437f69a518db
+# files=101
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -70,10 +70,12 @@ src/scene/yr_camera_rig2d.cpp	whole	bced7fadae6b8df781d93e9e17b800a4651f24b3	-	-
 src/scene/yr_camera_rig2d.h	whole	f4746a5efb6d8464d1b195c4f04286f451ec6cd2	-	-
 src/scene/yr_gradient2d.cpp	whole	f0e848324a3872d4e78db8c86fbe99241835e202	-	-
 src/scene/yr_gradient2d.h	whole	1dcaaa17bf8646e327c6b6da47035a16bc20c74a	-	-
+src/scene/yr_light2d.h	whole	bce767a9a86e2b171cd94a69ed683bf924ce6eee	-	-
+src/scene/yr_mask2d.cpp	whole	43c937c470ee488e197951930f8cca3339eb49c8	-	-
 src/scene/yr_mask2d.h	whole	1a62a84fc6d6c123cc412caf48188acca09f5466	-	-
 src/scene/yr_material.h	whole	e52d61830cb7f6c8f76f1c79665d87cd052c5f73	-	-
-src/scene/yr_material2d_asset.cpp	whole	f359ff4dea1000779346f44327458eed236007d3	-	-
-src/scene/yr_material2d_asset.h	whole	9a2363c7c82aae09d7bba547dbba996bb804d4ef	-	-
+src/scene/yr_material2d_asset.cpp	whole	e41f97031aebc097cc4e78ba55008a63666c8017	-	-
+src/scene/yr_material2d_asset.h	whole	a55aea2f4e9b7205c13650eb645ca94024144043	-	-
 src/scene/yr_nine_slice.h	whole	04360b03ae40dee2b12928c7e11f1ce5c3ff778e	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
 src/scene/yr_scene.h	whole	14af1b8abff908d3f4cfec418dceb17fa6fb38bb	-	-
@@ -86,17 +88,17 @@ src/scene/yr_sprite_sheet.cpp	whole	18b57b11bdde03e2480be44281ca5b46ebe5fb86	-	-
 src/scene/yr_sprite_sheet.h	whole	ff13a4dde8bcd8c9cb4dde3f7444a6fc35a74b18	-	-
 src/scene/yr_stage_scene.cpp	whole	70eaafef7d4c470fb40832a28390b78d671a29bc	-	-
 src/scene/yr_stage_scene.h	whole	f446a54efbfb8b704c001e82816e1c704c255abb	-	-
-src/scene/yr_stage_scene2d.cpp	whole	e7ad52ec6b3b44a274c36556a32ed1e5e9a7ed58	-	-
-src/scene/yr_stage_scene2d.h	whole	6255d336be813a0e2199314c445c7e716d16bc74	-	-
+src/scene/yr_stage_scene2d.cpp	whole	f12aaaa6fcb533aa82a8cdd3a32cb3920e7fc0b5	-	-
+src/scene/yr_stage_scene2d.h	whole	b602c11149cf67a820aaca1953eb3b72709387ef	-	-
 src/scene/yr_tile_map.h	whole	5c7dfc40a959ab3b97b114d988e711db63c2635a	-	-
 src/scene/yr_tile_map_data.cpp	whole	4e85769be03e327a92381f1a4c4b24037662bc10	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
-tests/unit/stage/build.bat	whole	337c6ddb36d31e4ee0338b605d163781e1f9c1c4	-	-
-tests/unit/stage/fake_draw2d.cpp	whole	d8ec8647dd5b98f557e3a28163e487167cffc2ea	-	-
-tests/unit/stage/fake_draw2d.h	whole	a6dad5a5eca640aa05eb1263489fa993a219c24d	-	-
+tests/unit/stage/build.bat	whole	6e8d2563a87e72ea2e2321c5b7f9a76eb3e8f167	-	-
+tests/unit/stage/fake_draw2d.cpp	whole	052c8a01f07f39101352a4e242fe8630a958de86	-	-
+tests/unit/stage/fake_draw2d.h	whole	87e22e47f8e4faec7a25a6e23dbe1a6ce3398c97	-	-
 tests/unit/stage/fake_gfx.cpp	whole	7d734bfe9fc75475166ab7aca3a3619f374852a7	-	-
-tests/unit/stage/fake_sprite.cpp	whole	058fe473d470ffc0346f63d2c37901fbd162e458	-	-
+tests/unit/stage/fake_sprite.cpp	whole	c23f59f56bc634b2fb25765616da55df66d9152d	-	-
 tests/unit/stage/test_stage.cpp	whole	95fe9afd358fb987168550780a4785ee593cad43	-	-
 tests/unit/stage/test_stage_edit.cpp	whole	d2a24a732eb3be3d3a757a7d95dcd5754deccc0a	-	-
 tests/unit/stage/test_stage_scene.cpp	whole	5e7980305aed13a4be0a326612d6675566638477	-	-
-tests/unit/stage/test_stage_scene2d.cpp	whole	86a75ad88ae4d4fccd01ea083503f8898da8a41c	-	-
+tests/unit/stage/test_stage_scene2d.cpp	whole	9cce6b8fe0740cbc7ae575a14e4045fe369be7b6	-	-

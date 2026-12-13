@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/stage2d	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=bead699e9403	own=57bb897d2386	tree=75731d3375e4871917a30e0f90402ff6096e11e1
-# commit=8a93939db056373716125463fe645cc041a3c13a	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-13T12:48:43	build_s=msvc_vulkan:9,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3	mut=-
+# allow=0	suite=bead699e9403	own=57bb897d2386	tree=d1ae56efdfb8ad17e69ef9a7033ac4a42fa43fd9
+# commit=e66ae2eac9a6fc63d859d4fe6fa1437f69a518db	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-13T16:16:32	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	stage2d_vulkan_f10	FAIL	2,2	109,107	1	same	f4d002490ae27068	ref	-	-	new	75731d3375e4	8a93939db056+	2026-12-13
-d3d11	stage2d_d3d11_f10	pass	0,0	125,90	0	same	9e340488ad0cb8f8	within	1	0	new	75731d3375e4	8a93939db056+	2026-12-13
-d3d12	stage2d_d3d12_f10	pass	0,0	161,126	0	same	f4d002490ae27068	same	0	0	new	75731d3375e4	8a93939db056+	2026-12-13
-gl3	stage2d_opengl3_f10	pass	0,0	146,93	0	same	f4d002490ae27068	same	0	0	new	75731d3375e4	8a93939db056+	2026-12-13
+vulkan	stage2d_vulkan_f10	pass	0,0	125,112	0	same	f4d002490ae27068	ref	-	-	same	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13
+d3d11	stage2d_d3d11_f10	pass	0,0	93,93	0	same	9e340488ad0cb8f8	within	1	0	same	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13
+d3d12	stage2d_d3d12_f10	pass	0,0	121,121	0	same	f4d002490ae27068	same	0	0	same	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13
+gl3	stage2d_opengl3_f10	pass	0,0	94,118	0	same	f4d002490ae27068	same	0	0	same	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13

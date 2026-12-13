@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scripting	tree=346ddee2fd31f48123fc27e36624263f0122b677	commit=8a93939db056373716125463fe645cc041a3c13a
+# testrec_cov=1	test=unit/scripting	tree=d1ae56efdfb8ad17e69ef9a7033ac4a42fa43fd9	commit=e66ae2eac9a6fc63d859d4fe6fa1437f69a518db
 # files=68
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -43,7 +43,7 @@ src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 tests/unit/scripting/build.bat	whole	f5f7657c25cc8daaf88a38ebc96b35ae53fe2611	-	-
 tests/unit/scripting/test_scripting.cpp	whole	27b42da09d81f89e950ddb93c0d85220d7084f66	-	-
-tests/unit/scripting/test_scripting_front.cpp	whole	e7e0ecad8135d834b285148bd2de2eda1893bcfe	-	-
+tests/unit/scripting/test_scripting_front.cpp	whole	236fec489b020521b4a161178257176180e2f541	-	-
 tests/unit/scripting/test_scripting_units.cpp	whole	04c921d3560dce3b32cf6fab8b5232bd898da032	-	-
 tests/unit/scripting/units/core/include_first.h	whole	f6a9c449f98a101d685866b809b90e5417425dde	-	-
 tests/unit/scripting/units/core/note.h	whole	1a561b461bb57285c9d7e7096772cf3311a121d0	-	-
@@ -58,7 +58,7 @@ tests/unit/scripting/yrs/parts/shapes.yrs	whole	63c69b78bc3347bc81b122418d3b0d44
 tests/unit/scripting/yrs/project.yrproject	whole	d1cbc4c67736036925276d65cbdb792a5b7a2ad8	-	-
 tools/yr_scripting/yr_scripting.cpp	whole	3588f9df0868a34170656408ed08d4881fa5d83d	-	-
 tools/yr_scripting/yr_scripting_body.h	whole	b2cc75175affd599b9cb44dcd9cf8d456d186da9	-	-
-tools/yr_scripting/yr_scripting_check.cpp	whole	1d6f556c6e267369b852f78e534ac3036420bce2	-	-
+tools/yr_scripting/yr_scripting_check.cpp	whole	8f9fcd08de18b886c4b26af8194a0f81dec427dd	-	-
 tools/yr_scripting/yr_scripting_emit.cpp	whole	274c3f90d1a27dba3040522acfb03e11ddb86576	-	-
 tools/yr_scripting/yr_scripting_emit.h	whole	09d5b1d27636015337ccfb70d3ac2d6e323629eb	-	-
 tools/yr_scripting/yr_scripting_front.cpp	whole	4d65937fa8ad9ba2273a21418f83aa2059ce26ed	-	-
