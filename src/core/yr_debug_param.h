@@ -92,7 +92,7 @@ namespace yr {
 
         /// Debug Parameter 의 꼬리표·값 타입 짝(UiSlider 만 장 칸과 다름 — Ranged).
         template<class H, class T> struct DebugParamFits {
-            static constexpr bool value = UiHintFits<H, T>::value && !std::is_same_v<H, UiTrigger>;
+            static constexpr bool value = UiHintFits<H, T>::value && !std::is_same_v<H, UiTrigger> && !std::is_same_v<H, UiAngle>;
         };
         template<class T> struct DebugParamFits<UiSlider, T> {
             static constexpr bool value = std::is_same_v<T, Ranged<int32_t>> || std::is_same_v<T, Ranged<uint32_t>> || std::is_same_v<T, Ranged<float>>;

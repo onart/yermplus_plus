@@ -1063,6 +1063,7 @@ TOOL_TESTS = {
     'hot_reload': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'hot_reload.py'), '--all'], ['ouroboros_%s'], TOOL_BACKENDS),
     'cli_mcp': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'cli_mcp.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'journal': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'journal.py')], ['ouroboros_sample_%s'], ['vulkan']),
+    'stage2d': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'stage2d.py')], ['ouroboros_sample_%s'], ['vulkan']),   # spec-53 J2D-3
     'export': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'export.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'dynamic': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'dynamic.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'lsp': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'lsp.py')], [], ['-']),   # 스크립트가 build/tools/yr_scripting 을 지음(따로 구성)

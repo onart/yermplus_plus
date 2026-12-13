@@ -8,6 +8,9 @@
 //            LitMaterial 로 보여 줍니다(툴만 — 장 파일에는 쓰지 않음).
 //   빛       장의 Light 그대로 + 툴이 거는 엷은 반구 환경광(값은 툴 안에 고정, 빛 없는 장도 모양이 보이게).
 // 패스는 RGBA8(뷰포트 성분이 그림으로 씀 — 겹그리기가 빌려 이어 그림) + 깊이 D32(저장·sampledAfter — 겹그리기가 읽음), LitPipeline TONEMAPPED.
+// 2D(spec-53 J2D-3): 장의 2D 빌트인(StageScene2DContext)이 놓이는 Scene2D 를 둘째 패스가 3D 그림 위에 이어 그립니다(색을 빌려 LOAD,
+//   SpritePipeline BACK_TO_FRONT). 카메라는 장의 첫 Camera2D(그 리그), 없으면 붙이지 않음(월드 원점이 화면 왼쪽 위, 1 단위 = 1 픽셀).
+//   툴 2D 카메라(끌어 옮기기·확대)는 J2D-5 기즈모와 함께.
 
 #include <cstdint>
 #include "../../src/core/yr_unique_ptr.h"
@@ -16,6 +19,7 @@
 #include "../../src/core/yr_stage.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_scene.h"
+#include "../../src/scene/yr_sprite.h"
 #include "yr_tool_camera.h"
 
 namespace yr::tool {
@@ -34,11 +38,17 @@ namespace yr::tool {
         bool create();
         Scene3D<>& scene() noexcept { return scene_; }
         const LitPipeline& lit() const noexcept { return lit_; }
+        /// 2D 씬과 그 머티리얼 파이프라인(장의 2D 맥락이 씀).
+        Scene2D<>& scene2d() noexcept { return scene2d_; }
+        const SpritePipeline& sprite() const noexcept { return sprite_; }
 
-        /// 뷰포트 픽셀 크기로 패스 노드를 새로 만듭니다(보기가 그 노드에 기록). 옛 노드는 이 부름 뒤에 놓으십시오(old 로 넘김 —
-        /// 선행으로 건 쪽이 새 노드로 바꾼 다음). 실패면 nullptr.
-        PassGraph* resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old);
+        /// 뷰포트 픽셀 크기로 패스 노드(3D)와 2D 노드(3D 노드의 색을 빌려 이어 그림, 선행 = 3D 노드)를 새로 만듭니다. 옛 노드들은 이
+        /// 부름 뒤에 놓으십시오(old·old2d 로 넘김 — 선행으로 건 쪽이 새 노드로 바꾼 다음). 실패면 nullptr(3D 노드를 돌려줌).
+        /// 뒤 노드(겹그리기·화면)는 last() 를 선행으로 거십시오.
+        PassGraph* resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old, UniquePtr<PassGraph>* old2d);
         PassGraph* node() const noexcept { return node_.get(); }
+        /// 장 그림이 끝나는 노드(2D 노드).
+        PassGraph* last() const noexcept { return node2d_.get(); }
 
         /// 지금 보기 카메라(frame 이 고른 것).
         struct Lens {
@@ -55,7 +65,7 @@ namespace yr::tool {
         static constexpr float TOOL_FOV = 1.04719755f, TOOL_NEAR = 0.1f;
 
         /// 그리기 전 매 프레임: 카메라를 고르고 머티리얼 없는 항목에 기본 머티리얼을 겁니다. tool 이 있으면 툴 카메라, 없으면
-        /// 장의 첫 Camera(없으면 기본). 장의 카메라를 쓰면 true.
+        /// 장의 첫 Camera(없으면 기본). 장의 카메라를 쓰면 true. 2D 는 늘 장의 첫 Camera2D(없으면 원점 고정).
         bool frame(const Stage& stage, const ToolCamera* tool);
         const Lens& lens() const noexcept { return lens_; }
 
@@ -71,6 +81,12 @@ namespace yr::tool {
         UniquePtr<PassGraph> node_;
         /// 지금 보기 카메라가 붙은 장 카메라의 Transform(없으면 기본).
         const void* attached_ = nullptr;
+        SpritePipeline sprite_;
+        Scene2D<> scene2d_;
+        View2D view2d_;
+        UniquePtr<PassGraph> node2d_;
+        /// 2D 보기 카메라가 붙은 리그(없으면 nullptr — 원점 고정).
+        const void* attached2d_ = nullptr;
     };
 }
 

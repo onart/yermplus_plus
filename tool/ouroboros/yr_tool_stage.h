@@ -3,7 +3,7 @@
 
 // 툴이 편집하는 장 하나(spec-17 T2). 놓인 장이 정본이고(축 3), 저장은 Stage::write 입니다.
 //
-// 등록표: 빌트인(StageSceneContext, 머티리얼 형식 LitMaterial — P8)을 먼저 넣고, 편집 표식을 켠 뒤(축 6-3) 게임 등록 함수를 부릅니다
+// 등록표: 빌트인(StageSceneContext, 머티리얼 형식 LitMaterial — P8, 그 뒤 2D 빌트인 StageScene2DContext — spec-53 J2D-3)을 먼저 넣고, 편집 표식을 켠 뒤(축 6-3) 게임 등록 함수를 부릅니다
 // (정적 꼴은 툴 exe 에 링크된 yr::game::registerParts, 동적 꼴 T5 는 올린 게임 DLL 의 것 — yr_tool_game.h. 게임 DLL 을 바꿀 때는
 // resetParts 가 장을 닫고 등록표를 새로 짓습니다).
 // 애셋: 프로젝트 assets/ 아래 *.yrpack 을 모두 붙여 메시·모델·머티리얼·텍스처를 읽고, 편집하는 장과 품은 장은 assets/ 의 .yrstage
@@ -29,6 +29,11 @@
 
 /// 게임의 부품 등록 함수(정적 꼴은 링크로, 동적 꼴 T5 는 같은 이름을 내보냄). 게임이 없는 툴은 빈 판(yr_tool_nogame.cpp).
 /// registerHardParts 는 굽는 스크립트 부품의 등록(spec-37 JIa — tools/yr_scripting 이 만듦, 스크립트가 없으면 빈 판). registerParts 뒤에 부릅니다.
+namespace yr {
+    class SpritePipeline;
+    class StageScene2DContext;
+}
+
 namespace yr::game {
     void registerParts(StageRegistry& registry);
     void registerHardParts(StageRegistry& registry);
@@ -43,10 +48,12 @@ namespace yr::tool {
         StageDoc(const StageDoc&) = delete;
         StageDoc& operator=(const StageDoc&) = delete;
 
-        /// 등록표를 짓습니다(빌트인 → 편집 표식 → 게임 등록). scene 은 빌트인이 놓일 씬, assets 는 애셋 칸을 받을 관리자입니다
-        /// (둘 다 이 문서보다 오래 삶). parts 는 게임 등록 함수(없으면 nullptr — 빌트인만), editing 이 거짓이면 편집 표식 없이(게임을
+        /// 등록표를 짓습니다(빌트인 → 편집 표식 → 게임 등록). scene 은 빌트인이 놓일 씬, scene2d·sprite 는 2D 빌트인이 놓일 씬과
+        /// 그 머티리얼 파이프라인(sprite 가 nullptr 이면 2D 머티리얼을 만들지 않음), assets 는 애셋 칸을 받을 관리자입니다
+        /// (모두 이 문서보다 오래 삶). parts 는 게임 등록 함수(없으면 nullptr — 빌트인만), editing 이 거짓이면 편집 표식 없이(게임을
         /// 띄우는 호스트 — 부품의 update·onReady 가 돎).
-        bool create(Scene3D<>* scene, AssetManager* assets, GameParts parts, bool editing = true);
+        bool create(Scene3D<>* scene, Scene2D<>* scene2d, const SpritePipeline* sprite, AssetManager* assets, GameParts parts,
+                    bool editing = true);
         /// 장을 닫고(기록 버림 — 기록에 옛 게임 부품의 값이 들어 있음) 등록표를 새로 짓습니다(빌트인 → 표식 → parts). 게임 DLL 을 내리기
         /// 전에는 nullptr 로(옛 DLL 을 가리키는 등록이 남지 않게), 올린 뒤 새 함수로 부릅니다(spec-17 T5 P4). 실패면 false.
         bool resetParts(GameParts parts);
@@ -105,7 +112,10 @@ namespace yr::tool {
 
     private:
         UniquePtr<StageSceneContext> context_;
+        UniquePtr<StageScene2DContext> context2d_;
         Scene3D<>* scene_ = nullptr;
+        Scene2D<>* scene2d_ = nullptr;
+        const SpritePipeline* sprite_ = nullptr;
         bool editing_ = true;
         StageRegistry registry_;
         Stage stage_;

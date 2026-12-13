@@ -216,6 +216,8 @@ namespace yr::tool {
                          fd.type == StageFieldType::QUAT) {
                     const bool integer = fd.type == StageFieldType::INT32 || fd.type == StageFieldType::UINT32;
                     const bool quatField = fd.type == StageFieldType::QUAT;
+                    // 각도 칸(UiAngle — spec-53 J2D-3): 라디안 저장, 도로 보이고 받음
+                    const bool angle = fd.type == StageFieldType::FLOAT && fd.hint.kind == UiHintKind::ANGLE;
                     const uint8_t n = fd.type == StageFieldType::VEC2 ? 2 : fd.type == StageFieldType::VEC3 ? 3 : quatField ? 3
                                     : fd.type == StageFieldType::VEC4 ? 4 : 1;
                     float shownValues[4] = { 0, 0, 0, 0 };
@@ -228,6 +230,7 @@ namespace yr::tool {
                         shownValues[1] = pitch / DEG;
                         shownValues[2] = roll / DEG;
                     }
+                    if (angle) { shownValues[0] /= DEG; }
                     const bool slider = n == 1 && fd.hint.kind == UiHintKind::SLIDER;
                     const bool color = fd.type == StageFieldType::VEC4 && fd.hint.kind == UiHintKind::COLOR;
                     // 칸 여럿의 성분(바뀌면 모두 읽어 값 하나로)
@@ -249,7 +252,7 @@ namespace yr::tool {
                         }
                         else {
                             e->setProperty("precision", integer ? "0" : "3");
-                            e->setProperty("drag-step", integer ? "1" : quatField ? "0.5" : "0.01");
+                            e->setProperty("drag-step", integer ? "1" : quatField || angle ? "0.5" : "0.01");
                             if (fd.type == StageFieldType::UINT32 || color) { e->setProperty("min", "0"); }
                             if (auto* nf = dynamic_cast<ui::NumberField*>(e)) { nf->setValue(shownValues[c]); }
                         }
@@ -271,7 +274,7 @@ namespace yr::tool {
                     }
                     if (!editable) { continue; }
                     for (ui::Element* e : *cells) {
-                        e->setEventHandler([this, node, partName, fieldName, cells, integer, quatField, slider, swatch,
+                        e->setEventHandler([this, node, partName, fieldName, cells, integer, quatField, slider, swatch, angle,
                                             type = fd.type](ui::Element&, const ui::Event& ev) {
                             if (ev.type != ui::EventType::CHANGE) { return false; }
                             Stage& s = doc_->stage();
@@ -284,6 +287,7 @@ namespace yr::tool {
                                 else { v[c] = static_cast<ui::NumberField*>((*cells)[c])->value(); }
                                 if (integer) { v[c] = std::round(v[c]); }
                             }
+                            if (angle) { v[0] *= DEG; }
                             if (quatField) {
                                 const quat q = quat::fromEuler(v[0] * DEG, v[1] * DEG, v[2] * DEG);
                                 after.count = 4;
@@ -307,6 +311,102 @@ namespace yr::tool {
                                 std::snprintf(hex, sizeof(hex), "#%02x%02x%02x%02x", px[0], px[1], px[2], px[3]);
                                 swatch->setProperty("background", hex);
                             }
+                            if (onEdited) { onEdited(false); }
+                            return false;
+                        });
+                    }
+                }
+                else if (fd.type == StageFieldType::FLOAT_ARRAY || fd.type == StageFieldType::VEC2_ARRAY ||
+                         fd.type == StageFieldType::VEC4_ARRAY) {
+                    // 배열 칸(spec-53 J2D-3): 원소마다 줄(수 칸 + 빼기), 머리 줄에 개수·더하기. 바꿀 때마다 칸 전체를 SetField 하나로
+                    // (끌기는 앞 명령에 합침, 더하기·빼기는 따로 — 줄 수가 바뀌니 다시 그림)
+                    const uint8_t w = fd.type == StageFieldType::FLOAT_ARRAY ? 1 : fd.type == StageFieldType::VEC2_ARRAY ? 2 : 4;
+                    DeepCopyArray<double> flat;   // 핸들러들이 복사해 잡음
+                    if (value.kind == StageValue::Kind::LIST && (value.count == w || value.list.empty())) {
+                        for (const double x : value.list) { flat.pushBack(x); }
+                    }
+                    else if (value.kind == StageValue::Kind::NUMBERS && w == 1) {
+                        for (uint8_t c = 0; c < value.count; ++c) { flat.pushBack(value.numbers[c]); }
+                    }
+                    const size_t elements = flat.size() / w;
+                    auto* count = dynamic_cast<ui::Text*>(r->addChild("text"));
+                    if (count) {
+                        char buf[32];
+                        std::snprintf(buf, sizeof(buf), "%zu item%s", elements, elements == 1 ? "" : "s");
+                        count->setText(buf);
+                        count->setProperty("width", "fill");
+                        count->setProperty("text-valign", "center");
+                    }
+                    // 칸 전체 값을 바꾸는 명령(merge: 끌기)
+                    auto commit = [this, node, partName, fieldName, w](const Array<double>& now, bool merge) {
+                        Stage& s = doc_->stage();
+                        StageValue before, after;
+                        s.getField(s.findId(0, node), partName, fieldName, &before);
+                        after.kind = StageValue::Kind::LIST;
+                        after.count = now.empty() ? 0 : w;
+                        for (const double x : now) { after.list.pushBack(x); }
+                        auto cmd = makeUnique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
+                        if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd), merge); }
+                    };
+                    if (editable) {
+                        auto* add = dynamic_cast<ui::Button*>(r->addChild("button"));
+                        if (add) {
+                            add->setText("+");
+                            add->setProperty("focusable", "true");
+                            add->setProperty("width", "22");
+                            add->addClass("btn");
+                            // 새 원소는 끝 원소 복사(없으면 0)
+                            add->setEventHandler([this, commit, flat, w](ui::Element&, const ui::Event& ev) {
+                                if (ev.type != ui::EventType::CLICK) { return false; }
+                                Array<double> now;
+                                for (const double x : flat) { now.pushBack(x); }
+                                for (uint8_t c = 0; c < w; ++c) { now.pushBack(flat.size() >= w ? flat[flat.size() - w + c] : 0.0); }
+                                commit(now, false);
+                                if (onEdited) { onEdited(true); }
+                                return true;
+                            });
+                        }
+                    }
+                    auto cells = makeShared<Array<ui::Element*>>();   // 모든 원소의 수 칸(차례대로)
+                    for (size_t k = 0; k < elements; ++k) {
+                        char label[16];
+                        std::snprintf(label, sizeof(label), "  [%zu]", k);
+                        ui::Element* er = row(label);
+                        for (uint8_t c = 0; c < w; ++c) {
+                            ui::Element* e = er->addChild("number");
+                            e->setProperty("width", "fill");
+                            e->setProperty("focusable", "true");
+                            e->setProperty("precision", "3");
+                            e->setProperty("drag-step", "0.01");
+                            if (auto* nf = dynamic_cast<ui::NumberField*>(e)) { nf->setValue(float(flat[k * w + c])); }
+                            if (!editable) { e->setProperty("enabled", "false"); }
+                            cells->pushBack(e);
+                        }
+                        if (!editable) { continue; }
+                        auto* minus = dynamic_cast<ui::Button*>(er->addChild("button"));
+                        if (!minus) { continue; }
+                        minus->setText("-");
+                        minus->setProperty("focusable", "true");
+                        minus->setProperty("width", "22");
+                        minus->addClass("btn");
+                        minus->setEventHandler([this, commit, flat, w, k](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CLICK) { return false; }
+                            Array<double> now;
+                            for (size_t i = 0; i < flat.size(); ++i) {
+                                if (i / w != k) { now.pushBack(flat[i]); }
+                            }
+                            commit(now, false);
+                            if (onEdited) { onEdited(true); }
+                            return true;
+                        });
+                    }
+                    if (!editable) { continue; }
+                    for (ui::Element* e : *cells) {
+                        e->setEventHandler([this, commit, cells](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CHANGE) { return false; }
+                            Array<double> now;
+                            for (ui::Element* x : *cells) { now.pushBack(double(static_cast<ui::NumberField*>(x)->value())); }
+                            commit(now, true);
                             if (onEdited) { onEdited(false); }
                             return false;
                         });

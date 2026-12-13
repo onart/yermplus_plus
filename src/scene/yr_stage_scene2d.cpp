@@ -316,7 +316,7 @@ namespace yr {
             p.context = this;
             p.fields = {
                 StageRegistry::property<&setPosition2, &getPosition2>("position"),
-                StageRegistry::property<&setRotation2, &getRotation2>("rotation"),
+                StageRegistry::property<&setRotation2, &getRotation2, UiAngle>("rotation", {}),
                 StageRegistry::property<&setScale2, &getScale2>("scale"),
             };
             p.add = +[](void* c, const Entity& e) -> void* {

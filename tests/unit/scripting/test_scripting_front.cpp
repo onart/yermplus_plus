@@ -256,6 +256,7 @@ static Run runUnits(const char* a, const char* b, const char* c) {
     yrs::Stub scene;
     scene.name = "scene";
     scene.types.pushBack(stubType("yr::StageTransform", "struct", false, "scene/yr_stage_scene.h"));
+    scene.types.pushBack(stubType("yr::StageTransform2D", "struct", false, "scene/yr_stage_scene2d.h"));
     r.unit.stubs.pushBack(std::move(scene));
     bool ok = yrs::parseFile(StringView(a), "a.yrs", "a", &r.unit, &r.diags, 0);
     ok = yrs::parseFile(StringView(b), "b.yrs", "b", &r.unit, &r.diags, 1) && ok;
@@ -404,6 +405,11 @@ static void testBodies() {
     CHECK(runUnits("use scene; part A { void update(float dt, Entity self) { auto t = self.getComponent<yr::StageTransform>(); if (t) { t.transform.spin(dt); } } }",
                    "part B { float y; }", "part C { float z; }").ok);   // 빌트인 부품 + 데이터 멤버·메서드는 그대로
     CHECK(runUnits("part A { void f(Entity self) { auto t = self.getComponent<yr::StageTransform>(); } }", "part B { float y; }", "part C { float z; }").says("빌트인 부품"));
+    // 2D 빌트인(spec-53 J2D-3): use scene 으로 열림, 스텁에 없는 2D 부품은 거절
+    CHECK(runUnits("use scene; part A { void update(float dt, Entity self) { auto t = self.getComponent<yr::StageTransform2D>(); if (t) { t.transform.spin(dt); } } }",
+                   "part B { float y; }", "part C { float z; }").ok);
+    CHECK(runUnits("use scene; part A { void f(Entity self) { auto c = self.getComponent<yr::StageCamera2D>(); } }", "part B { float y; }",
+                   "part C { float z; }").says("빌트인 부품"));
 
     // 내기: 헤더는 선언만, 몸 파일은 #line·옮김·clone·deref·훅 감싸기
     Run b = run("namespace n; part P { String s; float k = 1; float g(float a) const { return a * k; } "

@@ -278,6 +278,14 @@ static void testTransformRoundtrip(const StageRegistry& reg, StageScene2DContext
             { "key": "plain", "parts": [ { "type": "Transform2D" } ] }
           ] }
     ] })";
+    // rotation 칸은 각도 힌트(J2D-3 — 인스펙터가 도로 보임), 나머지는 기본
+    {
+        const StageRegistry::Part* p = reg.find("Transform2D");
+        CHECK(p && p->fields.size() == 3);
+        for (size_t i = 0; p && i < p->fields.size(); ++i) {
+            CHECK((p->fields[i].name == "rotation") == (p->fields[i].hint.kind == UiHintKind::ANGLE));
+        }
+    }
     StageRecord r = parseOk(text);
     String a, b;
     {

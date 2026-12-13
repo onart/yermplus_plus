@@ -23,6 +23,8 @@
 #include "../../../src/core/yr_update_priority.h"
 #include "../../../src/platform/yr_file.h"
 #include "../../../src/scene/yr_lit_asset.h"
+#include "../../../src/scene/yr_stage_scene2d.h"
+#include "../../../src/font/yr_font_asset.h"
 #include "../../../src/ui/yr_ui_draw_list.h"
 #include "../../../src/ui/yr_ui_renderer.h"
 
@@ -97,14 +99,15 @@ namespace yr::tool {
                 const uint32_t pw = present->passWidth() ? present->passWidth() : gArgs.width;
                 const uint32_t ph = present->passHeight() ? present->passHeight() : gArgs.height;
                 if (pw && ph && (pw != viewWidth || ph != viewHeight)) {
-                    UniquePtr<PassGraph> old;
-                    PassGraph* n = view->resize(pw, ph, &old);
+                    UniquePtr<PassGraph> old, old2d;
+                    PassGraph* n = view->resize(pw, ph, &old, &old2d);
                     if (n) {
                         viewWidth = pw;
                         viewHeight = ph;
-                        present->setPredecessor(1, n);
+                        present->setPredecessor(1, view->last());
                         viewTexture = n->getPass().colorTarget(0);
                         if (old) { retired.pushBack({ ticks + 4, std::move(old) }); }
+                        if (old2d) { retired.pushBack({ ticks + 4, std::move(old2d) }); }
                     }
                 }
                 view->frame(doc->stage(), nullptr);
@@ -121,7 +124,7 @@ namespace yr::tool {
                 else if (capturePhase == 3) { close(); }
                 if (gArgs.frames && capturePhase == 0 && ++frame >= gArgs.frames) {
                     LOGWITH("[host] frames", frame, "done");
-                    PassGraph* n = view->node();
+                    PassGraph* n = view->last();   // 2D 까지 그린 뒤
                     if (gArgs.capture.empty()) { close(); }
                     else if (n && (captureCopy = Graphics::createColorCopyTarget(n->getPass(), 0, CopyTargetKind::BUFFER))) {
                         n->copyColorAfter(0, captureCopy);
@@ -191,6 +194,13 @@ namespace yr::tool {
                 assets->addLoader<MeshAsset>();
                 assets->addLoader<ModelAsset>();
                 assets->addLoader<PipelineDescriptor>();
+                // 2D 장 부품(spec-53 J2D-3)
+                assets->addLoader<Font>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<SpriteSheet>();
+                assets->addLoader<SpriteAnimation>();
+                assets->addLoader<TileSet>();
+                assets->addLoader<TileMap>();
                 view = makeUnique<StageView>();
                 if (!view->create()) { LOGERROR("[host] stage view"); return false; }
                 {
@@ -212,13 +222,13 @@ namespace yr::tool {
                 // 편집 표식 없이(게임이 돎)
                 doc = makeUnique<StageDoc>();
 #ifdef YR_EXPORT_GAME
-                if (!doc->create(&view->scene(), assets.get(), +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); }, false)) {
+                if (!doc->create(&view->scene(), &view->scene2d(), &view->sprite(), assets.get(), +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); }, false)) {
                     LOGERROR("[host] stage registry");
                     return false;
                 }
                 doc->setAssetsDir(gArgs.assets);
 #else
-                if (!doc->create(&view->scene(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }
+                if (!doc->create(&view->scene(), &view->scene2d(), &view->sprite(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }
                 doc->setAssetsDir(project.assetsPath());
 #endif
                 String error;

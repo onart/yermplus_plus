@@ -201,6 +201,7 @@ gpu	lighting_cluster	-	-	0.002	0	0	-	-	block=lighting,env=YR_LIGHT_CLUSTERS=1,an
 tool	capture	-	-	-	-	-	-	-	-	툴 캡처(T1~T3): 레이아웃 × 툴 백엔드 셋 두 번·vulkan 대조, stage·stagepick
 tool	hot_reload	-	-	-	-	-	-	-	-	툴 다시 읽기(T4), 백엔드 셋
 tool	cli_mcp	-	-	-	-	-	-	-	-	툴 CLI·파이프·MCP(T7), vulkan
+tool	stage2d	-	-	-	-	-	-	-	-	툴 2D 장(spec-53 J2D-3): 일괄 모드로 2D 만 든 장 열어 캡처(도형 픽셀 자리)·rotation 각도 힌트·배열 칸 {list, values}·setField 고쳐 저장 → 다시 열어 값·그림 같음, vulkan
 tool	journal	-	-	-	-	-	-	-	-	툴 장 저널(T6): 저장 = 이어 붙이기·다시 하기·거꾸로 줄·정리·바뀜 신호, vulkan
 tool	export	-	-	-	-	-	-	-	-	툴 게임 내보내기(T8): --export → 산출 폴더·내보낸 exe 캡처·다시 내보내기·실패 그대로, vulkan(VS 필요, 첫 회 엔진 Release 빌드 수 분)
 tool	dynamic	-	-	-	-	-	-	-	manual	툴 동적 꼴(T5) — windows-dynamic-debug 빌드와 VS 게임 빌드가 있어야 함

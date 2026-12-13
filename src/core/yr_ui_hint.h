@@ -14,6 +14,7 @@
 //   UiText             String
 //   UiTrigger          트리거(M 의 버튼). 장 칸 형식에는 없어 장 칸에 쓰면 컴파일 오류
 //   UiColor            vec4(선형 RGBA, 표시는 sRGB)
+//   UiAngle            float(라디안 저장, 표시·입력은 도 — spec-53 J2D-3). Debug Parameter 에는 아직 없음
 // 힌트가 없으면(DEFAULT) 편집기가 형식별 기본을 씁니다(숫자 입력칸·체크·벡터 칸 여럿·쿼터니언은 오일러·문자열 입력칸·enum 드롭다운 등).
 // 힌트는 게임 빌드에도 늘 남습니다(칸마다 작은 구조체 하나 — 사용자 2026-11-13).
 
@@ -36,6 +37,7 @@ namespace yr {
         TEXT,
         TRIGGER,
         COLOR,
+        ANGLE,
     };
 
     /// 칸 기술에 붙는 힌트 값. min·max·step 은 SLIDER 만 씁니다.
@@ -79,6 +81,11 @@ namespace yr {
         static constexpr UiHintKind KIND = UiHintKind::COLOR;
     };
 
+    /// 각도(float 라디안, 편집기는 도로 보임).
+    struct UiAngle {
+        static constexpr UiHintKind KIND = UiHintKind::ANGLE;
+    };
+
     /// 범위를 든 값(spec-11 M1 — 슬라이더의 최소·최대·단계는 꼬리표가 아니라 값 타입이 듭니다). Debug Parameter 의 UiSlider 는
     /// Ranged<int32_t·uint32_t·float> 에만 맞습니다(장 칸의 UiSlider 짝 규칙은 위 UiHintFits 그대로). step 0 이면 끊김 없음.
     template<class T> struct Ranged {
@@ -113,6 +120,9 @@ namespace yr {
     };
     template<class U> struct UiHintFits<UiColor, U> {
         static constexpr bool value = std::is_same_v<U, vec4>;
+    };
+    template<class U> struct UiHintFits<UiAngle, U> {
+        static constexpr bool value = std::is_same_v<U, float>;
     };
 
     /// 꼬리표 → 런타임 값.

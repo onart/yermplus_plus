@@ -190,11 +190,20 @@ namespace yr::tool {
             if (v.kind == StageValue::Kind::BOOL) { return v.flag; }
             if (v.kind == StageValue::Kind::STRING) { return ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text.clone()).cStr(); }
             if (v.kind == StageValue::Kind::REF || v.kind == StageValue::Kind::ENTITY) { return ("@" + v.text).cStr(); }
+            if (v.kind == StageValue::Kind::LIST) {
+                // 배열 칸(spec-53): 명령의 setField 와 같은 {"list": 너비, "values": [펼친 수]}
+                Json o = Json::object();
+                o["list"] = int64_t(v.count);
+                Json a = Json::array();
+                for (const double x : v.list) { a.pushBack(x); }
+                o["values"] = std::move(a);
+                return o;
+            }
             return nullptr;
         };
         const char* typeNames[] = { "bool", "int32", "uint32", "float", "vec2", "vec3", "vec4", "quat", "string", "enum", "node_ref", "asset",
                                     "float_array", "vec2_array", "vec4_array" };
-        const char* hintNames[] = { "default", "slider", "input", "check", "dropdown", "text", "trigger", "color" };
+        const char* hintNames[] = { "default", "slider", "input", "check", "dropdown", "text", "trigger", "color", "angle" };
         auto fieldJson = [&](const StageFieldDesc& f) {
             Json d = Json::object();
             d["name"] = f.name.cStr();

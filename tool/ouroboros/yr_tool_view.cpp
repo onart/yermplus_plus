@@ -2,6 +2,7 @@
 
 #include "../../src/core/yr_log.h"
 #include "../../src/scene/yr_stage_scene.h"
+#include "../../src/scene/yr_stage_scene2d.h"
 
 #include <cmath>
 #include "../../src/core/yr_unique_ptr.h"
@@ -12,6 +13,7 @@ namespace yr::tool {
 
     StageView::~StageView() {
         if (node_) { view_.removeTarget(node_.get()); }
+        if (node2d_) { view2d_.removeTarget(node2d_.get()); }
     }
 
     bool StageView::create() {
@@ -34,10 +36,15 @@ namespace yr::tool {
         fallback_.setLocalRotation(quat::fromEuler(3.14159265f, std::atan2(3.0f, 6.0f), 0.0f));
         view_.camera.attachTo(&fallback_);
         view_.setPerspective(1.04719755f, 0.1f, INFINITY);
+        if (!sprite_.create()) {
+            LOGERROR("[tool] view: SpritePipeline", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+            return false;
+        }
+        view2d_.addScene(&scene2d_);
         return true;
     }
 
-    PassGraph* StageView::resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old) {
+    PassGraph* StageView::resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old, UniquePtr<PassGraph>* old2d) {
         RenderPassCreationOptions o;
         o.width = width;
         o.height = height;
@@ -53,24 +60,53 @@ namespace yr::tool {
             LOGERROR("[tool] viewport pass", width, height, unsigned(Graphics::lastResult()));
             return nullptr;
         }
-        // 보기는 패스 핸들로 노드를 찾으므로 노드째 바꿈
-        if (node_) { view_.removeTarget(node_.get()); }
-        UniquePtr<PassGraph> fresh = makeUnique<PassGraph>(pass);
-        if (!view_.addTarget(fresh.get(), 0, lit_.passes(), LitPipeline::PASS_COUNT)) {
-            LOGERROR("[tool] viewport addTarget");
-            if (node_) { view_.addTarget(node_.get(), 0, lit_.passes(), LitPipeline::PASS_COUNT); }
+        // 2D: 3D 패스의 색을 빌려 이어 그림(깊이 없음)
+        RenderPassCreationOptions o2;
+        o2.width = width;
+        o2.height = height;
+        o2.color[0].format = TextureFormat::RGBA8_UNORM;
+        o2.color[0].load = LoadOp::LOAD;
+        o2.color[0].sampledAfter = true;
+        o2.color[0].copySource = true;
+        o2.color[0].shareFrom = pass;
+        o2.color[0].shareIndex = 0;
+        RenderPass pass2d = Graphics::createRenderPass(o2);
+        if (!pass2d) {
+            LOGERROR("[tool] viewport 2D pass", width, height, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return nullptr;
         }
+        // 보기는 패스 핸들로 노드를 찾으므로 노드째 바꿈
+        if (node_) { view_.removeTarget(node_.get()); }
+        if (node2d_) { view2d_.removeTarget(node2d_.get()); }
+        UniquePtr<PassGraph> fresh = makeUnique<PassGraph>(pass);
+        UniquePtr<PassGraph> fresh2d = makeUnique<PassGraph>(pass2d);
+        if (!view_.addTarget(fresh.get(), 0, lit_.passes(), LitPipeline::PASS_COUNT) ||
+            !view2d_.addTarget(fresh2d.get(), 0, &sprite_.pass(), 1)) {
+            LOGERROR("[tool] viewport addTarget");
+            view_.removeTarget(fresh.get());
+            if (node_) { view_.addTarget(node_.get(), 0, lit_.passes(), LitPipeline::PASS_COUNT); }
+            if (node2d_) { view2d_.addTarget(node2d_.get(), 0, &sprite_.pass(), 1); }
+            return nullptr;
+        }
+        // 2D 노드의 선행: 0 = 2D 보기(addTarget), 1 = 3D 노드
+        fresh2d->setPredecessor(1, fresh.get());
         *old = std::move(node_);
+        *old2d = std::move(node2d_);
         node_ = std::move(fresh);
+        node2d_ = std::move(fresh2d);
         return node_.get();
     }
 
     bool StageView::frame(const Stage& stage, const ToolCamera* tool) {
         const StageCamera* cam = nullptr;
+        const StageCamera2D* cam2d = nullptr;
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView v = stage.nodeView(i);
             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+            if (!cam2d) {
+                const auto c = v.entity.getComponent<StageCamera2D>();
+                if (c && c->rig) { cam2d = c.operator->(); }
+            }
             if (!cam) {
                 const auto c = v.entity.getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
                 if (c && c->transform) { cam = c.operator->(); }
@@ -82,6 +118,17 @@ namespace yr::tool {
             for (RenderItem3D<>* it : r->items) {
                 if (it && !it->getMaterial()) { it->setMaterial(&gray_); }
             }
+        }
+        // 2D 카메라: 장의 첫 Camera2D 의 리그, 없으면 떼어 원점 고정
+        if (cam2d) {
+            if (attached2d_ != cam2d->rig) {
+                cam2d->applyTo(view2d_);
+                attached2d_ = cam2d->rig;
+            }
+        }
+        else if (attached2d_) {
+            view2d_.camera.detach();
+            attached2d_ = nullptr;
         }
         if (tool) {
             tool->apply(&toolTransform_);

@@ -900,7 +900,7 @@ node STAGE_SCENE_2D
   what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)
   needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH FONT_ASSET TEXTURE_ASSET MATERIAL_2D CONTAINERS
   file  src/scene/yr_stage_scene2d.h src/scene/yr_stage_scene2d.cpp
-  test  unit/stage gpu/stage2d
+  test  unit/stage gpu/stage2d tool/stage2d
   work  J2D
 
 node MATERIAL_2D
@@ -994,10 +994,10 @@ node JSON
   work  SD
 
 node UI_HINT
-  what  칸 편집 UI 힌트(장 등록표·Debug Parameter 공용, spec-17 축 4)
+  what  칸 편집 UI 힌트(장 등록표·Debug Parameter 공용, spec-17 축 4 — 각도 UiAngle 은 장 칸만, spec-53 J2D-3)
   needs MATH CONTAINERS
   file  src/core/yr_ui_hint.h
-  work  C
+  work  C J2D
 
 node STAGE_RECORD
   what  장 기록(StageRecord·StageBuilder·키·값, JSON 읽기·쓰기 왕복)
@@ -1244,7 +1244,7 @@ node SCRIPTING_TOOL
   needs CONTAINERS JSON LOG NLOHMANN_JSON
   file  tools/yr_scripting/** src/yr_modules.json src/core/yr_scripting.h
   test  unit/scripting unit/scripting_perf gpu/script tool/cli_mcp tool/export tool/lsp   # 생성 코드를 짓고 쓰는 시험, 성능, 전 대상 굽기(시험 앱), 언어 서버
-  work  JI
+  work  JI J2D
 
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
@@ -1289,10 +1289,11 @@ node FAKE_GFX
 
 # ---------------------------------------------------------------- 저작도구(tool/ouroboros)
 node TOOL_BASE
-  what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더)
-  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE MUTEX MPSC_QUEUE ALGORITHM
+  what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더, 뷰의 2D 이어 그리기 — spec-53 J2D-3)
+  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE SCENE_2D SPRITE STAGE_SCENE_2D MUTEX MPSC_QUEUE ALGORITHM
   file  tool/ouroboros/yr_tool_view.* tool/ouroboros/yr_tool_camera.* tool/ouroboros/yr_tool_overlay.* tool/ouroboros/yr_tool_titlebar.* tool/ouroboros/yr_tool_log.* tool/ouroboros/ui/* tool/ouroboros/shaders/*
-  work  C
+  test  tool/stage2d
+  work  C J2D
 
 node LIGHTLAB
   what  라이팅 실험장 손 앱(spec-27 — samples/lightlab: LabApp·LabCamera·LabMaterial·고정 장·UI)
@@ -1311,10 +1312,10 @@ node TOOL
 
 node TOOL_EDIT
   what  편집(명령·되돌리기·인스펙터·선택·기즈모·ID 패스 고르기·장 편집·저널, T2·T3·T6)
-  needs TOOL_BASE TOOL_PROJECT STAGE STAGE_SCENE LIT_ASSET FUNCTION ALGORITHM
+  needs TOOL_BASE TOOL_PROJECT STAGE STAGE_SCENE STAGE_SCENE_2D UI_HINT LIT_ASSET FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool_command.* tool/ouroboros/yr_tool_inspector.* tool/ouroboros/yr_tool_selection.* tool/ouroboros/yr_tool_gizmo.* tool/ouroboros/yr_tool_idpass.* tool/ouroboros/yr_tool_stage.* tool/ouroboros/yr_tool_journal.*
-  test  tool/capture tool/journal unit/journal
-  work  C
+  test  tool/capture tool/journal unit/journal tool/stage2d
+  work  C J2D
 
 node TOOL_PROJECT
   what  프로젝트·게임 DLL(열기·지켜보기·다시 읽기·동적 꼴, T4·T5)
@@ -1327,8 +1328,8 @@ node TOOL_AUTOMATION
   what  자동화(요청·파이프·MCP·CLI, T7)
   needs TOOL_BASE TOOL_EDIT TOOL_PROJECT MUTEX MPSC_QUEUE FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool_request.* tool/ouroboros/yr_tool_pipe.* tool/ouroboros/yr_tool_mcp.*
-  test  tool/cli_mcp
-  work  C
+  test  tool/cli_mcp tool/stage2d
+  work  C J2D
 
 node TOOL_EXPORT
   what  게임 내보내기(사슬·팩 단계·오래됨 알림·자리 대상 감지, T8 — 정적 Release 게임 exe 는 TOOL_HOST 의 내보낸 꼴)

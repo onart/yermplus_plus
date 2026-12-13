@@ -14,7 +14,12 @@ namespace yrs {
 
     namespace {
 
-        const char* const BUILTIN_PARTS[] = { "yr::StageTransform", "yr::StageRenderItem", "yr::StageLight", "yr::StageOccluder", "yr::StageCamera" };
+        // 3D 다섯(JIc)과 2D 열(spec-53 J2D-3 — 모두 use scene)
+        const char* const BUILTIN_PARTS[] = {
+            "yr::StageTransform", "yr::StageRenderItem", "yr::StageLight", "yr::StageOccluder", "yr::StageCamera",
+            "yr::StageTransform2D", "yr::StageSprite2D", "yr::StageSpriteAnim2D", "yr::StageNineSlice2D", "yr::StageShape2D",
+            "yr::StagePolyline2D", "yr::StagePolygon2D", "yr::StageText2D", "yr::StageTileMap2D", "yr::StageCamera2D",
+        };
 
         bool isBuiltin(const Ty& t, Builtin b) { return t.kind == Ty::Kind::BUILTIN && t.builtin == uint8_t(b); }
         bool isNumeric(const Ty& t) {

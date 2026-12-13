@@ -35,6 +35,7 @@
 #include "../../src/font/yr_font_asset.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_lit_asset.h"
+#include "../../src/scene/yr_stage_scene2d.h"
 #include "../../src/ui/yr_ui_asset.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_draw_list.h"
@@ -1787,6 +1788,12 @@ namespace yr::tool {
                 assets->addLoader<MeshAsset>();
                 assets->addLoader<ModelAsset>();
                 assets->addLoader<PipelineDescriptor>();
+                // 2D 장 부품(spec-53 J2D-3)
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<SpriteSheet>();
+                assets->addLoader<SpriteAnimation>();
+                assets->addLoader<TileSet>();
+                assets->addLoader<TileMap>();
                 registry.add("log-list", [] { return UniquePtr<ui::Element>(new LogList()); });
                 registry.add("title-bar", [] { return UniquePtr<ui::Element>(new TitleBar()); });
 
@@ -1838,7 +1845,7 @@ namespace yr::tool {
                 // 정적 꼴: 툴 exe 에 링크된 등록(C++ 부품 뒤 굽는 스크립트 부품 — spec-37 JIa)
                 const GameParts gameParts = +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); };
 #endif
-                if (!doc->create(&view->scene(), assets.get(), gameParts)) { fail("stage registry"); return false; }
+                if (!doc->create(&view->scene(), &view->scene2d(), &view->sprite(), assets.get(), gameParts)) { fail("stage registry"); return false; }
                 // 요청 바닥(T7): 파이프·배치·MCP 가 같은 처리기로
                 requests = makeUnique<Requests>(*this);
                 requests->humanWaitSeconds = settings.humanWaitSeconds;
@@ -2092,19 +2099,19 @@ namespace yr::tool {
                     if (ev.type == ui::EventType::RESIZE) {
                         if (!(ev.size.x >= 1) || !(ev.size.y >= 1)) { return false; }
                         const uint32_t pw = uint32_t(ev.size.x), ph = uint32_t(ev.size.y);
-                        UniquePtr<PassGraph> old, oldPick, oldMask, oldOverlay;
-                        PassGraph* n = view->resize(pw, ph, &old);
+                        UniquePtr<PassGraph> old, old2d, oldPick, oldMask, oldOverlay;
+                        PassGraph* n = view->resize(pw, ph, &old, &old2d);
                         if (!n) { return false; }
                         PassGraph* mask = maskPass.resize(pw, ph, &oldMask);
                         pickPass.resize(pw, ph, &oldPick);
                         PassGraph* top = overlay.resize(n->getPass(), mask ? mask->getPass() : RenderPass(), &oldOverlay);
-                        if (top) { top->setPredecessor(1, n); }
-                        GfxGraph* last = top ? static_cast<GfxGraph*>(top) : static_cast<GfxGraph*>(n);
+                        if (top) { top->setPredecessor(1, view->last()); }
+                        GfxGraph* last = top ? static_cast<GfxGraph*>(top) : static_cast<GfxGraph*>(view->last());
                         if (present) { present->setPredecessor(1, last); }
                         if (uiNode) { uiNode->setPredecessor(1, last); }
                         if (pickPhase == 1) { pickPhase = 0; }   // 복사 요청은 옛 노드와 함께 버림
                         viewport->setTexture(n->getPass().colorTarget(0));
-                        for (UniquePtr<PassGraph>* o : { &old, &oldPick, &oldMask, &oldOverlay }) {
+                        for (UniquePtr<PassGraph>* o : { &old, &old2d, &oldPick, &oldMask, &oldOverlay }) {
                             if (*o) { retired.pushBack({ ticks + 4, std::move(*o) }); }
                         }
                         return false;
@@ -2861,7 +2868,7 @@ namespace yr::tool {
                             const GameParts parts = +[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); };
 #endif
                             String why;
-                            if (!scratch.create(&view->scene(), assets.get(), parts)) { why = "stage registry"; }
+                            if (!scratch.create(&view->scene(), &view->scene2d(), &view->sprite(), assets.get(), parts)) { why = "stage registry"; }
                             else {
                                 scratch.setAssetsDir(project.assetsPath());
                                 if (scratch.open(f, &why) && scratch.consolidate(&why)) { ++consolidated; }
