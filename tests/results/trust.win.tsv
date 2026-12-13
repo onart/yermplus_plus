@@ -1,183 +1,193 @@
-# testrec_trust=1	platform=win	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156	commit=1a1305c86fcd7216ceaee887b0242525529ac4ac
-# dirty=1	date=2026-12-10T20:41:28
+# testrec_trust=1	platform=win	tree=75731d3375e4871917a30e0f90402ff6096e11e1	commit=8a93939db056373716125463fe645cc041a3c13a
+# dirty=1	date=2026-12-13T12:49:34
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/shadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/sprite	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/shape2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/polyline2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/spriteanim	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/nineslice	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/sprite	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/shape2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/polyline2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
+gpu/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/tilemap	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/tileasset	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/gradient2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/scissor2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/mask2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/hl_lit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/hl_shadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/hl_shadow_horizon	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/hl_shadow_horizon_fragment	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/hl_budget	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/tileasset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/scissor2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/hl_lit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/hl_shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/hl_shadow_horizon	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/hl_shadow_horizon_fragment	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/hl_budget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
 gpu/hlperf	excluded	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	기본 제외(perf)
-gpu/glyph	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/glyph	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ktx2	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/gbuffer	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/gbuffer_tm	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/lighting	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/lighting_tm	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/deferred_tm	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/subpass	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/gbuffer	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/gbuffer_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/lighting	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/deferred_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/ui	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/inputgen	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/inputreplay	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/litreset	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/gpuprofile	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/gpuprofile	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/viewray	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/proxybox	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/rayquery	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/rtshadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/rtmask	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/rtmaskpath	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/rtmaskgi	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/debugparam	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 7
+gpu/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 8
+gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/textarea	stale	5ef232e6d150	94ec503b5921+	2026-12-10	-	suite 줄 바뀜
+gpu/textareainput	stale	5ef232e6d150	94ec503b5921+	2026-12-10	-	suite 줄 바뀜
+gpu/litreset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 2
+gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/rayquery	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/rtshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/rtmask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/rtmaskpath	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/rtmaskgi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/storagecopy	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/seedfill	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/seedfill_gather	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/seedfill_gauss	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/seedfill_fl	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/seedfill_pullpush	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/storagearray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/storagecopy	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/seedfill	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/seedfill_gather	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/seedfill_gauss	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/seedfill_fl	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/seedfill_pullpush	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 0f25854c)
+gpu/linefillperf	excluded	-	-	-	-	기본 제외(perf)
+gpu/linewarp	stale	-	-	-	-	기록 없음(줄 넣은 커밋 3d7561ee)
+gpu/lineaffine	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cdfdd039)
 gpu/seedfillperf	excluded	-	-	-	-	기본 제외(perf)
-gpu/setdisturb	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/drawindirect	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/dispatchindirect	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/dispatchindirect_samenode	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/indirectcull	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/indirectcull_fallback	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/texturetable	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/tableset	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/drawindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/dispatchindirect_samenode	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/indirectcull	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/indirectcull_fallback	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/texturetable	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/tableset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
 gpu/indirectperf	excluded	caf4c8568330	b452e6cc4e3e	2026-11-29	-	기본 제외(perf)
-gpu/safearea	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/intformat	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/limits	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/temporal	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/taa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/depthpyramid	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/texturetarget	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/mipgen	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/mipgen_draw	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/texupdate	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/stencilread	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/readbackorder	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/depthpyramid_nearest	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssaolit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssaolit_deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssaolit_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssaolit_deferred_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssr	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssrlit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssrlit_deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssrlit_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssrlit_deferred_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssrlit_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/ssrlit_deferred_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactshadow	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactlit	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactlit_deferred	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactlit_probe	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactlit_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactlit_deferred_ao	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/contactlit_ao_ssr	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/motionvec	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/reproject	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/screenmsaa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/safearea	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
+gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/taa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/depthpyramid	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/texturetarget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
+gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/mipgen_draw	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
+gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/readbackorder	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/ssaolit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/ssaolit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssaolit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssaolit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/ssrlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/ssrlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssrlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssrlit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssrlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/ssrlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/contactshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/contactlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/contactlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/contactlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/contactlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/contactlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/contactlit_ao_ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/motionvec	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/reproject	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/screenmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/mesh_flat	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/mesh_expand	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/datamesh	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/msaa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/msaaresolve	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/chainmsaa	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/chainmsaa_unmerged	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/mesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
+gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
+gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
+gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/script	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/probesynth	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/probegi	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-gpu/probeconv	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/stage2d	ran	75731d3375e4	8a93939db056+	2026-12-13	-	이 트리에서 돎
+gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/spriteanim	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/camera2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/vectrace/vectrace.cmake samples/waitclock/sources.cmake (유예 커밋 ca6953d925da+)
-unit/nineslice	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/mask2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/hl_tiles	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/gradient2d	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/tilemap	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/triangulate	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/camera2d	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake (유예 커밋 ca6953d925da+)
+unit/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 68ba6eb0)
+unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 4
+unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
 unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
 unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/random	deferred	f050739a3f97	f82f94757b58+	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/behavior	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/timeline	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/behavior	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/timeline	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 1
 unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/depthload	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake (유예 커밋 ca6953d925da+)
-unit/journal	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/export	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/inttex	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/raymask	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/depthload	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake (유예 커밋 ca6953d925da+)
+unit/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 14
+unit/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 13
+unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 2
+unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
 unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/stage	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/scripting	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/stage	trusted	346ddee2fd31	8a93939db056+	2026-12-13	-	닿는 노드 안 바뀜
+unit/scripting	trusted	346ddee2fd31	8a93939db056+	2026-12-13	-	닿는 노드 안 바뀜
 unit/scripting_perf	excluded	890fc8f03959	6065faa4f368	2026-12-05	-	기본 제외(perf)
-unit/storagetex	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/indirectargs	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/tableslots	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/tableshader	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/tensor	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/indirectargs	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/tableslots	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/tableshader	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
+unit/tensor	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
 unit/containers	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/ownership	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/algorithm	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
 unit/function	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
 unit/time	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
-unit/bitscan	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/waitloop	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/bitscan	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/waitloop	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
 unit/mutex	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/published	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/mpscqueue	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/meta	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/log	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/shaderstrip	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/shaderstrip	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 2
 unit/textconvert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/path	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
 unit/textmirror	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/inputgen	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/inputreplay	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/inputbehavior	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/debugparam	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-unit/updateprofile	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+unit/syntax	deferred	33cc1cdbd87c	29386933b9ef+	2026-12-09	8a93939db056+	BUILD 변경 ← cmake/YrBackend.cmake samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake (유예 커밋 8a93939db056+)
+unit/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	지난 기록이 통과 아님
+unit/inputreplay	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/inputbehavior	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/debugparam	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 2
+unit/updateprofile	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-gpu/lighting_cluster	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/capture	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/hot_reload	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/cli_mcp	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/journal	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/export	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+tool/capture	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 19
+tool/hot_reload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 13
+tool/cli_mcp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 16
+tool/stage2d	ran	75731d3375e4	8a93939db056+	2026-12-13	-	이 트리에서 돎
+tool/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 14
+tool/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 17
 tool/dynamic	excluded	c1a39803c0b2	70c9237e1f58	2026-12-06	-	기본 제외(manual)
-tool/lightlab	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/workmap	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
-tool/lsp	ran	787127c24bd2	1a1305c86fcd+	2026-12-10	-	이 트리에서 돎
+tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 12
+tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
+tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 SCRIPTING_TOOL ← src/yr_modules.json 외 1

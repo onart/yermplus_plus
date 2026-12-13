@@ -1,0 +1,5 @@
+# testrec=1	test=tool/stage2d	platform=win	suite=b8b75be08127
+# own=f7c1a8522ff7	tree=75731d3375e4871917a30e0f90402ff6096e11e1	commit=8a93939db056373716125463fe645cc041a3c13a	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-12-13T12:47:12	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	3323	75731d3375e4	8a93939db056+	2026-12-13
