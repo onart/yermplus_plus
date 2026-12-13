@@ -5,7 +5,7 @@ rem   build.bat           NDEBUG build, then run
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat mut       like release; used by the mutation runner with VM_SRC set
 rem   build.bat debug     /MTd /D_DEBUG (debug iterators); NDEBUG stays so alerts do not break
-rem Engine dependency objs (log, time, containers) are built once into build\unit\scriptvm\MODE\deps
+rem Engine dependency objs (log, time, containers, math) are built once into build\unit\scriptvm\MODE\deps
 rem and reused. yr_script_vm.cpp and the test are rebuilt every time.
 rem Set VM_SRC to compile yr_script_vm.cpp from another directory (mutation copies).
 
@@ -14,7 +14,7 @@ for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=release"
 set "OUT=%ROOT%\build\unit\scriptvm\%MODE%"
-if "%VM_SRC%"=="" set "VM_SRC=%ROOT%\src\core"
+if "%VM_SRC%"=="" set "VM_SRC=%ROOT%\src\script"
 
 rem vcvars once: skip when the caller already ran it (mutation runner).
 if defined VCToolsInstallDir goto :have_vc
@@ -33,7 +33,7 @@ if "%MODE%"=="debug" set "FLAGS=%FLAGS% /Od /MTd /D_DEBUG /D_ITERATOR_DEBUG_LEVE
 
 if not exist "%OUT%\deps\done.txt" (
     if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" || exit /b 1
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\math\yr_math.cpp" || exit /b 1
     echo done> "%OUT%\deps\done.txt"
 )
 

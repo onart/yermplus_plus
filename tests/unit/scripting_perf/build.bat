@@ -19,18 +19,18 @@ set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=
 
 if not exist "%OUT%\deps_tool\done.txt" (
     if not exist "%OUT%\deps_tool\" mkdir "%OUT%\deps_tool"
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
     echo done> "%OUT%\deps_tool\done.txt"
 )
 if not exist "%OUT%\deps\done.txt" (
     if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_thread_pool.cpp" "%ROOT%\src\core\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_thread_pool.cpp" "%ROOT%\src\core\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
     echo done> "%OUT%\deps\done.txt"
 )
 
 rem 1) generator
 if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SRC%" /I"%ROOT%\src\core" "%SRC%\yr_scripting.cpp" "%SRC%\yr_scripting_front.cpp" "%SRC%\yr_scripting_check.cpp" "%SRC%\yr_scripting_emit.cpp" "%SRC%\yr_scripting_lsp.cpp" "%SRC%\yr_scripting_project.cpp" "%SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SRC%" /I"%ROOT%\src\script" /I"%ROOT%\src\core" "%SRC%\yr_scripting.cpp" "%ROOT%\src\script\yr_script_front.cpp" "%ROOT%\src\script\yr_script_check.cpp" "%SRC%\yr_scripting_emit.cpp" "%SRC%\yr_scripting_lsp.cpp" "%SRC%\yr_scripting_project.cpp" "%SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 
 rem 2) math stub (clang-cl) and the unit perf
 set "CLANG=%YR_SCRIPTING_CLANG%"

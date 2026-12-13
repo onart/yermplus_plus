@@ -53,9 +53,13 @@ yr_glob_headers(_font_headers font)
 yr_read_sources(_ui_sources ui)
 yr_glob_headers(_ui_headers ui)
 
+# 스크립트 해석 실행(spec-51). Yrs 프런트엔드(굽기 도구 tools/yr_scripting 와 같은 코드)·바이트코드 컴파일러·VM.
+yr_read_sources(_script_sources script)
+yr_glob_headers(_script_headers script)
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
     ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
-    ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers})
+    ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers} ${_script_sources} ${_script_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.

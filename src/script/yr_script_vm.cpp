@@ -3,8 +3,10 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
-#include "yr_log.h"
-#include "yr_time.h"
+#include "../core/yr_log.h"
+#include "../core/yr_scripting.h"
+#include "../core/yr_time.h"
+#include "../math/yr_math.h"
 
 namespace yr {
 
@@ -74,51 +76,6 @@ namespace yr {
         inline void wrVec(uint64_t* fp, uint16_t s, const float* v, uint32_t n) {
             if (n == 3) { fp[s + 1] = 0; }
             std::memcpy(fp + s, v, n * 4);
-        }
-
-        // ---- 언어 정의 정수 의미
-
-        inline int32_t divI32(int32_t a, int32_t b) {
-            if (b == 0) { return 0; }
-            if (a == INT32_MIN && b == -1) { return INT32_MIN; }
-            return a / b;
-        }
-        inline int32_t modI32(int32_t a, int32_t b) {
-            if (b == 0) { return a; }
-            if (a == INT32_MIN && b == -1) { return 0; }
-            return a % b;
-        }
-        inline int64_t divI64(int64_t a, int64_t b) {
-            if (b == 0) { return 0; }
-            if (a == INT64_MIN && b == -1) { return INT64_MIN; }
-            return a / b;
-        }
-        inline int64_t modI64(int64_t a, int64_t b) {
-            if (b == 0) { return a; }
-            if (a == INT64_MIN && b == -1) { return 0; }
-            return a % b;
-        }
-        inline int32_t f32ToI32(float f) {
-            if (f != f) { return 0; }
-            if (f >= 2147483648.0f) { return INT32_MAX; }
-            if (f <= -2147483648.0f) { return INT32_MIN; }
-            return int32_t(f);
-        }
-        inline uint32_t f32ToU32(float f) {
-            if (f != f || f <= 0.0f) { return 0; }
-            if (f >= 4294967296.0f) { return UINT32_MAX; }
-            return uint32_t(f);
-        }
-        inline int64_t f32ToI64(float f) {
-            if (f != f) { return 0; }
-            if (f >= 9223372036854775808.0f) { return INT64_MAX; }
-            if (f <= -9223372036854775808.0f) { return INT64_MIN; }
-            return int64_t(f);
-        }
-        inline uint64_t f32ToU64(float f) {
-            if (f != f || f <= 0.0f) { return 0; }
-            if (f >= 18446744073709551616.0f) { return UINT64_MAX; }
-            return uint64_t(f);
         }
 
         const char* statusText(ScriptStatus s) {
@@ -263,6 +220,261 @@ namespace yr {
         return true;
     }
 
+    // ---- 기기 캐시 바이트(save·load). 작은 끝 고정, 머리: "YRSB"·형식 판·명령 수·포인터 폭·본문 체크섬, 본문: 원본 해시부터.
+    // 칸에 태그가 없어 검사(finish)는 포인터 칸이 정말 포인터인지 못 봄 — 깨진 바이트는 체크섬이 막음(검사는 그 위의 둘째 울타리).
+
+    namespace {
+        constexpr uint32_t CACHE_MAGIC = 0x42535259u;   // "YRSB"
+        constexpr uint32_t CACHE_FORMAT = 1;
+        /// 머리 4 낱말 뒤 체크섬 자리(바이트).
+        constexpr size_t CACHE_SUM_AT = 16;
+
+        /// FNV-1a 64(본문 체크섬).
+        uint64_t checksum(const uint8_t* p, size_t n) {
+            uint64_t h = 1469598103934665603ull;
+            for (size_t i = 0; i < n; i++) {
+                h ^= p[i];
+                h *= 1099511628211ull;
+            }
+            return h;
+        }
+
+        struct Writer {
+            Array<uint8_t>* out;
+            void bytes(const void* p, size_t n) {
+                const uint8_t* b = static_cast<const uint8_t*>(p);
+                for (size_t i = 0; i < n; i++) { out->pushBack(b[i]); }
+            }
+            void u16(uint16_t v) {
+                const uint8_t b[2] = { uint8_t(v), uint8_t(v >> 8) };
+                bytes(b, 2);
+            }
+            void u32(uint32_t v) {
+                const uint8_t b[4] = { uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24) };
+                bytes(b, 4);
+            }
+            void u64(uint64_t v) {
+                u32(uint32_t(v));
+                u32(uint32_t(v >> 32));
+            }
+            void str(const String& s) {
+                u32(uint32_t(s.size()));
+                bytes(s.data(), s.size());
+            }
+        };
+
+        /// 읽다 모자라면 ok 가 false 가 되고 그 뒤로는 0 을 줌.
+        struct Reader {
+            const uint8_t* p;
+            size_t left;
+            bool ok = true;
+            bool take(void* to, size_t n) {
+                if (!ok || n > left) {
+                    ok = false;
+                    left = 0;
+                    std::memset(to, 0, n);
+                    return false;
+                }
+                std::memcpy(to, p, n);
+                p += n;
+                left -= n;
+                return true;
+            }
+            uint16_t u16() {
+                uint8_t b[2];
+                take(b, 2);
+                return uint16_t(b[0] | (b[1] << 8));
+            }
+            uint32_t u32() {
+                uint8_t b[4];
+                take(b, 4);
+                return uint32_t(b[0]) | (uint32_t(b[1]) << 8) | (uint32_t(b[2]) << 16) | (uint32_t(b[3]) << 24);
+            }
+            uint64_t u64() {
+                const uint64_t lo = u32();
+                return lo | (uint64_t(u32()) << 32);
+            }
+            /// 개수: 남은 바이트를 넘는 수(한 항목이 최소 each 바이트)는 깨진 것으로 봄 — 큰 수로 메모리를 잡지 않게.
+            uint32_t count(size_t each) {
+                const uint32_t n = u32();
+                if (ok && size_t(n) * each > left) {
+                    ok = false;
+                    left = 0;
+                    return 0;
+                }
+                return n;
+            }
+            String str() {
+                const uint32_t n = count(1);
+                String s;
+                if (!ok || n == 0) { return s; }
+                s = String(StringView(reinterpret_cast<const char*>(p), n));
+                p += n;
+                left -= n;
+                return s;
+            }
+        };
+    }
+
+    bool ScriptModule::save(Array<uint8_t>* out) const {
+        out->clear();
+        if (!valid_) { return false; }
+        constexpr uint32_t builtins = ScriptModuleBuilder::BUILTIN_COUNT;
+        for (uint32_t t = builtins; t < types_.size(); t++) {
+            if (!types_[t].struct_) { return false; }
+        }
+        Writer w{ out };
+        w.u32(CACHE_MAGIC);
+        w.u32(CACHE_FORMAT);
+        w.u32(uint32_t(Op::COUNT_));
+        w.u32(uint32_t(sizeof(void*)));
+        w.u64(0);   // 체크섬 — 끝에서 채움
+        w.u64(sourceHash_);
+        w.u32(uint32_t(files_.size()));
+        for (const String& f : files_) { w.str(f); }
+        w.u32(uint32_t(types_.size() - builtins));
+        for (uint32_t t = builtins; t < types_.size(); t++) {
+            const Type& ty = types_[t];
+            w.str(ty.name);
+            w.u32(ty.size);
+            w.u32(ty.align);
+            w.u32(uint32_t(ty.fields.size()));
+            for (const ScriptField& f : ty.fields) {
+                w.u32(f.offset);
+                w.u16(f.type);
+            }
+        }
+        w.u32(uint32_t(constants_.size()));
+        for (uint64_t k : constants_) { w.u64(k); }
+        w.u32(uint32_t(strings_.size()));
+        for (const String& k : strings_) { w.str(k); }
+        w.u32(uint32_t(functions_.size()));
+        for (uint32_t fi = 0; fi < functions_.size(); fi++) {
+            const Function& f = functions_[fi];
+            w.str(f.name);
+            w.u32(f.file);
+            w.u16(f.paramSlots);
+            w.u16(f.frameSlots);
+            w.u16(f.retType);
+            w.u32(uint32_t(f.code.size()));
+            for (uint32_t pc = 0; pc < f.code.size(); pc++) {
+                ScriptOp o = f.code[pc];
+                if (o.op == uint16_t(Op::BREAK)) {
+                    for (const Break& b : breaks_) {
+                        if (b.func == fi && b.pc == pc) { o = b.original; }
+                    }
+                }
+                w.u16(o.op);
+                w.u16(o.a);
+                w.u16(o.b);
+                w.u16(o.c);
+            }
+            w.u32(uint32_t(f.lines.size()));
+            for (const Line& l : f.lines) {
+                w.u32(l.pc);
+                w.u32(l.line);
+            }
+            w.u32(uint32_t(f.live.size()));
+            for (const Live& l : f.live) {
+                w.u32(l.begin);
+                w.u32(l.end);
+                w.u16(l.slot);
+                w.u16(l.type);
+            }
+        }
+        const uint64_t sum = checksum(out->data() + CACHE_SUM_AT + 8, out->size() - CACHE_SUM_AT - 8);
+        for (uint32_t i = 0; i < 8; i++) { (*out)[CACHE_SUM_AT + i] = uint8_t(sum >> (i * 8)); }
+        return true;
+    }
+
+    bool ScriptModule::load(const uint8_t* bytes, size_t size) {
+        *this = ScriptModule();
+        Reader r{ bytes, size };
+        if (r.u32() != CACHE_MAGIC || r.u32() != CACHE_FORMAT || r.u32() != uint32_t(Op::COUNT_) || r.u32() != uint32_t(sizeof(void*)) || !r.ok) {
+            return false;
+        }
+        const uint64_t sum = r.u64();
+        if (!r.ok || checksum(r.p, r.left) != sum) { return false; }
+        ScriptModuleBuilder b;
+        b.setSourceHash(r.u64());
+        const uint32_t files = r.count(4);
+        for (uint32_t i = 0; i < files && r.ok; i++) {
+            const String f = r.str();
+            if (b.file(f.view()) != i) { return false; }   // 겹친 이름(save 는 겹침 없이 씀)
+        }
+        const uint32_t types = r.count(16);
+        Array<ScriptField> fields;
+        for (uint32_t i = 0; i < types && r.ok; i++) {
+            const String name = r.str();
+            const uint32_t tsize = r.u32(), align = r.u32();
+            const uint32_t n = r.count(6);
+            fields.clear();
+            for (uint32_t k = 0; k < n && r.ok; k++) {
+                ScriptField f;
+                f.offset = r.u32();
+                f.type = r.u16();
+                fields.pushBack(f);
+            }
+            if (!r.ok) { return false; }
+            b.structType(name.view(), tsize, align, fields.data(), uint32_t(fields.size()));
+        }
+        const uint32_t constants = r.count(8);
+        for (uint32_t i = 0; i < constants && r.ok; i++) { b.constant(r.u64()); }
+        const uint32_t strings = r.count(4);
+        for (uint32_t i = 0; i < strings && r.ok; i++) { b.string(r.str().view()); }
+        const uint32_t functions = r.count(18);
+        for (uint32_t fi = 0; fi < functions && r.ok; fi++) {
+            const String name = r.str();
+            const uint32_t file = r.u32();
+            const uint16_t params = r.u16(), frame = r.u16(), ret = r.u16();
+            const uint32_t func = b.function(name.view(), file, params, frame, ret);
+            const uint32_t codeCount = r.count(8);
+            Array<ScriptOp> code;
+            for (uint32_t pc = 0; pc < codeCount && r.ok; pc++) {
+                ScriptOp o;
+                o.op = r.u16();
+                o.a = r.u16();
+                o.b = r.u16();
+                o.c = r.u16();
+                code.pushBack(o);
+            }
+            const uint32_t lineCount = r.count(8);
+            Array<Line> lines;
+            for (uint32_t i = 0; i < lineCount && r.ok; i++) {
+                Line l;
+                l.pc = r.u32();
+                l.line = r.u32();
+                lines.pushBack(l);
+            }
+            if (!r.ok) { return false; }
+            // 줄 표는 emit 이 다시 만듦: pc 마다 그 자리 줄로 붙이고, 다시 만든 표가 읽은 표와 같은지 맞댐.
+            uint32_t li = 0, line = 0;
+            for (uint32_t pc = 0; pc < code.size(); pc++) {
+                while (li < lines.size() && lines[li].pc <= pc) { line = lines[li++].line; }
+                if (code[pc].op == uint16_t(Op::BREAK)) { return false; }
+                b.emit(func, Op(code[pc].op), code[pc].a, code[pc].b, code[pc].c, line);
+            }
+            const Function& made = b.m_.functions_[func];
+            if (made.lines.size() != lines.size()) { return false; }
+            for (uint32_t i = 0; i < lines.size(); i++) {
+                if (made.lines[i].pc != lines[i].pc || made.lines[i].line != lines[i].line) { return false; }
+            }
+            const uint32_t liveCount = r.count(12);
+            for (uint32_t i = 0; i < liveCount && r.ok; i++) {
+                const uint32_t begin = r.u32(), end = r.u32();
+                const uint16_t slot = r.u16(), type = r.u16();
+                b.live(func, slot, type, begin, end);
+            }
+        }
+        if (!r.ok || r.left != 0) { return false; }
+        String why;
+        if (!b.finish(this, &why)) {
+            *this = ScriptModule();
+            return false;
+        }
+        return true;
+    }
+
     // ======================================================================== ScriptModuleBuilder
 
     ScriptModuleBuilder::ScriptModuleBuilder() {
@@ -393,6 +605,15 @@ namespace yr {
         return uint32_t(m_.functions_.size() - 1);
     }
 
+    void ScriptModuleBuilder::setFrameSlots(uint32_t func, uint16_t frameSlots) {
+        if (func >= m_.functions_.size()) {
+            failed_ = true;
+            failReason_ = "frame of missing function";
+            return;
+        }
+        m_.functions_[func].frameSlots = frameSlots;
+    }
+
     uint32_t ScriptModuleBuilder::emit(uint32_t func, ScriptOpcode op, uint16_t a, uint16_t b, uint16_t c, uint32_t line) {
         if (func >= m_.functions_.size()) {
             failed_ = true;
@@ -494,7 +715,7 @@ namespace yr {
                     case Op::EQ_I64: case Op::NE_I64: case Op::LT_I64: case Op::LE_I64: case Op::LT_U64: case Op::LE_U64:
                     case Op::ADD_F32: case Op::SUB_F32: case Op::MUL_F32: case Op::DIV_F32:
                     case Op::EQ_F32: case Op::NE_F32: case Op::LT_F32: case Op::LE_F32:
-                    case Op::ADD_V2: case Op::SUB_V2: case Op::MUL_V2: case Op::DIV_V2: case Op::SCALE_V2:
+                    case Op::ADD_V2: case Op::SUB_V2: case Op::MUL_V2: case Op::DIV_V2: case Op::SCALE_V2: case Op::DIVS_V2:
                         ok = in(o.a, 1) && in(o.b, 1) && in(o.c, 1);
                         break;
                     case Op::NEG_I32: case Op::NOT_I32: case Op::NEG_I64: case Op::NOT_I64: case Op::NEG_F32: case Op::NEG_V2: case Op::NOT_B:
@@ -509,8 +730,11 @@ namespace yr {
                     case Op::ADD_V4: case Op::SUB_V4: case Op::MUL_V4: case Op::DIV_V4:
                         ok = in(o.a, 2) && in(o.b, 2) && in(o.c, 2);
                         break;
+                    case Op::QMUL: case Op::QROT:
+                        ok = in(o.a, 2) && in(o.b, 2) && in(o.c, 2);
+                        break;
                     case Op::NEG_V3: case Op::NEG_V4: ok = in(o.a, 2) && in(o.b, 2); break;
-                    case Op::SCALE_V3: case Op::SCALE_V4: ok = in(o.a, 2) && in(o.b, 2) && in(o.c, 1); break;
+                    case Op::SCALE_V3: case Op::SCALE_V4: case Op::DIVS_V3: case Op::DIVS_V4: ok = in(o.a, 2) && in(o.b, 2) && in(o.c, 1); break;
                     case Op::ADDR: ok = in(o.a, 1) && o.b < frame; break;
                     case Op::LDB: ok = o.c > 0 && in(o.a, slotsOf(o.c)) && in(o.b, 1); break;
                     case Op::STB: ok = o.c > 0 && in(o.a, 1) && in(o.b, slotsOf(o.c)); break;
@@ -684,6 +908,15 @@ namespace yr {
             wrVec(fp, ins.a, x, N); \
             break; \
         }
+#define YR_VDIVS(N) \
+        { \
+            float x[4]; \
+            rdVec(fp, ins.b, x, N); \
+            const float k = rdF32(fp, ins.c); \
+            for (uint32_t i = 0; i < N; i++) { x[i] = x[i] / k; } \
+            wrVec(fp, ins.a, x, N); \
+            break; \
+        }
 #define YR_VSCALE(N) \
         { \
             float x[4]; \
@@ -721,8 +954,8 @@ namespace yr {
                 case Op::ADD_I32: YR_BIN(rdU32, wrU32, x + y)
                 case Op::SUB_I32: YR_BIN(rdU32, wrU32, x - y)
                 case Op::MUL_I32: YR_BIN(rdU32, wrU32, x * y)
-                case Op::DIV_I32: YR_BIN(rdI32, wrU32, uint32_t(divI32(x, y)))
-                case Op::MOD_I32: YR_BIN(rdI32, wrU32, uint32_t(modI32(x, y)))
+                case Op::DIV_I32: YR_BIN(rdI32, wrU32, uint32_t(::yr::scripting::div(x, y)))
+                case Op::MOD_I32: YR_BIN(rdI32, wrU32, uint32_t(::yr::scripting::mod(x, y)))
                 case Op::DIV_U32: YR_BIN(rdU32, wrU32, y == 0 ? 0u : x / y)
                 case Op::MOD_U32: YR_BIN(rdU32, wrU32, y == 0 ? x : x % y)
                 case Op::AND_I32: YR_BIN(rdU32, wrU32, x & y)
@@ -743,8 +976,8 @@ namespace yr {
                 case Op::ADD_I64: YR_BIN(rdU64, wrU64, x + y)
                 case Op::SUB_I64: YR_BIN(rdU64, wrU64, x - y)
                 case Op::MUL_I64: YR_BIN(rdU64, wrU64, x * y)
-                case Op::DIV_I64: YR_BIN(rdI64, wrU64, uint64_t(divI64(x, y)))
-                case Op::MOD_I64: YR_BIN(rdI64, wrU64, uint64_t(modI64(x, y)))
+                case Op::DIV_I64: YR_BIN(rdI64, wrU64, uint64_t(::yr::scripting::div(x, y)))
+                case Op::MOD_I64: YR_BIN(rdI64, wrU64, uint64_t(::yr::scripting::mod(x, y)))
                 case Op::DIV_U64: YR_BIN(rdU64, wrU64, y == 0 ? uint64_t(0) : x / y)
                 case Op::MOD_U64: YR_BIN(rdU64, wrU64, y == 0 ? x : x % y)
                 case Op::AND_I64: YR_BIN(rdU64, wrU64, x & y)
@@ -790,6 +1023,27 @@ namespace yr {
                 case Op::DIV_V4: YR_VEC(4, x[i] / y[i])
                 case Op::NEG_V4: YR_VNEG(4)
                 case Op::SCALE_V4: YR_VSCALE(4)
+                case Op::DIVS_V2: YR_VDIVS(2)
+                case Op::DIVS_V3: YR_VDIVS(3)
+                case Op::DIVS_V4: YR_VDIVS(4)
+                case Op::QMUL: {
+                    yr::quat q, r;
+                    rdVec(fp, ins.b, q.entry, 4);
+                    rdVec(fp, ins.c, r.entry, 4);
+                    const yr::quat qr = q * r;
+                    wrVec(fp, ins.a, qr.entry, 4);
+                    break;
+                }
+                case Op::QROT: {
+                    yr::quat q;
+                    float v[4];
+                    rdVec(fp, ins.b, q.entry, 4);
+                    rdVec(fp, ins.c, v, 3);
+                    const yr::vec3 r = q.rotate(yr::vec3(v[0], v[1], v[2]));
+                    const float o[3] = { r.x, r.y, r.z };
+                    wrVec(fp, ins.a, o, 3);
+                    break;
+                }
 
                 case Op::NOT_B: wrBool(fp, ins.a, !rdBool(fp, ins.b)); break;
 
@@ -797,10 +1051,10 @@ namespace yr {
                 case Op::U32_F32: wrF32(fp, ins.a, float(rdU32(fp, ins.b))); break;
                 case Op::I64_F32: wrF32(fp, ins.a, float(rdI64(fp, ins.b))); break;
                 case Op::U64_F32: wrF32(fp, ins.a, float(rdU64(fp, ins.b))); break;
-                case Op::F32_I32: wrU32(fp, ins.a, uint32_t(f32ToI32(rdF32(fp, ins.b)))); break;
-                case Op::F32_U32: wrU32(fp, ins.a, f32ToU32(rdF32(fp, ins.b))); break;
-                case Op::F32_I64: wrU64(fp, ins.a, uint64_t(f32ToI64(rdF32(fp, ins.b)))); break;
-                case Op::F32_U64: wrU64(fp, ins.a, f32ToU64(rdF32(fp, ins.b))); break;
+                case Op::F32_I32: wrU32(fp, ins.a, uint32_t(::yr::scripting::toInt32(rdF32(fp, ins.b)))); break;
+                case Op::F32_U32: wrU32(fp, ins.a, ::yr::scripting::toUint32(rdF32(fp, ins.b))); break;
+                case Op::F32_I64: wrU64(fp, ins.a, uint64_t(::yr::scripting::toInt64(rdF32(fp, ins.b)))); break;
+                case Op::F32_U64: wrU64(fp, ins.a, ::yr::scripting::toUint64(rdF32(fp, ins.b))); break;
                 case Op::I32_I64: wrU64(fp, ins.a, uint64_t(int64_t(rdI32(fp, ins.b)))); break;
                 case Op::U32_U64: wrU64(fp, ins.a, uint64_t(rdU32(fp, ins.b))); break;
                 case Op::I64_I32: wrU32(fp, ins.a, uint32_t(rdU64(fp, ins.b))); break;
@@ -1009,6 +1263,7 @@ namespace yr {
 #undef YR_VEC
 #undef YR_VNEG
 #undef YR_VSCALE
+#undef YR_VDIVS
 
     abort:
         unwind(m, why, livePc, reportPc, budget);

@@ -1,5 +1,5 @@
-#ifndef YR_SCRIPTING_FRONT_H_
-#define YR_SCRIPTING_FRONT_H_
+#ifndef YR_SCRIPT_FRONT_H_
+#define YR_SCRIPT_FRONT_H_
 
 // yr_scripting 프런트엔드(spec-37 JIa — 선언 부분). .yrs 글을 읽어 선언 표(Unit)를 만들고, 다 읽은 뒤 이름·타입을 풀어 검사합니다.
 // JIc(몸체 → C++)·JId(언어 서버)가 같은 프런트엔드를 이어 씁니다.
@@ -30,10 +30,10 @@
 // C++ 이름은 그대로 온 이름(yr::…)으로 적습니다. 스크립트 이름(부품·struct·enum·using)은 namespace 없이 단위들 사이에서 겹치지 않아야 합니다.
 
 #include <cstdint>
-#include "yr_array.h"
-#include "yr_string.h"
-#include "yr_scripting_body.h"
-#include "yr_scripting_stub.h"
+#include "../core/yr_array.h"
+#include "../core/yr_string.h"
+#include "yr_script_body.h"
+#include "yr_script_stub.h"
 
 namespace yrs {
 
@@ -161,7 +161,7 @@ namespace yrs {
         Array<SourceFile> files;
         /// 파일 순, 파일 안 적힌 순. 각 선언이 어느 파일인지는 pos.file.
         Array<Decl> decls;
-        /// 몸체 마디(JIc, yr_scripting_body.h). functions 는 메서드(owner = decls 번호)와 자유 함수(owner = NONE).
+        /// 몸체 마디(JIc, yr_script_body.h). functions 는 메서드(owner = decls 번호)와 자유 함수(owner = NONE).
         Array<Function> functions;
         Array<Lambda> lambdas;
         Array<Stmt> stmts;
@@ -204,7 +204,7 @@ namespace yrs {
     bool parseFile(StringView text, StringView path, StringView rel, Unit* unit, Array<Diag>* diags, uint32_t buildUnit = 0, bool recover = false);
     /// 모든 파일을 읽은 뒤 이름을 풀고 검사합니다(이름 겹침·모르는 타입·값 순환·힌트 짝·초깃값·칸 이름, 그 뒤 몸체 — checkBodies). 하나라도 틀리면 false.
     bool resolve(Unit* unit, Array<Diag>* diags);
-    /// 몸체 검사(yr_scripting_check.cpp, JIc): 식 타입·값 의미(이동·clone·이동 뒤 읽기)·const·수명 훅 꼴·엔진 모듈 시그니처. resolve 가 부릅니다.
+    /// 몸체 검사(yr_script_check.cpp, JIc): 식 타입·값 의미(이동·clone·이동 뒤 읽기)·const·수명 훅 꼴·엔진 모듈 시그니처. resolve 가 부릅니다.
     bool checkBodies(Unit* unit, Array<Diag>* diags);
     /// 타입 이름 하나를 풉니다(t->name·arg·pos — scopeDecl 은 안쪽 using 을 찾을 선언, 없으면 NONE). 틀리면 diags 에 적고 false.
     bool resolveTypeName(Unit* unit, TypeRef* t, uint32_t scopeDecl, Array<Diag>* diags);
@@ -217,4 +217,4 @@ namespace yrs {
     const char* intTypeName(IntType t);
 }
 
-#endif // YR_SCRIPTING_FRONT_H_
+#endif // YR_SCRIPT_FRONT_H_

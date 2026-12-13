@@ -35,13 +35,16 @@ endif()
 
 set(YRSC_ENGINE_CORE ${CMAKE_CURRENT_LIST_DIR}/../../src/core)
 get_filename_component(YRSC_ENGINE_CORE ${YRSC_ENGINE_CORE} ABSOLUTE)
+# 프런트엔드(읽기·검사)는 엔진 런타임과 같은 코드(spec-51 JR3 — src/script)
+get_filename_component(YRSC_ENGINE_SCRIPT ${YRSC_ENGINE_CORE}/../script ABSOLUTE)
 
 add_executable(yr_scripting
     yr_scripting.cpp
-    yr_scripting_front.cpp
-    yr_scripting_front.h
-    yr_scripting_body.h
-    yr_scripting_check.cpp
+    ${YRSC_ENGINE_SCRIPT}/yr_script_front.cpp
+    ${YRSC_ENGINE_SCRIPT}/yr_script_front.h
+    ${YRSC_ENGINE_SCRIPT}/yr_script_body.h
+    ${YRSC_ENGINE_SCRIPT}/yr_script_check.cpp
+    ${YRSC_ENGINE_SCRIPT}/yr_script_stub.h
     yr_scripting_emit.cpp
     yr_scripting_emit.h
     yr_scripting_lsp.cpp
@@ -57,7 +60,7 @@ add_executable(yr_scripting
     ${YRSC_ENGINE_CORE}/yr_published.cpp
     ${YRSC_ENGINE_CORE}/yr_string.cpp
 )
-target_include_directories(yr_scripting PRIVATE ${YRSC_ENGINE_CORE})
+target_include_directories(yr_scripting PRIVATE ${YRSC_ENGINE_SCRIPT} ${YRSC_ENGINE_CORE})
 target_include_directories(yr_scripting SYSTEM PRIVATE ${YRSC_ENGINE_CORE}/../../externals)   # nlohmann_json/json.hpp(스텁의 SAX)
 if(MSVC)
     target_compile_options(yr_scripting PRIVATE /W4 /EHs-c- /external:anglebrackets /external:W0)

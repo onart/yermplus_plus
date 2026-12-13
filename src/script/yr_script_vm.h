@@ -39,8 +39,8 @@
 //
 // 스레드: ScriptVm 하나는 한 스레드에서만. ScriptModule 은 setBreak 중이 아니면 여러 VM 이 함께 읽어도 됩니다.
 
-#include "yr_array.h"
-#include "yr_string.h"
+#include "../core/yr_array.h"
+#include "../core/yr_string.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -79,10 +79,12 @@ namespace yr {
         ADD_F32, SUB_F32, MUL_F32, DIV_F32, NEG_F32,
         EQ_F32, NE_F32, LT_F32, LE_F32,
 
-        // vec2·vec3·vec4(성분마다). SCALE: s[a] = s[b] * float s[c]. 칸 폭: V2 1·V3 2·V4 2.
-        ADD_V2, SUB_V2, MUL_V2, DIV_V2, NEG_V2, SCALE_V2,
-        ADD_V3, SUB_V3, MUL_V3, DIV_V3, NEG_V3, SCALE_V3,
-        ADD_V4, SUB_V4, MUL_V4, DIV_V4, NEG_V4, SCALE_V4,
+        // vec2·vec3·vec4(성분마다 — quat 의 + - 단항 - 도 V4). SCALE: s[a] = s[b] * float s[c], DIVS: s[a] = s[b] / float s[c]. 칸 폭: V2 1·V3 2·V4 2.
+        ADD_V2, SUB_V2, MUL_V2, DIV_V2, NEG_V2, SCALE_V2, DIVS_V2,
+        ADD_V3, SUB_V3, MUL_V3, DIV_V3, NEG_V3, SCALE_V3, DIVS_V3,
+        ADD_V4, SUB_V4, MUL_V4, DIV_V4, NEG_V4, SCALE_V4, DIVS_V4,
+        /// quat: QMUL s[a] = s[b] * s[c](해밀턴 곱), QROT vec3 s[a] = quat s[b] 로 vec3 s[c] 를 돌림(yr::quat::rotate — 굽기와 같은 코드).
+        QMUL, QROT,
 
         /// bool: s[a] = !s[b]
         NOT_B,
@@ -205,6 +207,16 @@ namespace yr {
         uint32_t findFunction(StringView name) const;
         /// 함수 func 의 pc 자리에 중단을 끼우거나(on) 뺌. 자리가 없으면 false. 이미 그 상태면 true.
         bool setBreak(uint32_t func, uint32_t pc, bool on);
+        /// 원본 해시(컴파일러가 적음 — 기기 캐시가 원본이 그대로인지 맞대는 데 씀).
+        uint64_t sourceHash() const { return sourceHash_; }
+
+        /// 기기 캐시용 바이트(spec-51 JR3 — 내부 꼴, 판 호환 없음). 끼운 중단은 원래 명령으로 씁니다.
+        /// 내장 말고 네이티브 타입이 든 모듈은 아직 못 씀(false — 엔진 타입 이름 묶기는 JR4).
+        bool save(Array<uint8_t>* out) const;
+        /// save 한 바이트를 읽어 다시 검사(finish 와 같은 검사)까지 마칩니다. 머리(형식 판·명령 수·포인터 폭)가 다르거나
+        /// 본문 체크섬이 어긋나거나(깨짐) 검사에 걸리면 false 이고 이 모듈은 빈 채(valid() false)가 됩니다.
+        /// 체크섬은 우연한 깨짐을 막을 뿐 일부러 고친 바이트를 막지는 못함 — 캐시는 기기 안 원본에서 지은 것만 믿음.
+        bool load(const uint8_t* bytes, size_t size);
 
     private:
         friend class ScriptVm;
@@ -258,6 +270,7 @@ namespace yr {
         Array<String> strings_;
         Array<String> files_;
         Array<Break> breaks_;
+        uint64_t sourceHash_ = 0;
         bool valid_ = false;
     };
 
@@ -280,6 +293,8 @@ namespace yr {
         uint32_t string(StringView s);
         /// 함수 머리. 몸은 emit 으로. 반환 타입은 칸 0 부터 놓임(retType 의 칸 수 ≤ frameSlots).
         uint32_t function(StringView name, uint32_t file, uint16_t paramSlots, uint16_t frameSlots, uint16_t retType);
+        /// 함수의 프레임 칸 수를 고침(컴파일러가 함수를 먼저 다 선언하고 몸을 지은 뒤 정할 때).
+        void setFrameSlots(uint32_t func, uint16_t frameSlots);
         /// 명령 하나를 붙이고 그 pc 를 돌려줌. line 이 앞 명령과 다르면 줄 표에 넣음.
         uint32_t emit(uint32_t func, ScriptOpcode op, uint16_t a, uint16_t b, uint16_t c, uint32_t line);
         /// imm 을 쓰는 명령(LOADI·LOADK·STR_K·점프).
@@ -290,10 +305,13 @@ namespace yr {
         uint32_t here(uint32_t func) const;
         /// 파괴 표 한 줄: 칸 slot 의 비싼 값이 [begin, end) 에서 산다(begin = 지은 명령 + 1, end = 부순 명령 + 1).
         void live(uint32_t func, uint16_t slot, uint16_t type, uint32_t begin, uint32_t end);
+        /// 원본 해시(ScriptModule::sourceHash).
+        void setSourceHash(uint64_t hash) { m_.sourceHash_ = hash; }
         /// 검사하고 모듈로 옮깁니다(빌더는 비워짐). 실패하면 error 에 첫 까닭.
         bool finish(ScriptModule* out, String* error);
 
     private:
+        friend class ScriptModule;
         ScriptModule m_;
         bool failed_ = false;
         String failReason_;

@@ -7,7 +7,7 @@ namespace yr::ui {
 
     namespace {
         // 낱말 표(바이트 오름차순 — lexSyntaxLine 이 이분 찾기). GLSL 은 4.60·Vulkan GLSL 의 예약어·꼴·내장 변수·내장 함수 가운데 자주 쓰는 것,
-        // JI 는 tools/yr_scripting 의 키워드·기본 꼴(yr_scripting_lsp.cpp KEYWORDS·INT_NAMES, yr_scripting_front.cpp BUILTIN_NAMES)과 clone.
+        // JI 는 tools/yr_scripting 의 키워드·기본 꼴(yr_scripting_lsp.cpp KEYWORDS·INT_NAMES, src/script/yr_script_front.cpp BUILTIN_NAMES)과 clone.
         const SyntaxWord GLSL_WORDS[] = {
             { "abs", SyntaxKind::BUILTIN }, { "accelerationStructureEXT", SyntaxKind::TYPE }, { "acos", SyntaxKind::BUILTIN },
             { "acosh", SyntaxKind::BUILTIN }, { "all", SyntaxKind::BUILTIN }, { "any", SyntaxKind::BUILTIN }, { "asin", SyntaxKind::BUILTIN },

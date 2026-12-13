@@ -6,7 +6,7 @@
 //   C++: 엔진 모듈 스텁의 함수·메서드는 시그니처를 읽을 수 있으면 인자 수·타입을 맞대고, 못 읽거나 단위 C++·데이터 멤버는 그대로 넘김.
 //   수명 훅: update(float, Entity)·onReady(Entity)·onDestroy(Entity), void.
 
-#include "yr_scripting_front.h"
+#include "yr_script_front.h"
 
 #include <cstring>
 

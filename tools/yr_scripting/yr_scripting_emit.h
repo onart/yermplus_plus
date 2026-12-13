@@ -9,7 +9,7 @@
 //                  펼침, 칸 아님은 뺌). 몸은 HardPartsAccess<HardPartsUnit_<단위>>::run(생성 struct 가 꼬리표 템플릿 전체를 friend 로 둠)
 // 다른 굽기 단위의 struct 를 값으로 쓰는 파일 헤더는 그 YRS_LAYOUT_HASH 를 static_assert 로 맞대어 봄(JIb 경계 검사 — 낡은 생성이면 컴파일 오류).
 
-#include "yr_scripting_front.h"
+#include "yr_script_front.h"
 
 namespace yrs {
 

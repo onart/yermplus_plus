@@ -12,7 +12,7 @@
 #endif
 
 #include "yr_json.h"
-#include "yr_scripting_front.h"
+#include "yr_script_front.h"
 #include "yr_scripting_project.h"
 #include "yr_scripting_stub.h"
 

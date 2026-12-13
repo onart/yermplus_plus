@@ -5,11 +5,13 @@
 //   ④ 상한: 단계·깊이·스택·메모리·시간 — 중단 뒤 산 값이 모두 부서지고(생성 수 = 파괴 수) 예산이 0 으로, 보고에 파일:줄·콜 스택, VM 다시 씀.
 //   ⑤ 중단 훅: 끼우면 그 pc 로 불리고 결과 같음, 빼면 안 불림.
 //   ⑥ 검사 거부: 칸 범위·점프·끝 RET 없음·타입·부름·RET 겹침·파괴 표·나쁜 부름.
+//   ⑦ (JR3) quat 곱·회전·vec/float 를 yr_math 와 비트까지, save → load 같은 결과·머리·자르기·비트 뒤집기 거부.
 // 돌연변이 시험은 YR_MUT 갈래를 src 사본에 넣어 같은 시험으로 돌립니다(build.bat mut).
 
-#include "../../../src/core/yr_script_vm.h"
+#include "../../../src/script/yr_script_vm.h"
 #include "../../../src/core/yr_log.h"
 #include "../../../src/core/yr_time.h"
+#include "../../../src/math/yr_math.h"
 
 #include <cmath>
 #include <cstdio>
@@ -1141,6 +1143,171 @@ static void testValidation() {
     }
 }
 
+// ---------------------------------------------------------------- ⑦ JR3: quat·DIVS·save/load
+
+static void testQuatDivs() {
+    std::printf("  quat·divs\n");
+    B b;
+    const uint32_t file = b.file("q.yrs");
+    const uint32_t qm = b.function("qmul", file, 4, 6, B::QUAT);
+    b.emit(qm, Op::QMUL, 4, 0, 2, 1);
+    b.emit(qm, Op::RET, 4, 0, 0, 1);
+    const uint32_t qr = b.function("qrot", file, 4, 6, B::VEC3);
+    b.emit(qr, Op::QROT, 4, 0, 2, 1);
+    b.emit(qr, Op::RET, 4, 0, 0, 1);
+    const Op divs[3] = { Op::DIVS_V2, Op::DIVS_V3, Op::DIVS_V4 };
+    const uint16_t types[3] = { B::VEC2, B::VEC3, B::VEC4 };
+    uint32_t fd[3];
+    for (int w = 0; w < 3; ++w) {
+        const uint16_t sl = w == 0 ? 1 : 2;
+        fd[w] = b.function("vdivs", file, uint16_t(sl + 1), uint16_t(sl * 2 + 1), types[w]);
+        b.emit(fd[w], divs[w], uint16_t(sl + 1), 0, sl, 1);
+        b.emit(fd[w], Op::RET, uint16_t(sl + 1), 0, 0, 1);
+    }
+    ScriptModule m;
+    CHECK(build(b, &m));
+    ScriptVm vm(4096);
+    uint64_t rng = 0x9A7ull;
+    for (int k = 0; k < 300; ++k) {
+        float x[4], y[4];
+        for (int i = 0; i < 4; ++i) {
+            x[i] = float(int32_t(nextRand(&rng) % 2001) - 1000) / 512.0f;
+            y[i] = float(int32_t(nextRand(&rng) % 2001) - 1000) / 256.0f;
+        }
+        yr::quat p, q;
+        std::memcpy(p.entry, x, 16);
+        std::memcpy(q.entry, y, 16);
+        alignas(16) uint64_t args[4];
+        std::memcpy(args, x, 16);
+        std::memcpy(args + 2, y, 16);
+        alignas(16) float r[4] = { 9, 9, 9, 9 };
+        CHECK(vm.call(m, qm, args, sizeof(args), r, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        const yr::quat e = p * q;
+        for (int i = 0; i < 4; ++i) { CHECK(asBits(r[i]) == asBits(e.entry[i])); }
+        alignas(16) float r3[4] = { 9, 9, 9, 9 };
+        CHECK(vm.call(m, qr, args, sizeof(args), r3, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        const yr::vec3 e3 = p.rotate(yr::vec3(y[0], y[1], y[2]));
+        CHECK(asBits(r3[0]) == asBits(e3.x));
+        CHECK(asBits(r3[1]) == asBits(e3.y));
+        CHECK(asBits(r3[2]) == asBits(e3.z));
+        CHECK(r3[3] == 9.0f);   // vec3 결과는 12 바이트만
+        const float kf = k % 50 == 0 ? 0.0f : float(int32_t(nextRand(&rng) % 201) - 100) / 4.0f;
+        for (int w = 0; w < 3; ++w) {
+            const int nComp = w + 2;
+            const uint32_t sl = w == 0 ? 1 : 2;
+            alignas(16) uint64_t sargs[3] = { 0, 0, 0 };
+            std::memcpy(sargs, x, nComp * 4);
+            std::memcpy(sargs + sl, &kf, 4);
+            alignas(16) float rv[4] = { 9, 9, 9, 9 };
+            CHECK(vm.call(m, fd[w], sargs, (sl + 1) * 8, rv, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            // yr_math 의 vec / float 와 같은 값(성분마다 나누기 — 0 이면 ±inf·NaN 그대로)
+            for (int i = 0; i < nComp; ++i) {
+                float ev = 0.0f;
+                if (w == 0) { ev = (yr::vec2(x[0], x[1]) / kf).entry[i]; }
+                else if (w == 1) { const yr::vec3 v3 = yr::vec3(x[0], x[1], x[2]) / kf; ev = i == 0 ? v3.x : i == 1 ? v3.y : v3.z; }
+                else { ev = (yr::vec4(x[0], x[1], x[2], x[3]) / kf).entry[i]; }
+                CHECK(asBits(rv[i]) == asBits(ev));
+            }
+            if (nComp < 4) { CHECK(rv[nComp] == 9.0f); }
+        }
+    }
+}
+
+/// save → load 한 모듈이 같은 결과·같은 해시·같은 줄 표인지, 깨진 바이트는 거부되는지.
+static void testSaveLoad() {
+    std::printf("  save/load\n");
+    B b;
+    b.setSourceHash(0x1234567890ABCDEFull);
+    const uint32_t file = b.file("s.yrs");
+    b.file("t.yrs");
+    const uint32_t kLong = b.string("a string that is clearly longer than the small buffer");
+    const uint32_t kBig = b.constant(0xFEDCBA9876543210ull);
+    const ScriptField pf[] = { { 0, B::I32 }, { 8, B::STRING } };
+    const uint16_t P = b.structType("P", 8 + uint32_t(sizeof(String)), 8, pf, 2);
+    (void)P;
+    const uint32_t sum = sumFn(b, file);
+    const uint32_t fib = fibFn(b, file);
+    // big() → u64 상수
+    const uint32_t big = b.function("big", file, 0, 1, B::U64);
+    b.emitImm(big, Op::LOADK, 0, kBig, 7);
+    b.emit(big, Op::RET, 0, 0, 0, 7);
+    // str() → String: 긴 상수(파괴 표 하나)
+    const uint16_t ss = uint16_t((sizeof(String) + 7) / 8);   // String 칸 수 — 값은 칸 ss, 포인터는 칸 2ss
+    const uint32_t str = b.function("str", file, 0, uint16_t(ss * 2 + 1), B::STRING);
+    b.emit(str, Op::ADDR, uint16_t(ss * 2), ss, 0, 8);
+    b.emitImm(str, Op::STR_K, uint16_t(ss * 2), kLong, 8);
+    b.live(str, ss, B::STRING, 2, 3);
+    b.emit(str, Op::RET, ss, 0, 0, 9);
+    ScriptModule m;
+    CHECK(build(b, &m));
+    Array<uint8_t> bytes;
+    CHECK(m.save(&bytes));
+    CHECK(bytes.size() > 16);
+    ScriptModule n;
+    CHECK(n.load(bytes.data(), bytes.size()));
+    CHECK(n.sourceHash() == 0x1234567890ABCDEFull);
+    ScriptVm vm(4096);
+    for (int32_t i = 0; i < 20; ++i) {
+        CHECK(call1<int32_t>(vm, n, sum, uint64_t(i)) == call1<int32_t>(vm, m, sum, uint64_t(i)));
+        CHECK(call1<int32_t>(vm, n, fib, uint64_t(i)) == refFib(i));
+    }
+    uint64_t bv = 0;
+    CHECK(vm.call(n, big, nullptr, 0, &bv, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+    CHECK(bv == 0xFEDCBA9876543210ull);
+    {
+        alignas(String) unsigned char raw[sizeof(String)];
+        const bool called = vm.call(n, str, nullptr, 0, raw, ScriptLimits{}, nullptr) == ScriptStatus::OK;
+        CHECK(called);
+        if (called) {
+            String* s = reinterpret_cast<String*>(raw);
+            CHECK(*s == StringView("a string that is clearly longer than the small buffer"));
+            s->~String();
+        }
+    }
+    // 다시 save 하면 같은 바이트
+    Array<uint8_t> again;
+    CHECK(n.save(&again));
+    CHECK(again.size() == bytes.size() && std::memcmp(again.data(), bytes.data(), bytes.size()) == 0);
+    // 자른 바이트는 모두 거부(빈 모듈로)
+    int truncAccepted = 0;
+    for (size_t len = 0; len < bytes.size(); ++len) {
+        ScriptModule t;
+        if (t.load(bytes.data(), len)) { ++truncAccepted; }
+    }
+    CHECK(truncAccepted == 0);
+    // 머리(마법 수·형식 판·명령 수·포인터 폭·체크섬)를 바꾸면 거부
+    for (size_t i = 0; i < 24 && i < bytes.size(); ++i) {
+        Array<uint8_t> c;
+        for (uint8_t v : bytes) { c.pushBack(v); }
+        c[i] ^= 0x01;
+        ScriptModule t;
+        CHECK(!t.load(c.data(), c.size()));
+    }
+    // 비트 하나씩 뒤집기: 체크섬이 모두 거부해야 함(받아들이면 검사를 지난 모듈 — 돌려도 터지지 않는지 ASan 으로 봄)
+    int flipAccepted = 0;
+    uint64_t rng = 0xF11Bull;
+    for (int k = 0; k < 2000; ++k) {
+        Array<uint8_t> c;
+        for (uint8_t v : bytes) { c.pushBack(v); }
+        const size_t at = size_t(nextRand(&rng) % c.size());
+        c[at] ^= uint8_t(1u << (nextRand(&rng) % 8));
+        ScriptModule t;
+        if (!t.load(c.data(), c.size())) { continue; }
+        ++flipAccepted;
+        ScriptLimits lim;
+        lim.steps = 10000;
+        lim.depth = 64;
+        // 인자 크기가 바뀌었으면 BAD_CALL. 돌려받은 값은 부수지 않음(뒤집기로 타입이 바뀌었을 수 있음 — 새는 것은 받아들임)
+        const uint32_t fs[4] = { sum, fib, big, str };
+        for (int i = 0; i < 4; ++i) {
+            alignas(16) unsigned char ret[256] = {};
+            uint64_t arg = 7;
+            (void)vm.call(t, fs[i], i < 2 ? &arg : nullptr, i < 2 ? 8u : 0u, ret, lim, nullptr);
+        }
+    }
+    CHECK(flipAccepted == 0);
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -1152,6 +1319,8 @@ int main() {
     testLimits();
     testBreak();
     testValidation();
+    testQuatDivs();
+    testSaveLoad();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

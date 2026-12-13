@@ -1,8 +1,8 @@
-#ifndef YR_SCRIPTING_BODY_H_
-#define YR_SCRIPTING_BODY_H_
+#ifndef YR_SCRIPT_BODY_H_
+#define YR_SCRIPT_BODY_H_
 
-// yr_scripting 몸체(spec-37 JIc) — 함수·메서드·수명 훅·식·문·람다의 나무. 프런트엔드(yr_scripting_front.cpp)가 만들고,
-// 검사(yr_scripting_check.cpp)가 타입·값 의미를 채우고, 내기(yr_scripting_emit.cpp)가 <원본>.yrs.cpp 로 굽습니다.
+// yr_scripting 몸체(spec-37 JIc) — 함수·메서드·수명 훅·식·문·람다의 나무. 프런트엔드(yr_script_front.cpp)가 만들고,
+// 검사(yr_script_check.cpp)가 타입·값 의미를 채우고, 내기(도구 yr_scripting_emit.cpp)가 <원본>.yrs.cpp 로 굽습니다.
 // 마디는 Unit 의 배열(exprs·stmts·functions·lambdas)에 두고 번호로 가리킵니다(NONE = 없음).
 //
 //   float lerp(float a, float b, float t) { return a + (b - a) * t; }          파일 맨 위 자유 함수
@@ -17,8 +17,8 @@
 //   }
 
 #include <cstdint>
-#include "yr_array.h"
-#include "yr_string.h"
+#include "../core/yr_array.h"
+#include "../core/yr_string.h"
 
 namespace yrs {
 
@@ -54,7 +54,7 @@ namespace yrs {
             FUNCTION,
         };
         Kind kind = Kind::UNSET;
-        /// BUILTIN: Builtin 값(yr_scripting_front.h — 순환을 피해 정수로).
+        /// BUILTIN: Builtin 값(yr_script_front.h — 순환을 피해 정수로).
         uint8_t builtin = 0;
         /// ENUM·STRUCT·PART·HANDLE(스크립트 부품): decls 번호. LAMBDA: lambdas 번호. FUNCTION: functions 번호.
         uint32_t ref = NONE;
@@ -165,4 +165,4 @@ namespace yrs {
     };
 }
 
-#endif // YR_SCRIPTING_BODY_H_
+#endif // YR_SCRIPT_BODY_H_

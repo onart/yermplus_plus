@@ -6,7 +6,7 @@
 //   tests/unit/scripting/build.bat 이 SCRIPTING_SRC(기본 tools/yr_scripting — 돌연변이는 사본)로 짓습니다.
 
 #include "yr_scripting_emit.h"
-#include "yr_scripting_front.h"
+#include "yr_script_front.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -426,7 +426,7 @@ static void testBodies() {
     CHECK(header.view().contains("float g(float a) const;") && header.view().contains("void update(size_t yrs_dt, const ::yr::Entity& self);"));
     CHECK(header.view().contains("#include <cstddef>") && !header.view().contains("return"));
     const String body = yrs::emitBody(b.unit, 0);
-    CHECK(body.view().contains("#line 1 \"a.yrs\"") && body.view().contains("float ::n::P::g(float a) const {"));
+    CHECK(body.view().contains("#line 1 \"a.yrs\"") && body.view().contains("auto ::n::P::g(float a) const -> float {"));
     CHECK(body.view().contains("void ::n::P::update(size_t yrs_dt, const ::yr::Entity& self) {") && body.view().contains("const float dt = float(double(yrs_dt) * 1e-9);"));
     CHECK(body.view().contains("::yr::String u = std::move(t);") && body.view().contains("s = ::yr::detail::cloneOf(u);"));
     CHECK(body.view().contains("auto h = self.getComponent<::n::P>();") && body.view().contains("::yr::scripting::deref(h).k = g(dt);"));

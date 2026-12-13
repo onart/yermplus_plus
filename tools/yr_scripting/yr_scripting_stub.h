@@ -14,47 +14,13 @@
 //   {"yrstub":1,"name":"asset","types":[{"name":"yr::MeshAsset","kind":"class","template":false},…],
 //    "functions":[{"owner":"","name":"yr::foo","type":"int (float)"},{"owner":"yr::vec3","name":"length","type":"float () const"},…]}
 
-#include <cstdint>
-#include "yr_array.h"
-#include "yr_string.h"
+#include "yr_script_stub.h"
 
 namespace yrs {
 
     using yr::Array;
     using yr::String;
     using yr::StringView;
-
-    struct StubType {
-        /// 온 이름("yr::MeshAsset").
-        String name;
-        /// class·struct·union·enum·alias.
-        String kind;
-        bool isTemplate = false;
-        /// 정의한 헤더를 넣는 꼴(--spell-root 아래면 그 기준 상대 경로, 아니면 '/' 로 쓴 절대 경로).
-        String header;
-        /// 선언 자리(정의가 있으면 정의 — LSP 정의로 가기, JId): '/' 로 쓴 clang 경로·1 부터 줄(모르면 빈 글·0).
-        String file;
-        uint32_t line = 0;
-    };
-
-    struct StubFunction {
-        /// 메서드면 그 record 의 온 이름, 함수면 빈 글.
-        String owner;
-        /// 함수는 온 이름, 메서드는 이름만.
-        String name;
-        /// clang qualType("float () const").
-        String type;
-        /// 선언 자리(LSP 정의로 가기, JId).
-        String file;
-        uint32_t line = 0;
-    };
-
-    struct Stub {
-        /// 단위·모듈 이름.
-        String name;
-        Array<StubType> types;
-        Array<StubFunction> functions;
-    };
 
     struct StubArgs {
         String clang, name, out, depfile, spellRoot;

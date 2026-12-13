@@ -1,0 +1,277 @@
+// unit/scriptc 맞대기 원본(spec-51 JR3): 굽기(C++)와 해석(VM)이 같은 값을 내는지. 엔진 C++ 없이 순수 스크립트만.
+namespace sc;
+
+enum Mode : uint8_t { ADD, MUL, SHIFT }
+enum Big : int64_t { LOW = -5, HIGH = 9000000000 }
+enum Small : int8_t { NEG = -3, POS = 4 }
+
+struct Acc {
+    int32_t n = 3;
+    float f = 0.5;
+    String tag = "acc tag long enough to leave the small buffer";
+    vec3 v = { 1, 2, 3 };
+    quat q;
+    Mode mode = MUL;
+
+    int32_t bump(int32_t k) { n += k; return n; }
+    float sum() const { return f + v.x + v.y + v.z; }
+}
+
+// ---- 정수
+int32_t intOps(int32_t a, int32_t b) {
+    int32_t r = a + b;
+    r = r * 3 - b;
+    r += a / b;
+    r -= a % b;
+    r ^= a << (b & 7);
+    r |= a >> 3;
+    r &= ~b;
+    r = r * a;
+    r <<= 2;
+    r >>= 1;
+    r /= 7;
+    r %= 1000;
+    return -r;
+}
+
+uint32_t uintOps(uint32_t a, uint32_t b) {
+    uint32_t r = a + b;
+    r = r * 2654435761 - b;
+    r += a / b;
+    r += a % b;
+    r ^= a >> (b & 31);
+    r += a << 5;
+    return r;
+}
+
+uint32_t litLeft(uint32_t u) { return 7 / u + 3 * u - (100 >> (u & 7)); }
+
+int32_t divEdges(int32_t a, int32_t b) { return a / b + a % b * 3; }
+
+int32_t incDec(int32_t a) {
+    int32_t x = a;
+    x++;
+    ++x;
+    int32_t y = x--;
+    int32_t z = --x;
+    return x * 7 + y * 3 + z;
+}
+
+bool cmps(int32_t a, int32_t b, uint32_t c, uint32_t d) {
+    return (a < b) != (c < d) && a <= b || c >= d && !(a == b) || a != b && c > d;
+}
+
+// ---- float·변환
+float floatOps(float a, float b) {
+    float r = a * b + a / b - a;
+    r += 1.5;
+    r *= -b;
+    r /= 3;
+    return -r;
+}
+
+int32_t toInt(float f) { return int32_t(f); }
+uint32_t toUint(float f) { return uint32_t(f); }
+float fromInt(int32_t i, uint32_t u) { return float(i) + float(u) * 0.5; }
+
+// ---- vec·quat
+vec3 vecOps(vec3 a, vec3 b, float k) {
+    vec3 r = a + b * k;
+    r = r - a / k;
+    r = r * b;
+    r += a;
+    r -= b;
+    r *= 0.5;
+    r /= 2;
+    r.y = r.x + r.z;
+    return -r;
+}
+
+vec4 vec4Ops(vec4 a, vec4 b) { return (a + b) * a / 2 - b; }
+
+vec2 vec2Ops(vec2 a, float k) { vec2 r = a * k; r.x += 1; return k * r - a / k; }
+
+quat quatMul(quat a, quat b) { quat r = a * b; r *= a; return r; }
+
+vec3 rotate(quat q, vec3 v) { return q * v; }
+
+vec3 makeVec(float x) { return vec3(x, x * 2, 3) + vec3(x); }
+
+// ---- enum
+int32_t modeOf(Mode m, int32_t a) {
+    if (m == Mode::ADD) { return a + 1; }
+    if (m == MUL) { return a * 2; }
+    return a << 1;
+}
+
+int32_t bigOf(Big b) { return b == HIGH ? int32_t(b) : 7; }
+
+uint32_t modeNum(Mode m) { return uint32_t(m); }
+
+// ---- 흐름
+int32_t loops(int32_t n) {
+    int32_t s = 0;
+    for (int32_t i = 0; i < n; i++) {
+        if (i % 3 == 0) { continue; }
+        if (i > 40) { break; }
+        int32_t j = 0;
+        while (j < i) {
+            j += 2;
+            if (j == 6) { continue; }
+            s += j;
+        }
+    }
+    return s;
+}
+
+int32_t fib(int32_t n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+
+int32_t shortCircuit(int32_t a, int32_t& calls) {
+    bool x = a > 0 && touch(calls) > 0;
+    bool y = a < 0 || touch(calls) > 100;
+    return (x ? 1 : 0) + (y ? 10 : 0);
+}
+
+int32_t touch(int32_t& c) { c += 1; return c; }
+
+// ---- struct
+int32_t structOps(int32_t k) {
+    Acc a;
+    a.bump(k);
+    a.v.x += float(k);
+    a.f = a.sum();
+    int32_t an = a.n;
+    Acc b = a;
+    b.bump(1);
+    Acc c = clone(b);
+    c.tag += "c";
+    return b.n + an + int32_t(b.f) + (b.mode == MUL ? 100 : 0) + (c.tag == "acc tag long enough to leave the small bufferc" ? 1000 : 0) +
+        (b.tag == "acc tag long enough to leave the small buffer" ? 10000 : 0);
+}
+
+void fill(Acc& a, int32_t k) {
+    a.n = k;
+    a.tag += "!";
+    a.v = vec3(1);
+}
+
+int32_t fillUse(int32_t k) {
+    Acc a;
+    fill(a, k);
+    return a.n + int32_t(a.v.y) + (a.tag == "acc tag long enough to leave the small buffer!" ? 1000 : 0);
+}
+
+// ---- String
+String greet(String name, int32_t times) {
+    String r = "hi ";
+    for (int32_t i = 0; i < times; i++) {
+        String piece = name + ",";
+        r += piece;
+        if (i == 5) { return r; }
+    }
+    String tail = clone(r);
+    return tail + ".";
+}
+
+bool strCmp(String a, String b) { return a == b || a != "zz" && a == "x"; }
+
+String pick(bool c) { return c ? String("left") : String("right side that is long enough to leave the small buffer"); }
+
+// ---- 람다
+int32_t lambdas(int32_t a) {
+    int32_t base = a * 2;
+    auto add = [base](int32_t x) -> int32_t { return x + base; };
+    String s = "abc";
+    auto withStr = [t = s](int32_t x) -> int32_t { return t == "abc" ? x : -x; };
+    return add(3) + withStr(a);
+}
+
+// ---- 칸 초깃값·이스케이프·작은 enum·quat 기본값·self 에서 vec3 읽기
+struct Bag {
+    int32_t neg = -7;
+    Small s = NEG;
+    String text = "line\none\ttab \"q\" back\\slash, long enough to leave the small buffer";
+    vec3 dir = { 1, 2, 3 };
+    quat q;
+
+    vec3 getDir() const { return dir; }
+}
+
+int32_t bagInts() {
+    Bag b;
+    return b.neg * 100 + int32_t(b.s);
+}
+
+String bagText() {
+    Bag b;
+    return b.text + "|";
+}
+
+quat bagQuat() {
+    Bag b;
+    return b.q;
+}
+
+vec3 bagDir(float k) {
+    Bag b;
+    b.dir *= k;
+    return b.getDir();
+}
+
+// ---- 잡은 값 둘(비싼 것 먼저)
+int32_t lambda2(int32_t a) {
+    String s = "a captured string long enough to leave the small buffer";
+    int32_t k = a + 1;
+    auto f = [t = s, k](int32_t x) -> int32_t { return t == "zz" ? 0 : x * k + 3; };
+    return f(a);
+}
+
+// ---- 반복 안 String 과 break·continue(조기 탈출 파괴)
+int32_t strLoops(int32_t n) {
+    int32_t total = 0;
+    int32_t i = 0;
+    while (true) {
+        String s = "loop string long enough to leave the small buffer";
+        i++;
+        if (i > n) { break; }
+        if (i % 2 == 0) { continue; }
+        total += i;
+    }
+    for (int32_t j = 0; j < n; j++) {
+        String u = "another loop string long enough to leave the buffer";
+        if (j == 3) { break; }
+        total += 100;
+    }
+    return total;
+}
+
+// ---- 부른 결과(비싼 임시·vec3)를 한 식에서 여럿
+int32_t callTemps(bool c) {
+    vec3 v = makeVec(1) + makeVec(2) * makeVec(3).y;
+    String s = pick(c) + pick(!c);
+    return int32_t(v.x + v.y + v.z) + (s == pick(c) + pick(!c) ? 1 : 0) + (pick(c) == "left" ? 10 : 0);
+}
+
+uint32_t uintCompound(uint32_t a, uint32_t b) {
+    uint32_t r = a;
+    r >>= b;
+    r /= b | 1;
+    r %= 977;
+    r <<= 3;
+    return r;
+}
+
+float floatPost(float a) {
+    float x = a;
+    float y = x++;
+    float z = x--;
+    x--;
+    return x * 3 + y * 5 + z;
+}
+
+// 앞 문의 임시가 쓴 칸에 quat 기본값(0 채움 + w 1)
+float quatReuse(float a) {
+    float t = (a * 2 + 1) * (a - 3) + (a + 5) * (a - 7);
+    quat q;
+    return q.x + q.y * 2 + q.z * 3 + q.w * 4 + t;
+}

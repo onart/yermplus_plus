@@ -239,6 +239,16 @@ namespace yrs {
             return nullptr;
         }
 
+        bool tyCheap(const Unit& unit, const Ty& t);
+        /// struct 인데 비싼 칸이 있어 생성 clone() 이 필요한지(부품은 값으로 복사하지 않음).
+        bool structNeedsClone(const Unit& unit, uint32_t decl) {
+            if (unit.decls[decl].kind != Decl::Kind::STRUCT) { return false; }
+            Ty t;
+            t.kind = Ty::Kind::STRUCT;
+            t.ref = decl;
+            return !tyCheap(unit, t);
+        }
+
         String periodText(uint32_t ms) { return ms == PERIOD_NEVER ? String("::yr::NEVER") : String::number(ms) + "u"; }
 
         // ================================================================ 몸체(JIc)
@@ -307,7 +317,8 @@ namespace yrs {
                 s += ")";
                 return s;
             }
-            s = tyCpp(unit, f.returnType) + " ";
+            // 정의는 뒤 반환 꼴: "int32_t ::n::f" 는 C++ 가 int32_t::n::f 로 읽음(반환 타입이 키워드 아닌 이름이면 — vec3·String·별칭 정수)
+            s = definition ? String("auto ") : tyCpp(unit, f.returnType) + " ";
             s += owner.view();
             if (f.owner == NONE && definition) {
                 const String& ns = unit.files[f.file].ns;
@@ -321,6 +332,7 @@ namespace yrs {
             }
             s += ")";
             if (f.isConst) { s += " const"; }
+            if (definition) { s += String(" -> ") + tyCpp(unit, f.returnType).view(); }
             return s;
         }
 
@@ -474,14 +486,65 @@ namespace yrs {
                         if (x.deref) { return String("::yr::scripting::deref(") + expr(x.a).view() + ")." + x.text.view(); }
                         return expr(x.a) + "." + x.text.view();
                     case Expr::Kind::CALL: return call(x);
-                    case Expr::Kind::UNARY: return String("(") + x.text.view() + expr(x.a).view() + ")";
-                    case Expr::Kind::POSTFIX: return String("(") + expr(x.a).view() + x.text.view() + ")";
-                    case Expr::Kind::BINARY: return String("(") + expr(x.a).view() + " " + x.text.view() + " " + expr(x.b).view() + ")";
-                    case Expr::Kind::ASSIGN: return expr(x.a) + " " + x.text.view() + " " + expr(x.b).view();
+                    case Expr::Kind::UNARY: {
+                        // 언어 정의 의미(spec-51): int32_t 의 - ++ -- 는 감기
+                        const char* h = intKind(u_.exprs[x.a].type) != 1 ? nullptr : x.text == StringView("-") ? "neg" : x.text == StringView("++") ? "inc"
+                                                                                       : x.text == StringView("--") ? "dec" : nullptr;
+                        if (h) { return String("::yr::scripting::") + h + "(" + expr(x.a).view() + ")"; }
+                        return String("(") + x.text.view() + expr(x.a).view() + ")";
+                    }
+                    case Expr::Kind::POSTFIX:
+                        if (intKind(u_.exprs[x.a].type) == 1) {
+                            return String("::yr::scripting::") + (x.text == StringView("++") ? "postInc(" : "postDec(") + expr(x.a).view() + ")";
+                        }
+                        return String("(") + expr(x.a).view() + x.text.view() + ")";
+                    case Expr::Kind::BINARY: {
+                        if (const char* h = intHelper(u_.exprs[x.a].type, x.text.view())) {
+                            return String("::yr::scripting::") + h + "(" + expr(x.a).view() + ", " + expr(x.b).view() + ")";
+                        }
+                        // quat * vec3 = 회전(yr::quat 에는 그 연산자가 없고 rotate 가 있음 — 해석 VM 의 QROT 와 같은 코드)
+                        const Ty& lt = u_.exprs[x.a].type;
+                        const Ty& rt = u_.exprs[x.b].type;
+                        if (x.text == StringView("*") && lt.kind == Ty::Kind::BUILTIN && lt.builtin == uint8_t(Builtin::QUAT) && rt.kind == Ty::Kind::BUILTIN &&
+                            rt.builtin == uint8_t(Builtin::VEC3)) {
+                            return String("(") + expr(x.a).view() + ").rotate(" + expr(x.b).view() + ")";
+                        }
+                        return String("(") + expr(x.a).view() + " " + x.text.view() + " " + expr(x.b).view() + ")";
+                    }
+                    case Expr::Kind::ASSIGN: {
+                        if (x.text.size() >= 2 && x.text != StringView("==")) {
+                            if (const char* h = intHelper(u_.exprs[x.a].type, x.text.view().substr(0, x.text.size() - 1))) {
+                                return String("::yr::scripting::") + h + "To(" + expr(x.a).view() + ", " + expr(x.b).view() + ")";
+                            }
+                        }
+                        return expr(x.a) + " " + x.text.view() + " " + expr(x.b).view();
+                    }
                     case Expr::Kind::TERNARY: return String("(") + expr(x.a).view() + " ? " + expr(x.b).view() + " : " + expr(x.c).view() + ")";
                     case Expr::Kind::LAMBDA: return lambda(u_.lambdas[x.a]);
                 }
                 return String();
+            }
+
+            /// 정수 연산 꼴: 1 = int32_t(정수 글자도), 2 = uint32_t, 0 = 그 밖.
+            static int intKind(const Ty& t) {
+                if (t.kind == Ty::Kind::INT_LITERAL) { return 1; }
+                if (t.kind != Ty::Kind::BUILTIN) { return 0; }
+                return t.builtin == uint8_t(Builtin::INT32) ? 1 : t.builtin == uint8_t(Builtin::UINT32) ? 2 : 0;
+            }
+            /// 의미가 C++ 와 다를 수 있는 정수 이항 연산의 도움 함수 이름(yr_scripting.h), 아니면 nullptr — 왼쪽 피연산자 타입으로 고름.
+            /// int32_t: + - * / % << >>(넘침·0 나눗셈·MIN/-1·시프트 수·음수 시프트), uint32_t: / % << >>(0 나눗셈·시프트 수).
+            static const char* intHelper(const Ty& left, StringView op) {
+                const int k = intKind(left);
+                if (k == 0) { return nullptr; }
+                if (op == StringView("/")) { return "div"; }
+                if (op == StringView("%")) { return "mod"; }
+                if (op == StringView("<<")) { return "shl"; }
+                if (op == StringView(">>")) { return "shr"; }
+                if (k == 2) { return nullptr; }
+                if (op == StringView("+")) { return "add"; }
+                if (op == StringView("-")) { return "sub"; }
+                if (op == StringView("*")) { return "mul"; }
+                return nullptr;
             }
 
             String name(const Expr& x) {
@@ -520,6 +583,13 @@ namespace yrs {
                 }
                 if (callee.kind == Expr::Kind::NAME && callee.ref == Expr::Ref::BUILTIN_TYPE) {
                     const Builtin b = Builtin(callee.type.builtin);
+                    // float → 정수는 자름 + 포화·NaN → 0(spec-51 언어 정의 의미)
+                    if ((b == Builtin::INT32 || b == Builtin::UINT32) && x.args.size() == 1) {
+                        const Ty& from = u_.exprs[x.args[0]].type;
+                        if (from.kind == Ty::Kind::BUILTIN && from.builtin == uint8_t(Builtin::FLOAT)) {
+                            return String(b == Builtin::INT32 ? "::yr::scripting::toInt32(" : "::yr::scripting::toUint32(") + args.view() + ")";
+                        }
+                    }
                     if (b == Builtin::BOOL || b == Builtin::INT32 || b == Builtin::UINT32 || b == Builtin::FLOAT) {
                         return String("static_cast<") + builtinName(b) + ">(" + args.view() + ")";
                     }
@@ -630,7 +700,7 @@ namespace yrs {
         guard += "_H_";
 
         // 넣을 헤더: 쓰는 엔진 타입·Manager 특수화에 따라
-        bool usesMath = false, usesString = false, usesEntity = false, hasSpecial = false, usesAsset = false, usesHook = false;
+        bool usesMath = false, usesString = false, usesEntity = false, hasSpecial = false, usesAsset = false, usesHook = false, usesClone = false;
         Array<String> cppHeaders;   // C++ 타입을 정의한 헤더(스텁이 알려 준 넣는 꼴)
         // 다른 굽기 단위의 struct 를 값으로 씀 → 그 배치 해시를 이 헤더를 만들 때 본 값과 맞대어 봄(낡은 헤더면 컴파일 오류 — JIb 경계 검사)
         Array<uint32_t> foreign;
@@ -656,6 +726,7 @@ namespace yrs {
             };
             for (const Member& m : d.members) { look(m.type); }
             for (const Alias& a : d.aliases) { look(a.type); }
+            usesClone = usesClone || structNeedsClone(unit, uint32_t(&d - unit.decls.data()));
             for (uint32_t f : d.methods) { usesHook = usesHook || unit.functions[f].hook != Function::Hook::NONE; }
             if (d.kind == Decl::Kind::PART) {
                 const PartMeta* pm = findMeta(*meta, d.name);
@@ -695,6 +766,7 @@ namespace yrs {
         if (usesHook) { s += "#include <cstddef>\n"; }
         if (usesEntity || hasSpecial) { s += "#include \"core/yr_generic_update.h\"\n"; }
         if (usesString) { s += "#include \"core/yr_string.h\"\n"; }
+        if (usesClone) { s += "#include \"core/yr_tmp.h\"\n"; }
         if (usesMath) { s += "#include \"math/yr_math.h\"\n"; }
         if (usesAsset) { s += "#include \"core/yr_asset_manager.h\"\n"; }
         for (const String& h : cppHeaders) {
@@ -800,6 +872,29 @@ namespace yrs {
             if (isPrivate) {
                 s += in;
                 s += "public:\n";
+            }
+            // 비싼 칸(String 등)이 든 struct: 복사가 없으니 clone(x) 이 부를 깊은 복사(칸마다 cloneOf)
+            if (structNeedsClone(unit, i)) {
+                s += in;
+                s += "    ";
+                s += d.name.view();
+                s += " clone() const {\n";
+                s += in;
+                s += "        ";
+                s += d.name.view();
+                s += " r;\n";
+                for (const Member& m : d.members) {
+                    s += in;
+                    s += "        r.";
+                    s += m.name.view();
+                    s += " = ::yr::detail::cloneOf(";
+                    s += m.name.view();
+                    s += ");\n";
+                }
+                s += in;
+                s += "        return r;\n";
+                s += in;
+                s += "    }\n";
             }
             char hash[32];
             std::snprintf(hash, sizeof(hash), "0x%016llxull", static_cast<unsigned long long>(layoutHash(unit, i)));

@@ -5,6 +5,7 @@ rem   build.bat           NDEBUG build: the generator from SCRIPTING_SRC, the in
 rem                       then the generator turns yrs\ into C++ and test_scripting builds it with the stage/ECS sources and runs
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat mut       like release; the mutation runner sets SCRIPTING_SRC to a mutated copy of tools\yr_scripting
+rem                       and FRONT_SRC to a mutated copy of src\script (the front end the engine shares, spec-51 JR3)
 rem Build units (JIb): stubs with the real clang-cl (YR_SCRIPTING_CLANG, else the Visual Studio LLVM component), the generator per unit
 rem (units\project.yrproject: core, play), test_scripting_units, and the boundary check (a stale play header must not compile against
 rem a core regenerated from units\variant).
@@ -17,6 +18,7 @@ set "MODE=%~1"
 if "%MODE%"=="" set "MODE=release"
 set "OUT=%ROOT%\build\unit\scripting\%MODE%"
 if "%SCRIPTING_SRC%"=="" set "SCRIPTING_SRC=%ROOT%\tools\yr_scripting"
+if "%FRONT_SRC%"=="" set "FRONT_SRC=%ROOT%\src\script"
 
 if defined VCToolsInstallDir goto :have_vc
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -39,7 +41,7 @@ if "%MODE%"=="asan" (
 
 if not exist "%OUT%\deps_tool\done.txt" (
     if not exist "%OUT%\deps_tool\" mkdir "%OUT%\deps_tool"
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
     echo done> "%OUT%\deps_tool\done.txt"
 )
 if not exist "%OUT%\deps\done.txt" (
@@ -49,11 +51,11 @@ if not exist "%OUT%\deps\done.txt" (
     echo done> "%OUT%\deps\done.txt"
 )
 
-rem 1) generator and the in-process front test (both from SCRIPTING_SRC)
+rem 1) generator and the in-process front test (SCRIPTING_SRC + FRONT_SRC)
 if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 if not exist "%OUT%\front\" mkdir "%OUT%\front"
-cl %FLAGS% /MP /Fe:"%OUT%\front\test_scripting_front.exe" /Fo:"%OUT%\front\\" /Fd:"%OUT%\front\\" /I"%SCRIPTING_SRC%" /I"%ROOT%\src\core" "%~dp0test_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_front.cpp" "%SCRIPTING_SRC%\yr_scripting_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\front\test_scripting_front.exe" /Fo:"%OUT%\front\\" /Fd:"%OUT%\front\\" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%ROOT%\src\core" "%~dp0test_scripting_front.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 set "FAILED=0"
 "%OUT%\front\test_scripting_front.exe" || set "FAILED=1"
 if "%FAILED%"=="1" if defined YR_STOP_FIRST exit /b 1
@@ -85,7 +87,7 @@ for %%U in (core play) do (
     "%TOOL%" --project "%UNITS%\project.yrproject" --unit %%U --out "%UOUT%\%%U" --stamp "%UOUT%\%%U\yrs.stamp" --stub "%UOUT%\stubs\core.yrstub" --stub "%UOUT%\stubs\asset.yrstub" --stub "%UOUT%\stubs\math.yrstub" || exit /b 1
 )
 if not exist "%OUT%\units_bin\" mkdir "%OUT%\units_bin"
-cl %FLAGS% /MP /Fe:"%OUT%\units_bin\test_scripting_units.exe" /Fo:"%OUT%\units_bin\\" /Fd:"%OUT%\units_bin\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPTING_SRC%" /I"%UOUT%\core" /I"%UOUT%\play" "%~dp0test_scripting_units.cpp" "%UOUT%\core\core.yrs.reg.cpp" "%UOUT%\play\play.yrs.reg.cpp" "%UOUT%\core\shapes.yrs.cpp" "%UOUT%\play\player.yrs.cpp" "%UOUT%\play\mover.yrs.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\units_bin\test_scripting_units.exe" /Fo:"%OUT%\units_bin\\" /Fd:"%OUT%\units_bin\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%UOUT%\core" /I"%UOUT%\play" "%~dp0test_scripting_units.cpp" "%UOUT%\core\core.yrs.reg.cpp" "%UOUT%\play\play.yrs.reg.cpp" "%UOUT%\core\shapes.yrs.cpp" "%UOUT%\play\player.yrs.cpp" "%UOUT%\play\mover.yrs.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
 rem line table (JIc): the body compiled with /Z7 (CodeView in the obj), read by llvm-readobj next to clang-cl
 for %%D in ("%CLANG%") do set "LLVM_BIN=%%~dpD"
 if not exist "%UOUT%\lines\" mkdir "%UOUT%\lines"
