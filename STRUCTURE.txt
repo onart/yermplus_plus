@@ -295,6 +295,13 @@ node SOFT_MANAGER
   test  unit/softmanager
   work  JR
 
+node SCRIPT_VM
+  what  해석 단위 VM 코어(spec-51 JR2): ScriptVm·ScriptModule·ScriptModuleBuilder — 레지스터 바이트코드(64비트 고정 명령, 타입별 명령, switch 디스패치), 8바이트 칸 프레임(태그 없음), 타입 ops 로 값 의미(struct 칸까지), 언어 정의 UB 의미, 부름당 단계·깊이·스택·메모리·시간 상한 + 함수별 파괴 표로 중단 정리·파일:줄 콜 스택 보고, BREAK 까우기 중단 훅 자리
+  needs CONTAINERS LOG TIME
+  file  src/core/yr_script_vm.h src/core/yr_script_vm.cpp
+  test  unit/scriptvm
+  work  JR
+
 node TRANSFORM
   what  Transform(부모 사슬·월드 행렬)
   needs MATH LOG

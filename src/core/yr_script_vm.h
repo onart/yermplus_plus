@@ -1,0 +1,347 @@
+#ifndef YR_SCRIPT_VM_H_
+#define YR_SCRIPT_VM_H_
+
+// 해석 단위 VM 코어(spec-51 JR2). 레지스터 바이트코드 VM(Lua 5 꼴) — 목적은 속도가 아니라 코드 배달·가둔 실행이라 이식성 우선
+// (switch 디스패치, JIT 없음).
+//
+//   ScriptModuleBuilder b;                                    // 손·컴파일러(JR3)가 바이트코드를 씀
+//   uint32_t f = b.function("sum", b.file("a.yrs"), 1, 4, ScriptModuleBuilder::I32);
+//   b.emit(f, ScriptOpcode::LOADI, 1, 0, 0, 3);               // 줄 3
+//   …
+//   ScriptModule m;
+//   String error;
+//   if (!b.finish(&m, &error)) { … }                         // 구조 검사(칸 범위·점프·타입·부름)
+//   ScriptVm vm(64 * 1024);
+//   int32_t arg = 10, ret = 0;
+//   ScriptStatus s = vm.call(m, f, &arg, sizeof(arg), &ret, ScriptLimits{}, nullptr);
+//
+// 값과 칸
+// - 프레임은 8바이트 칸 배열이고 값에 태그가 없습니다(타입은 컴파일러가 앎). 스칼라는 칸 하나(i32·u32·bool 은 아래 4·1 바이트, 쓸 때 위는
+//   0), vec2 1칸·vec3·vec4·quat 2칸. String·struct 는 C++ 와 같은 배치로 이어진 칸에 놓고 타입 ops(생성·복사·이동·대입·파괴)로 다룹니다.
+// - 스택은 16 정렬이고 프레임 기저도 늘 짝수 칸이 되게 컴파일러가 놓아야 합니다(정렬 16 타입 — vec4 — 을 네이티브 ops 에 넘길 때).
+//   VM 자신은 memcpy 로만 읽고 쓰므로 정렬을 묻지 않습니다.
+// - 값 명령(V*·STR_*)의 피연산자는 "포인터 칸"입니다 — 프레임 안 값이면 ADDR 로, 부품 칸·빌림이면 그 포인터 그대로.
+//
+// 언어 정의 의미(굽기 쪽 C++ 도 같은 의미로 구움, spec-51 0-1)
+// - 정수 넘침은 2의 보수 감기. 시프트 수는 폭으로 나눈 나머지(& 31·& 63). 부호 있는 >> 는 산술.
+// - x / 0 = 0, x % 0 = x, MIN / -1 = MIN, MIN % -1 = 0.
+// - float → 정수는 0 쪽 자름 + 포화(범위 밖은 끝값), NaN → 0.
+// - float 연산은 하나씩(FMA 합침 없음) — 굽기 쪽은 /fp:precise·-ffp-contract=off.
+//
+// 상한(spec-51 축 4, 부름당)
+// - 단계: 뒤로 가는 점프·함수 부름에서만 1 씩 셈. 깊이: 프레임 수. 스택: VM 이 만들 때 정한 바이트. 메모리: ScriptBudget(단위가 나눠 씀) —
+//   값 ops 가 바꾼 힙 바이트(heapBytes)를 더하고 뺌. 시간: 단계 256 번마다 시계를 봄.
+// - 넘거나 걸리면 그 부름 중단: 함수별 파괴 표대로 살아 있는 값을 안쪽 프레임부터 생성 역순으로 파괴하고, 원본 파일·줄 + 해석 콜 스택을
+//   로그(FAILURE)와 lastReport() 에 남깁니다. 반쯤 바뀐 바깥 상태(부품 칸 등)는 되돌리지 않습니다.
+//
+// 중단 훅(spec-51 축 7, 자리만): ScriptModule::setBreak 가 그 자리 명령을 BREAK 로 바꿔 끼우고 원래 명령을 따로 둡니다. VM 은 BREAK 에서
+// 훅을 부른 뒤 원래 명령을 실행합니다. 끼운 자리가 없으면 비용 0 입니다.
+//
+// 스레드: ScriptVm 하나는 한 스레드에서만. ScriptModule 은 setBreak 중이 아니면 여러 VM 이 함께 읽어도 됩니다.
+
+#include "yr_array.h"
+#include "yr_string.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace yr {
+
+    /// 명령어. 피연산자 a·b·c(각 16비트)의 뜻은 이름 옆에. s = 프레임 칸, p = 포인터가 든 칸, imm = b | c << 16(32비트), k = 상수 번호.
+    /// 비교·변환은 결과 칸 a 에 씁니다. 정수 연산은 감기(부호 없는 연산으로 계산).
+    enum class ScriptOpcode : uint16_t {
+        NOP,
+        /// 중단 훅 자리(setBreak 가 끼움 — 직접 쓰지 않음).
+        BREAK,
+        /// s[a] = s[b](칸 하나).
+        MOV,
+        /// s[a..a+c) = s[b..b+c)(칸 c 개, 겹쳐도 됨).
+        MOVN,
+        /// s[a] = imm(아래 32비트, 위는 0).
+        LOADI,
+        /// s[a] = 상수[imm](칸 하나).
+        LOADK,
+        /// s[a..a+c) = 상수[b..b+c).
+        LOADKN,
+
+        // 32비트 정수(i32·u32 공통은 _I32): s[a] = s[b] op s[c]
+        ADD_I32, SUB_I32, MUL_I32, DIV_I32, MOD_I32, DIV_U32, MOD_U32, AND_I32, OR_I32, XOR_I32, SHL_I32, SHR_I32, SHR_U32,
+        /// s[a] = op s[b]
+        NEG_I32, NOT_I32,
+        EQ_I32, NE_I32, LT_I32, LE_I32, LT_U32, LE_U32,
+
+        // 64비트 정수
+        ADD_I64, SUB_I64, MUL_I64, DIV_I64, MOD_I64, DIV_U64, MOD_U64, AND_I64, OR_I64, XOR_I64, SHL_I64, SHR_I64, SHR_U64,
+        NEG_I64, NOT_I64,
+        EQ_I64, NE_I64, LT_I64, LE_I64, LT_U64, LE_U64,
+
+        // float
+        ADD_F32, SUB_F32, MUL_F32, DIV_F32, NEG_F32,
+        EQ_F32, NE_F32, LT_F32, LE_F32,
+
+        // vec2·vec3·vec4(성분마다). SCALE: s[a] = s[b] * float s[c]. 칸 폭: V2 1·V3 2·V4 2.
+        ADD_V2, SUB_V2, MUL_V2, DIV_V2, NEG_V2, SCALE_V2,
+        ADD_V3, SUB_V3, MUL_V3, DIV_V3, NEG_V3, SCALE_V3,
+        ADD_V4, SUB_V4, MUL_V4, DIV_V4, NEG_V4, SCALE_V4,
+
+        /// bool: s[a] = !s[b]
+        NOT_B,
+
+        // 변환 s[a] = T(s[b]). F32_* 는 자름 + 포화, NaN → 0. SEXT/ZEXT 는 아래 8·16 비트를 32비트로 늘림(좁은 enum 으로 바꿀 때).
+        I32_F32, U32_F32, I64_F32, U64_F32, F32_I32, F32_U32, F32_I64, F32_U64,
+        I32_I64, U32_U64, I64_I32, SEXT8, ZEXT8, SEXT16, ZEXT16,
+
+        // 포인터·메모리
+        /// s[a] = &s[b]
+        ADDR,
+        /// s[a] = p[b] + c(바이트)
+        PADD,
+        /// s[a] = *(T*)(p[b] + c) — 8·16 비트는 부호/0 늘림, 32 는 위 0.
+        LD_I8, LD_U8, LD_I16, LD_U16, LD_32, LD_64,
+        /// *(T*)(p[a] + c) = s[b]
+        ST_8, ST_16, ST_32, ST_64,
+        /// s[a..] 의 앞 c 바이트 = p[b] 의 c 바이트 / p[a] 의 c 바이트 = s[b..] 의 앞 c 바이트(vec3 칸처럼 칸 폭과 다른 크기).
+        LDB, STB,
+
+        // 값(타입 c). 피연산자는 포인터 칸. 생성 꼴은 빈 자리에 짓고, 대입 꼴은 산 값에 덮음.
+        /// 기본 생성 *p[a]
+        VCONSTRUCT,
+        /// *p[a] = 복사 생성(*p[b]) / 이동 생성 / 복사 대입 / 이동 대입
+        VCOPY, VMOVE, VCOPY_ASSIGN, VMOVE_ASSIGN,
+        /// 파괴 *p[a]
+        VDESTROY,
+
+        // String(포인터 칸)
+        /// *p[a] = 문자열 상수[imm] 로 생성
+        STR_K,
+        /// *p[a] = *p[b] + *p[c] 로 생성
+        STR_CAT,
+        /// s[a] = *p[b] == *p[c]
+        STR_EQ,
+        /// s[a] = u32 길이(*p[b])
+        STR_LEN,
+
+        // 흐름(imm 은 다음 명령에서 잰 부호 있는 거리)
+        JMP,
+        /// s[a] 가 참이면 / 거짓이면 점프
+        JT, JF,
+        /// 함수 b 를 부름. 인자는 s[a..) 에 두고, 부른 함수의 프레임은 s[a] 에서 시작합니다. 돌아오면 반환값이 s[a..) 에.
+        CALL,
+        /// s[a..) 의 값(함수의 반환 타입)을 프레임 첫 칸으로 옮기고 돌아감(비싼 타입은 이동 생성 뒤 s[a] 파괴). void 면 a 무시.
+        /// 정상 길의 지역 파괴는 컴파일러가 RET 앞에 VDESTROY 로 씁니다.
+        RET,
+
+        COUNT_,
+    };
+
+    /// 명령 하나(64비트 고정).
+    struct ScriptOp {
+        uint16_t op = 0;
+        uint16_t a = 0;
+        uint16_t b = 0;
+        uint16_t c = 0;
+    };
+
+    /// 비싼 타입의 ops(네이티브 — String·엔진 C++ 타입). heapBytes 만 없어도 되고(메모리 셈에서 0), 나머지는 있어야 합니다.
+    struct ScriptTypeOps {
+        void (*construct)(void* user, void* at) = nullptr;
+        void (*copyConstruct)(void* user, void* at, const void* from) = nullptr;
+        /// from 은 옮겨진 채 살아 있음(나중에 파괴).
+        void (*moveConstruct)(void* user, void* at, void* from) = nullptr;
+        void (*copyAssign)(void* user, void* at, const void* from) = nullptr;
+        void (*moveAssign)(void* user, void* at, void* from) = nullptr;
+        void (*destroy)(void* user, void* at) = nullptr;
+        /// 이 값이 쥔 힙 바이트(메모리 상한 셈).
+        size_t (*heapBytes)(void* user, const void* at) = nullptr;
+    };
+
+    /// struct 의 칸 하나(오프셋·타입).
+    struct ScriptField {
+        uint32_t offset = 0;
+        uint16_t type = 0;
+    };
+
+    /// 결과. OK 말고는 그 부름이 중단됨.
+    enum class ScriptStatus : uint8_t {
+        OK,
+        STEP_LIMIT,
+        DEPTH_LIMIT,
+        STACK_LIMIT,
+        MEMORY_LIMIT,
+        TIME_LIMIT,
+        /// 검사 안 된 모듈·없는 함수·인자 크기 어긋남·VM 안에서 다시 부름.
+        BAD_CALL,
+    };
+
+    /// 부름당 상한. 0 은 끔.
+    struct ScriptLimits {
+        uint64_t steps = 0;
+        uint32_t depth = 0;
+        /// ns.
+        int64_t timeNs = 0;
+    };
+
+    /// 메모리 상한(단위가 여러 부름에 걸쳐 나눠 씀). limit 0 은 끔. used 는 VM 밖에서 만든 값을 안에서 부수면 음수일 수 있음.
+    struct ScriptBudget {
+        int64_t used = 0;
+        int64_t limit = 0;
+    };
+
+    class ScriptVm;
+    class ScriptModuleBuilder;
+    /// 타입 ops 를 struct 칸까지 펼치는 cpp 안 꼴.
+    class ScriptValues;
+
+    /// 검사를 마친 바이트코드 모듈. ScriptModuleBuilder::finish 로만 채웁니다.
+    class ScriptModule {
+    public:
+        ScriptModule() = default;
+        ScriptModule(ScriptModule&&) = default;
+        ScriptModule& operator=(ScriptModule&&) = default;
+
+        bool valid() const { return valid_; }
+        uint32_t functionCount() const { return uint32_t(functions_.size()); }
+        /// 이름으로 함수 번호(없으면 ~0u).
+        uint32_t findFunction(StringView name) const;
+        /// 함수 func 의 pc 자리에 중단을 끼우거나(on) 뺌. 자리가 없으면 false. 이미 그 상태면 true.
+        bool setBreak(uint32_t func, uint32_t pc, bool on);
+
+    private:
+        friend class ScriptVm;
+        friend class ScriptModuleBuilder;
+        friend class ScriptValues;
+
+        struct Type {
+            uint32_t size = 0;
+            uint32_t align = 1;
+            /// 비싼 네이티브 타입만(나머지 nullptr).
+            const ScriptTypeOps* ops = nullptr;
+            void* user = nullptr;
+            /// struct: 비싼 칸만(오프셋 순). 비면 싼 타입(memcpy).
+            Array<ScriptField> fields;
+            String name;
+            bool struct_ = false;
+            /// ops 가 있거나 비싼 칸이 있음.
+            bool costly = false;
+        };
+        struct Line {
+            uint32_t pc = 0;
+            uint32_t line = 0;
+        };
+        /// pc 가 [begin, end) 에 있을 때 살아 있는 값(중단 때 파괴). pc 는 "다음에 실행할 명령".
+        struct Live {
+            uint32_t begin = 0;
+            uint32_t end = 0;
+            uint16_t slot = 0;
+            uint16_t type = 0;
+        };
+        struct Function {
+            String name;
+            uint32_t file = 0;
+            uint16_t paramSlots = 0;
+            uint16_t frameSlots = 0;
+            /// 0xFFFF 는 void.
+            uint16_t retType = 0xFFFF;
+            Array<ScriptOp> code;
+            Array<Line> lines;
+            Array<Live> live;
+        };
+        struct Break {
+            uint32_t func = 0;
+            uint32_t pc = 0;
+            ScriptOp original;
+        };
+
+        Array<Type> types_;
+        Array<Function> functions_;
+        Array<uint64_t> constants_;
+        Array<String> strings_;
+        Array<String> files_;
+        Array<Break> breaks_;
+        bool valid_ = false;
+    };
+
+    /// 모듈을 짓습니다. 내장 타입은 처음부터 아래 번호에 있습니다.
+    class ScriptModuleBuilder {
+    public:
+        enum Builtin : uint16_t { BOOL, I8, U8, I16, U16, I32, U32, I64, U64, F32, VEC2, VEC3, VEC4, QUAT, STRING, BUILTIN_COUNT };
+        static constexpr uint16_t VOID = 0xFFFF;
+
+        ScriptModuleBuilder();
+
+        uint32_t file(StringView path);
+        /// 비싼 네이티브 타입(ops 는 모듈보다 오래 살아야 함).
+        uint16_t nativeType(StringView name, uint32_t size, uint32_t align, const ScriptTypeOps* ops, void* user);
+        /// struct(C++ 와 같은 배치). 칸은 모두 적어도 되고 싼 칸은 버립니다(기본 생성은 0 채움 + 비싼 칸 생성 — 기본값은 컴파일러가 씀).
+        uint16_t structType(StringView name, uint32_t size, uint32_t align, const ScriptField* fields, uint32_t count);
+        /// 상수 칸 하나 / n 개(이어서) — 첫 번호.
+        uint32_t constant(uint64_t raw);
+        uint32_t constants(const void* bytes, uint32_t size);
+        uint32_t string(StringView s);
+        /// 함수 머리. 몸은 emit 으로. 반환 타입은 칸 0 부터 놓임(retType 의 칸 수 ≤ frameSlots).
+        uint32_t function(StringView name, uint32_t file, uint16_t paramSlots, uint16_t frameSlots, uint16_t retType);
+        /// 명령 하나를 붙이고 그 pc 를 돌려줌. line 이 앞 명령과 다르면 줄 표에 넣음.
+        uint32_t emit(uint32_t func, ScriptOpcode op, uint16_t a, uint16_t b, uint16_t c, uint32_t line);
+        /// imm 을 쓰는 명령(LOADI·LOADK·STR_K·점프).
+        uint32_t emitImm(uint32_t func, ScriptOpcode op, uint16_t a, uint32_t imm, uint32_t line);
+        /// 점프 pc 의 거리를 target 으로 고침.
+        void patchJump(uint32_t func, uint32_t pc, uint32_t target);
+        /// 다음에 붙일 명령의 pc.
+        uint32_t here(uint32_t func) const;
+        /// 파괴 표 한 줄: 칸 slot 의 비싼 값이 [begin, end) 에서 산다(begin = 지은 명령 + 1, end = 부순 명령 + 1).
+        void live(uint32_t func, uint16_t slot, uint16_t type, uint32_t begin, uint32_t end);
+        /// 검사하고 모듈로 옮깁니다(빌더는 비워짐). 실패하면 error 에 첫 까닭.
+        bool finish(ScriptModule* out, String* error);
+
+    private:
+        ScriptModule m_;
+        bool failed_ = false;
+        String failReason_;
+    };
+
+    /// 중단 훅. module·func·pc 는 BREAK 자리.
+    using ScriptBreakHook = void (*)(void* user, ScriptVm& vm, const ScriptModule& module, uint32_t func, uint32_t pc);
+
+    class ScriptVm {
+    public:
+        /// stackBytes 만큼의 스택을 미리 잡습니다(자라지 않음 — 넘으면 STACK_LIMIT).
+        explicit ScriptVm(uint32_t stackBytes);
+        ~ScriptVm();
+        ScriptVm(const ScriptVm&) = delete;
+        ScriptVm& operator=(const ScriptVm&) = delete;
+
+        /// 함수 func 을 부릅니다. args 의 argBytes(함수의 paramSlots * 8 이하)를 첫 칸들에 놓고, OK 면 반환값을 result 에 짓습니다
+        /// (비싼 타입은 이동 생성 — 부수는 것은 부른 쪽). 실패면 result 는 건드리지 않습니다. budget 은 nullptr 이면 메모리 상한 없음.
+        ScriptStatus call(const ScriptModule& module, uint32_t func, const void* args, uint32_t argBytes, void* result,
+                          const ScriptLimits& limits, ScriptBudget* budget);
+
+        void setBreakHook(ScriptBreakHook hook, void* user);
+        /// 마지막 중단 보고(까닭·파일:줄·콜 스택). OK 면 그대로 둠.
+        const String& lastReport() const { return report_; }
+        /// 마지막 부름이 센 단계.
+        uint64_t lastSteps() const { return steps_; }
+
+    private:
+        struct Frame {
+            uint32_t func = 0;
+            uint32_t pc = 0;
+            uint32_t base = 0;
+        };
+
+        ScriptStatus run(const ScriptModule& m, const ScriptLimits& limits, ScriptBudget* budget);
+        /// 중단: 파괴 표를 볼 pc(안쪽 프레임 — 다음에 실행할 명령)와 보고할 pc.
+        void unwind(const ScriptModule& m, ScriptStatus why, uint32_t livePc, uint32_t reportPc, ScriptBudget* budget);
+
+        uint64_t* stack_ = nullptr;
+        uint32_t stackSlots_ = 0;
+        Array<Frame> frames_;
+        String report_;
+        uint64_t steps_ = 0;
+        ScriptBreakHook hook_ = nullptr;
+        void* hookUser_ = nullptr;
+        bool running_ = false;
+    };
+
+}
+
+#endif

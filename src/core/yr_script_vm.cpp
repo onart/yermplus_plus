@@ -1,0 +1,1059 @@
+#include "yr_script_vm.h"
+
+#include <cstdio>
+#include <cstring>
+#include <new>
+#include "yr_log.h"
+#include "yr_time.h"
+
+namespace yr {
+
+    namespace {
+
+        using Op = ScriptOpcode;
+        constexpr uint16_t VOID_TYPE = 0xFFFF;
+
+        // ---- 내장 String ops
+
+        void strConstruct(void*, void* at) { new (at) String(); }
+        void strCopyConstruct(void*, void* at, const void* from) { new (at) String(static_cast<const String*>(from)->view()); }
+        void strMoveConstruct(void*, void* at, void* from) { new (at) String(static_cast<String&&>(*static_cast<String*>(from))); }
+        void strCopyAssign(void*, void* at, const void* from) {
+            String* d = static_cast<String*>(at);
+            const String* s = static_cast<const String*>(from);
+            if (d != s) { d->assign(s->view()); }
+        }
+        void strMoveAssign(void*, void* at, void* from) {
+            String* d = static_cast<String*>(at);
+            String* s = static_cast<String*>(from);
+            if (d != s) { *d = static_cast<String&&>(*s); }
+        }
+        void strDestroy(void*, void* at) { static_cast<String*>(at)->~String(); }
+        size_t strHeapBytes(void*, const void* at) {
+            const String* s = static_cast<const String*>(at);
+            return s->capacity() > 15 ? s->capacity() : 0;
+        }
+
+        const ScriptTypeOps STRING_OPS = { strConstruct, strCopyConstruct, strMoveConstruct, strCopyAssign, strMoveAssign, strDestroy, strHeapBytes };
+
+        uint32_t slotsOf(uint32_t size) { return (size + 7) / 8; }
+
+        // ---- 칸 읽기·쓰기(작은 끝 — x64·arm64·wasm 모두). 32비트 이하는 아래, 쓸 때 위는 0.
+
+        inline uint32_t rdU32(const uint64_t* fp, uint16_t s) { return uint32_t(fp[s]); }
+        inline int32_t rdI32(const uint64_t* fp, uint16_t s) { return int32_t(uint32_t(fp[s])); }
+        inline uint64_t rdU64(const uint64_t* fp, uint16_t s) { return fp[s]; }
+        inline int64_t rdI64(const uint64_t* fp, uint16_t s) { return int64_t(fp[s]); }
+        inline float rdF32(const uint64_t* fp, uint16_t s) {
+            const uint32_t bits = uint32_t(fp[s]);
+            float f;
+            std::memcpy(&f, &bits, 4);
+            return f;
+        }
+        inline bool rdBool(const uint64_t* fp, uint16_t s) { return uint8_t(fp[s]) != 0; }
+        inline void* rdPtr(const uint64_t* fp, uint16_t s) {
+            void* p;
+            std::memcpy(&p, fp + s, sizeof(p));
+            return p;
+        }
+        inline void wrU32(uint64_t* fp, uint16_t s, uint32_t v) { fp[s] = v; }
+        inline void wrU64(uint64_t* fp, uint16_t s, uint64_t v) { fp[s] = v; }
+        inline void wrF32(uint64_t* fp, uint16_t s, float f) {
+            uint32_t bits;
+            std::memcpy(&bits, &f, 4);
+            fp[s] = bits;
+        }
+        inline void wrBool(uint64_t* fp, uint16_t s, bool b) { fp[s] = b ? 1u : 0u; }
+        inline void wrPtr(uint64_t* fp, uint16_t s, const void* p) {
+            fp[s] = 0;
+            std::memcpy(fp + s, &p, sizeof(p));
+        }
+        /// n 성분 float 벡터(칸 s 부터).
+        inline void rdVec(const uint64_t* fp, uint16_t s, float* v, uint32_t n) { std::memcpy(v, fp + s, n * 4); }
+        /// 남는 칸 바이트(vec3 의 넷째)는 0.
+        inline void wrVec(uint64_t* fp, uint16_t s, const float* v, uint32_t n) {
+            if (n == 3) { fp[s + 1] = 0; }
+            std::memcpy(fp + s, v, n * 4);
+        }
+
+        // ---- 언어 정의 정수 의미
+
+        inline int32_t divI32(int32_t a, int32_t b) {
+            if (b == 0) { return 0; }
+            if (a == INT32_MIN && b == -1) { return INT32_MIN; }
+            return a / b;
+        }
+        inline int32_t modI32(int32_t a, int32_t b) {
+            if (b == 0) { return a; }
+            if (a == INT32_MIN && b == -1) { return 0; }
+            return a % b;
+        }
+        inline int64_t divI64(int64_t a, int64_t b) {
+            if (b == 0) { return 0; }
+            if (a == INT64_MIN && b == -1) { return INT64_MIN; }
+            return a / b;
+        }
+        inline int64_t modI64(int64_t a, int64_t b) {
+            if (b == 0) { return a; }
+            if (a == INT64_MIN && b == -1) { return 0; }
+            return a % b;
+        }
+        inline int32_t f32ToI32(float f) {
+            if (f != f) { return 0; }
+            if (f >= 2147483648.0f) { return INT32_MAX; }
+            if (f <= -2147483648.0f) { return INT32_MIN; }
+            return int32_t(f);
+        }
+        inline uint32_t f32ToU32(float f) {
+            if (f != f || f <= 0.0f) { return 0; }
+            if (f >= 4294967296.0f) { return UINT32_MAX; }
+            return uint32_t(f);
+        }
+        inline int64_t f32ToI64(float f) {
+            if (f != f) { return 0; }
+            if (f >= 9223372036854775808.0f) { return INT64_MAX; }
+            if (f <= -9223372036854775808.0f) { return INT64_MIN; }
+            return int64_t(f);
+        }
+        inline uint64_t f32ToU64(float f) {
+            if (f != f || f <= 0.0f) { return 0; }
+            if (f >= 18446744073709551616.0f) { return UINT64_MAX; }
+            return uint64_t(f);
+        }
+
+        const char* statusText(ScriptStatus s) {
+            switch (s) {
+                case ScriptStatus::OK: return "ok";
+                case ScriptStatus::STEP_LIMIT: return "step limit";
+                case ScriptStatus::DEPTH_LIMIT: return "depth limit";
+                case ScriptStatus::STACK_LIMIT: return "stack limit";
+                case ScriptStatus::MEMORY_LIMIT: return "memory limit";
+                case ScriptStatus::TIME_LIMIT: return "time limit";
+                case ScriptStatus::BAD_CALL: return "bad call";
+            }
+            return "?";
+        }
+
+    }
+
+    /// 타입 ops 를 struct 칸까지 펼쳐 부르는 꼴. 싼 타입은 memcpy·0 채움.
+    class ScriptValues {
+    public:
+        explicit ScriptValues(const ScriptModule& m) : types_(m.types_.data()) {}
+
+        void construct(uint16_t type, void* at) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) {
+                t.ops->construct(t.user, at);
+                return;
+            }
+            std::memset(at, 0, t.size);
+            for (const ScriptField& f : t.fields) { construct(f.type, static_cast<char*>(at) + f.offset); }
+        }
+        void copyConstruct(uint16_t type, void* at, const void* from) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) {
+                t.ops->copyConstruct(t.user, at, from);
+                return;
+            }
+            std::memmove(at, from, t.size);
+            for (const ScriptField& f : t.fields) {
+                copyConstruct(f.type, static_cast<char*>(at) + f.offset, static_cast<const char*>(from) + f.offset);
+            }
+        }
+        void moveConstruct(uint16_t type, void* at, void* from) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) {
+                t.ops->moveConstruct(t.user, at, from);
+                return;
+            }
+            std::memmove(at, from, t.size);
+            for (const ScriptField& f : t.fields) {
+                moveConstruct(f.type, static_cast<char*>(at) + f.offset, static_cast<char*>(from) + f.offset);
+            }
+        }
+        /// 대입: 싼 바이트는 비싼 칸 사이 틈만 복사(산 비싼 값을 덮지 않게), 비싼 칸은 칸마다 대입.
+        void copyAssign(uint16_t type, void* at, const void* from) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) {
+                t.ops->copyAssign(t.user, at, from);
+                return;
+            }
+            if (at == from) { return; }
+            uint32_t cursor = 0;
+            for (const ScriptField& f : t.fields) {
+                std::memmove(static_cast<char*>(at) + cursor, static_cast<const char*>(from) + cursor, f.offset - cursor);
+                copyAssign(f.type, static_cast<char*>(at) + f.offset, static_cast<const char*>(from) + f.offset);
+                cursor = f.offset + types_[f.type].size;
+            }
+            std::memmove(static_cast<char*>(at) + cursor, static_cast<const char*>(from) + cursor, t.size - cursor);
+        }
+        void moveAssign(uint16_t type, void* at, void* from) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) {
+                t.ops->moveAssign(t.user, at, from);
+                return;
+            }
+            if (at == from) { return; }
+            uint32_t cursor = 0;
+            for (const ScriptField& f : t.fields) {
+                std::memmove(static_cast<char*>(at) + cursor, static_cast<char*>(from) + cursor, f.offset - cursor);
+                moveAssign(f.type, static_cast<char*>(at) + f.offset, static_cast<char*>(from) + f.offset);
+                cursor = f.offset + types_[f.type].size;
+            }
+            std::memmove(static_cast<char*>(at) + cursor, static_cast<char*>(from) + cursor, t.size - cursor);
+        }
+        /// C++ 처럼 칸 역순.
+        void destroy(uint16_t type, void* at) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) {
+                t.ops->destroy(t.user, at);
+                return;
+            }
+            for (uint32_t i = uint32_t(t.fields.size()); i-- > 0;) {
+                destroy(t.fields[i].type, static_cast<char*>(at) + t.fields[i].offset);
+            }
+        }
+        int64_t heap(uint16_t type, const void* at) const {
+            const ScriptModule::Type& t = types_[type];
+            if (t.ops) { return t.ops->heapBytes ? int64_t(t.ops->heapBytes(t.user, at)) : 0; }
+            int64_t sum = 0;
+            for (const ScriptField& f : t.fields) { sum += heap(f.type, static_cast<const char*>(at) + f.offset); }
+            return sum;
+        }
+        bool costly(uint16_t type) const { return types_[type].costly; }
+
+    private:
+        const ScriptModule::Type* types_;
+    };
+
+    // ======================================================================== ScriptModule
+
+    uint32_t ScriptModule::findFunction(StringView name) const {
+        for (uint32_t i = 0; i < functions_.size(); i++) {
+            if (functions_[i].name.view() == name) { return i; }
+        }
+        return ~0u;
+    }
+
+    bool ScriptModule::setBreak(uint32_t func, uint32_t pc, bool on) {
+        if (!valid_ || func >= functions_.size() || pc >= functions_[func].code.size()) { return false; }
+        uint32_t found = ~0u;
+        for (uint32_t i = 0; i < breaks_.size(); i++) {
+            if (breaks_[i].func == func && breaks_[i].pc == pc) {
+                found = i;
+                break;
+            }
+        }
+        ScriptOp& at = functions_[func].code[pc];
+        if (on) {
+            if (found != ~0u) { return true; }
+            Break b;
+            b.func = func;
+            b.pc = pc;
+            b.original = at;
+            breaks_.pushBack(b);
+            at.op = uint16_t(Op::BREAK);
+            return true;
+        }
+        if (found == ~0u) { return true; }
+        at = breaks_[found].original;
+        breaks_[found] = breaks_.back();
+        breaks_.popBack();
+        return true;
+    }
+
+    // ======================================================================== ScriptModuleBuilder
+
+    ScriptModuleBuilder::ScriptModuleBuilder() {
+        struct B {
+            const char* name;
+            uint32_t size, align;
+        };
+        static const B builtins[BUILTIN_COUNT] = {
+            { "bool", 1, 1 }, { "int8_t", 1, 1 }, { "uint8_t", 1, 1 }, { "int16_t", 2, 2 }, { "uint16_t", 2, 2 },
+            { "int32_t", 4, 4 }, { "uint32_t", 4, 4 }, { "int64_t", 8, 8 }, { "uint64_t", 8, 8 }, { "float", 4, 4 },
+            { "vec2", 8, 4 }, { "vec3", 12, 4 }, { "vec4", 16, 16 }, { "quat", 16, 16 }, { "String", uint32_t(sizeof(String)), uint32_t(alignof(String)) },
+        };
+        for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
+            ScriptModule::Type t;
+            t.name = builtins[i].name;
+            t.size = builtins[i].size;
+            t.align = builtins[i].align;
+            if (i == STRING) {
+                t.ops = &STRING_OPS;
+                t.costly = true;
+            }
+            m_.types_.pushBack(static_cast<ScriptModule::Type&&>(t));
+        }
+    }
+
+    uint32_t ScriptModuleBuilder::file(StringView path) {
+        for (uint32_t i = 0; i < m_.files_.size(); i++) {
+            if (m_.files_[i].view() == path) { return i; }
+        }
+        m_.files_.pushBack(String(path));
+        return uint32_t(m_.files_.size() - 1);
+    }
+
+    uint16_t ScriptModuleBuilder::nativeType(StringView name, uint32_t size, uint32_t align, const ScriptTypeOps* ops, void* user) {
+        if (m_.types_.size() >= VOID) {
+            failed_ = true;
+            failReason_ = "too many types";
+            return 0;
+        }
+        if (!ops || !ops->construct || !ops->copyConstruct || !ops->moveConstruct || !ops->copyAssign || !ops->moveAssign || !ops->destroy ||
+            size == 0 || align == 0 || (align & (align - 1)) != 0) {
+            failed_ = true;
+            failReason_ = String("bad native type ") + name;
+            return 0;
+        }
+        ScriptModule::Type t;
+        t.name = String(name);
+        t.size = size;
+        t.align = align;
+        t.ops = ops;
+        t.user = user;
+        t.costly = true;
+        m_.types_.pushBack(static_cast<ScriptModule::Type&&>(t));
+        return uint16_t(m_.types_.size() - 1);
+    }
+
+    uint16_t ScriptModuleBuilder::structType(StringView name, uint32_t size, uint32_t align, const ScriptField* fields, uint32_t count) {
+        if (m_.types_.size() >= VOID) {
+            failed_ = true;
+            failReason_ = "too many types";
+            return 0;
+        }
+        bool ok = size > 0 && align > 0 && (align & (align - 1)) == 0 && size % align == 0;
+        ScriptModule::Type t;
+        t.name = String(name);
+        t.size = size;
+        t.align = align;
+        t.struct_ = true;
+        uint32_t end = 0;
+        for (uint32_t i = 0; ok && i < count; i++) {
+            const ScriptField& f = fields[i];
+            if (f.type >= m_.types_.size()) {
+                ok = false;
+                break;
+            }
+            const ScriptModule::Type& ft = m_.types_[f.type];
+            if (f.offset % ft.align != 0 || f.offset + ft.size > size || ft.align > align) {
+                ok = false;
+                break;
+            }
+            if (!ft.costly) { continue; }
+            // 비싼 칸은 오프셋 순·겹침 없음(대입이 틈을 훑음).
+            if (f.offset < end) {
+                ok = false;
+                break;
+            }
+            end = f.offset + ft.size;
+            t.fields.pushBack(f);
+            t.costly = true;
+        }
+        if (!ok) {
+            failed_ = true;
+            failReason_ = String("bad struct type ") + name;
+            return 0;
+        }
+        m_.types_.pushBack(static_cast<ScriptModule::Type&&>(t));
+        return uint16_t(m_.types_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::constant(uint64_t raw) {
+        m_.constants_.pushBack(raw);
+        return uint32_t(m_.constants_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::constants(const void* bytes, uint32_t size) {
+        const uint32_t first = uint32_t(m_.constants_.size());
+        for (uint32_t at = 0; at < size; at += 8) {
+            uint64_t raw = 0;
+            std::memcpy(&raw, static_cast<const char*>(bytes) + at, size - at < 8 ? size - at : 8);
+            m_.constants_.pushBack(raw);
+        }
+        return first;
+    }
+
+    uint32_t ScriptModuleBuilder::string(StringView s) {
+        m_.strings_.pushBack(String(s));
+        return uint32_t(m_.strings_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::function(StringView name, uint32_t file, uint16_t paramSlots, uint16_t frameSlots, uint16_t retType) {
+        ScriptModule::Function f;
+        f.name = String(name);
+        f.file = file;
+        f.paramSlots = paramSlots;
+        f.frameSlots = frameSlots;
+        f.retType = retType;
+        m_.functions_.pushBack(static_cast<ScriptModule::Function&&>(f));
+        return uint32_t(m_.functions_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::emit(uint32_t func, ScriptOpcode op, uint16_t a, uint16_t b, uint16_t c, uint32_t line) {
+        if (func >= m_.functions_.size()) {
+            failed_ = true;
+            failReason_ = "emit to missing function";
+            return 0;
+        }
+        ScriptModule::Function& f = m_.functions_[func];
+        const uint32_t pc = uint32_t(f.code.size());
+        if (f.lines.size() == 0 || f.lines.back().line != line) {
+            ScriptModule::Line l;
+            l.pc = pc;
+            l.line = line;
+            f.lines.pushBack(l);
+        }
+        ScriptOp o;
+        o.op = uint16_t(op);
+        o.a = a;
+        o.b = b;
+        o.c = c;
+        f.code.pushBack(o);
+        return pc;
+    }
+
+    uint32_t ScriptModuleBuilder::emitImm(uint32_t func, ScriptOpcode op, uint16_t a, uint32_t imm, uint32_t line) {
+        return emit(func, op, a, uint16_t(imm), uint16_t(imm >> 16), line);
+    }
+
+    void ScriptModuleBuilder::patchJump(uint32_t func, uint32_t pc, uint32_t target) {
+        if (func >= m_.functions_.size() || pc >= m_.functions_[func].code.size()) {
+            failed_ = true;
+            failReason_ = "patch of missing jump";
+            return;
+        }
+        const uint32_t rel = uint32_t(int32_t(target) - int32_t(pc + 1));
+        ScriptOp& o = m_.functions_[func].code[pc];
+        o.b = uint16_t(rel);
+        o.c = uint16_t(rel >> 16);
+    }
+
+    uint32_t ScriptModuleBuilder::here(uint32_t func) const {
+        return func < m_.functions_.size() ? uint32_t(m_.functions_[func].code.size()) : 0;
+    }
+
+    void ScriptModuleBuilder::live(uint32_t func, uint16_t slot, uint16_t type, uint32_t begin, uint32_t end) {
+        if (func >= m_.functions_.size()) {
+            failed_ = true;
+            failReason_ = "live of missing function";
+            return;
+        }
+        ScriptModule::Live l;
+        l.begin = begin;
+        l.end = end;
+        l.slot = slot;
+        l.type = type;
+        m_.functions_[func].live.pushBack(l);
+    }
+
+    bool ScriptModuleBuilder::finish(ScriptModule* out, String* error) {
+        String why;
+        if (failed_) { why = failReason_.clone(); }
+        const uint32_t typeCount = uint32_t(m_.types_.size());
+        const uint32_t funcCount = uint32_t(m_.functions_.size());
+        for (uint32_t fi = 0; why.empty() && fi < funcCount; fi++) {
+            const ScriptModule::Function& f = m_.functions_[fi];
+            const uint32_t frame = f.frameSlots;
+            const uint32_t size = uint32_t(f.code.size());
+            uint32_t retSlots = 0;
+            if (f.file >= m_.files_.size() && m_.files_.size() > 0) {
+                why = "bad file";
+            }
+            if (f.retType != VOID) {
+                if (f.retType >= typeCount) { why = "bad return type"; }
+                else { retSlots = slotsOf(m_.types_[f.retType].size); }
+            }
+            if (why.empty() && (f.paramSlots > frame || retSlots > frame)) { why = "frame smaller than params or return"; }
+            if (why.empty() && (size == 0 || (f.code.back().op != uint16_t(Op::RET) && f.code.back().op != uint16_t(Op::JMP)))) {
+                why = "function does not end with RET or JMP";
+            }
+            for (uint32_t pc = 0; why.empty() && pc < size; pc++) {
+                const ScriptOp& o = f.code[pc];
+                const uint32_t imm = uint32_t(o.b) | (uint32_t(o.c) << 16);
+                const int64_t target = int64_t(pc) + 1 + int64_t(int32_t(imm));
+                // 칸 s 부터 w 칸이 프레임 안인가.
+                auto in = [frame](uint32_t s, uint32_t w) { return s + w <= frame; };
+                bool ok = true;
+                switch (Op(o.op)) {
+                    case Op::NOP: break;
+                    case Op::MOV: ok = in(o.a, 1) && in(o.b, 1); break;
+                    case Op::MOVN: ok = in(o.a, o.c) && in(o.b, o.c); break;
+                    case Op::LOADI: ok = in(o.a, 1); break;
+                    case Op::LOADK: ok = in(o.a, 1) && imm < m_.constants_.size(); break;
+                    case Op::LOADKN: ok = in(o.a, o.c) && uint32_t(o.b) + o.c <= m_.constants_.size(); break;
+
+                    case Op::ADD_I32: case Op::SUB_I32: case Op::MUL_I32: case Op::DIV_I32: case Op::MOD_I32: case Op::DIV_U32: case Op::MOD_U32:
+                    case Op::AND_I32: case Op::OR_I32: case Op::XOR_I32: case Op::SHL_I32: case Op::SHR_I32: case Op::SHR_U32:
+                    case Op::EQ_I32: case Op::NE_I32: case Op::LT_I32: case Op::LE_I32: case Op::LT_U32: case Op::LE_U32:
+                    case Op::ADD_I64: case Op::SUB_I64: case Op::MUL_I64: case Op::DIV_I64: case Op::MOD_I64: case Op::DIV_U64: case Op::MOD_U64:
+                    case Op::AND_I64: case Op::OR_I64: case Op::XOR_I64: case Op::SHL_I64: case Op::SHR_I64: case Op::SHR_U64:
+                    case Op::EQ_I64: case Op::NE_I64: case Op::LT_I64: case Op::LE_I64: case Op::LT_U64: case Op::LE_U64:
+                    case Op::ADD_F32: case Op::SUB_F32: case Op::MUL_F32: case Op::DIV_F32:
+                    case Op::EQ_F32: case Op::NE_F32: case Op::LT_F32: case Op::LE_F32:
+                    case Op::ADD_V2: case Op::SUB_V2: case Op::MUL_V2: case Op::DIV_V2: case Op::SCALE_V2:
+                        ok = in(o.a, 1) && in(o.b, 1) && in(o.c, 1);
+                        break;
+                    case Op::NEG_I32: case Op::NOT_I32: case Op::NEG_I64: case Op::NOT_I64: case Op::NEG_F32: case Op::NEG_V2: case Op::NOT_B:
+                    case Op::I32_F32: case Op::U32_F32: case Op::I64_F32: case Op::U64_F32: case Op::F32_I32: case Op::F32_U32: case Op::F32_I64:
+                    case Op::F32_U64: case Op::I32_I64: case Op::U32_U64: case Op::I64_I32: case Op::SEXT8: case Op::ZEXT8: case Op::SEXT16:
+                    case Op::ZEXT16: case Op::PADD:
+                    case Op::LD_I8: case Op::LD_U8: case Op::LD_I16: case Op::LD_U16: case Op::LD_32: case Op::LD_64:
+                    case Op::ST_8: case Op::ST_16: case Op::ST_32: case Op::ST_64:
+                        ok = in(o.a, 1) && in(o.b, 1);
+                        break;
+                    case Op::ADD_V3: case Op::SUB_V3: case Op::MUL_V3: case Op::DIV_V3:
+                    case Op::ADD_V4: case Op::SUB_V4: case Op::MUL_V4: case Op::DIV_V4:
+                        ok = in(o.a, 2) && in(o.b, 2) && in(o.c, 2);
+                        break;
+                    case Op::NEG_V3: case Op::NEG_V4: ok = in(o.a, 2) && in(o.b, 2); break;
+                    case Op::SCALE_V3: case Op::SCALE_V4: ok = in(o.a, 2) && in(o.b, 2) && in(o.c, 1); break;
+                    case Op::ADDR: ok = in(o.a, 1) && o.b < frame; break;
+                    case Op::LDB: ok = o.c > 0 && in(o.a, slotsOf(o.c)) && in(o.b, 1); break;
+                    case Op::STB: ok = o.c > 0 && in(o.a, 1) && in(o.b, slotsOf(o.c)); break;
+                    case Op::VCONSTRUCT: case Op::VDESTROY: ok = in(o.a, 1) && o.c < typeCount; break;
+                    case Op::VCOPY: case Op::VMOVE: case Op::VCOPY_ASSIGN: case Op::VMOVE_ASSIGN:
+                        ok = in(o.a, 1) && in(o.b, 1) && o.c < typeCount;
+                        break;
+                    case Op::STR_K: ok = in(o.a, 1) && imm < m_.strings_.size(); break;
+                    case Op::STR_CAT: case Op::STR_EQ: ok = in(o.a, 1) && in(o.b, 1) && in(o.c, 1); break;
+                    case Op::STR_LEN: ok = in(o.a, 1) && in(o.b, 1); break;
+                    case Op::JMP: ok = target >= 0 && target < int64_t(size); break;
+                    case Op::JT: case Op::JF: ok = in(o.a, 1) && target >= 0 && target < int64_t(size); break;
+                    case Op::CALL: {
+                        if (o.b >= funcCount) {
+                            ok = false;
+                            break;
+                        }
+                        const ScriptModule::Function& callee = m_.functions_[o.b];
+                        const uint32_t calleeRet = callee.retType == VOID || callee.retType >= typeCount ? 0 : slotsOf(m_.types_[callee.retType].size);
+                        ok = in(o.a, callee.paramSlots) && in(o.a, calleeRet) && o.a < frame;
+                        break;
+                    }
+                    case Op::RET:
+                        // 반환값은 칸 0 으로 옮겨지므로 겹치면 안 됨(a == 0 이면 그 자리 그대로).
+                        ok = f.retType == VOID || (in(o.a, retSlots) && (o.a == 0 || o.a >= retSlots));
+                        break;
+                    default: ok = false; break;
+                }
+                if (!ok) {
+                    char num[16];
+                    std::snprintf(num, sizeof(num), "%u", pc);
+                    why = String("bad operands in ") + f.name.view() + " at pc " + num;
+                }
+            }
+            for (const ScriptModule::Live& l : f.live) {
+                if (!why.empty()) { break; }
+                if (l.type >= typeCount || !m_.types_[l.type].costly || l.begin > l.end || l.end > size ||
+                    uint32_t(l.slot) + slotsOf(m_.types_[l.type].size) > frame) {
+                    why = String("bad live entry in ") + f.name.view();
+                }
+            }
+        }
+        if (!why.empty()) {
+            if (error) { *error = static_cast<String&&>(why); }
+            failed_ = false;
+            failReason_ = String();
+            ScriptModuleBuilder fresh;
+            m_ = static_cast<ScriptModule&&>(fresh.m_);
+            return false;
+        }
+        m_.valid_ = true;
+        *out = static_cast<ScriptModule&&>(m_);
+        ScriptModuleBuilder fresh;
+        m_ = static_cast<ScriptModule&&>(fresh.m_);
+        return true;
+    }
+
+
+    // ======================================================================== ScriptVm
+
+    ScriptVm::ScriptVm(uint32_t stackBytes) {
+        stackSlots_ = (slotsOf(stackBytes) + 1) & ~1u;
+        if (stackSlots_ == 0) { stackSlots_ = 2; }
+        stack_ = static_cast<uint64_t*>(::operator new(size_t(stackSlots_) * 8, std::align_val_t(16)));
+        std::memset(stack_, 0, size_t(stackSlots_) * 8);
+    }
+
+    ScriptVm::~ScriptVm() { ::operator delete(stack_, std::align_val_t(16)); }
+
+    void ScriptVm::setBreakHook(ScriptBreakHook hook, void* user) {
+        hook_ = hook;
+        hookUser_ = user;
+    }
+
+    ScriptStatus ScriptVm::call(const ScriptModule& module, uint32_t func, const void* args, uint32_t argBytes, void* result,
+                                const ScriptLimits& limits, ScriptBudget* budget) {
+        if (running_ || !module.valid_ || func >= module.functions_.size()) { return ScriptStatus::BAD_CALL; }
+        const ScriptModule::Function& f = module.functions_[func];
+        if (argBytes > uint32_t(f.paramSlots) * 8 || (f.retType != VOID_TYPE && !result)) { return ScriptStatus::BAD_CALL; }
+        steps_ = 0;
+        if (f.frameSlots > stackSlots_) {
+            report_ = String("script: stack limit\n  at ") + f.name.view() + "\n";
+            detail::logLine(report_.cStr(), LogLevel::FAILURE);
+            return ScriptStatus::STACK_LIMIT;
+        }
+        std::memset(stack_, 0, size_t(f.frameSlots) * 8);
+        if (argBytes) { std::memcpy(stack_, args, argBytes); }
+        Frame top;
+        top.func = func;
+        top.pc = 0;
+        top.base = 0;
+        frames_.clear();
+        frames_.pushBack(top);
+        running_ = true;
+        const ScriptStatus s = run(module, limits, budget);
+        running_ = false;
+        if (s != ScriptStatus::OK || f.retType == VOID_TYPE) { return s; }
+        ScriptValues values(module);
+        if (values.costly(f.retType)) {
+            // 옮겨 나가는 값의 힙은 셈에 그대로 남음(단위 메모리) — 옮긴 차만 더함, 옮겨진 칸은 셈째 부숨.
+            const int64_t before = budget ? values.heap(f.retType, stack_) : 0;
+            values.moveConstruct(f.retType, result, stack_);
+            if (budget) { budget->used += values.heap(f.retType, result) - before; }
+            values.destroy(f.retType, stack_);
+        }
+        else { std::memcpy(result, stack_, module.types_[f.retType].size); }
+        return s;
+    }
+
+    ScriptStatus ScriptVm::run(const ScriptModule& m, const ScriptLimits& limits, ScriptBudget* budget) {
+        const ScriptValues values(m);
+        const TimePoint start = limits.timeNs > 0 ? TimePoint::now() : TimePoint();
+        Frame* fr = &frames_.back();
+        const ScriptModule::Function* fn = &m.functions_[fr->func];
+        const ScriptOp* code = fn->code.data();
+        uint64_t* fp = stack_ + fr->base;
+        uint32_t pc = 0;
+        ScriptStatus why = ScriptStatus::OK;
+        // 중단 때 파괴 표를 볼 pc(다음에 실행할 명령)와 보고할 pc.
+        uint32_t livePc = 0, reportPc = 0;
+
+// 값 명령의 힙 바이트 셈(앞 → 뒤 차를 더함). 넘으면 이 명령은 끝난 채 중단.
+#define YR_CHARGE_BEGIN(TYPE, P, Q) \
+        const bool charging = budget && values.costly(TYPE); \
+        const int64_t heapBefore = charging ? ((P) ? values.heap(TYPE, P) : 0) + ((Q) ? values.heap(TYPE, Q) : 0) : 0
+#define YR_CHARGE_END(TYPE, P, Q) \
+        if (charging) { \
+            budget->used += ((P) ? values.heap(TYPE, P) : 0) + ((Q) ? values.heap(TYPE, Q) : 0) - heapBefore; \
+            if (budget->limit > 0 && budget->used > budget->limit) { \
+                why = ScriptStatus::MEMORY_LIMIT; \
+                livePc = pc + 1; \
+                reportPc = pc; \
+                goto abort; \
+            } \
+        }
+// 뒤로 가는 점프·부름에서 단계 셈.
+#define YR_COUNT_STEP() \
+        do { \
+            steps_++; \
+            if (limits.steps > 0 && steps_ > limits.steps) { why = ScriptStatus::STEP_LIMIT; } \
+            else if (limits.timeNs > 0 && (steps_ & 255) == 0 && (TimePoint::now() - start).nanoseconds() > limits.timeNs) { \
+                why = ScriptStatus::TIME_LIMIT; \
+            } \
+            if (why != ScriptStatus::OK) { \
+                livePc = pc; \
+                reportPc = pc; \
+                goto abort; \
+            } \
+        } while (false)
+#define YR_BIN(T_RD, T_WR, EXPR) \
+        { \
+            const auto x = T_RD(fp, ins.b); \
+            const auto y = T_RD(fp, ins.c); \
+            T_WR(fp, ins.a, EXPR); \
+            break; \
+        }
+#define YR_VEC(N, EXPR) \
+        { \
+            float x[4], y[4], r[4]; \
+            rdVec(fp, ins.b, x, N); \
+            rdVec(fp, ins.c, y, N); \
+            for (uint32_t i = 0; i < N; i++) { r[i] = EXPR; } \
+            wrVec(fp, ins.a, r, N); \
+            break; \
+        }
+#define YR_VNEG(N) \
+        { \
+            float x[4]; \
+            rdVec(fp, ins.b, x, N); \
+            for (uint32_t i = 0; i < N; i++) { x[i] = -x[i]; } \
+            wrVec(fp, ins.a, x, N); \
+            break; \
+        }
+#define YR_VSCALE(N) \
+        { \
+            float x[4]; \
+            rdVec(fp, ins.b, x, N); \
+            const float k = rdF32(fp, ins.c); \
+            for (uint32_t i = 0; i < N; i++) { x[i] = x[i] * k; } \
+            wrVec(fp, ins.a, x, N); \
+            break; \
+        }
+
+        for (;;) {
+            ScriptOp ins = code[pc];
+        redispatch:
+            switch (Op(ins.op)) {
+                case Op::NOP: break;
+                case Op::BREAK: {
+                    if (hook_) { hook_(hookUser_, *this, m, fr->func, pc); }
+                    bool found = false;
+                    for (const ScriptModule::Break& b : m.breaks_) {
+                        if (b.func == fr->func && b.pc == pc) {
+                            ins = b.original;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) { break; }
+                    goto redispatch;
+                }
+                case Op::MOV: fp[ins.a] = fp[ins.b]; break;
+                case Op::MOVN: std::memmove(fp + ins.a, fp + ins.b, size_t(ins.c) * 8); break;
+                case Op::LOADI: fp[ins.a] = uint32_t(ins.b) | (uint32_t(ins.c) << 16); break;
+                case Op::LOADK: fp[ins.a] = m.constants_[uint32_t(ins.b) | (uint32_t(ins.c) << 16)]; break;
+                case Op::LOADKN: std::memcpy(fp + ins.a, m.constants_.data() + ins.b, size_t(ins.c) * 8); break;
+
+                case Op::ADD_I32: YR_BIN(rdU32, wrU32, x + y)
+                case Op::SUB_I32: YR_BIN(rdU32, wrU32, x - y)
+                case Op::MUL_I32: YR_BIN(rdU32, wrU32, x * y)
+                case Op::DIV_I32: YR_BIN(rdI32, wrU32, uint32_t(divI32(x, y)))
+                case Op::MOD_I32: YR_BIN(rdI32, wrU32, uint32_t(modI32(x, y)))
+                case Op::DIV_U32: YR_BIN(rdU32, wrU32, y == 0 ? 0u : x / y)
+                case Op::MOD_U32: YR_BIN(rdU32, wrU32, y == 0 ? x : x % y)
+                case Op::AND_I32: YR_BIN(rdU32, wrU32, x & y)
+                case Op::OR_I32: YR_BIN(rdU32, wrU32, x | y)
+                case Op::XOR_I32: YR_BIN(rdU32, wrU32, x ^ y)
+                case Op::SHL_I32: YR_BIN(rdU32, wrU32, x << (y & 31))
+                case Op::SHR_I32: YR_BIN(rdI32, wrU32, uint32_t(x >> (y & 31)))
+                case Op::SHR_U32: YR_BIN(rdU32, wrU32, x >> (y & 31))
+                case Op::NEG_I32: wrU32(fp, ins.a, 0u - rdU32(fp, ins.b)); break;
+                case Op::NOT_I32: wrU32(fp, ins.a, ~rdU32(fp, ins.b)); break;
+                case Op::EQ_I32: YR_BIN(rdU32, wrBool, x == y)
+                case Op::NE_I32: YR_BIN(rdU32, wrBool, x != y)
+                case Op::LT_I32: YR_BIN(rdI32, wrBool, x < y)
+                case Op::LE_I32: YR_BIN(rdI32, wrBool, x <= y)
+                case Op::LT_U32: YR_BIN(rdU32, wrBool, x < y)
+                case Op::LE_U32: YR_BIN(rdU32, wrBool, x <= y)
+
+                case Op::ADD_I64: YR_BIN(rdU64, wrU64, x + y)
+                case Op::SUB_I64: YR_BIN(rdU64, wrU64, x - y)
+                case Op::MUL_I64: YR_BIN(rdU64, wrU64, x * y)
+                case Op::DIV_I64: YR_BIN(rdI64, wrU64, uint64_t(divI64(x, y)))
+                case Op::MOD_I64: YR_BIN(rdI64, wrU64, uint64_t(modI64(x, y)))
+                case Op::DIV_U64: YR_BIN(rdU64, wrU64, y == 0 ? uint64_t(0) : x / y)
+                case Op::MOD_U64: YR_BIN(rdU64, wrU64, y == 0 ? x : x % y)
+                case Op::AND_I64: YR_BIN(rdU64, wrU64, x & y)
+                case Op::OR_I64: YR_BIN(rdU64, wrU64, x | y)
+                case Op::XOR_I64: YR_BIN(rdU64, wrU64, x ^ y)
+                case Op::SHL_I64: YR_BIN(rdU64, wrU64, x << (y & 63))
+                case Op::SHR_I64: YR_BIN(rdI64, wrU64, uint64_t(x >> (y & 63)))
+                case Op::SHR_U64: YR_BIN(rdU64, wrU64, x >> (y & 63))
+                case Op::NEG_I64: wrU64(fp, ins.a, uint64_t(0) - rdU64(fp, ins.b)); break;
+                case Op::NOT_I64: wrU64(fp, ins.a, ~rdU64(fp, ins.b)); break;
+                case Op::EQ_I64: YR_BIN(rdU64, wrBool, x == y)
+                case Op::NE_I64: YR_BIN(rdU64, wrBool, x != y)
+                case Op::LT_I64: YR_BIN(rdI64, wrBool, x < y)
+                case Op::LE_I64: YR_BIN(rdI64, wrBool, x <= y)
+                case Op::LT_U64: YR_BIN(rdU64, wrBool, x < y)
+                case Op::LE_U64: YR_BIN(rdU64, wrBool, x <= y)
+
+                case Op::ADD_F32: YR_BIN(rdF32, wrF32, x + y)
+                case Op::SUB_F32: YR_BIN(rdF32, wrF32, x - y)
+                case Op::MUL_F32: YR_BIN(rdF32, wrF32, x * y)
+                case Op::DIV_F32: YR_BIN(rdF32, wrF32, x / y)
+                case Op::NEG_F32: wrF32(fp, ins.a, -rdF32(fp, ins.b)); break;
+                case Op::EQ_F32: YR_BIN(rdF32, wrBool, x == y)
+                case Op::NE_F32: YR_BIN(rdF32, wrBool, x != y)
+                case Op::LT_F32: YR_BIN(rdF32, wrBool, x < y)
+                case Op::LE_F32: YR_BIN(rdF32, wrBool, x <= y)
+
+                case Op::ADD_V2: YR_VEC(2, x[i] + y[i])
+                case Op::SUB_V2: YR_VEC(2, x[i] - y[i])
+                case Op::MUL_V2: YR_VEC(2, x[i] * y[i])
+                case Op::DIV_V2: YR_VEC(2, x[i] / y[i])
+                case Op::NEG_V2: YR_VNEG(2)
+                case Op::SCALE_V2: YR_VSCALE(2)
+                case Op::ADD_V3: YR_VEC(3, x[i] + y[i])
+                case Op::SUB_V3: YR_VEC(3, x[i] - y[i])
+                case Op::MUL_V3: YR_VEC(3, x[i] * y[i])
+                case Op::DIV_V3: YR_VEC(3, x[i] / y[i])
+                case Op::NEG_V3: YR_VNEG(3)
+                case Op::SCALE_V3: YR_VSCALE(3)
+                case Op::ADD_V4: YR_VEC(4, x[i] + y[i])
+                case Op::SUB_V4: YR_VEC(4, x[i] - y[i])
+                case Op::MUL_V4: YR_VEC(4, x[i] * y[i])
+                case Op::DIV_V4: YR_VEC(4, x[i] / y[i])
+                case Op::NEG_V4: YR_VNEG(4)
+                case Op::SCALE_V4: YR_VSCALE(4)
+
+                case Op::NOT_B: wrBool(fp, ins.a, !rdBool(fp, ins.b)); break;
+
+                case Op::I32_F32: wrF32(fp, ins.a, float(rdI32(fp, ins.b))); break;
+                case Op::U32_F32: wrF32(fp, ins.a, float(rdU32(fp, ins.b))); break;
+                case Op::I64_F32: wrF32(fp, ins.a, float(rdI64(fp, ins.b))); break;
+                case Op::U64_F32: wrF32(fp, ins.a, float(rdU64(fp, ins.b))); break;
+                case Op::F32_I32: wrU32(fp, ins.a, uint32_t(f32ToI32(rdF32(fp, ins.b)))); break;
+                case Op::F32_U32: wrU32(fp, ins.a, f32ToU32(rdF32(fp, ins.b))); break;
+                case Op::F32_I64: wrU64(fp, ins.a, uint64_t(f32ToI64(rdF32(fp, ins.b)))); break;
+                case Op::F32_U64: wrU64(fp, ins.a, f32ToU64(rdF32(fp, ins.b))); break;
+                case Op::I32_I64: wrU64(fp, ins.a, uint64_t(int64_t(rdI32(fp, ins.b)))); break;
+                case Op::U32_U64: wrU64(fp, ins.a, uint64_t(rdU32(fp, ins.b))); break;
+                case Op::I64_I32: wrU32(fp, ins.a, uint32_t(rdU64(fp, ins.b))); break;
+                case Op::SEXT8: wrU32(fp, ins.a, uint32_t(int32_t(int8_t(uint8_t(fp[ins.b]))))); break;
+                case Op::ZEXT8: wrU32(fp, ins.a, uint32_t(uint8_t(fp[ins.b]))); break;
+                case Op::SEXT16: wrU32(fp, ins.a, uint32_t(int32_t(int16_t(uint16_t(fp[ins.b]))))); break;
+                case Op::ZEXT16: wrU32(fp, ins.a, uint32_t(uint16_t(fp[ins.b]))); break;
+
+                case Op::ADDR: wrPtr(fp, ins.a, fp + ins.b); break;
+                case Op::PADD: wrPtr(fp, ins.a, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c); break;
+                case Op::LD_I8: {
+                    int8_t v;
+                    std::memcpy(&v, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c, 1);
+                    wrU64(fp, ins.a, uint64_t(int64_t(v)));
+                    break;
+                }
+                case Op::LD_U8: {
+                    uint8_t v;
+                    std::memcpy(&v, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c, 1);
+                    wrU64(fp, ins.a, v);
+                    break;
+                }
+                case Op::LD_I16: {
+                    int16_t v;
+                    std::memcpy(&v, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c, 2);
+                    wrU64(fp, ins.a, uint64_t(int64_t(v)));
+                    break;
+                }
+                case Op::LD_U16: {
+                    uint16_t v;
+                    std::memcpy(&v, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c, 2);
+                    wrU64(fp, ins.a, v);
+                    break;
+                }
+                case Op::LD_32: {
+                    uint32_t v;
+                    std::memcpy(&v, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c, 4);
+                    wrU64(fp, ins.a, v);
+                    break;
+                }
+                case Op::LD_64: std::memcpy(fp + ins.a, static_cast<char*>(rdPtr(fp, ins.b)) + ins.c, 8); break;
+                case Op::ST_8: std::memcpy(static_cast<char*>(rdPtr(fp, ins.a)) + ins.c, fp + ins.b, 1); break;
+                case Op::ST_16: std::memcpy(static_cast<char*>(rdPtr(fp, ins.a)) + ins.c, fp + ins.b, 2); break;
+                case Op::ST_32: std::memcpy(static_cast<char*>(rdPtr(fp, ins.a)) + ins.c, fp + ins.b, 4); break;
+                case Op::ST_64: std::memcpy(static_cast<char*>(rdPtr(fp, ins.a)) + ins.c, fp + ins.b, 8); break;
+                case Op::LDB: {
+                    const uint32_t n = slotsOf(ins.c);
+                    fp[ins.a + n - 1] = 0;
+                    std::memmove(fp + ins.a, rdPtr(fp, ins.b), ins.c);
+                    break;
+                }
+                case Op::STB: std::memmove(rdPtr(fp, ins.a), fp + ins.b, ins.c); break;
+
+                case Op::VCONSTRUCT: {
+                    void* p = rdPtr(fp, ins.a);
+                    // 빈 자리는 앞 셈에 넣지 않음(쓰레기).
+                    YR_CHARGE_BEGIN(ins.c, nullptr, nullptr);
+                    values.construct(ins.c, p);
+                    YR_CHARGE_END(ins.c, p, nullptr)
+                    break;
+                }
+                case Op::VCOPY: {
+                    void* p = rdPtr(fp, ins.a);
+                    void* q = rdPtr(fp, ins.b);
+                    // 빈 자리 p 는 앞 셈에 넣지 않음(쓰레기).
+                    YR_CHARGE_BEGIN(ins.c, q, nullptr);
+                    values.copyConstruct(ins.c, p, q);
+                    YR_CHARGE_END(ins.c, p, q)
+                    break;
+                }
+                case Op::VMOVE: {
+                    void* p = rdPtr(fp, ins.a);
+                    void* q = rdPtr(fp, ins.b);
+                    YR_CHARGE_BEGIN(ins.c, q, nullptr);
+                    values.moveConstruct(ins.c, p, q);
+                    YR_CHARGE_END(ins.c, p, q)
+                    break;
+                }
+                case Op::VCOPY_ASSIGN: {
+                    void* p = rdPtr(fp, ins.a);
+                    void* q = rdPtr(fp, ins.b);
+                    YR_CHARGE_BEGIN(ins.c, p, (p == q ? nullptr : q));
+                    values.copyAssign(ins.c, p, q);
+                    YR_CHARGE_END(ins.c, p, (p == q ? nullptr : q))
+                    break;
+                }
+                case Op::VMOVE_ASSIGN: {
+                    void* p = rdPtr(fp, ins.a);
+                    void* q = rdPtr(fp, ins.b);
+                    YR_CHARGE_BEGIN(ins.c, p, (p == q ? nullptr : q));
+                    values.moveAssign(ins.c, p, q);
+                    YR_CHARGE_END(ins.c, p, (p == q ? nullptr : q))
+                    break;
+                }
+                case Op::VDESTROY: {
+                    void* p = rdPtr(fp, ins.a);
+                    if (budget && values.costly(ins.c)) { budget->used -= values.heap(ins.c, p); }
+                    values.destroy(ins.c, p);
+                    break;
+                }
+
+                case Op::STR_K: {
+                    String* p = static_cast<String*>(rdPtr(fp, ins.a));
+                    new (p) String(m.strings_[uint32_t(ins.b) | (uint32_t(ins.c) << 16)].view());
+                    const uint16_t type = ScriptModuleBuilder::STRING;
+                    YR_CHARGE_BEGIN(type, nullptr, nullptr);
+                    YR_CHARGE_END(type, p, nullptr)
+                    break;
+                }
+                case Op::STR_CAT: {
+                    String* p = static_cast<String*>(rdPtr(fp, ins.a));
+                    const String* x = static_cast<const String*>(rdPtr(fp, ins.b));
+                    const String* y = static_cast<const String*>(rdPtr(fp, ins.c));
+                    new (p) String(x->view() + y->view());
+                    const uint16_t type = ScriptModuleBuilder::STRING;
+                    YR_CHARGE_BEGIN(type, nullptr, nullptr);
+                    YR_CHARGE_END(type, p, nullptr)
+                    break;
+                }
+                case Op::STR_EQ: {
+                    const String* x = static_cast<const String*>(rdPtr(fp, ins.b));
+                    const String* y = static_cast<const String*>(rdPtr(fp, ins.c));
+                    wrBool(fp, ins.a, x->view() == y->view());
+                    break;
+                }
+                case Op::STR_LEN: wrU32(fp, ins.a, uint32_t(static_cast<const String*>(rdPtr(fp, ins.b))->size())); break;
+
+                case Op::JMP: {
+                    const int32_t rel = int32_t(uint32_t(ins.b) | (uint32_t(ins.c) << 16));
+                    if (rel < 0) { YR_COUNT_STEP(); }
+                    pc = uint32_t(int32_t(pc) + 1 + rel);
+                    continue;
+                }
+                case Op::JT:
+                case Op::JF: {
+                    if (rdBool(fp, ins.a) == (Op(ins.op) == Op::JT)) {
+                        const int32_t rel = int32_t(uint32_t(ins.b) | (uint32_t(ins.c) << 16));
+                        if (rel < 0) { YR_COUNT_STEP(); }
+                        pc = uint32_t(int32_t(pc) + 1 + rel);
+                        continue;
+                    }
+                    break;
+                }
+                case Op::CALL: {
+                    YR_COUNT_STEP();
+                    const ScriptModule::Function& callee = m.functions_[ins.b];
+                    if (limits.depth > 0 && frames_.size() >= limits.depth) {
+                        why = ScriptStatus::DEPTH_LIMIT;
+                        livePc = pc;
+                        reportPc = pc;
+                        goto abort;
+                    }
+                    const uint32_t base = fr->base + ins.a;
+                    if (size_t(base) + callee.frameSlots > stackSlots_) {
+                        why = ScriptStatus::STACK_LIMIT;
+                        livePc = pc;
+                        reportPc = pc;
+                        goto abort;
+                    }
+                    fr->pc = pc;
+                    Frame next;
+                    next.func = ins.b;
+                    next.pc = 0;
+                    next.base = base;
+                    frames_.pushBack(next);
+                    fr = &frames_.back();
+                    fn = &callee;
+                    code = fn->code.data();
+                    fp = stack_ + base;
+                    if (fn->frameSlots > fn->paramSlots) {
+                        std::memset(fp + fn->paramSlots, 0, size_t(fn->frameSlots - fn->paramSlots) * 8);
+                    }
+                    pc = 0;
+                    continue;
+                }
+                case Op::RET: {
+                    if (fn->retType != VOID_TYPE && ins.a != 0) {
+                        const uint16_t type = fn->retType;
+                        if (values.costly(type)) {
+                            const int64_t before = budget ? values.heap(type, fp + ins.a) : 0;
+                            values.moveConstruct(type, fp, fp + ins.a);
+                            values.destroy(type, fp + ins.a);
+                            // 옮긴 뒤 부서진 자리는 셈에서 빠지고 칸 0 의 값만 남음.
+                            if (budget) { budget->used += values.heap(type, fp) - before; }
+                        }
+                        else { std::memmove(fp, fp + ins.a, m.types_[type].size); }
+                    }
+                    frames_.popBack();
+                    if (frames_.size() == 0) { return ScriptStatus::OK; }
+                    fr = &frames_.back();
+                    fn = &m.functions_[fr->func];
+                    code = fn->code.data();
+                    fp = stack_ + fr->base;
+                    pc = fr->pc + 1;
+                    continue;
+                }
+                default: break;
+            }
+            pc++;
+        }
+
+#undef YR_CHARGE_BEGIN
+#undef YR_CHARGE_END
+#undef YR_COUNT_STEP
+#undef YR_BIN
+#undef YR_VEC
+#undef YR_VNEG
+#undef YR_VSCALE
+
+    abort:
+        unwind(m, why, livePc, reportPc, budget);
+        return why;
+    }
+
+    void ScriptVm::unwind(const ScriptModule& m, ScriptStatus why, uint32_t livePc, uint32_t reportPc, ScriptBudget* budget) {
+        const ScriptValues values(m);
+        report_ = String("script: ") + statusText(why) + "\n";
+        for (uint32_t i = uint32_t(frames_.size()); i-- > 0;) {
+            const Frame& f = frames_[i];
+            const ScriptModule::Function& fn = m.functions_[f.func];
+            const bool inner = i + 1 == frames_.size();
+            const uint32_t at = inner ? livePc : f.pc;
+            const uint32_t shown = inner ? reportPc : f.pc;
+            // 보고: 이름(파일:줄).
+            uint32_t line = 0;
+            uint32_t lo = 0, hi = uint32_t(fn.lines.size());
+            while (lo < hi) {
+                const uint32_t mid = (lo + hi) / 2;
+                if (fn.lines[mid].pc <= shown) { lo = mid + 1; }
+                else { hi = mid; }
+            }
+            if (lo > 0) { line = fn.lines[lo - 1].line; }
+            char num[16];
+            std::snprintf(num, sizeof(num), "%u", line);
+            report_ += "  at ";
+            report_ += fn.name.view();
+            report_ += " (";
+            if (fn.file < m.files_.size()) { report_ += m.files_[fn.file].view(); }
+            report_ += ":";
+            report_ += num;
+            report_ += ")\n";
+            // 생성 역순 파괴.
+            uint64_t* fp = stack_ + f.base;
+            for (uint32_t k = uint32_t(fn.live.size()); k-- > 0;) {
+                const ScriptModule::Live& l = fn.live[k];
+                if (l.begin <= at && at < l.end) {
+                    if (budget) { budget->used -= values.heap(l.type, fp + l.slot); }
+                    values.destroy(l.type, fp + l.slot);
+                }
+            }
+        }
+        frames_.clear();
+        detail::logLine(report_.cStr(), LogLevel::FAILURE);
+    }
+
+}
