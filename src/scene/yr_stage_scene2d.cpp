@@ -74,6 +74,87 @@ namespace yr {
             return true;
         }
         vec2 getScale2(const StageTransform2D& t) { return t.transform->getLocalScale(); }
+
+        /// 그리기 부품의 mask 칸(노드 참조 — 풀릴 때 부름, J2D-4): 가리킨 노드의 Mask2D 를 이 부품만의 머티리얼에 겁니다.
+        /// false 면 칸 오류(Mask2D 없음·LIT·커스텀·마스크를 만들 수 없음). 편집 표식이면 텍스처 없는 마스크는 오류 없이 넘어갑니다.
+        template<class P> bool setDrawMask(P& x, const Entity& target) {
+            x.draw.mask = target;
+            if (detail::EntityInternal::isEmpty(target)) { return true; }
+            StageScene2DContext* ctx = x.pools ? x.pools->context : nullptr;
+            if (!ctx) { return false; }
+            const auto m = target.getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>();
+            if (!m) { YR_DEBUG_ALERT("2D 그리기 부품: mask 노드에 Mask2D 가 없음"); return false; }
+            Mask2D mask;
+            if (!m->build(&mask)) {
+                if (ctx->editing() && !m->texture) { return true; }   // 편집 중간 상태
+                YR_DEBUG_ALERT("2D 그리기 부품: Mask2D 를 만들 수 없음(texture·크기·행렬)");
+                return false;
+            }
+            if constexpr (std::is_same_v<P, StageSpriteAnim2D> || std::is_same_v<P, StageTileMap2D>) {
+                // 렌더러가 든 머티리얼(노드끼리 나누지 않음)에 바로
+                constexpr Material2DKind kind = std::is_same_v<P, StageSpriteAnim2D> ? Material2DKind::SPRITE : Material2DKind::TILE;
+                const Material2DAsset* a = x.material.asset ? x.material.asset : Material2DAsset::defaultFor(kind);
+                if (a->mode == SpriteMode::LIT) { YR_DEBUG_ALERT("2D 그리기 부품: mask 는 LIT 머티리얼과 함께 쓰지 못함"); return false; }
+                if (!x.live) { return true; }
+                uint32_t count = 0;
+                if constexpr (std::is_same_v<P, StageSpriteAnim2D>) { count = x.renderer->materialCountOf(); }
+                else { count = x.renderer->map.layerCount(); }
+                for (uint32_t i = 0; i < count; ++i) {
+                    if (!x.renderer->material(i)->setMask(&mask)) { return false; }
+                }
+                return true;
+            }
+            else if constexpr (std::is_same_v<P, StageText2D>) {
+                if (!x.slot) { return true; }
+                for (size_t i = 0; i < x.pages.size() && i < x.slot->runs.size(); ++i) {
+                    detail::StageTextRun& run = *x.slot->runs[i];
+                    StageMaterial2D slot;
+                    slot.asset = x.material.asset;
+                    slot.instance = std::move(x.pages[i]);
+                    Material2DTarget t;
+                    t.font = x.font.get();
+                    t.page = run.page;
+                    t.owner = &run;
+                    const bool ok = ctx->maskMaterial(Material2DKind::TEXT, slot, t, mask);
+                    run.item.setMaterial(slot.get());
+                    x.pages[i] = std::move(slot.instance);
+                    if (!ok) { return false; }
+                }
+                return true;
+            }
+            else {
+                Material2DKind kind = Material2DKind::SPRITE;
+                RenderItem2D<>* item = nullptr;
+                Material2DTarget t;
+                t.texture = x.draw.texture;
+                if constexpr (std::is_same_v<P, StageSprite2D>) {
+                    if (!x.slot) { return true; }
+                    t.owner = x.slot;
+                    item = &x.slot->item;
+                }
+                else {
+                    if (!x.renderer) { return true; }
+                    t.owner = x.renderer;
+                    item = &x.renderer->item;
+                    kind = std::is_same_v<P, StageNineSlice2D> ? Material2DKind::NINE_SLICE :
+                           std::is_same_v<P, StageShape2D> ? Material2DKind::SHAPE :
+                           std::is_same_v<P, StagePolyline2D> ? Material2DKind::POLYLINE : Material2DKind::POLYGON;
+                }
+                const bool ok = ctx->maskMaterial(kind, x.material, t, mask);
+                item->setMaterial(x.material.get());
+                return ok;
+            }
+        }
+        /// mask 칸 기술(노드 참조 접근자 칸 — StageRegistry::property 는 Entity 를 받지 않아 직접 채움). 다시 놓는 칸입니다.
+        template<class P> StageFieldDesc maskField() {
+            StageFieldDesc d;
+            d.name = "mask";
+            d.type = StageFieldType::NODE_REF;
+            d.set = +[](void* part, const void* value) -> bool { return setDrawMask(*static_cast<P*>(part), *static_cast<const Entity*>(value)); };
+            d.get = +[](const void* part, void* value) { *static_cast<Entity*>(value) = static_cast<const P*>(part)->draw.mask; };
+            d.reinsertOnEdit = true;
+            return d;
+        }
     }
 
     // ---------------------------------------------------------------- 공통 칸·그라디언트
@@ -94,13 +175,49 @@ namespace yr {
         if (sortPriority < -32768 || sortPriority > 32767) { YR_DEBUG_ALERT("2D 그리기 부품: sortPriority 가 int16 밖", sortPriority); return false; }
         if (!std::isfinite(sortBias)) { YR_DEBUG_ALERT("2D 그리기 부품: sortBias 가 유한하지 않음"); return false; }
         if (uint32_t(motion) >= SCENE_MOTION_COUNT) { return false; }
+        // 가위: 정수, 너비·높이 0 이상, int32 안(넓이 0 은 늘 그리지 않음 — 엔진 뜻 그대로)
+        const vec4& s = scissor;
+        if (!(std::floor(s.x) == s.x && std::floor(s.y) == s.y && std::floor(s.z) == s.z && std::floor(s.w) == s.w && s.z >= 0.0f && s.w >= 0.0f &&
+              s.x >= -2147483648.0f && s.x < 2147483648.0f && s.y >= -2147483648.0f && s.y < 2147483648.0f && s.z < 4294967296.0f && s.w < 4294967296.0f)) {
+            YR_DEBUG_ALERT("2D 그리기 부품: scissor 는 정수 x·y·너비·높이(너비·높이 0 이상)");
+            return false;
+        }
         return true;
     }
 
     bool StageDraw2D::applyTo(RenderItem2DBase& item) const {
         item.setSortPriority(int16_t(sortPriority));
         item.setSortBias(sortBias);
+        if (hasScissor()) { item.setScissorRect(int32_t(scissor.x), int32_t(scissor.y), uint32_t(scissor.z), uint32_t(scissor.w)); }
+        else { item.clearScissorRect(); }
         return item.setMotion(motion);
+    }
+
+    // ---------------------------------------------------------------- Mask2D·Lighting2D
+
+    bool StageMask2D::build(Mask2D* out) const {
+        const Texture* t = texture.get();
+        if (!t) { return false; }
+        const bool sized = size.x != 0.0f || size.y != 0.0f;
+        const vec2 s = sized ? size : vec2(float(t->width()), float(t->height()));
+        if (!(s.x > 0.0f && s.y > 0.0f && std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(pivot.x) && std::isfinite(pivot.y))) { return false; }
+        // 월드 → 지역(전역 행렬의 역) → uv: u = (지역 x + pivot.x × 너비) / 너비
+        cmat3 toLocal;
+        if (self) {
+            if (!self->getGlobalTransform().affineInverse2D(&toLocal)) { return false; }
+        }
+        Mask2D m;
+        m.texture = t;
+        m.channel = channel;
+        m.invert = invert;
+        m.worldToMask = cmat3::scale2D(1.0f / s.x, 1.0f / s.y) * cmat3::translate2D(pivot.x * s.x, pivot.y * s.y) * toLocal;
+        if (!m.isValid()) { return false; }
+        *out = m;
+        return true;
+    }
+
+    bool StageLighting2D::applyTo(Lighting2D& lighting, View2D& view) const {
+        return lighting.setAmbient(ambient) && lighting.setShadowMode(shadow) && view.setHeightMargin(heightMargin);
     }
 
     bool StageGradient2D::build(Gradient2D* out, bool* on) const {
@@ -159,6 +276,7 @@ namespace yr {
 
     StageScene2DContext::StageScene2DContext(Scene2D<>* scene, const SpritePipeline* pipeline)
         : scene_(scene), pipeline_(pipeline), pools(makeShared<detail::StageScene2DPools>()) {
+        pools->context = this;
         if (pipeline_) {
             // filter NEAREST 머티리얼이 나눌 샘플러(밉도 NEAREST — 픽셀 아트)
             SamplerCreationOptions o;
@@ -170,7 +288,7 @@ namespace yr {
     }
 
     // 풀·캐시는 남은 컴포넌트·몫이 쥐고 있으면 그것들이 떨어질 때 풀립니다.
-    StageScene2DContext::~StageScene2DContext() = default;
+    StageScene2DContext::~StageScene2DContext() { pools->context = nullptr; }
 
     StageScene2DContext::Stats StageScene2DContext::stats() {
         Stats s;
@@ -198,11 +316,29 @@ namespace yr {
         return true;
     }
 
+    AssetOrder StageScene2DContext::MaterialHold::load(AssetManager& assets, const char* path, StageAssetDone done) {
+        return assets.load<Material2DAsset>(path, [done = std::move(done)](AssetRef<Material2DAsset> r, AssetLoadResult result, uint32_t detail) {
+            UniquePtr<StageAssetHold> hold;
+            if (result == AssetLoadResult::OK && r.get()) {
+                auto h = makeUnique<MaterialHold>();
+                h->type = typeId<MaterialHold>();
+                h->ref = std::move(r);
+                hold = std::move(h);
+            }
+            done(std::move(hold), result, detail);
+        });
+    }
+
     bool StageScene2DContext::materialAssign(StageMaterial2D& slot, const StageAssetHold* hold) {
         if (!hold) { return false; }
-        if (hold->type == typeId<Material2DAsset>()) {
-            slot.ref = static_cast<const StageAssetRef<Material2DAsset>*>(hold)->ref;
+        slot.customHold = SharedPtr<StageAssetHold>();
+        slot.custom = nullptr;
+        if (hold->type == typeId<MaterialHold>()) {
+            const MaterialHold& h = *static_cast<const MaterialHold*>(hold);
+            slot.ref = h.ref;
             slot.asset = slot.ref.get();
+            slot.customHold = h.custom;
+            slot.custom = h.customMaterial;
             return slot.asset != nullptr;
         }
         if (hold->type == typeId<StageMaterial2DBuiltinHold>()) {
@@ -217,6 +353,11 @@ namespace yr {
         slot.instance.reset();
         const Material2DAsset* a = slot.asset ? slot.asset : Material2DAsset::defaultFor(kind);
         if (!a || a->kind != kind) { return false; }
+        if (!a->customPath.empty()) {
+            // 커스텀(registerParts<M> 의 형식): 몫 없이 받은 머티리얼 그대로(파이프라인 없는 시험에서도 받은 것이 있으면 됨)
+            if (!slot.custom) { YR_DEBUG_ALERT("2D 머티리얼: custom 칸을 받을 형식이 없거나 받지 못함(registerParts<M>)", a->customPath); return false; }
+            return true;
+        }
         if (kind == Material2DKind::TEXT && !target.font) { return false; }
 
         // 대상 가운데 이 종류가 쓰지 않는 것은 열쇠에서 뺌(도형에 텍스처를 줘도 같은 짝)
@@ -247,12 +388,14 @@ namespace yr {
                 auto m = makeUnique<SpriteMaterial>();
                 bool ok = m->setColor(a->color) && m->setTexture(target.texture, sampler) && m->create(*pipeline_, a->mode);
                 if (ok && lit) { ok = m->setHeight(a->height, a->heightScale) && m->setSpecular(a->roughness, a->specularIntensity); }
+                if (ok && a->hasLightTextures()) { ok = m->setLightTextures(a->lightTextures[0], a->lightTextures[1], a->lightTextures[2]); }
                 if (ok) { e->material = std::move(m); }
             }
             else if (kind == Material2DKind::NINE_SLICE) {
                 auto m = makeUnique<NineSliceMaterial>();
                 bool ok = m->setColor(a->color) && m->setTexture(target.texture, sampler) && m->create(*pipeline_, a->mode);
                 if (ok && lit) { ok = m->setHeight(a->height, a->heightScale) && m->setSpecular(a->roughness, a->specularIntensity); }
+                if (ok && a->hasLightTextures()) { ok = m->setLightTextures(a->lightTextures[0], a->lightTextures[1], a->lightTextures[2]); }
                 if (ok) { e->material = std::move(m); }
             }
             else if (kind == Material2DKind::SHAPE) {
@@ -278,6 +421,7 @@ namespace yr {
                 auto m = makeUnique<TileMaterial>();
                 bool ok = m->setColor(a->color) && m->setTexture(target.texture, sampler) && m->create(*pipeline_, a->mode);
                 if (ok && lit) { ok = m->setHeight(a->height, a->heightScale) && m->setSpecular(a->roughness, a->specularIntensity); }
+                if (ok && a->hasLightTextures()) { ok = m->setLightTextures(a->lightTextures[0], a->lightTextures[1], a->lightTextures[2]); }
                 if (ok) { e->material = std::move(m); }
             }
             else if (kind == Material2DKind::TEXT) {
@@ -304,7 +448,31 @@ namespace yr {
         return true;
     }
 
-    bool StageScene2DContext::registerParts(StageRegistry& registry) {
+    bool StageScene2DContext::maskMaterial(Material2DKind kind, StageMaterial2D& slot, const Material2DTarget& target, const Mask2D& mask) {
+        const Material2DAsset* a = slot.asset ? slot.asset : Material2DAsset::defaultFor(kind);
+        if (!a || slot.custom || !a->customPath.empty() || a->mode == SpriteMode::LIT) {
+            YR_DEBUG_ALERT("2D 그리기 부품: mask 는 커스텀·LIT 머티리얼과 함께 쓰지 못함");
+            return false;
+        }
+        // 이 부품만의 몫(그라디언트처럼 이미 owner 몫이면 그대로 — 다시 받으면 띠가 사라짐)
+        if (!slot.instance || slot.instance.entry->key.owner != target.owner) {
+            if (!acquireMaterial(kind, slot, target)) { return false; }
+        }
+        Material* m = slot.instance.get();
+        if (!m) { return true; }   // 파이프라인 없음
+        bool ok = false;
+        if (kind == Material2DKind::SPRITE) { ok = static_cast<SpriteMaterial*>(m)->setMask(&mask); }
+        else if (kind == Material2DKind::NINE_SLICE) { ok = static_cast<NineSliceMaterial*>(m)->setMask(&mask); }
+        else if (kind == Material2DKind::SHAPE) { ok = static_cast<ShapeMaterial*>(m)->setMask(&mask); }
+        else if (kind == Material2DKind::POLYLINE) { ok = static_cast<PolylineMaterial*>(m)->setMask(&mask); }
+        else if (kind == Material2DKind::POLYGON) { ok = static_cast<PolygonMaterial*>(m)->setMask(&mask); }
+        else if (kind == Material2DKind::TILE) { ok = static_cast<TileMaterial*>(m)->setMask(&mask); }
+        else if (kind == Material2DKind::TEXT) { ok = static_cast<GlyphMaterial*>(m)->setMask(&mask); }
+        if (!ok) { YR_DEBUG_ALERT("2D 그리기 부품: setMask 실패", uint32_t(kind)); }
+        return ok;
+    }
+
+    bool StageScene2DContext::registerCommon(StageRegistry& registry, const CustomFormat& custom) {
         editing_ = registry.editing();
         bool ok = true;
 
@@ -372,6 +540,8 @@ namespace yr {
                 StageRegistry::nestedField<&StageSprite2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StageSprite2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StageSprite2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StageSprite2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StageSprite2D>(),
                 StageRegistry::field<&StageSprite2D::sheet>("sheet"),
                 StageRegistry::field<&StageSprite2D::sprite>("sprite"),
                 StageRegistry::field<&StageSprite2D::texture>("texture"),
@@ -382,6 +552,8 @@ namespace yr {
                 StageRegistry::field<&StageSprite2D::flipY>("flipY"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageSprite2D* x = e.addComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -428,9 +600,10 @@ namespace yr {
                 x.slot->batch.apply(&x.slot->item);
                 Material2DTarget target;
                 target.texture = texture;
+                x.draw.texture = texture;
                 if (!ctx.acquireMaterial(Material2DKind::SPRITE, x.material, target)) { return false; }
                 RenderItem2D<>& item = x.slot->item;
-                item.setMaterial(x.material.instance.get());
+                item.setMaterial(x.material.get());
                 if (!x.draw.applyTo(item)) { return false; }
                 const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
                 if (t) { item.source.attachTo(t->transform); }
@@ -451,12 +624,16 @@ namespace yr {
                 StageRegistry::nestedField<&StageSpriteAnim2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StageSpriteAnim2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StageSpriteAnim2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StageSpriteAnim2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StageSpriteAnim2D>(),
                 StageRegistry::field<&StageSpriteAnim2D::animation>("animation"),
                 StageRegistry::field<&StageSpriteAnim2D::clip>("clip"),
                 StageRegistry::field<&StageSpriteAnim2D::autoplay>("autoplay"),
                 StageRegistry::field<&StageSpriteAnim2D::speed>("speed"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageSpriteAnim2D* x = e.addComponent<StageSpriteAnim2D>().operator->();
@@ -476,6 +653,7 @@ namespace yr {
                 if (!(x.speed >= 0.0f) || !std::isfinite(x.speed)) { YR_DEBUG_ALERT("SpriteAnim: speed 는 0 이상 유한"); return false; }
                 const Material2DAsset* a = x.material.asset ? x.material.asset : Material2DAsset::defaultFor(Material2DKind::SPRITE);
                 if (a->kind != Material2DKind::SPRITE) { YR_DEBUG_ALERT("SpriteAnim: sprite 종류 머티리얼이어야 함"); return false; }
+                if (!a->customPath.empty()) { YR_DEBUG_ALERT("SpriteAnim: 커스텀 머티리얼은 쓰지 못함(렌더러가 시트마다 만듦)"); return false; }
                 if (!x.animation) {
                     if (ctx.editing_) { return true; }   // 편집 중간 상태: 등록하지 않음
                     YR_DEBUG_ALERT("SpriteAnim: animation 이 없음");
@@ -489,6 +667,7 @@ namespace yr {
                     SpriteMaterial& m = *r.material(i);
                     bool ok = m.setColor(a->color);
                     if (ok && a->mode == SpriteMode::LIT) { ok = m.setHeight(a->height, a->heightScale) && m.setSpecular(a->roughness, a->specularIntensity); }
+                    if (ok && a->hasLightTextures()) { ok = m.setLightTextures(a->lightTextures[0], a->lightTextures[1], a->lightTextures[2]); }
                     if (!ok) { return false; }
                 }
                 r.setColor(rgba);
@@ -517,6 +696,8 @@ namespace yr {
                 StageRegistry::nestedField<&StageNineSlice2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StageNineSlice2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StageNineSlice2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StageNineSlice2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StageNineSlice2D>(),
                 StageRegistry::field<&StageNineSlice2D::sheet>("sheet"),
                 StageRegistry::field<&StageNineSlice2D::sprite>("sprite"),
                 StageRegistry::field<&StageNineSlice2D::texture>("texture"),
@@ -528,6 +709,8 @@ namespace yr {
                 StageRegistry::field<&StageNineSlice2D::borderScale>("borderScale"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageNineSlice2D* x = e.addComponent<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -572,9 +755,10 @@ namespace yr {
                 if (!x.renderer->setSlices(&n, 1)) { return false; }
                 Material2DTarget target;
                 target.texture = texture;
+                x.draw.texture = texture;
                 if (!ctx.acquireMaterial(Material2DKind::NINE_SLICE, x.material, target)) { return false; }
                 RenderItem2D<>& item = x.renderer->item;
-                item.setMaterial(x.material.instance.get());
+                item.setMaterial(x.material.get());
                 if (!x.draw.applyTo(item)) { return false; }
                 const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
                 if (t) { item.source.attachTo(t->transform); }
@@ -595,6 +779,8 @@ namespace yr {
                 StageRegistry::nestedField<&StageShape2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StageShape2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StageShape2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StageShape2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StageShape2D>(),
                 StageRegistry::enumField<&StageShape2D::shape>("shape", { { "ROUND_RECT", int64_t(SdfShapeKind::ROUND_RECT) },
                                                                            { "ELLIPSE", int64_t(SdfShapeKind::ELLIPSE) } }),
                 StageRegistry::field<&StageShape2D::size>("size"),
@@ -610,6 +796,8 @@ namespace yr {
                 StageRegistry::nestedField<&StageShape2D::gradient, &StageGradient2D::colors>("gradientColors"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageShape2D* x = e.addComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -642,10 +830,11 @@ namespace yr {
                 if (!x.gradient.build(&g, &gradient)) { return false; }
                 Material2DTarget target;
                 if (gradient) { target.owner = x.renderer; }   // 띠는 머티리얼 상태라 이 노드만의 것
+                if (gradient && x.material.custom) { YR_DEBUG_ALERT("SHAPE: 그라디언트는 커스텀 머티리얼과 함께 쓰지 못함"); return false; }
                 if (!ctx.acquireMaterial(Material2DKind::SHAPE, x.material, target)) { return false; }
                 if (gradient && x.material.instance.get() && !static_cast<ShapeMaterial*>(x.material.instance.get())->setGradient(&g)) { return false; }
                 RenderItem2D<>& item = x.renderer->item;
-                item.setMaterial(x.material.instance.get());
+                item.setMaterial(x.material.get());
                 if (!x.draw.applyTo(item)) { return false; }
                 const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
                 if (t) { item.source.attachTo(t->transform); }
@@ -666,6 +855,8 @@ namespace yr {
                 StageRegistry::nestedField<&StagePolyline2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StagePolyline2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StagePolyline2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StagePolyline2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StagePolyline2D>(),
                 StageRegistry::field<&StagePolyline2D::points>("points"),
                 StageRegistry::field<&StagePolyline2D::width>("width"),
                 StageRegistry::field<&StagePolyline2D::pixelWidth>("pixelWidth"),
@@ -683,6 +874,8 @@ namespace yr {
                 StageRegistry::nestedField<&StagePolyline2D::gradient, &StageGradient2D::colors>("gradientColors"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StagePolyline2D* x = e.addComponent<StagePolyline2D, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -720,10 +913,11 @@ namespace yr {
                 if (!x.gradient.build(&g, &gradient)) { return false; }
                 Material2DTarget target;
                 if (gradient) { target.owner = x.renderer; }
+                if (gradient && x.material.custom) { YR_DEBUG_ALERT("POLYLINE: 그라디언트는 커스텀 머티리얼과 함께 쓰지 못함"); return false; }
                 if (!ctx.acquireMaterial(Material2DKind::POLYLINE, x.material, target)) { return false; }
                 if (gradient && x.material.instance.get() && !static_cast<PolylineMaterial*>(x.material.instance.get())->setGradient(&g)) { return false; }
                 RenderItem2D<>& item = x.renderer->item;
-                item.setMaterial(x.material.instance.get());
+                item.setMaterial(x.material.get());
                 if (!x.draw.applyTo(item)) { return false; }
                 const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
                 if (t) { item.source.attachTo(t->transform); }
@@ -744,6 +938,8 @@ namespace yr {
                 StageRegistry::nestedField<&StagePolygon2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StagePolygon2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StagePolygon2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StagePolygon2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StagePolygon2D>(),
                 StageRegistry::field<&StagePolygon2D::points>("points"),
                 StageRegistry::nestedEnumField<&StagePolygon2D::gradient, &StageGradient2D::kind>("gradient", gradientNames),
                 StageRegistry::nestedEnumField<&StagePolygon2D::gradient, &StageGradient2D::spread>("gradientSpread", spreadNames),
@@ -753,6 +949,8 @@ namespace yr {
                 StageRegistry::nestedField<&StagePolygon2D::gradient, &StageGradient2D::colors>("gradientColors"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StagePolygon2D* x = e.addComponent<StagePolygon2D, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -784,10 +982,11 @@ namespace yr {
                 if (!x.gradient.build(&g, &gradient)) { return false; }
                 Material2DTarget target;
                 if (gradient) { target.owner = x.renderer; }
+                if (gradient && x.material.custom) { YR_DEBUG_ALERT("POLYGON: 그라디언트는 커스텀 머티리얼과 함께 쓰지 못함"); return false; }
                 if (!ctx.acquireMaterial(Material2DKind::POLYGON, x.material, target)) { return false; }
                 if (gradient && x.material.instance.get() && !static_cast<PolygonMaterial*>(x.material.instance.get())->setGradient(&g)) { return false; }
                 RenderItem2D<>& item = x.renderer->item;
-                item.setMaterial(x.material.instance.get());
+                item.setMaterial(x.material.get());
                 if (!x.draw.applyTo(item)) { return false; }
                 const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
                 if (t) { item.source.attachTo(t->transform); }
@@ -808,6 +1007,8 @@ namespace yr {
                 StageRegistry::nestedField<&StageText2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StageText2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StageText2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StageText2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StageText2D>(),
                 StageRegistry::field<&StageText2D::font>("font"),
                 StageRegistry::field<&StageText2D::text>("text"),
                 StageRegistry::field<&StageText2D::size>("size"),
@@ -828,6 +1029,8 @@ namespace yr {
                                                                                 { "ELLIPSIS", int64_t(TextOverflow::ELLIPSIS) } }),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageText2D* x = e.addComponent<StageText2D, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -844,6 +1047,7 @@ namespace yr {
                 StageText2D& x = *static_cast<StageText2D*>(part);
                 uint32_t rgba = 0;
                 if (!x.draw.check(&rgba)) { return false; }
+                if (x.material.asset && !x.material.asset->customPath.empty()) { YR_DEBUG_ALERT("Text: 커스텀 머티리얼은 쓰지 못함(페이지마다 만듦)"); return false; }
                 if (!x.font) {
                     if (ctx.editing_) { return true; }
                     YR_DEBUG_ALERT("Text: font 가 없음");
@@ -878,6 +1082,7 @@ namespace yr {
                 for (const uint16_t page : pages) {
                     UniquePtr<detail::StageTextRun> run = makeUnique<detail::StageTextRun>();
                     if (!run->run.update(layout, 0, page, nullptr, rgba)) { return false; }
+                    run->page = page;
                     run->run.apply(&run->item);
                     StageMaterial2D m;
                     m.asset = x.material.asset;   // 애셋은 x.material 이 살려 둠
@@ -909,9 +1114,13 @@ namespace yr {
                 StageRegistry::nestedField<&StageTileMap2D::draw, &StageDraw2D::sortPriority>("sortPriority"),
                 StageRegistry::nestedField<&StageTileMap2D::draw, &StageDraw2D::sortBias>("sortBias"),
                 StageRegistry::nestedEnumField<&StageTileMap2D::draw, &StageDraw2D::motion>("motion", motionNames),
+                StageRegistry::nestedField<&StageTileMap2D::draw, &StageDraw2D::scissor>("scissor"),
+                maskField<StageTileMap2D>(),
                 StageRegistry::field<&StageTileMap2D::map>("map"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
+            p.fields[0].assetJoin = custom.join;
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageTileMap2D* x = e.addComponent<StageTileMap2D>().operator->();
@@ -930,6 +1139,7 @@ namespace yr {
                 if (!x.draw.check(&rgba)) { return false; }
                 const Material2DAsset* a = x.material.asset ? x.material.asset : Material2DAsset::defaultFor(Material2DKind::TILE);
                 if (a->kind != Material2DKind::TILE) { YR_DEBUG_ALERT("TileMap: tile 종류 머티리얼이어야 함"); return false; }
+                if (!a->customPath.empty()) { YR_DEBUG_ALERT("TileMap: 커스텀 머티리얼은 쓰지 못함(렌더러가 층마다 만듦)"); return false; }
                 if (!x.map) {
                     if (ctx.editing_) { return true; }
                     YR_DEBUG_ALERT("TileMap: map 이 없음");
@@ -949,8 +1159,12 @@ namespace yr {
                     TileMaterial& m = *r.material(l);
                     bool ok = m.setColor(a->color * x.draw.color);
                     if (ok && a->mode == SpriteMode::LIT) { ok = m.setHeight(a->height, a->heightScale) && m.setSpecular(a->roughness, a->specularIntensity); }
+                    if (ok && a->hasLightTextures()) { ok = m.setLightTextures(a->lightTextures[0], a->lightTextures[1], a->lightTextures[2]); }
                     if (!ok) { return false; }
                 }
+                // 가위는 build 가 새로 만든 항목에도 이어지게 렌더러에(refresh 앞)
+                if (x.draw.hasScissor()) { r.setScissorRect(int32_t(x.draw.scissor.x), int32_t(x.draw.scissor.y), uint32_t(x.draw.scissor.z), uint32_t(x.draw.scissor.w)); }
+                else { r.clearScissorRect(); }
                 if (!r.refresh()) { return false; }
                 const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
                 RenderItem2D<>* items = r.items();
@@ -1025,6 +1239,111 @@ namespace yr {
                 StageCamera2D& x = *static_cast<StageCamera2D*>(part);
                 x.bindFollow();
                 if (x.rig) { x.rig->snap(); }
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- Mask2D(J2D-4): 값만 듭니다. 가리키는 그리기 부품의 mask 칸이 풀릴 때 마스크를 만들어 겁니다.
+        {
+            StageRegistry::Part p;
+            p.name = "Mask2D";
+            p.typeId = typeId<StageMask2D>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::field<&StageMask2D::texture>("texture"),
+                StageRegistry::field<&StageMask2D::size>("size"),
+                StageRegistry::field<&StageMask2D::pivot>("pivot"),
+                StageRegistry::enumField<&StageMask2D::channel>("channel", { { "RED", int64_t(MaskChannel::RED) }, { "ALPHA", int64_t(MaskChannel::ALPHA) } }),
+                StageRegistry::field<&StageMask2D::invert>("invert"),
+            };
+            p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
+                StageMask2D& x = *static_cast<StageMask2D*>(part);
+                if (!(x.size.x >= 0.0f && x.size.y >= 0.0f && std::isfinite(x.size.x) && std::isfinite(x.size.y) && std::isfinite(x.pivot.x) &&
+                      std::isfinite(x.pivot.y))) {
+                    YR_DEBUG_ALERT("Mask2D: size 는 0 이상, pivot 은 유한");
+                    return false;
+                }
+                const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
+                x.self = t ? t->transform : nullptr;
+                return true;
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- Light2D(J2D-4)
+        {
+            StageRegistry::Part p;
+            p.name = "Light2D";
+            p.typeId = typeId<StageLight2D>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::enumField<&StageLight2D::type>("kind", { { "DIRECTIONAL", int64_t(LightType::DIRECTIONAL) }, { "POINT", int64_t(LightType::POINT) },
+                                                                        { "SPOT", int64_t(LightType::SPOT) } }),
+                StageRegistry::field<&StageLight2D::color>("color"),
+                StageRegistry::field<&StageLight2D::intensity>("intensity"),
+                StageRegistry::field<&StageLight2D::range>("range"),
+                StageRegistry::field<&StageLight2D::height>("height"),
+                StageRegistry::field<&StageLight2D::innerAngle, UiAngle>("innerAngle", {}),
+                StageRegistry::field<&StageLight2D::outerAngle, UiAngle>("outerAngle", {}),
+                StageRegistry::field<&StageLight2D::elevation, UiAngle>("elevation", {}),
+                StageRegistry::field<&StageLight2D::castShadow>("castShadow"),
+                StageRegistry::field<&StageLight2D::sourceRadius>("sourceRadius"),
+            };
+            for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.add = +[](void* c, const Entity& e) -> void* {
+                StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
+                StageLight2D* x = e.addComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>().operator->();
+                if (!x->light) {
+                    x->pools = ctx.pools;
+                    x->ticket = ctx.pools->lights.emplace();
+                    x->light = ctx.pools->lights.find(x->ticket);
+                }
+                return x;
+            };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
+                StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
+                StageLight2D& x = *static_cast<StageLight2D*>(part);
+                SceneLight2D<>& l = *x.light;
+                // 엔진 setter 가 값을 보고 알림(종류를 먼저 — 광원 크기 검사가 지금 종류로 봄)
+                if (!l.setType(x.type) || !l.setColor(x.color) || !l.setIntensity(x.intensity) || !l.setRange(x.range) || !l.setHeight(x.height) ||
+                    !l.setSpotAngles(x.innerAngle, x.outerAngle) || !l.setElevation(x.elevation) || !l.setSourceRadius(x.sourceRadius)) {
+                    return false;
+                }
+                l.setCastShadow(x.castShadow);
+                const auto t = e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>();
+                if (t) { l.source.attachTo(t->transform); }
+                return !ctx.scene_ || ctx.scene_->addLight(&l);
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- Lighting2D(J2D-4): 값만 듭니다(윗단이 applyTo).
+        {
+            StageRegistry::Part p;
+            p.name = "Lighting2D";
+            p.typeId = typeId<StageLighting2D>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::field<&StageLighting2D::ambient>("ambient"),
+                StageRegistry::enumField<&StageLighting2D::shadow>("shadow", { { "NONE", int64_t(Shadow2DMode::NONE) },
+                                                                               { "REFERENCE", int64_t(Shadow2DMode::REFERENCE) },
+                                                                               { "HORIZON", int64_t(Shadow2DMode::HORIZON) } }),
+                StageRegistry::field<&StageLighting2D::heightMargin>("heightMargin"),
+            };
+            p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void*, void* part, const Entity&, const Entity&) -> bool {
+                const StageLighting2D& x = *static_cast<const StageLighting2D*>(part);
+                const vec3& a = x.ambient;
+                if (!(a.x >= 0.0f && a.y >= 0.0f && a.z >= 0.0f && std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z)) ||
+                    !(x.heightMargin >= 0.0f && std::isfinite(x.heightMargin))) {
+                    YR_DEBUG_ALERT("Lighting2D: ambient 는 0 이상 유한, heightMargin 은 0 이상 유한");
+                    return false;
+                }
+                return true;
             };
             ok = registry.registerPart(std::move(p)) && ok;
         }

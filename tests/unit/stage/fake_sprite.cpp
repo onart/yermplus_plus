@@ -7,10 +7,54 @@
 #include "../../../src/scene/yr_shape2d.h"
 #include "../../../src/scene/yr_tile_map.h"
 #include "../../../src/font/yr_glyph_run.h"
+#include "../../../src/scene/yr_light2d.h"
+#include "fake_draw2d.h"
+
+#include <cmath>
 
 namespace yr {
     int g_fake2dCreated = 0;
     bool g_fake2dFail = false;
+
+    namespace {
+        /// 진짜와 같은 거절(맞지 않는 마스크·LIT) 뒤 기록.
+        bool fakeMask(const void* owner, const Mask2D* m, bool lit) {
+            if (m && (!m->isValid() || lit)) { return false; }
+            FakeDraw2DRecord& r = fakeDraw2DWrite(owner);
+            r.maskOn = m != nullptr;
+            if (m) { r.mask = *m; }
+            ++r.maskSets;
+            return true;
+        }
+        bool fakeLight(const void* owner, const Texture* n, const Texture* h, const Texture* s) {
+            FakeDraw2DRecord& r = fakeDraw2DWrite(owner);
+            r.light[0] = n; r.light[1] = h; r.light[2] = s;
+            return true;
+        }
+    }
+
+    bool SpriteMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, mode == SpriteMode::LIT); }
+    bool SpriteMaterial::setLightTextures(const Texture* n, const Texture* h, const Texture* s) { return fakeLight(this, n, h, s); }
+    bool NineSliceMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, mode == SpriteMode::LIT); }
+    bool NineSliceMaterial::setLightTextures(const Texture* n, const Texture* h, const Texture* s) { return fakeLight(this, n, h, s); }
+    bool ShapeMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, litOn); }
+    bool PolylineMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, litOn); }
+    bool PolygonMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, litOn); }
+    bool TileMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, mode == SpriteMode::LIT); }
+    bool TileMaterial::setLightTextures(const Texture* n, const Texture* h, const Texture* s) { return fakeLight(this, n, h, s); }
+    bool GlyphMaterial::setMask(const Mask2D* m) { return fakeMask(this, m, false); }
+
+    // Lighting2D 는 만들지 않음(ExecGraph) — 장 맥락의 applyTo 가 링크되게 값 검사만(진짜와 같은 거절)
+    bool Lighting2D::setAmbient(const vec3& c) {
+        if (!(c.x >= 0.0f && c.y >= 0.0f && c.z >= 0.0f) || !std::isfinite(c.x + c.y + c.z)) { return false; }
+        ambient = c;
+        return true;
+    }
+    bool Lighting2D::setShadowMode(Shadow2DMode m) {
+        if (uint32_t(m) > uint32_t(Shadow2DMode::HORIZON)) { return false; }
+        shadowMode = m;
+        return true;
+    }
 
     bool SpriteMaterial::create(const SpritePipeline&, SpriteMode m) { if (g_fake2dFail) { return false; } mode = m; ++g_fake2dCreated; return true; }
     bool SpriteMaterial::setColor(const vec4& c) { block.color = c; return true; }

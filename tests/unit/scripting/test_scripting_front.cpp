@@ -410,6 +410,11 @@ static void testBodies() {
                    "part B { float y; }", "part C { float z; }").ok);
     CHECK(runUnits("use scene; part A { void f(Entity self) { auto c = self.getComponent<yr::StageCamera2D>(); } }", "part B { float y; }",
                    "part C { float z; }").says("빌트인 부품"));
+    // J2D-4 부품(Mask2D·Light2D·Lighting2D)도 빌트인 목록에
+    CHECK(runUnits("use scene; part A { void f(Entity self) { auto c = self.getComponent<yr::StageLight2D>(); } }", "part B { float y; }",
+                   "part C { float z; }").says("빌트인 부품"));
+    CHECK(runUnits("use scene; part A { void f(Entity self) { auto c = self.getComponent<yr::StageLighting2D>(); } }", "part B { float y; }",
+                   "part C { float z; }").says("빌트인 부품"));
 
     // 내기: 헤더는 선언만, 몸 파일은 #line·옮김·clone·deref·훅 감싸기
     Run b = run("namespace n; part P { String s; float k = 1; float g(float a) const { return a * k; } "

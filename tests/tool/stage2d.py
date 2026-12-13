@@ -7,6 +7,9 @@ stage (built-in "yr:" materials, no textures — the view has no Camera2D, so wo
   B  command.apply setField: rotation (radians), points (list), gradientColors (list of 4) -> query shows the new values, the capture
      shows the bar turned upright and the line moved, op.save writes the journal.
   C  a fresh --batch reopens the saved stage: the values are the saved ones and the capture equals B's (tolerance 1 per channel).
+J2D-4 (passes and effects) rides along: a LIT shape under a Light2D with the stage's Lighting2D (the view's G-buffer -> Lighting2D -> blend
+chain: lit in A, ambient only once B turns the light's intensity to 0, background untouched around it), and a white rect with a scissor
+that keeps its left half (B clears the scissor -> whole rect).
 
   python tests/tool/stage2d.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12]
 
@@ -46,12 +49,23 @@ STAGE = """{
         { "key": "bar", "id": "0000000000000b05",
           "parts": [ { "type": "Transform2D" },
                      { "type": "Polygon", "points": [[-40, -8], [40, -8], [40, 8], [-40, 8]], "color": [0, 0, 1, 1] } ] }
-      ] }
+      ] },
+    { "key": "lit", "id": "0000000000000b06",
+      "parts": [ { "type": "Transform2D", "position": [225, 160] },
+                 { "type": "Shape", "size": [40, 30], "color": [0.6, 0.6, 1, 1], "material": "yr:shape-lit" } ] },
+    { "key": "lamp", "id": "0000000000000b07",
+      "parts": [ { "type": "Transform2D", "position": [225, 160] },
+                 { "type": "Light2D", "color": [1, 0.9, 0.8], "intensity": 0.8, "range": 200, "height": 40 } ] },
+    { "key": "env", "id": "0000000000000b08", "parts": [ { "type": "Lighting2D", "ambient": [0.1, 0.1, 0.1] } ] },
+    { "key": "clip", "id": "0000000000000b09",
+      "parts": [ { "type": "Transform2D", "position": [230, 40] },
+                 { "type": "Shape", "size": [40, 20], "color": [1, 1, 1, 1], "scissor": [210, 30, 20, 20] } ] }
   ]
 }
 """
 
 BOX, ORB, LINE, TURN = "0000000000000b01", "0000000000000b02", "0000000000000b03", "0000000000000b04"
+LIT, LAMP, CLIP = "0000000000000b06", "0000000000000b07", "0000000000000b09"
 
 
 def check(ok, what):
@@ -137,6 +151,10 @@ def blue(r, g, b):
     return b > 200 and r < 60 and g < 60
 
 
+def white(r, g, b):
+    return r > 200 and g > 200 and b > 200
+
+
 def field(node, part, name):
     for p in node["parts"]:
         if p["type"] == part:
@@ -188,9 +206,13 @@ def main():
             {"id": 2, "op": "query.node", "args": {"id": LINE}},
             {"id": 3, "op": "query.node", "args": {"id": ORB}},
             {"id": 4, "op": "op.capture", "args": {"path": "shots/a.png"}},
+            {"id": 5, "op": "query.node", "args": {"id": CLIP}},
         ])
-        check(code == 0 and len(out) == 4 and all(o["ok"] for o in out), "A batch exit %s lines %d %s" % (code, len(out), out[-1:] if out else err[-600:]))
-        if len(out) == 4 and all(o["ok"] for o in out):
+        check(code == 0 and len(out) == 5 and all(o["ok"] for o in out), "A batch exit %s lines %d %s" % (code, len(out), out[-1:] if out else err[-600:]))
+        if len(out) == 5 and all(o["ok"] for o in out):
+            sc = field(out[4]["result"], "Shape", "scissor")
+            check(sc is not None and sc["value"] == [210, 30, 20, 20], "A scissor field %s" % sc)
+            check(field(out[4]["result"], "Shape", "mask") is not None, "A mask field listed")
             rot = field(out[0]["result"], "Transform2D", "rotation")
             check(rot is not None and rot.get("hint", {}).get("kind") == "angle" and rot["type"] == "float" and rot["value"] == 0, "A rotation hint angle %s" % rot)
             pts = field(out[1]["result"], "Polyline", "points")
@@ -209,6 +231,13 @@ def main():
                 c = a.at(300, 136)
                 check(c[0] > 150 and c[2] > 100 and c[1] < 120, "A orb rim toward magenta %s" % (c,))
                 check(a.share(60, 20, 200, 40, lambda r, g, b: not (red(r, g, b) or green(r, g, b) or blue(r, g, b))) > 0.99, "A background above the box")
+                # J2D-4: lit shape bright under the lamp, background kept beside it; scissor keeps the clip rect's left half
+                c = a.at(225, 160)
+                check(sum(c) > 200 and c[2] > c[0] + 20 and max(c) < 255, "A lit shape under the lamp %s" % (c,))
+                bg, side = a.at(100, 30), a.at(225, 185)
+                check(all(abs(x - y) <= 2 for x, y in zip(bg, side)), "A background beside the lit shape %s vs %s" % (side, bg))
+                check(a.share(212, 32, 228, 48, white) > 0.9, "A clip left half drawn: %.3f" % a.share(212, 32, 228, 48, white))
+                check(a.share(232, 32, 248, 48, white) < 0.1, "A clip right half cut: %.3f" % a.share(232, 32, 248, 48, white))
 
         # ---- B: edit (rotation radians, points list, gradient colours), capture, save
         half_pi = math.pi / 2
@@ -217,6 +246,8 @@ def main():
                 {"cmd": "setField", "node": TURN, "part": "Transform2D", "field": "rotation", "after": half_pi},
                 {"cmd": "setField", "node": LINE, "part": "Polyline", "field": "points", "after": {"list": 2, "values": [40, 260, 200, 260]}},
                 {"cmd": "setField", "node": ORB, "part": "Shape", "field": "gradientColors", "after": {"list": 4, "values": [0, 1, 1, 1, 0, 0, 1, 1]}},
+                {"cmd": "setField", "node": LAMP, "part": "Light2D", "field": "intensity", "after": 0},
+                {"cmd": "setField", "node": CLIP, "part": "Shape", "field": "scissor", "after": [0, 0, 0, 0]},
             ]}},
             {"id": 2, "op": "query.node", "args": {"id": TURN}},
             {"id": 3, "op": "query.node", "args": {"id": LINE}},
@@ -239,6 +270,9 @@ def main():
                 c = b.at(300, 100)
                 check(c[1] > 200 and c[2] > 200 and c[0] < 80, "B orb centre cyan %s" % (c,))
                 check(b.share(80, 80, 160, 120, red) > 0.9, "B red box unchanged")
+                c = b.at(225, 160)
+                check(sum(c) < 120 and sum(c) > 0, "B lit shape ambient only %s" % (c,))
+                check(b.share(232, 32, 248, 48, white) > 0.9, "B clip whole without scissor: %.3f" % b.share(232, 32, 248, 48, white))
         journal = stage_file + ".journal"
         check(os.path.exists(journal) and "points" in open(journal, encoding="utf-8").read(), "B saved journal holds the edits")
 

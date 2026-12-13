@@ -80,7 +80,8 @@ namespace yr {
             return Result::JSON;
         }
         if (!doc.isObject()) { return Result::NOT_OBJECT; }
-        static const char* const KEYS[] = { "kind", "mode", "color", "height", "heightScale", "specular", "snap", "filter" };
+        static const char* const KEYS[] = { "kind", "mode", "color", "height", "heightScale", "specular", "snap", "filter", "normalTexture", "heightTexture",
+                                             "specularTexture", "custom" };
         for (size_t i = 0; i < doc.size(); ++i) {
             bool known = false;
             for (const char* k : KEYS) { known = known || std::strcmp(doc.keyAt(i), k) == 0; }
@@ -110,6 +111,15 @@ namespace yr {
             a.mode = SpriteMode(m);
         }
         if (!supports(a.kind, a.mode)) { return Result::BAD_MODE; }
+        if (const Json* custom = doc.find("custom")) {
+            // 커스텀: kind 와 custom 만
+            size_t len = 0;
+            const char* s = custom->isString() ? custom->asString(&len) : nullptr;
+            if (!s || len == 0 || doc.size() != 2) { return Result::BAD_VALUE; }
+            a.customPath = String(StringView(s, len));
+            *out = std::move(a);
+            return Result::OK;
+        }
 
         if (const Json* c = doc.find("color")) {
             if (!c->isArray() || c->size() != 4) { return Result::BAD_VALUE; }
@@ -151,7 +161,30 @@ namespace yr {
             if (name == "NEAREST") { a.nearest = true; }
             else if (!(name == "LINEAR")) { return Result::BAD_VALUE; }
         }
-        *out = a;
+        static const char* const LIGHT_KEYS[LIGHT_TEXTURES] = { "normalTexture", "heightTexture", "specularTexture" };
+        for (uint32_t i = 0; i < LIGHT_TEXTURES; ++i) {
+            const Json* t = doc.find(LIGHT_KEYS[i]);
+            if (!t) { continue; }
+            if (!lit || !textureKind(a.kind) || !t->isString()) { return Result::BAD_VALUE; }
+            size_t len = 0;
+            const char* s = t->asString(&len);
+            if (len == 0) { return Result::BAD_VALUE; }
+            a.lightPaths[i] = String(StringView(s, len));
+        }
+        *out = std::move(a);
         return Result::OK;
+    }
+
+    void Material2DAsset::dependencies(Array<AssetId>* out) const {
+        for (uint32_t i = 0; i < LIGHT_TEXTURES; ++i) {
+            if (!lightPaths[i].empty()) { out->pushBack(AssetId{ AssetType::TEXTURE, lightPaths[i].clone() }); }
+        }
+    }
+
+    bool Material2DAsset::hasLightTextures() const noexcept {
+        for (uint32_t i = 0; i < LIGHT_TEXTURES; ++i) {
+            if (!lightPaths[i].empty()) { return true; }
+        }
+        return false;
     }
 }

@@ -904,17 +904,17 @@ node STAGE_SCENE
   work  J J4
 
 node STAGE_SCENE_2D
-  what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)
-  needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH FONT_ASSET TEXTURE_ASSET MATERIAL_2D CONTAINERS
+  what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)·패스·효과(J2D-4 — 공통 칸 scissor·mask, Mask2D·Light2D·Lighting2D, 커스텀 머티리얼 형식 registerParts<M>)
+  needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH FONT_ASSET TEXTURE_ASSET MATERIAL_2D LIGHT2D CONTAINERS
   file  src/scene/yr_stage_scene2d.h src/scene/yr_stage_scene2d.cpp
-  test  unit/stage gpu/stage2d tool/stage2d
+  test  unit/stage gpu/stage2d gpu/stage2dfx tool/stage2d
   work  J2D
 
 node MATERIAL_2D
-  what  2D 머티리얼 애셋(spec-53 J2D-1): 애셋 종류 MATERIAL_2D·.yrmat2d JSON(Material2DAsset — 종류·모드·공용 매개변수, 텍스처 없음)·빌트인 yr:<종류>-<모드>
-  needs SPRITE ASSET_MANAGER JSON CONTAINERS
+  what  2D 머티리얼 애셋(spec-53 J2D-1): 애셋 종류 MATERIAL_2D·.yrmat2d JSON(Material2DAsset — 종류·모드·공용 매개변수, 그리는 대상 텍스처 없음)·빌트인 yr:<종류>-<모드>·LIT 빛 텍스처 키(의존, J2D-4)·custom 키(장 맥락이 형식 M 으로 주문, J2D-4)
+  needs SPRITE ASSET_MANAGER TEXTURE_ASSET JSON CONTAINERS
   file  src/scene/yr_material2d_asset.h src/scene/yr_material2d_asset.cpp
-  test  unit/stage
+  test  unit/stage gpu/stage2dfx
   work  J2D
 
 # ================================================================== 묶음 4: 애셋·장
@@ -1296,8 +1296,8 @@ node FAKE_GFX
 
 # ---------------------------------------------------------------- 저작도구(tool/ouroboros)
 node TOOL_BASE
-  what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더, 뷰의 2D 이어 그리기 — spec-53 J2D-3)
-  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE SCENE_2D SPRITE STAGE_SCENE_2D MUTEX MPSC_QUEUE ALGORITHM
+  what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더, 뷰의 2D 이어 그리기 — spec-53 J2D-3, 2D HL 조명 사슬 — J2D-4)
+  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE SCENE_2D SPRITE LIGHT2D STAGE_SCENE_2D MUTEX MPSC_QUEUE ALGORITHM
   file  tool/ouroboros/yr_tool_view.* tool/ouroboros/yr_tool_camera.* tool/ouroboros/yr_tool_overlay.* tool/ouroboros/yr_tool_titlebar.* tool/ouroboros/yr_tool_log.* tool/ouroboros/ui/* tool/ouroboros/shaders/*
   test  tool/stage2d
   work  C J2D

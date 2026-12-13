@@ -12,6 +12,10 @@ namespace yr::tool {
     StageView::StageView() = default;
 
     StageView::~StageView() {
+        lighting_.clearTarget();
+        lighting_.setGBufferNode(nullptr);
+        if (gbuffer_) { view2d_.removeTarget(gbuffer_.get()); }
+        if (comp_) { compView_.removeTarget(comp_.get()); }
         if (node_) { view_.removeTarget(node_.get()); }
         if (node2d_) { view2d_.removeTarget(node2d_.get()); }
     }
@@ -41,6 +45,93 @@ namespace yr::tool {
             return false;
         }
         view2d_.addScene(&scene2d_);
+        // HL 조명(J2D-4): 조명 패스와 그 결과를 얹을 화면 고정 스프라이트(보기 카메라 없음 — 월드 = 화면 픽셀)
+        if (!lighting_.create() || !compMaterial_.create(sprite_, SpriteMode::BLENDED)) {
+            LOGERROR("[tool] view: Lighting2D", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+            return false;
+        }
+        lighting_.setView(&view2d_);
+        compItem_.setMaterial(&compMaterial_);
+        compView_.addScene(&compScene_);
+        return true;
+    }
+
+    bool StageView::buildLit(const RenderPass& pass3d) {
+        const uint32_t width = width_, height = height_;
+        const float margin = view2d_.getHeightMargin();
+        // G 버퍼: 화면 + 사방 round(화면 × 여유 띠), 첨부 셋(scene/yr_light2d.h 머리말 "G 버퍼")
+        RenderPassCreationOptions go;
+        go.width = width + 2 * uint32_t(std::lround(double(width) * margin));
+        go.height = height + 2 * uint32_t(std::lround(double(height) * margin));
+        go.color[0].format = TextureFormat::RGBA8_UNORM;
+        go.color[0].sampledAfter = true;
+        go.color[1].format = TextureFormat::RGBA16_FLOAT;
+        go.color[1].sampledAfter = true;
+        go.color[2].format = TextureFormat::RG8_UNORM;
+        go.color[2].sampledAfter = true;
+        RenderPass gp = Graphics::createRenderPass(go);
+        // 조명: 화면 크기(빛 받는 것이 없는 픽셀은 알베도 지움 값 = 알파 0)
+        RenderPassCreationOptions lo;
+        lo.width = width;
+        lo.height = height;
+        lo.color[0].format = TextureFormat::RGBA8_UNORM;
+        lo.color[0].sampledAfter = true;
+        RenderPass lp = Graphics::createRenderPass(lo);
+        // 섞기: 3D 색을 빌려 LOAD
+        RenderPassCreationOptions co;
+        co.width = width;
+        co.height = height;
+        co.color[0].format = TextureFormat::RGBA8_UNORM;
+        co.color[0].load = LoadOp::LOAD;
+        co.color[0].sampledAfter = true;
+        co.color[0].copySource = true;
+        co.color[0].shareFrom = pass3d;
+        co.color[0].shareIndex = 0;
+        RenderPass cp = Graphics::createRenderPass(co);
+        if (!gp || !lp || !cp) {
+            LOGERROR("[tool] viewport light passes", width, height, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+            return false;
+        }
+        UniquePtr<PassGraph> g = makeUnique<PassGraph>(gp);
+        UniquePtr<PassGraph> l = makeUnique<PassGraph>(lp);
+        UniquePtr<PassGraph> k = makeUnique<PassGraph>(cp);
+        // 옛것을 떼고 새것을 잇기
+        lighting_.clearTarget();
+        lighting_.setGBufferNode(nullptr);
+        if (gbuffer_) { view2d_.removeTarget(gbuffer_.get()); }
+        if (comp_) { compView_.removeTarget(comp_.get()); }
+        const ScenePass gk = sprite_.gbuffer();
+        if (!view2d_.addTarget(g.get(), 0, &gk, 1) || !compView_.addTarget(k.get(), 0, &sprite_.pass(), 1) ||
+            !lighting_.setSources(gp.colorTarget(0), gp.colorTarget(1), gp.colorTarget(2)) || !lighting_.setTarget(l.get(), 0)) {
+            LOGERROR("[tool] viewport light wiring");
+            view2d_.removeTarget(g.get());
+            compView_.removeTarget(k.get());
+            lighting_.clearTarget();
+            for (UniquePtr<PassGraph>* o : { &gbuffer_, &lit2d_, &comp_ }) {
+                if (*o) { retired_.pushBack({ ticks_ + 4, std::move(*o) }); }
+            }
+            if (node2d_) { node2d_->setPredecessor(1, node_.get()); }
+            return false;
+        }
+        lighting_.setGBufferNode(g.get());
+        l->setPredecessor(1, g.get());   // 조명 노드는 G 버퍼 뒤(0 은 Lighting2D 의 기록 자리)
+        // 섞기 선행: 0 = 섞기 보기, 1 = 3D 노드, 2 = 조명 노드
+        k->setPredecessor(1, node_.get());
+        k->setPredecessor(2, l.get());
+        // 화면을 덮는 스프라이트 하나(조명 결과)
+        Sprite s;
+        s.size = vec2(float(width), float(height));
+        litTexture_ = lp.colorTarget(0);
+        if (!compMaterial_.setTexture(&litTexture_, nullptr) || !compBatch_.update(&s, 1)) { return false; }
+        compBatch_.apply(&compItem_);
+        if (!compRegistered_) { compRegistered_ = compScene_.add(&compItem_); }
+        for (UniquePtr<PassGraph>* o : { &gbuffer_, &lit2d_, &comp_ }) {
+            if (*o) { retired_.pushBack({ ticks_ + 4, std::move(*o) }); }
+        }
+        gbuffer_ = std::move(g);
+        lit2d_ = std::move(l);
+        comp_ = std::move(k);
+        if (node2d_) { node2d_->setPredecessor(1, comp_.get()); }
         return true;
     }
 
@@ -88,21 +179,33 @@ namespace yr::tool {
             if (node2d_) { view2d_.addTarget(node2d_.get(), 0, &sprite_.pass(), 1); }
             return nullptr;
         }
-        // 2D 노드의 선행: 0 = 2D 보기(addTarget), 1 = 3D 노드
+        // 2D 노드의 선행: 0 = 2D 보기(addTarget), 1 = 섞기 노드(조명 사슬이 없으면 3D 노드)
         fresh2d->setPredecessor(1, fresh.get());
         *old = std::move(node_);
         *old2d = std::move(node2d_);
         node_ = std::move(fresh);
         node2d_ = std::move(fresh2d);
+        width_ = width;
+        height_ = height;
+        if (!buildLit(pass)) { LOGERROR("[tool] viewport: HL 조명 노드 없이 그림"); }
         return node_.get();
     }
 
     bool StageView::frame(const Stage& stage, const ToolCamera* tool) {
+        ++ticks_;
+        for (size_t i = retired_.size(); i-- > 0;) {
+            if (ticks_ >= retired_[i].at) { retired_.erase(retired_.begin() + ptrdiff_t(i)); }
+        }
         const StageCamera* cam = nullptr;
         const StageCamera2D* cam2d = nullptr;
+        const StageLighting2D* lighting = nullptr;
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView v = stage.nodeView(i);
             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+            if (!lighting) {
+                const auto l = v.entity.getComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>();
+                if (l) { lighting = l.operator->(); }
+            }
             if (!cam2d) {
                 const auto c = v.entity.getComponent<StageCamera2D>();
                 if (c && c->rig) { cam2d = c.operator->(); }
@@ -129,6 +232,16 @@ namespace yr::tool {
         else if (attached2d_) {
             view2d_.camera.detach();
             attached2d_ = nullptr;
+        }
+        // HL 조명 설정: 장의 첫 Lighting2D(없으면 그 기본값). 여유 띠가 바뀌면 G 버퍼 크기가 달라져 조명 노드를 새로.
+        {
+            const StageLighting2D defaults;
+            const StageLighting2D& l = lighting ? *lighting : defaults;
+            const float margin = view2d_.getHeightMargin();
+            l.applyTo(lighting_, view2d_);
+            if (view2d_.getHeightMargin() != margin && node_ && !buildLit(node_->getPass())) {
+                LOGERROR("[tool] viewport: HL 조명 노드 없이 그림");
+            }
         }
         if (tool) {
             tool->apply(&toolTransform_);

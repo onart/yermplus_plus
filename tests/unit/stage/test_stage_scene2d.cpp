@@ -4,6 +4,8 @@
 //   공유·풀림·파이프라인 없음·생성 실패, Material2DRef 이동.
 //   J2D-2: 그리기 부품 여덟과 Camera2D — 칸 값이 엔진 값(스프라이트·9-slice·도형·선·다각형·글자 페이지·타일 층·리그)으로 옮겨지는지,
 //   머티리얼 짝 나눔(띠는 노드마다), 읽기 → 쓰기 → 다시 놓기 왕복, 칸 오류, 편집 표식의 빈 부품, 카메라 따라가기.
+//   J2D-4: .yrmat2d 빛 텍스처·custom 키, 공통 칸 scissor(항목·타일맵 렌더러)·mask(그 부품만의 머티리얼에 사상), Mask2D·Light2D·Lighting2D
+//   칸 값과 오류, 커스텀 형식(registerParts<M> — 받는 부품·거절 부품, 형식 없으면 오류).
 // GPU 가 없으므로 그래픽스 앞면은 fake_gfx.cpp, 2D 머티리얼 멤버 함수는 fake_sprite.cpp, 묶음·렌더러·텍스처·글꼴은 fake_draw2d.cpp 의
 // 가짜입니다(그림은 GPU 블록 stage2d 가 봄).
 
@@ -198,7 +200,7 @@ static const TestDraw* draw(const Stage& s, const char* key) {
 static Material2DAsset::Result parseMat(const char* text, Material2DAsset* out = nullptr, uint32_t* line = nullptr) {
     Material2DAsset a;
     const Material2DAsset::Result r = Material2DAsset::parse(text, std::strlen(text), &a, line);
-    if (out) { *out = a; }
+    if (out) { *out = std::move(a); }
     return r;
 }
 
@@ -266,6 +268,40 @@ static void testMaterialAsset() {
                              "yr:sprite-blended ", "yr:sprite_blended", "yr:spriteblended" }) {
         CHECK(!Material2DAsset::builtin(bad));
     }
+
+    // J2D-4 빛 텍스처: LIT 의 텍스처 종류만, 비지 않은 글자. 의존은 적은 것만(순서 법선·높이·정반사)
+    CHECK(parseMat(R"({ "kind": "sprite", "mode": "LIT", "normalTexture": "t/n", "specularTexture": "t/s" })", &a) == R::OK);
+    CHECK(a.lightPaths[0] == "t/n" && a.lightPaths[1].empty() && a.lightPaths[2] == "t/s" && a.hasLightTextures());
+    {
+        Array<AssetId> deps;
+        a.dependencies(&deps);
+        CHECK(deps.size() == 2 && deps[0].type == AssetType::TEXTURE && deps[0].path == "t/n" && deps[1].path == "t/s");
+    }
+    CHECK(parseMat(R"({ "kind": "tile", "mode": "LIT", "heightTexture": "t/h" })", &a) == R::OK && a.lightPaths[1] == "t/h");
+    CHECK(parseMat(R"({ "kind": "nineslice", "mode": "LIT", "normalTexture": "t/n" })", &a) == R::OK && a.hasLightTextures());
+    CHECK(parseMat(R"({ "kind": "sprite", "mode": "LIT" })", &a) == R::OK && !a.hasLightTextures());
+    {
+        Array<AssetId> deps;
+        a.dependencies(&deps);
+        CHECK(deps.empty());
+    }
+    CHECK(parseMat(R"({ "kind": "sprite", "normalTexture": "t/n" })") == R::BAD_VALUE);                    // LIT 아님
+    CHECK(parseMat(R"({ "kind": "shape", "mode": "LIT", "normalTexture": "t/n" })") == R::BAD_VALUE);      // 텍스처 종류 아님
+    CHECK(parseMat(R"({ "kind": "polygon", "mode": "LIT", "heightTexture": "t/h" })") == R::BAD_VALUE);
+    CHECK(parseMat(R"({ "kind": "sprite", "mode": "LIT", "normalTexture": "" })") == R::BAD_VALUE);
+    CHECK(parseMat(R"({ "kind": "sprite", "mode": "LIT", "specularTexture": 1 })") == R::BAD_VALUE);
+    // custom: kind 와만, 비지 않은 글자
+    CHECK(parseMat(R"({ "kind": "shape", "custom": "m/c.mat" })", &a) == R::OK && a.customPath == "m/c.mat" && a.kind == Material2DKind::SHAPE);
+    {
+        Array<AssetId> deps;
+        a.dependencies(&deps);
+        CHECK(deps.empty());   // 커스텀 애셋은 장 맥락이 주문(의존 아님)
+    }
+    CHECK(parseMat(R"({ "kind": "sprite", "custom": "" })") == R::BAD_VALUE);
+    CHECK(parseMat(R"({ "kind": "sprite", "custom": 3 })") == R::BAD_VALUE);
+    CHECK(parseMat(R"({ "kind": "sprite", "custom": "m/c.mat", "mode": "SOLID" })") == R::BAD_VALUE);
+    CHECK(parseMat(R"({ "kind": "sprite", "custom": "m/c.mat", "color": [1, 1, 1, 1] })") == R::BAD_VALUE);
+    CHECK(parseMat(R"({ "custom": "m/c.mat" })") == R::BAD_KIND);
 }
 
 // ---------------------------------------------------------------- Transform2D
@@ -895,6 +931,183 @@ static void testDrawParts(AssetManager& assets, const StageRegistry& reg, StageS
     CHECK(ctx.stats().materials == 0);
 }
 
+// ---------------------------------------------------------------- 패스·효과(J2D-4)
+
+static const char* const FX_STAGE = R"({ "stage": 1, "nodes": [
+    { "key": "m", "parts": [ { "type": "Transform2D", "position": [10, 20] },
+        { "type": "Mask2D", "texture": "t/a.tex", "size": [32, 16], "channel": "RED", "invert": true } ] },
+    { "key": "m0", "parts": [ { "type": "Mask2D", "texture": "t/a.tex", "pivot": [0.5, 0.5] } ] },
+    { "key": "ms", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "mask": "@m", "scissor": [1, 2, 30, 40] } ] },
+    { "key": "ms2", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "mask": "@m" } ] },
+    { "key": "plain", "parts": [ { "type": "Sprite", "texture": "t/a.tex" } ] },
+    { "key": "plain2", "parts": [ { "type": "Sprite", "texture": "t/a.tex" } ] },
+    { "key": "msh", "parts": [ { "type": "Shape", "size": [4, 4], "mask": "@m0" } ] },
+    { "key": "mt", "parts": [ { "type": "Text", "font": "f/a.yrfont", "text": "AB", "mask": "@m" } ] },
+    { "key": "mtm", "parts": [ { "type": "TileMap", "map": "m/level.tilemap", "mask": "@m", "scissor": [0, 0, 8, 8] } ] },
+    { "key": "lit", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "material": "m/litn.yrmat2d" } ] },
+    { "key": "l1", "parts": [ { "type": "Transform2D", "position": [5, 6] },
+        { "type": "Light2D", "kind": "SPOT", "color": [1, 0.5, 0.25], "intensity": 2, "range": 100, "height": 30, "innerAngle": 0.25,
+          "outerAngle": 0.5, "elevation": 0.75, "castShadow": false, "sourceRadius": 3 } ] },
+    { "key": "l2", "parts": [ { "type": "Light2D" } ] },
+    { "key": "env", "parts": [ { "type": "Lighting2D", "ambient": [0.125, 0.25, 0.5], "shadow": "HORIZON", "heightMargin": 0.25 } ] }
+] })";
+
+static const char* const FX_BAD = R"({ "stage": 1, "nodes": [
+    { "key": "m", "parts": [ { "type": "Mask2D", "texture": "t/a.tex" } ] },
+    { "key": "nomask", "parts": [ { "type": "Transform2D" } ] },
+    { "key": "b1", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "mask": "@nomask" } ] },
+    { "key": "b2", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "material": "yr:sprite-lit", "mask": "@m" } ] },
+    { "key": "b3", "parts": [ { "type": "Sprite", "scissor": [0.5, 0, 1, 1] } ] },
+    { "key": "b4", "parts": [ { "type": "Sprite", "scissor": [0, 0, -1, 1] } ] },
+    { "key": "b5", "parts": [ { "type": "Light2D", "range": -1 } ] },
+    { "key": "b6", "parts": [ { "type": "Light2D", "kind": "SPOT", "innerAngle": 1, "outerAngle": 0.5 } ] },
+    { "key": "b7", "parts": [ { "type": "Lighting2D", "ambient": [-1, 0, 0] } ] },
+    { "key": "b8", "parts": [ { "type": "Lighting2D", "heightMargin": -1 } ] },
+    { "key": "b9", "parts": [ { "type": "Mask2D", "texture": "t/a.tex", "size": [-1, 1] } ] },
+    { "key": "b10", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "material": "m/custom.yrmat2d" } ] },
+    { "key": "b11", "parts": [ { "type": "Shape", "material": "yr:shape-lit", "mask": "@m" } ] },
+    { "key": "b12", "parts": [ { "type": "TileMap", "map": "m/level.tilemap", "material": "m/littile.yrmat2d", "mask": "@m" } ] }
+] })";
+
+static const char* const FX_CUSTOM = R"({ "stage": 1, "nodes": [
+    { "key": "m", "parts": [ { "type": "Mask2D", "texture": "t/a.tex" } ] },
+    { "key": "c1", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "material": "m/custom.yrmat2d" } ] },
+    { "key": "c2", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "material": "m/custom.yrmat2d" } ] },
+    { "key": "c3", "parts": [ { "type": "Shape", "material": "m/customshape.yrmat2d" } ] },
+    { "key": "c4", "parts": [ { "type": "Sprite", "texture": "t/a.tex" } ] },
+    { "key": "e1", "parts": [ { "type": "SpriteAnim", "animation": "s/hero.anim", "material": "m/custom.yrmat2d" } ] },
+    { "key": "e2", "parts": [ { "type": "Shape", "material": "m/customshape.yrmat2d", "gradient": "LINEAR", "gradientOffsets": [0, 1],
+        "gradientColors": [[1, 0, 0, 1], [0, 0, 1, 1]] } ] },
+    { "key": "e3", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "material": "m/custom.yrmat2d", "mask": "@m" } ] },
+    { "key": "e4", "parts": [ { "type": "TileMap", "map": "m/level.tilemap", "material": "m/customtile.yrmat2d" } ] }
+] })";
+
+static void testPassParts(AssetManager& assets, const StageRegistry& reg, StageScene2DContext& ctx, bool withPipeline) {
+    String a;
+    {
+        fakeDraw2DReset();
+        Stage s;
+        CHECK(s.loadSync(assets, "fx.yrstage", reg));
+        CHECK(s.failures() == 0 && s.stats().partsDropped == 0);
+        if (s.failures()) { std::printf("  fx failures %u\n", s.failures()); }
+        const StageSprite2D* ms = part2<StageSprite2D>(s, "ms");
+        const StageSprite2D* ms2 = part2<StageSprite2D>(s, "ms2");
+        const StageSprite2D* plain = part2<StageSprite2D>(s, "plain");
+        const StageSprite2D* plain2 = part2<StageSprite2D>(s, "plain2");
+        const StageSprite2D* lit = part2<StageSprite2D>(s, "lit");
+        const StageTileMap2D* mtm = partLive<StageTileMap2D>(s, "mtm");
+        const StageShape2D* msh = part2<StageShape2D>(s, "msh");
+        const StageMask2D* m = part2<StageMask2D>(s, "m");
+        CHECK(ms && ms2 && plain && plain2 && lit && mtm && msh && m && part2<StageText2D>(s, "mt"));
+        if (!(ms && ms2 && plain && plain2 && lit && mtm && msh && m)) { return; }
+        // 가위: 항목(스프라이트)·타일맵 렌더러, 칸이 0 이면 없음
+        CHECK(ms->slot->item.hasScissorRect() && !plain->slot->item.hasScissorRect());
+        const ScissorRect2D r = ms->slot->item.getScissorRect();
+        CHECK(r.x == 1 && r.y == 2 && r.width == 30 && r.height == 40);
+        CHECK(ms->draw.mask == s.find(StageKey("m")) && plain->draw.mask == Entity(nullptr));
+        CHECK(m->self && m->channel == MaskChannel::RED && m->invert);
+        Mask2D built;
+        CHECK(m->build(&built) && built.isValid());
+        if (built.texture) {
+            // 사각 (10, 20)–(42, 36) → uv (0, 0)–(1, 1)
+            const vec2 u0 = built.maskUv(vec2(10, 20)), u1 = built.maskUv(vec2(42, 36));
+            CHECK(near(u0.x, 0.0f) && near(u0.y, 0.0f) && near(u1.x, 1.0f) && near(u1.y, 1.0f));
+        }
+        // 크기 0 = 텍스처 픽셀 크기(32×16), pivot 가운데, Transform2D 없음 = 월드
+        Mask2D built0;
+        CHECK(part2<StageMask2D>(s, "m0") && part2<StageMask2D>(s, "m0")->build(&built0));
+        if (built0.texture) {
+            const vec2 u0 = built0.maskUv(vec2(-16, -8)), u1 = built0.maskUv(vec2(16, 8));
+            CHECK(near(u0.x, 0.0f) && near(u0.y, 0.0f) && near(u1.x, 1.0f) && near(u1.y, 1.0f));
+        }
+        if (withPipeline) {
+            const FakeDraw2DRecord* tr = fakeDraw2D(mtm->renderer);
+            CHECK(tr && tr->scissorOn && tr->scissor[0] == 0 && tr->scissor[2] == 8 && tr->scissor[3] == 8);
+            // 마스크는 그 부품만의 머티리얼(같은 텍스처의 다른 부품과 나누지 않음), 안 건 것은 나눔
+            const Material* pm = plain->material.get();
+            CHECK(pm && pm == plain2->material.get() && ms->material.get() != pm && ms2->material.get() != pm && ms->material.get() != ms2->material.get());
+            const FakeDraw2DRecord* mr = fakeDraw2D(ms->material.get());
+            CHECK(mr && mr->maskOn && mr->mask.channel == MaskChannel::RED && mr->mask.invert && !fakeDraw2D(pm));
+            if (mr) {
+                const vec2 u1 = mr->mask.maskUv(vec2(42, 36));
+                CHECK(near(u1.x, 1.0f) && near(u1.y, 1.0f));
+            }
+            CHECK(fakeDraw2D(msh->material.get()) && fakeDraw2D(msh->material.get())->maskOn);
+            // 빛 텍스처: LIT 애셋의 법선·정반사(높이 없음)
+            const FakeDraw2DRecord* lr = fakeDraw2D(lit->material.get());
+            CHECK(lr && lr->light[0] && !lr->light[1] && lr->light[2] && lr->light[0]->width() == 32);
+        }
+        else {
+            CHECK(!ms->material.get());
+        }
+        // Light2D: 엔진 값으로, 노드 Transform2D 에 붙음
+        const StageLight2D* l1 = part2<StageLight2D>(s, "l1");
+        const StageLight2D* l2 = part2<StageLight2D>(s, "l2");
+        CHECK(l1 && l2 && l1->light && l2->light);
+        if (l1 && l1->light) {
+            const SceneLight2D<>& L = *l1->light;
+            CHECK(L.getType() == LightType::SPOT && L.getColor().y == 0.5f && L.getIntensity() == 2.0f && L.getRange() == 100.0f && L.getHeight() == 30.0f);
+            CHECK(L.getInnerAngle() == 0.25f && L.getOuterAngle() == 0.5f && L.getElevation() == 0.75f && !L.getCastShadow() && L.getSourceRadius() == 3.0f);
+        }
+        if (l2 && l2->light) { CHECK(l2->light->getType() == LightType::POINT && l2->light->getCastShadow()); }
+        const StageLighting2D* env = part2<StageLighting2D>(s, "env");
+        CHECK(env && env->ambient.z == 0.5f && env->shadow == Shadow2DMode::HORIZON && env->heightMargin == 0.25f);
+        a = s.write(reg);
+        CHECK(a.find("\"mask\": \"@m\"") != String::NPOS && a.find("\"kind\": \"SPOT\"") != String::NPOS && a.find("\"shadow\": \"HORIZON\"") != String::NPOS);
+    }
+    reap();
+    CHECK(ctx.stats().materials == 0);
+    {
+        // 다시 읽어 놓아도 같은 글
+        fakeDraw2DReset();
+        Stage s;
+        CHECK(s.insert(Stage::NONE, 0, parseOk(a.cStr()), reg, &assets) != Stage::NONE && s.failures() == 0);
+        CHECK(s.write(reg) == a);
+    }
+    reap();
+
+    // 칸 오류: Mask2D 없는 노드·LIT 마스크(풀 머티리얼·렌더러 머티리얼)·가위 소수·음수·빛 값·환경광·여유 띠·마스크 크기·커스텀 형식 없음
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "fxbad.yrstage", reg));
+        CHECK(s.failures() == 12);
+        if (s.failures() != 12) { std::printf("  fxbad failures %u\n", s.failures()); }
+    }
+    reap();
+    CHECK(ctx.stats().materials == 0);
+}
+
+static void testCustomFormat(AssetManager& assets, bool withPipeline) {
+    SpritePipeline pipe;
+    StageScene2DContext ctx(nullptr, withPipeline ? &pipe : nullptr);
+    StageRegistry reg;
+    CHECK(ctx.registerParts<TestMaterial>(reg));
+    const int created0 = g_fake2dCreated;
+    {
+        fakeDraw2DReset();
+        Stage s;
+        CHECK(s.loadSync(assets, "fxcustom.yrstage", reg));
+        // e1 SpriteAnim·e2 그라디언트·e3 마스크·e4 TileMap 은 커스텀을 받지 않음
+        CHECK(s.failures() == 4);
+        if (s.failures() != 4) { std::printf("  custom failures %u\n", s.failures()); }
+        const StageSprite2D* c1 = part2<StageSprite2D>(s, "c1");
+        const StageSprite2D* c2 = part2<StageSprite2D>(s, "c2");
+        const StageShape2D* c3 = part2<StageShape2D>(s, "c3");
+        const StageSprite2D* c4 = part2<StageSprite2D>(s, "c4");
+        CHECK(c1 && c2 && c3 && c4);
+        if (c1 && c2 && c3 && c4) {
+            // 커스텀은 애셋(M) 그대로 — 둘이 같은 경로면 같은 M, 짝 캐시를 거치지 않음
+            CHECK(c1->material.custom && dynamic_cast<const TestMaterial*>(c1->material.custom) && c1->material.custom == c2->material.custom);
+            CHECK(c1->material.get() == c1->material.custom && !c1->material.instance);
+            CHECK(c3->material.custom && c3->material.custom != c1->material.custom);
+            CHECK(!c4->material.custom && (c4->material.get() != nullptr) == withPipeline);
+        }
+        CHECK(g_fake2dCreated == created0 + (withPipeline ? 1 : 0));   // c4 의 빌트인 하나만
+    }
+    reap();
+    CHECK(ctx.stats().materials == 0);
+}
+
 static void testDrawEditing(AssetManager& assets) {
     StageScene2DContext ctx(nullptr, nullptr);
     StageRegistry reg;
@@ -943,6 +1156,16 @@ int main() {
     pack.add(AssetType::TILE_MAP, "m/high.tilemap", TILEMAP_HIGH);
     pack.add(AssetType::FONT, "f/a.yrfont", "font");
     pack.add(AssetType::FONT, "f/bad.yrfont", "bad");
+    pack.add(AssetType::STAGE, "fx.yrstage", FX_STAGE);
+    pack.add(AssetType::STAGE, "fxbad.yrstage", FX_BAD);
+    pack.add(AssetType::STAGE, "fxcustom.yrstage", FX_CUSTOM);
+    pack.add(AssetType::MATERIAL_2D, "m/litn.yrmat2d", R"({ "kind": "sprite", "mode": "LIT", "normalTexture": "t/a.tex", "specularTexture": "t/a.tex" })");
+    pack.add(AssetType::MATERIAL_2D, "m/littile.yrmat2d", R"({ "kind": "tile", "mode": "LIT" })");
+    pack.add(AssetType::MATERIAL_2D, "m/custom.yrmat2d", R"({ "kind": "sprite", "custom": "m/c.mat" })");
+    pack.add(AssetType::MATERIAL_2D, "m/customshape.yrmat2d", R"({ "kind": "shape", "custom": "m/d.mat" })");
+    pack.add(AssetType::MATERIAL_2D, "m/customtile.yrmat2d", R"({ "kind": "tile", "custom": "m/c.mat" })");
+    pack.add(AssetType::MATERIAL, "m/c.mat", "c");
+    pack.add(AssetType::MATERIAL, "m/d.mat", "d");
     if (!pack.attach()) {
         std::printf("FAIL: attach pack\n");
         return 1;
@@ -976,6 +1199,8 @@ int main() {
             testMixedStage(assets, reg, ctx3, ctx2);
             testRefMoves(ctx2);
             testDrawParts(assets, reg, ctx2, withPipeline);
+            testPassParts(assets, reg, ctx2, withPipeline);
+            testCustomFormat(assets, withPipeline);
             if (!withPipeline) { testDrawEditing(assets); }
         }
         reap();

@@ -11,12 +11,18 @@
 // 2D(spec-53 J2D-3): 장의 2D 빌트인(StageScene2DContext)이 놓이는 Scene2D 를 둘째 패스가 3D 그림 위에 이어 그립니다(색을 빌려 LOAD,
 //   SpritePipeline BACK_TO_FRONT). 카메라는 장의 첫 Camera2D(그 리그), 없으면 붙이지 않음(월드 원점이 화면 왼쪽 위, 1 단위 = 1 픽셀).
 //   툴 2D 카메라(끌어 옮기기·확대)는 J2D-5 기즈모와 함께.
+// HL 조명(spec-53 J2D-4): LIT 2D 항목은 G 버퍼 노드(화면 + 여유 띠, SpritePipeline::gbuffer)에 그려지고 Lighting2D 가 화면 크기 조명 노드에
+//   씁니다(빛 받는 것이 없는 픽셀은 알파 0). 섞기 노드가 그 결과를 3D 그림 위에 BLENDED 스프라이트 하나로 얹은 뒤 2D 노드가 이어 그립니다.
+//   설정은 장의 첫 Lighting2D 부품(없으면 그 기본값 — 환경광 0·그림자 없음·여유 띠 0.125). 여유 띠가 바뀌면 조명 노드들을 새로 만듭니다.
+//   사슬: 3D → G 버퍼 → 조명 → 섞기(3D 색 빌림) → 2D(3D 색 빌림) = last().
 
 #include <cstdint>
 #include "../../src/core/yr_unique_ptr.h"
 
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_stage.h"
+#include "../../src/core/yr_array.h"
+#include "../../src/scene/yr_light2d.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_scene.h"
 #include "../../src/scene/yr_sprite.h"
@@ -70,6 +76,9 @@ namespace yr::tool {
         const Lens& lens() const noexcept { return lens_; }
 
     private:
+        /// 조명 노드 셋(G 버퍼·조명·섞기)을 지금 크기·여유 띠로 새로 만들고 잇습니다(옛것은 retired_ 로). pass3d 는 3D 노드의 패스.
+        bool buildLit(const RenderPass& pass3d);
+
         Scene3D<> scene_;
         View3D view_;
         LitPipeline lit_;
@@ -87,6 +96,29 @@ namespace yr::tool {
         UniquePtr<PassGraph> node2d_;
         /// 2D 보기 카메라가 붙은 리그(없으면 nullptr — 원점 고정).
         const void* attached2d_ = nullptr;
+
+        // ---- HL 조명(J2D-4)
+        UniquePtr<PassGraph> gbuffer_;
+        UniquePtr<PassGraph> lit2d_;
+        UniquePtr<PassGraph> comp_;
+        Scene2D<> compScene_;
+        View2D compView_;
+        SpriteMaterial compMaterial_;
+        SpriteBatch compBatch_;
+        RenderItem2D<> compItem_;
+        bool compRegistered_ = false;
+        /// 조명 노드의 색(섞기 머티리얼이 읽음).
+        Texture litTexture_;
+        uint32_t width_ = 0, height_ = 0;
+        /// 바꾼 조명 노드(몇 프레임 뒤에 놓음 — 앞 프레임이 아직 쓸 수 있음).
+        struct Retired {
+            uint32_t at = 0;
+            UniquePtr<PassGraph> node;
+        };
+        Array<Retired> retired_;
+        uint32_t ticks_ = 0;
+        /// 노드보다 먼저 소멸(타깃 노드의 기록 콜백을 비움).
+        Lighting2D lighting_;
     };
 }
 

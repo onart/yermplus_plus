@@ -7,6 +7,7 @@
 #include "../../../src/scene/yr_shape2d.h"
 #include "../../../src/scene/yr_tile_map.h"
 #include "../../../src/font/yr_glyph_run.h"
+#include "../../../src/scene/yr_mask2d.h"
 
 namespace yr {
     struct FakeDraw2DRecord {
@@ -26,12 +27,23 @@ namespace yr {
         /// 머티리얼에 준 띠.
         bool gradientOn = false;
         Gradient2D gradient;
+        /// 머티리얼이 받은 마스크(J2D-4 — 주인은 머티리얼 주소)와 받은 횟수.
+        bool maskOn = false;
+        Mask2D mask;
+        uint32_t maskSets = 0;
+        /// 머티리얼이 받은 빛 텍스처(법선·높이·정반사).
+        const Texture* light[3] = { nullptr, nullptr, nullptr };
+        /// 타일맵 렌더러의 가위(x, y, w, h).
+        bool scissorOn = false;
+        int32_t scissor[4] = { 0, 0, 0, 0 };
     };
 
     /// owner 의 마지막 기록(없으면 nullptr).
     const FakeDraw2DRecord* fakeDraw2D(const void* owner);
     /// 기록을 모두 지웁니다(주소가 다시 쓰이므로 장을 놓기 전에).
     void fakeDraw2DReset();
+    /// owner 의 기록(없으면 만듦 — fake_sprite.cpp 가 씀).
+    FakeDraw2DRecord& fakeDraw2DWrite(const void* owner);
 }
 
 #endif // YR_TEST_FAKE_DRAW2D_H_

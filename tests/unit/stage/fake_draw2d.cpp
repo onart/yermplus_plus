@@ -40,6 +40,15 @@ namespace yr {
         return nullptr;
     }
 
+    FakeDraw2DRecord& fakeDraw2DWrite(const void* owner) { return recordOf(owner); }
+
+    void TileMapRenderer::setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept {
+        FakeDraw2DRecord& r = recordOf(this);
+        r.scissorOn = true;
+        r.scissor[0] = x; r.scissor[1] = y; r.scissor[2] = int32_t(width); r.scissor[3] = int32_t(height);
+    }
+    void TileMapRenderer::clearScissorRect() noexcept { recordOf(this).scissorOn = false; }
+
     void fakeDraw2DReset() {
         for (FakeDraw2DRecord* r : g_records) { delete r; }
         g_records.clear();

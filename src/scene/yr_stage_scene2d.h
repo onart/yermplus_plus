@@ -1,7 +1,8 @@
 #ifndef YR_STAGE_SCENE2D_H_
 #define YR_STAGE_SCENE2D_H_
 
-// 초기화의 장의 2D 빌트인 부품(spec-53 J2D, 축 2·3·5): Transform2D, 그리기 부품 여덟(J2D-2)과 Camera2D, 2D 머티리얼 칸·(머티리얼, 대상) 짝 캐시.
+// 초기화의 장의 2D 빌트인 부품(spec-53 J2D, 축 2·3·5): Transform2D, 그리기 부품 여덟(J2D-2)과 Camera2D, 2D 머티리얼 칸·(머티리얼, 대상) 짝 캐시,
+// 패스·효과(J2D-4) — 가위·마스크 칸, Mask2D·Light2D·Lighting2D, 커스텀 머티리얼 형식.
 //
 //   Scene2D<> scene;
 //   SpritePipeline pipe;  pipe.create();                // 파이프라인은 윗단이 만들고 듦(보기의 addTarget(&pipe.pass()) 에도 씀)
@@ -28,6 +29,11 @@
 //   칸입니다(편집 setField 는 노드를 다시 놓음 — reinsertOnEdit). write 는 부품이 든 칸 값(적은 값 그대로)을 씁니다.
 //   공통 칸   material(위 머티리얼 칸)·color(0~1 RGBA, RGBA8 로 바꿔 넣음 — 0~1 밖·유한하지 않으면 칸 오류)·sortPriority(int16 범위 밖이면
 //             칸 오류)·sortBias·motion(STATIC·DYNAMIC·SEMI, 기본 DYNAMIC — 엔진 항목의 기본).
+//             scissor(J2D-4): 가위 사각 x·y·너비·높이(화면 논리 픽셀, 카메라와 무관 — RenderItem2DBase::setScissorRect). 정수가 아니거나
+//             너비·높이가 음수면 칸 오류, 넷 다 0 이면 없음(그 밖의 넓이 0 은 늘 그리지 않음).
+//             mask(J2D-4): Mask2D 부품을 든 노드(@열쇠). 노드 참조가 풀릴 때 그 노드의 지금 전역 행렬로 마스크를 만들어 이 부품만의 머티리얼
+//             (owner 몫 — 짝 캐시를 나누지 않음, SpriteAnim·TileMap 은 렌더러 머티리얼, Text 는 페이지마다)에 겁니다. Mask2D 가 없거나
+//             LIT·커스텀 머티리얼이면 칸 오류(엔진 제약). Mask2D 칸을 고쳐도 이미 건 부품은 그 부품을 다시 놓을 때 반영됩니다.
 //   그라디언트(Shape·Polyline·Polygon) gradient(NONE·LINEAR·RADIAL·ANGULAR)·gradientSpread(PAD·REPEAT·REFLECT)·gradientFrom·gradientTo
 //             (Gradient2D::a·b)·gradientOffsets[]·gradientColors[](같은 길이 1~8, 색은 0~1 RGBA). NONE 이 아니면 그 노드만의 머티리얼(owner)에
 //             띠를 넣습니다. 맞지 않으면 칸 오류. LIT 머티리얼과 함께 쓰지 못합니다(엔진 제약, 칸 오류).
@@ -53,6 +59,14 @@
 //   없음)·pixelSnap. 놓은 뒤(참조 풀기 뒤 준비 훅) 대상으로 바로 옮기고(snap), 매 프레임 진행합니다(period 0, follow 를 바꾸면 다음 프레임에
 //   반영). 보기에 거는 것은 윗단이 applyTo(view) 로 합니다(3D Camera 와 같음).
 //
+// Mask2D(J2D-4): texture(Texture)·size(0 이면 텍스처 픽셀)·pivot·channel(RED·ALPHA, 기본 ALPHA)·invert. 사각은 이 노드의 Transform2D 지역
+//   (−pivot × size)–((1 − pivot) × size) → uv (0, 0)–(1, 1)(yr_mask2d.h). 그 자체는 그리지 않습니다.
+// Light2D(J2D-4): 풀의 SceneLight2D<> 를 노드 Transform2D 에 붙여 씬에 등록(yr_light2d.h 머리말 "광원"). kind(DIRECTIONAL·POINT·SPOT,
+//   기본 POINT)·color(선형 RGB)·intensity·range·height·innerAngle·outerAngle·elevation(라디안, 인스펙터는 도)·castShadow·sourceRadius.
+//   값은 엔진 setter 가 보고 맞지 않으면 칸 오류.
+// Lighting2D(J2D-4): ambient(선형 RGB)·shadow(NONE·REFERENCE·HORIZON)·heightMargin(기본 0.125). 조명 패스(G 버퍼 노드·Lighting2D)는
+//   윗단이 만들고 이 값을 applyTo(lighting, view) 로 겁니다(Camera2D 와 같음 — 장에 하나, 여럿이면 윗단이 첫 것).
+//
 // 머티리얼 칸(축 5, 그리기 부품이 materialField 로 씀): 값은 .yrmat2d 애셋 경로(Material2DAsset) 또는 빌트인 "yr:<종류>-<모드>"
 // (관리자에 주문하지 않음), 비면 그 부품 종류의 기본("<종류>-blended"). 부품의 마무리 훅이 acquireMaterial 로 (머티리얼, 대상) 짝의
 // 실제 머티리얼을 받습니다. 맥락은 짝마다 하나만 만들어 그 짝을 쓰는 부품들이 나눠 쥐고(Material2DRef), 마지막 몫이 놓이면 풉니다.
@@ -61,6 +75,10 @@
 //   파이프라인 nullptr 이면(시험·GPU 없는 툴) 실제 머티리얼을 만들지 않고 짝 칸만 나눕니다(Material2DRef::get 이 nullptr — 그리지 않음).
 //   실패       종류가 부품과 다르거나(sprite 부품에 shape 머티리얼), text 인데 글꼴이 없거나, 머티리얼 생성이 실패하면 false(부품의 칸 오류).
 //              생성 실패는 캐시에 남기지 않습니다(디바이스가 생긴 뒤 다시 놓으면 됨).
+//   빛 텍스처  LIT 애셋의 normalTexture·heightTexture·specularTexture(J2D-4)는 setLightTextures 로 넣습니다(색 텍스처와 uv 를 같이 씀).
+//   커스텀     애셋의 custom 칸(J2D-4)은 registerParts<M> 일 때 칸이 M 형식으로 더 받아(StageFieldDesc::assetMore) 그 머티리얼을 그대로
+//              항목에 겁니다(짝 캐시·그리는 대상 텍스처 없음). Sprite·NineSlice·Shape·Polyline·Polygon 만 — SpriteAnim·TileMap·Text 와
+//              그라디언트·mask 는 칸 오류. registerParts(형식 없음)이면 custom 칸 애셋은 칸 오류.
 //
 // 수명: 풀·캐시는 맥락과 참조 컴포넌트·몫이 함께 쥡니다(공유). 장을 내리고 바로 맥락을 없애도 됩니다. 스레드: tick 전용.
 
@@ -72,6 +90,8 @@
 
 #include "yr_camera_rig2d.h"
 #include "yr_gradient2d.h"
+#include "yr_light2d.h"
+#include "yr_mask2d.h"
 #include "yr_material.h"
 #include "yr_material2d_asset.h"
 #include "yr_nine_slice.h"
@@ -117,6 +137,8 @@ namespace yr {
         struct StageTextRun {
             RenderItem2D<> item;
             GlyphRun run;
+            /// 전역 페이지 번호(마스크가 owner 몫을 다시 받을 때).
+            uint16_t page = 0;
         };
         /// Text 부품의 풀 칸(페이지마다 하나, 주소가 그대로이게 UniquePtr).
         struct StageTextSlot {
@@ -134,7 +156,10 @@ namespace yr {
             TicketVector<StageTextSlot> texts;
             TicketVector<TileMapRenderer> tileMaps;
             TicketVector<CameraRig2D> cameras;
+            TicketVector<SceneLight2D<>> lights;
             HashMap<StageMaterial2DKey, UniquePtr<StageMaterial2DEntry>, StageMaterial2DKeyHash> materials;
+            /// 맥락(맥락이 살아 있는 동안만 — 소멸자가 비움). 노드 참조 칸(mask)의 setter 가 몫을 다시 받을 때 씁니다.
+            StageScene2DContext* context = nullptr;
         };
     }
 
@@ -181,6 +206,12 @@ namespace yr {
         AssetRef<Material2DAsset> ref;
         /// 짝 인스턴스의 몫(마무리 훅이 채움).
         Material2DRef instance;
+        /// 커스텀 머티리얼(애셋의 custom 칸 — registerParts<M> 의 형식, 칸이 받아 살려 둠). 있으면 instance 대신 씁니다.
+        SharedPtr<StageAssetHold> customHold;
+        Material* custom = nullptr;
+
+        /// 항목에 걸 머티리얼(커스텀 → 짝 인스턴스).
+        Material* get() const noexcept { return custom ? custom : instance.get(); }
     };
 
     /// Transform2D 부품. 풀의 Transform2D<> 를 가리킵니다.
@@ -202,13 +233,70 @@ namespace yr {
         int32_t sortPriority = 0;
         float sortBias = 0.0f;
         SceneMotion motion = SceneMotion::DYNAMIC;
+        /// 가위 사각 x·y·너비·높이(화면 논리 픽셀, 정수 — J2D-4). 넷 다 0 이면 없음.
+        vec4 scissor{ 0, 0, 0, 0 };
+        /// 마스크를 든 노드(Mask2D 부품, J2D-4). 비면 없음. 칸 값이 풀릴 때(setter) 그 마스크를 이 부품만의 머티리얼에 겁니다.
+        Entity mask{ nullptr };
+        /// 놓을 때 쓴 그리는 대상 텍스처(마스크가 이 부품만의 몫을 다시 받을 때).
+        const Texture* texture = nullptr;
 
         /// 0~1 RGBA → RGBA8(R 이 가장 낮은 바이트, 반올림). 유한하지 않거나 0~1 밖이면 false.
         static bool toRgba8(const vec4& c, uint32_t* out);
-        /// 칸 값 검사(색·sortPriority int16·sortBias 유한·motion 범위)와 색의 RGBA8. 맞지 않으면 알리고 false.
+        /// 칸 값 검사(색·sortPriority int16·sortBias 유한·motion 범위·scissor 정수·너비 높이 0 이상)와 색의 RGBA8. 맞지 않으면 알리고 false.
         bool check(uint32_t* rgba) const;
-        /// 항목에 정렬·움직임을 넣습니다(등록 전). check 를 통과한 값이어야 합니다.
+        /// 가위 칸이 있는지(넷 다 0 이 아님).
+        bool hasScissor() const noexcept { return scissor.x != 0.0f || scissor.y != 0.0f || scissor.z != 0.0f || scissor.w != 0.0f; }
+        /// 항목에 정렬·움직임·가위를 넣습니다(등록 전). check 를 통과한 값이어야 합니다.
         bool applyTo(RenderItem2DBase& item) const;
+    };
+
+    /// Mask2D 부품(J2D-4): 알파 마스크 하나. 그리기 부품의 mask 칸이 이 노드를 가리키면 그 부품만의 머티리얼에 겁니다.
+    /// 마스크 사각은 이 노드의 Transform2D 지역 공간(없으면 월드)의 (−pivot × size)–((1 − pivot) × size)이고, 사상은 가리키는 칸이 풀릴 때
+    /// 그 전역 행렬로 고정합니다(움직이는 마스크는 코드로).
+    struct StageMask2D {
+        AssetRef<Texture> texture;
+        /// 0 이면 텍스처 픽셀 크기.
+        vec2 size{ 0, 0 };
+        vec2 pivot{ 0, 0 };
+        MaskChannel channel = MaskChannel::ALPHA;
+        bool invert = false;
+        /// 이 노드의 Transform2D(마무리 훅이 잡음, 없으면 nullptr).
+        Transform2D<>* self = nullptr;
+
+        /// 지금 전역 행렬로 마스크를 만듭니다. 텍스처가 없거나 크기가 0 이거나 행렬을 뒤집을 수 없으면 false.
+        bool build(Mask2D* out) const;
+    };
+
+    /// Light2D 부품(J2D-4): 풀의 SceneLight2D<> 하나를 노드의 Transform2D 에 붙여 씬에 등록합니다(없으면 원점에서 +X).
+    struct StageLight2D {
+        LightType type = LightType::POINT;
+        /// 선형 RGB.
+        vec3 color{ 1, 1, 1 };
+        float intensity = 1.0f;
+        float range = 256.0f;
+        float height = 64.0f;
+        /// 라디안(인스펙터는 도).
+        float innerAngle = 0.0f;
+        float outerAngle = 0.785398163f;
+        float elevation = 0.785398163f;
+        bool castShadow = true;
+        float sourceRadius = 0.0f;
+        SceneLight2D<>* light = nullptr;
+        SharedPtr<detail::StageScene2DPools> pools;
+        UniqueTicket ticket;
+    };
+
+    /// Lighting2D 부품(J2D-4): 2D 조명 패스의 설정(장에 하나 — 여럿이면 윗단이 첫 것을 씀). 풀 객체가 없고 윗단이 applyTo 로 겁니다
+    /// (Camera2D 와 같음).
+    struct StageLighting2D {
+        /// 선형 RGB 환경광.
+        vec3 ambient{ 0, 0, 0 };
+        Shadow2DMode shadow = Shadow2DMode::NONE;
+        /// View2D::setHeightMargin.
+        float heightMargin = 0.125f;
+
+        /// 환경광·그림자 모드를 lighting 에, 여유 띠를 view 에 넣습니다. 값이 맞지 않으면(엔진이 알림) false.
+        bool applyTo(Lighting2D& lighting, View2D& view) const;
     };
 
     /// 그라디언트 칸(Shape·Polyline·Polygon).
@@ -399,18 +487,25 @@ namespace yr {
         StageScene2DContext(const StageScene2DContext&) = delete;
         StageScene2DContext& operator=(const StageScene2DContext&) = delete;
 
-        /// 2D 빌트인 부품을 registry 에 넣습니다(Transform2D·Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap·Camera2D).
-        /// 이때 registry 의 편집 표식을 기억합니다.
+        /// 2D 빌트인 부품을 registry 에 넣습니다(Transform2D·Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap·Camera2D·
+        /// Mask2D·Light2D·Lighting2D). 이때 registry 의 편집 표식을 기억합니다.
         /// 이름이 이미 있으면 그 부품만 알리고 넘어가며 false.
-        bool registerParts(StageRegistry& registry);
+        bool registerParts(StageRegistry& registry) { return registerCommon(registry, CustomFormat()); }
+        /// 위와 같고, 머티리얼 애셋의 custom 칸(yr_material2d_asset.h 머리말 "커스텀")을 M 형식으로 받습니다(Material 을 이은 것,
+        /// 관리자에 그 로더가 있어야 함 — 첫 후보 DataMaterial). 커스텀 머티리얼은 Sprite·NineSlice·Shape·Polyline·Polygon 에서만 씁니다.
+        template<class M> bool registerParts(StageRegistry& registry);
 
         /// 그리기 부품 P 의 멤버 M 을 머티리얼 칸으로 쓰는 기술(애셋 경로 Material2DAsset·빌트인 "yr:…"·빈 칸). 놓을 때만 듣는 칸이라
-        /// 편집 setField 는 노드를 다시 놓습니다(애셋 칸이 원래 그러함).
+        /// 편집 setField 는 노드를 다시 놓습니다(애셋 칸이 원래 그러함). 커스텀 받기는 registerParts 가 채웁니다.
         template<class P, StageMaterial2D P::*M> static StageFieldDesc materialField(const char* name = "material");
 
         /// slot 의 머티리얼(비면 kind 의 기본)과 target 짝의 인스턴스 몫을 slot.instance 에 넣습니다(있던 몫은 놓음).
         /// 머티리얼 종류가 kind 가 아니거나, text 인데 글꼴이 없거나, 머티리얼 생성이 실패하면 false(slot.instance 는 빔).
+        /// 커스텀 머티리얼이면 몫 없이 true(slot.get() 이 커스텀).
         bool acquireMaterial(Material2DKind kind, StageMaterial2D& slot, const Material2DTarget& target);
+        /// mask 를 slot 의 머티리얼에 겁니다(J2D-4). 몫이 target.owner 의 것이 아니면 owner 몫으로 다시 받은 뒤 겁니다(그라디언트처럼
+        /// 이미 owner 몫이면 그대로). 커스텀·LIT 머티리얼이거나 다시 받기·setMask 가 실패하면 알리고 false. 파이프라인이 없으면 몫만 받음.
+        bool maskMaterial(Material2DKind kind, StageMaterial2D& slot, const Material2DTarget& target, const Mask2D& mask);
 
         Scene2D<>* scene() const noexcept { return scene_; }
         const SpritePipeline* pipeline() const noexcept { return pipeline_; }
@@ -426,7 +521,22 @@ namespace yr {
         };
         Stats stats();
 
+        /// 머티리얼 칸 값(애셋 경로로 받은 것). 커스텀 칸이 있으면 registerParts<M> 의 형식으로 더 받은 것을 custom 에 듭니다.
+        struct MaterialHold final : StageAssetHold {
+            AssetRef<Material2DAsset> ref;
+            SharedPtr<StageAssetHold> custom;
+            Material* customMaterial = nullptr;
+            /// 머티리얼 칸의 주문(StageFieldDesc::assetLoad 자리).
+            static AssetOrder load(AssetManager& assets, const char* path, StageAssetDone done);
+        };
+
     private:
+        /// registerParts<M> 이 주는 커스텀 형식(비면 커스텀 칸을 받지 않음 — 놓을 때 칸 오류).
+        struct CustomFormat {
+            void (*more)(const StageAssetHold* hold, Array<StageAssetNeed>* out) = nullptr;
+            void (*join)(StageAssetHold* hold, size_t index, const StageAssetHold* more) = nullptr;
+        };
+        bool registerCommon(StageRegistry& registry, const CustomFormat& custom);
         /// 머티리얼 칸의 빌트인 경로 처리(StageFieldDesc::assetLocal).
         static bool materialLocal(void* context, const String& path, UniquePtr<StageAssetHold>* out, AssetLoadResult* result, uint32_t* detail);
         /// 칸 값(hold) → slot. 맞지 않는 hold 면 false.
@@ -441,12 +551,30 @@ namespace yr {
         SharedPtr<detail::StageScene2DPools> pools;
     };
 
+    template<class M> bool StageScene2DContext::registerParts(StageRegistry& registry) {
+        static_assert(std::is_base_of_v<Material, M>, "머티리얼 형식은 Material 을 이어야 합니다");
+        CustomFormat f;
+        f.more = +[](const StageAssetHold* hold, Array<StageAssetNeed>* out) {
+            const MaterialHold& h = *static_cast<const MaterialHold*>(hold);
+            if (h.ref && !h.ref->customPath.empty()) { out->pushBack({ typeId<M>(), h.ref->customPath.clone(), &StageAssetOrder<M>::load }); }
+        };
+        f.join = +[](StageAssetHold* hold, size_t, const StageAssetHold* more) {
+            MaterialHold& h = *static_cast<MaterialHold*>(hold);
+            SharedPtr<StageAssetRef<M>> c = makeShared<StageAssetRef<M>>();
+            c->type = typeId<M>();
+            c->ref = static_cast<const StageAssetRef<M>*>(more)->ref;
+            h.customMaterial = c->ref.get();
+            h.custom = std::move(c);
+        };
+        return registerCommon(registry, f);
+    }
+
     template<class P, StageMaterial2D P::*M> StageFieldDesc StageScene2DContext::materialField(const char* name) {
         StageFieldDesc d;
         d.name = name;
         d.type = StageFieldType::ASSET;
-        d.assetType = typeId<Material2DAsset>();
-        d.assetLoad = &StageAssetOrder<Material2DAsset>::load;
+        d.assetType = typeId<MaterialHold>();
+        d.assetLoad = &MaterialHold::load;
         d.assetLocal = &StageScene2DContext::materialLocal;
         d.set = +[](void* part, const void* value) -> bool {
             return materialAssign(static_cast<P*>(part)->*M, *static_cast<const StageAssetHold* const*>(value));
@@ -478,6 +606,15 @@ namespace yr::detail {
     };
     template<> struct ManagerFor<StageText2D, 0, 0, Reap::MarkCompact, Atomic::No> {
         using type = Manager<StageText2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageMask2D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageMask2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageLight2D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageLight2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<StageLighting2D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<StageLighting2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
     };
     // SpriteAnim·TileMap·Camera2D 는 period 0(매 프레임)으로 붙으므로 기본 인자 그대로입니다.
 }
