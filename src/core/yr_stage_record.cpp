@@ -197,12 +197,43 @@ namespace yr {
                     }
                 }
                 else if (v.isArray()) {
-                    if (v.empty() || v.size() > 4) { return Result::BAD_VALUE; }
-                    f.value.kind = StageValue::Kind::NUMBERS;
-                    f.value.count = uint8_t(v.size());
-                    for (size_t k = 0; k < v.size(); ++k) {
-                        if (!v.at(k).isNumber()) { return Result::BAD_VALUE; }
-                        f.value.numbers[k] = v.at(k).asDouble();
+                    if (v.empty()) {
+                        f.value.kind = StageValue::Kind::LIST;
+                        f.value.count = 0;
+                    }
+                    else if (v.at(0).isArray()) {
+                        // 수 배열들의 배열(배열 칸): 안쪽 길이가 모두 같아야 함
+                        const size_t width = v.at(0).size();
+                        if (width == 0 || width > 4) { return Result::BAD_VALUE; }
+                        f.value.kind = StageValue::Kind::LIST;
+                        f.value.count = uint8_t(width);
+                        f.value.list.reserve(v.size() * width);
+                        for (size_t k = 0; k < v.size(); ++k) {
+                            const Json& e = v.at(k);
+                            if (!e.isArray() || e.size() != width) { return Result::BAD_VALUE; }
+                            for (size_t c = 0; c < width; ++c) {
+                                if (!e.at(c).isNumber()) { return Result::BAD_VALUE; }
+                                f.value.list.pushBack(e.at(c).asDouble());
+                            }
+                        }
+                    }
+                    else if (v.size() <= 4) {
+                        f.value.kind = StageValue::Kind::NUMBERS;
+                        f.value.count = uint8_t(v.size());
+                        for (size_t k = 0; k < v.size(); ++k) {
+                            if (!v.at(k).isNumber()) { return Result::BAD_VALUE; }
+                            f.value.numbers[k] = v.at(k).asDouble();
+                        }
+                    }
+                    else {
+                        // 수 다섯 이상: 평평한 목록(FLOAT_ARRAY)
+                        f.value.kind = StageValue::Kind::LIST;
+                        f.value.count = 1;
+                        f.value.list.reserve(v.size());
+                        for (size_t k = 0; k < v.size(); ++k) {
+                            if (!v.at(k).isNumber()) { return Result::BAD_VALUE; }
+                            f.value.list.pushBack(v.at(k).asDouble());
+                        }
                     }
                 }
                 else {
@@ -276,6 +307,22 @@ namespace yr {
                     }
                     else if (v.kind == StageValue::Kind::ENTITY) {
                         o[f.name.cStr()] = "@";   // 런타임 엔티티는 파일에 적을 수 없습니다
+                    }
+                    else if (v.kind == StageValue::Kind::LIST) {
+                        // count 1 은 평평하게, 2~4 는 원소마다 배열로(정수 값은 NUMBERS 처럼 정수로)
+                        Json list = Json::array();
+                        const size_t width = v.count == 0 ? 1 : v.count;
+                        for (size_t at = 0; at + width <= v.list.size(); at += width) {
+                            Json element = Json::array();
+                            for (size_t c = 0; c < width; ++c) {
+                                const double x = v.list[at + c];
+                                if (std::floor(x) == x && std::fabs(x) <= 9007199254740992.0) { element.pushBack(int64_t(x)); }
+                                else { element.pushBack(x); }
+                            }
+                            if (width == 1) { list.pushBack(std::move(element.at(0))); }
+                            else { list.pushBack(std::move(element)); }
+                        }
+                        o[f.name.cStr()] = std::move(list);
                     }
                     else {
                         // NONE: 쓸 값이 없음
@@ -487,6 +534,42 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 4;
         for (int k = 0; k < 4; ++k) { f.value.numbers[k] = double(v.entry[k]); }
+        target->pushBack(std::move(f));
+        return *this;
+    }
+
+    StageBuilder& StageBuilder::set(StringView field, const float* v, size_t count) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
+        StageFieldRecord f;
+        f.name = String(field);
+        f.value.kind = StageValue::Kind::LIST;
+        f.value.count = count ? 1 : 0;
+        f.value.list.reserve(count);
+        for (size_t k = 0; k < count; ++k) { f.value.list.pushBack(double(v[k])); }
+        target->pushBack(std::move(f));
+        return *this;
+    }
+
+    StageBuilder& StageBuilder::set(StringView field, const vec2* v, size_t count) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
+        StageFieldRecord f;
+        f.name = String(field);
+        f.value.kind = StageValue::Kind::LIST;
+        f.value.count = count ? 2 : 0;
+        f.value.list.reserve(count * 2);
+        for (size_t k = 0; k < count; ++k) { for (int c = 0; c < 2; ++c) { f.value.list.pushBack(double(v[k].entry[c])); } }
+        target->pushBack(std::move(f));
+        return *this;
+    }
+
+    StageBuilder& StageBuilder::set(StringView field, const vec4* v, size_t count) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
+        StageFieldRecord f;
+        f.name = String(field);
+        f.value.kind = StageValue::Kind::LIST;
+        f.value.count = count ? 4 : 0;
+        f.value.list.reserve(count * 4);
+        for (size_t k = 0; k < count; ++k) { for (int c = 0; c < 4; ++c) { f.value.list.pushBack(double(v[k].entry[c])); } }
         target->pushBack(std::move(f));
         return *this;
     }

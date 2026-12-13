@@ -116,6 +116,12 @@ struct Link {
     Entity to{ nullptr };
     bool locked = false;
 };
+/// 배열 칸 셋(J2D-2 FLOAT_ARRAY·VEC2_ARRAY·VEC4_ARRAY).
+struct Trail {
+    Array<float> f;
+    Array<vec2> p;
+    Array<vec4> c;
+};
 struct Gauge {
     float level = 0;
     int sets = 0;
@@ -137,6 +143,7 @@ using FollowM = Manager<Follow, NEVER>;
 using PresetM = Manager<Preset, NEVER>;
 using HookAM = Manager<HookA, NEVER>;
 using HookBM = Manager<HookB, NEVER>;
+using TrailM = Manager<Trail, NEVER>;
 
 static void registerAll(StageRegistry* r) {
     CHECK(r->registerPart<Spin, NEVER>("Spin", {
@@ -187,6 +194,11 @@ static void registerAll(StageRegistry* r) {
         p.fields = { locked, to };
         CHECK(r->registerPart(std::move(p)));
     }
+    CHECK(r->registerPart<Trail, NEVER>("Trail", {
+        StageRegistry::field<&Trail::f>("f"),
+        StageRegistry::field<&Trail::p>("p"),
+        StageRegistry::field<&Trail::c>("c"),
+    }));
     CHECK(r->registerPart<Gauge, NEVER>("Gauge", {
         StageRegistry::property<&setLevel, &getLevel>("level"),
         StageRegistry::enumProperty<&setGaugeMode, &getGaugeMode>("mode", { { "A", 0 }, { "B", 1 }, { "C", 2 } }),
@@ -201,7 +213,7 @@ static void reap() {
 
 static size_t liveParts() {
     return SpinM::stats().live + FollowM::stats().live + PresetM::stats().live + HookAM::stats().live + HookBM::stats().live +
-           SignM::stats().live + GaugeM::stats().live + LinkM::stats().live;
+           SignM::stats().live + GaugeM::stats().live + LinkM::stats().live + TrailM::stats().live;
 }
 
 static StageRecord parseOk(const char* text) {
@@ -402,7 +414,7 @@ static void testParseErrors() {
     CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"speed\": 1} ]} ]}") == StageRecord::Result::BAD_PART);
     CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"\"} ]} ]}") == StageRecord::Result::BAD_PART);
     CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": null} ]} ]}") == StageRecord::Result::BAD_VALUE);
-    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": [1,2,3,4,5]} ]} ]}") == StageRecord::Result::BAD_VALUE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": [1,2,3,4,5,\"a\"]} ]} ]}") == StageRecord::Result::BAD_VALUE);
     CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": [1,\"a\"]} ]} ]}") == StageRecord::Result::BAD_VALUE);
     CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": {}} ]} ]}") == StageRecord::Result::BAD_VALUE);
     CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"override\": [ {\"node\": \"a\", \"type\": \"S\"} ]} ]}") == StageRecord::Result::BAD_OVERRIDE);
@@ -883,6 +895,129 @@ static void testAccessorRefs(const StageRegistry& reg) {
 #endif
 }
 
+static StageValue::Kind fieldKind(const StageRecord& r, size_t field, uint8_t* count = nullptr, size_t* listSize = nullptr) {
+    const StageValue& v = r.nodes[0].parts[0].fields[field].value;
+    if (count) { *count = v.count; }
+    if (listSize) { *listSize = v.list.size(); }
+    return v.kind;
+}
+
+static uint32_t slotOf(const Stage& s, const char* path) {
+    for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+        if (s.nodeView(i).path == path && !detail::EntityInternal::isEmpty(s.nodeView(i).entity)) { return i; }
+    }
+    return Stage::NONE;
+}
+
+// 배열 칸(J2D-2): 기록의 세 꼴(평평한 수·수 배열들의 배열·빈 배열)과 거절, 쓰기 왕복, 칸에 넣기·틀린 꼴, 빌더, setField·getField.
+static void testArrays(const StageRegistry& reg) {
+    using R = StageRecord::Result;
+    // 기록의 꼴
+    {
+        StageRecord r = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "Trail",
+            "f": [0.5, 1, 2, 3, 4, 5], "p": [[1, 2], [3, 4.5]], "c": [[1, 0, 0, 1]], "e": [], "w": [[1], [2]], "n": [1, 2, 3] } ] } ] })");
+        uint8_t count = 9;
+        size_t size = 0;
+        CHECK(fieldKind(r, 0, &count, &size) == StageValue::Kind::LIST && count == 1 && size == 6);
+        CHECK(fieldKind(r, 1, &count, &size) == StageValue::Kind::LIST && count == 2 && size == 4 && r.nodes[0].parts[0].fields[1].value.list[3] == 4.5);
+        CHECK(fieldKind(r, 2, &count, &size) == StageValue::Kind::LIST && count == 4 && size == 4);
+        CHECK(fieldKind(r, 3, &count, &size) == StageValue::Kind::LIST && count == 0 && size == 0);
+        CHECK(fieldKind(r, 4, &count, &size) == StageValue::Kind::LIST && count == 1 && size == 2);
+        CHECK(fieldKind(r, 5, &count) == StageValue::Kind::NUMBERS && count == 3);   // 넷 이하는 그대로 수
+        const String w1 = r.write();
+        CHECK(w1.find("\"e\": []") != String::NPOS);
+        CHECK(w1.find("\"w\": [\n            1,") != String::NPOS);   // 너비 1 은 평평하게 씀
+        StageRecord r2 = parseOk(w1.cStr());
+        CHECK(r2.write() == w1);
+        CHECK(fieldKind(r2, 1, &count, &size) == StageValue::Kind::LIST && count == 2 && size == 4 && r2.nodes[0].parts[0].fields[1].value.list[3] == 4.5);
+        CHECK(fieldKind(r2, 2, &count) == StageValue::Kind::LIST && count == 4);
+    }
+    for (const char* bad : { "[[1, 2], [3]]", "[[1, 2], 3]", "[1, [2, 3]]", "[[1, 2, 3, 4, 5]]", "[[]]", "[[\"a\", 1]]", "[[1, 2], [3, \"b\"]]",
+                             "[1, 2, 3, 4, \"a\"]", "[[[1]]]", "[[1, 2], {}]" }) {
+        const String text = String("{ \"stage\": 1, \"nodes\": [ { \"parts\": [ { \"type\": \"Trail\", \"p\": ") + bad + " } ] } ] }";
+        CHECK(parseResult(text.cStr()) == R::BAD_VALUE);
+        if (parseResult(text.cStr()) != R::BAD_VALUE) { std::printf("  accepted %s\n", bad); }
+    }
+
+    // 칸에 넣기: 수 넷 이하도 float 배열, 빈 배열, 너비가 다르면 그 칸만 버림
+    StageRecord r = parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [ { "type": "Trail", "f": [0.5, 1, 2], "p": [[1, 2], [3, 4]], "c": [[0.25, 0.5, 0.75, 1], [1, 1, 1, 0]] } ] },
+        { "key": "b", "parts": [ { "type": "Trail", "f": [7], "p": [], "c": [] } ] },
+        { "key": "c", "parts": [ { "type": "Trail", "f": [[1, 2]], "p": [1, 2], "c": [[1, 2]] } ] },
+        { "key": "d", "parts": [ { "type": "Trail", "f": "x", "p": [[1, 2, 3]], "c": 1 } ] } ] })");
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        CHECK(s.failures() == 6 && s.lastReason() == Stage::Reason::BAD_VALUE);
+        const auto a = s.find(StageKey("a")).getComponent<TrailM>();
+        CHECK(a && a->f.size() == 3 && a->f[0] == 0.5f && a->f[2] == 2.0f);
+        CHECK(a && a->p.size() == 2 && a->p[1].x == 3.0f && a->p[1].y == 4.0f);
+        CHECK(a && a->c.size() == 2 && a->c[0].z == 0.75f && a->c[1].w == 0.0f);
+        const auto b = s.find(StageKey("b")).getComponent<TrailM>();
+        CHECK(b && b->f.size() == 1 && b->f[0] == 7.0f && b->p.empty() && b->c.empty());
+        const auto c = s.find(StageKey("c")).getComponent<TrailM>();
+        CHECK(c && c->f.empty() && c->p.empty() && c->c.empty());
+        // 쓰기: float 은 평평하게, vec 은 원소마다
+        const String w = s.write(reg);
+        CHECK(w.find("[\n") != String::NPOS);
+        Stage s2;
+        CHECK(s2.place(parseOk(w.cStr()), reg) && s2.failures() == 0);
+        CHECK(s2.write(reg) == w);
+        const auto a2 = s2.find(StageKey("a")).getComponent<TrailM>();
+        CHECK(a2 && a2->f.size() == 3 && a2->f[0] == 0.5f && a2->p.size() == 2 && a2->p[1].y == 4.0f && a2->c.size() == 2 && a2->c[0].y == 0.5f);
+        const auto b2 = s2.find(StageKey("b")).getComponent<TrailM>();
+        CHECK(b2 && b2->f.size() == 1 && b2->f[0] == 7.0f && b2->p.empty());
+    }
+    reap();
+
+    // 빌더
+    {
+        const float fs[4] = { 1.5f, -2, 0, 9 };
+        const vec2 ps[3] = { vec2(1, 2), vec2(3, 4), vec2(5, 6) };
+        const vec4 cs[1] = { vec4(0.5f, 0.25f, 0.125f, 1) };
+        StageBuilder bld;
+        const int32_t n = bld.addNode("t");
+        bld.addPart(n, "Trail").set("f", fs, 4).set("p", ps, 3).set("c", cs, 1);
+        const int32_t m = bld.addNode("u");
+        bld.addPart(m, "Trail").set("f", fs, 0).set("p", ps, 0).set("c", cs, 0);
+        const StageRecord built = bld.build();
+        Stage s;
+        CHECK(s.place(built, reg) && s.failures() == 0);
+        const auto t = s.find(StageKey("t")).getComponent<TrailM>();
+        CHECK(t && t->f.size() == 4 && t->f[0] == 1.5f && t->f[1] == -2.0f && t->f[3] == 9.0f);
+        CHECK(t && t->p.size() == 3 && t->p[2].x == 5.0f && t->p[2].y == 6.0f && t->c.size() == 1 && t->c[0].z == 0.125f);
+        const auto u = s.find(StageKey("u")).getComponent<TrailM>();
+        CHECK(u && u->f.empty() && u->p.empty() && u->c.empty());
+        CHECK(parseOk(built.write().cStr()).write() == built.write());
+
+        // setField·getField
+        const uint32_t slot = slotOf(s, "t");
+        CHECK(slot != Stage::NONE);
+        StageValue v;
+        v.kind = StageValue::Kind::LIST;
+        v.count = 2;
+        v.list.pushBack(7); v.list.pushBack(8); v.list.pushBack(9); v.list.pushBack(10);
+        CHECK(s.setField(slot, "Trail", "p", v, reg, nullptr) && t->p.size() == 2 && t->p[1].x == 9.0f && t->p[1].y == 10.0f);
+        StageValue got;
+        CHECK(s.getField(slot, "Trail", "p", &got) && got.kind == StageValue::Kind::LIST && got.count == 2 && got.list.size() == 4 && got.list[3] == 10.0);
+        CHECK(s.getField(slot, "Trail", "c", &got) && got.kind == StageValue::Kind::LIST && got.count == 4 && got.list.size() == 4 && got.list[2] == 0.125);
+        CHECK(s.getField(slot, "Trail", "f", &got) && got.kind == StageValue::Kind::LIST && got.count == 1 && got.list.size() == 4 && got.list[1] == -2.0);
+        CHECK(!s.setField(slot, "Trail", "c", v, reg, nullptr) && s.lastReason() == Stage::Reason::BAD_VALUE && t->c.size() == 1);   // 너비 2 ≠ 4
+        CHECK(!s.setField(slot, "Trail", "f", v, reg, nullptr) && t->f.size() == 4);
+        v.count = 0;
+        v.list.clear();
+        CHECK(s.setField(slot, "Trail", "c", v, reg, nullptr) && t->c.empty());
+        CHECK(s.getField(slot, "Trail", "c", &got) && got.kind == StageValue::Kind::LIST && got.list.empty());
+        StageValue nums;
+        nums.kind = StageValue::Kind::NUMBERS;
+        nums.count = 2;
+        nums.numbers[0] = 3; nums.numbers[1] = 4;
+        CHECK(s.setField(slot, "Trail", "f", nums, reg, nullptr) && t->f.size() == 2 && t->f[1] == 4.0f);
+        CHECK(!s.setField(slot, "Trail", "p", nums, reg, nullptr) && t->p.size() == 2);   // vec2 배열에 평평한 수
+    }
+    reap();
+}
+
 static void testRegistry() {
     StageRegistry r;
     CHECK(r.registerPart<Spin, NEVER>("Spin", { StageRegistry::field<&Spin::speed>("speed") }));
@@ -1053,6 +1188,7 @@ int main() {
         testAssetFields(assets, reg);
         testProperties(reg);
         testAccessorRefs(reg);
+        testArrays(reg);
     }
     reap();
     CHECK(liveParts() == 0);

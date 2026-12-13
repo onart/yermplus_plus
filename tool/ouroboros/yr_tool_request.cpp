@@ -192,7 +192,8 @@ namespace yr::tool {
             if (v.kind == StageValue::Kind::REF || v.kind == StageValue::Kind::ENTITY) { return ("@" + v.text).cStr(); }
             return nullptr;
         };
-        const char* typeNames[] = { "bool", "int32", "uint32", "float", "vec2", "vec3", "vec4", "quat", "string", "enum", "node_ref", "asset" };
+        const char* typeNames[] = { "bool", "int32", "uint32", "float", "vec2", "vec3", "vec4", "quat", "string", "enum", "node_ref", "asset",
+                                    "float_array", "vec2_array", "vec4_array" };
         const char* hintNames[] = { "default", "slider", "input", "check", "dropdown", "text", "trigger", "color" };
         auto fieldJson = [&](const StageFieldDesc& f) {
             Json d = Json::object();

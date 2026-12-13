@@ -82,6 +82,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_os2dperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_script.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_stage.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_stage2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_subpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiperf.cpp

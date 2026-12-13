@@ -74,4 +74,11 @@ if not exist "%OUT%\deps_scene\done.txt" (
 if not exist "%OUT%\scene\" mkdir "%OUT%\scene"
 cl %SFLAGS% /MP /Fe:"%OUT%\scene\test_stage_scene.exe" /Fo:"%OUT%\scene\\" /Fd:"%OUT%\scene\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
 "%OUT%\scene\test_stage_scene.exe" || set "FAILED=1"
+
+rem J2D-1/J2D-2 (spec-53): 2D built-in parts (Transform2D, draw parts, Camera2D, 2D material field and pair cache, mixed 2D/3D stage).
+rem The 2D material member functions come from fake_sprite.cpp, batches/renderers/texture/font from fake_draw2d.cpp (their real sources
+rem need baked shader headers, basisu or a GPU). SCENE_SRC also holds yr_stage_scene2d.cpp.
+if not exist "%OUT%\scene2d\" mkdir "%OUT%\scene2d"
+cl %SFLAGS% /MP /Fe:"%OUT%\scene2d\test_stage_scene2d.exe" /Fo:"%OUT%\scene2d\\" /Fd:"%OUT%\scene2d\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene2d.cpp" "%~dp0fake_sprite.cpp" "%~dp0fake_draw2d.cpp" "%SCENE_SRC%\yr_stage_scene2d.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\scene\yr_sprite_anim.cpp" "%ROOT%\src\scene\yr_sprite_anim_renderer.cpp" "%ROOT%\src\scene\yr_tile_map_data.cpp" "%ROOT%\src\scene\yr_camera_rig2d.cpp" "%ROOT%\src\scene\yr_gradient2d.cpp" "%ROOT%\src\font\yr_text_layout.cpp" "%SCENE_SRC%\yr_material2d_asset.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
+"%OUT%\scene2d\test_stage_scene2d.exe" || set "FAILED=1"
 exit /b %FAILED%

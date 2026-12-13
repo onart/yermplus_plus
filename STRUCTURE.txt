@@ -896,6 +896,20 @@ node STAGE_SCENE
   test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage gpu/motionvec gpu/ssr gpu/contactshadow gpu/rtmask
   work  J J4
 
+node STAGE_SCENE_2D
+  what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)
+  needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH FONT_ASSET TEXTURE_ASSET MATERIAL_2D CONTAINERS
+  file  src/scene/yr_stage_scene2d.h src/scene/yr_stage_scene2d.cpp
+  test  unit/stage gpu/stage2d
+  work  J2D
+
+node MATERIAL_2D
+  what  2D 머티리얼 애셋(spec-53 J2D-1): 애셋 종류 MATERIAL_2D·.yrmat2d JSON(Material2DAsset — 종류·모드·공용 매개변수, 텍스처 없음)·빌트인 yr:<종류>-<모드>
+  needs SPRITE ASSET_MANAGER JSON CONTAINERS
+  file  src/scene/yr_material2d_asset.h src/scene/yr_material2d_asset.cpp
+  test  unit/stage
+  work  J2D
+
 # ================================================================== 묶음 4: 애셋·장
 # 애셋 시스템(장부 K)과 초기화의 장(장부 J). 형식 헤더(*_format.h)는 굽는 도구(tools/yr_pack·yr_gltf)와 런타임이 같이 씀.
 

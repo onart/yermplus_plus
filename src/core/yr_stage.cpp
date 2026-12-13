@@ -525,6 +525,9 @@ namespace yr {
                         int64_t e = 0;
                         Entity entity{ nullptr };
                         const StageAssetHold* hold = nullptr;
+                        Array<float> fa;
+                        Array<vec2> v2a;
+                        Array<vec4> v4a;
                     } scratch;
                     void* m = nullptr;
                     if (fd.address) { m = fd.address(object); }
@@ -534,6 +537,9 @@ namespace yr {
                     else if (fd.type == StageFieldType::STRING) { m = &scratch.s; }
                     else if (fd.type == StageFieldType::NODE_REF) { m = &scratch.entity; }
                     else if (fd.type == StageFieldType::ASSET) { m = &scratch.hold; }
+                    else if (fd.type == StageFieldType::FLOAT_ARRAY) { m = &scratch.fa; }
+                    else if (fd.type == StageFieldType::VEC2_ARRAY) { m = &scratch.v2a; }
+                    else if (fd.type == StageFieldType::VEC4_ARRAY) { m = &scratch.v4a; }
                     else { m = floats; }   // FLOAT·VEC·QUAT(ENUM 은 아래에서 scratch.e)
                     bool ok = false;
                     bool apply = !fd.address;   // 접근자 칸이면 끝에서 set
@@ -622,6 +628,34 @@ namespace yr {
 #endif
                             pending.pushBack({ nodeIndex, desc, &fd, *a.scope + v.text });
                             apply = false;   // 풀기 단계에서 넣음
+                        }
+                    }
+                    else if (fd.type == StageFieldType::FLOAT_ARRAY || fd.type == StageFieldType::VEC2_ARRAY || fd.type == StageFieldType::VEC4_ARRAY) {
+                        // 배열 칸: 원소 너비가 맞거나 빈 LIST, FLOAT_ARRAY 는 수 1~4 개(NUMBERS)도
+                        const uint8_t want = fd.type == StageFieldType::FLOAT_ARRAY ? 1 : fd.type == StageFieldType::VEC2_ARRAY ? 2 : 4;
+                        const double* src = nullptr;
+                        size_t n = 0;
+                        if (v.kind == StageValue::Kind::LIST && (v.count == want || v.list.empty())) { src = v.list.data(); n = v.list.size() / want; ok = true; }
+                        else if (want == 1 && v.kind == StageValue::Kind::NUMBERS) { src = v.numbers; n = v.count; ok = true; }
+                        if (ok && fd.type == StageFieldType::FLOAT_ARRAY) {
+                            Array<float>& arr = *static_cast<Array<float>*>(m);
+                            arr.clear();
+                            arr.reserve(n);
+                            for (size_t j = 0; j < n; ++j) { arr.pushBack(float(src[j])); }
+                        }
+                        else if (ok && fd.type == StageFieldType::VEC2_ARRAY) {
+                            Array<vec2>& arr = *static_cast<Array<vec2>*>(m);
+                            arr.clear();
+                            arr.reserve(n);
+                            for (size_t j = 0; j < n; ++j) { arr.pushBack(vec2(float(src[j * 2]), float(src[j * 2 + 1]))); }
+                        }
+                        else if (ok) {
+                            Array<vec4>& arr = *static_cast<Array<vec4>*>(m);
+                            arr.clear();
+                            arr.reserve(n);
+                            for (size_t j = 0; j < n; ++j) {
+                                arr.pushBack(vec4(float(src[j * 4]), float(src[j * 4 + 1]), float(src[j * 4 + 2]), float(src[j * 4 + 3])));
+                            }
                         }
                     }
                     else {
@@ -941,9 +975,15 @@ namespace yr {
                             String s;
                             int64_t e = 0;
                             Entity entity{ nullptr };
+                            Array<float> fa;
+                            Array<vec2> v2a;
+                            Array<vec4> v4a;
                         } scratch;
                         const void* m = nullptr;
                         if (fd.address) { m = fd.address(object); }
+                        else if (fd.type == StageFieldType::FLOAT_ARRAY) { fd.get(object, &scratch.fa); m = &scratch.fa; }
+                        else if (fd.type == StageFieldType::VEC2_ARRAY) { fd.get(object, &scratch.v2a); m = &scratch.v2a; }
+                        else if (fd.type == StageFieldType::VEC4_ARRAY) { fd.get(object, &scratch.v4a); m = &scratch.v4a; }
                         else if (fd.type == StageFieldType::BOOL) { fd.get(object, &scratch.b); m = &scratch.b; }
                         else if (fd.type == StageFieldType::INT32) { fd.get(object, &scratch.i); m = &scratch.i; }
                         else if (fd.type == StageFieldType::UINT32) { fd.get(object, &scratch.u); m = &scratch.u; }
@@ -1002,6 +1042,24 @@ namespace yr {
                                 }
                             }
                             o[fd.name.cStr()] = ref.cStr();
+                        }
+                        else if (fd.type == StageFieldType::FLOAT_ARRAY) {
+                            Json a = Json::array();
+                            for (const float x : *static_cast<const Array<float>*>(m)) { a.pushBack(double(x)); }
+                            o[fd.name.cStr()] = std::move(a);
+                        }
+                        else if (fd.type == StageFieldType::VEC2_ARRAY || fd.type == StageFieldType::VEC4_ARRAY) {
+                            // 원소마다 수 배열(vec2·vec4 는 앞에 float entry[n])
+                            const bool two = fd.type == StageFieldType::VEC2_ARRAY;
+                            const size_t elements = two ? static_cast<const Array<vec2>*>(m)->size() : static_cast<const Array<vec4>*>(m)->size();
+                            Json a = Json::array();
+                            for (size_t k = 0; k < elements; ++k) {
+                                const float* f = two ? (*static_cast<const Array<vec2>*>(m))[k].entry : (*static_cast<const Array<vec4>*>(m))[k].entry;
+                                Json element = Json::array();
+                                for (int c = 0; c < (two ? 2 : 4); ++c) { element.pushBack(double(f[c])); }
+                                a.pushBack(std::move(element));
+                            }
+                            o[fd.name.cStr()] = std::move(a);
                         }
                         else {
                             // 열거형 밖의 칸 형식: 쓰지 않음
@@ -1413,6 +1471,9 @@ namespace yr {
             String s;
             int64_t e = 0;
             Entity entity{ nullptr };
+            Array<float> fa;
+            Array<vec2> v2a;
+            Array<vec4> v4a;
         } scratch;
         void* m = nullptr;
         if (fd.address) { m = fd.address(object); }
@@ -1421,6 +1482,9 @@ namespace yr {
         else if (fd.type == StageFieldType::UINT32) { m = &scratch.u; }
         else if (fd.type == StageFieldType::STRING) { m = &scratch.s; }
         else if (fd.type == StageFieldType::NODE_REF) { m = &scratch.entity; }
+        else if (fd.type == StageFieldType::FLOAT_ARRAY) { m = &scratch.fa; }
+        else if (fd.type == StageFieldType::VEC2_ARRAY) { m = &scratch.v2a; }
+        else if (fd.type == StageFieldType::VEC4_ARRAY) { m = &scratch.v4a; }
         else { m = floats; }
         bool ok = false;
         if (fd.type == StageFieldType::BOOL) {
@@ -1491,6 +1555,34 @@ namespace yr {
                 }
             }
         }
+        else if (fd.type == StageFieldType::FLOAT_ARRAY || fd.type == StageFieldType::VEC2_ARRAY || fd.type == StageFieldType::VEC4_ARRAY) {
+            // 배열 칸: 원소 너비가 맞거나 빈 LIST, FLOAT_ARRAY 는 수 1~4 개(NUMBERS)도
+            const uint8_t want = fd.type == StageFieldType::FLOAT_ARRAY ? 1 : fd.type == StageFieldType::VEC2_ARRAY ? 2 : 4;
+            const double* src = nullptr;
+            size_t n = 0;
+            if (v.kind == StageValue::Kind::LIST && (v.count == want || v.list.empty())) { src = v.list.data(); n = v.list.size() / want; ok = true; }
+            else if (want == 1 && v.kind == StageValue::Kind::NUMBERS) { src = v.numbers; n = v.count; ok = true; }
+            if (ok && fd.type == StageFieldType::FLOAT_ARRAY) {
+                Array<float>& arr = *static_cast<Array<float>*>(m);
+                arr.clear();
+                arr.reserve(n);
+                for (size_t j = 0; j < n; ++j) { arr.pushBack(float(src[j])); }
+            }
+            else if (ok && fd.type == StageFieldType::VEC2_ARRAY) {
+                Array<vec2>& arr = *static_cast<Array<vec2>*>(m);
+                arr.clear();
+                arr.reserve(n);
+                for (size_t j = 0; j < n; ++j) { arr.pushBack(vec2(float(src[j * 2]), float(src[j * 2 + 1]))); }
+            }
+            else if (ok) {
+                Array<vec4>& arr = *static_cast<Array<vec4>*>(m);
+                arr.clear();
+                arr.reserve(n);
+                for (size_t j = 0; j < n; ++j) {
+                    arr.pushBack(vec4(float(src[j * 4]), float(src[j * 4 + 1]), float(src[j * 4 + 2]), float(src[j * 4 + 3])));
+                }
+            }
+        }
         if (ok && !fd.address) { ok = fd.set(object, m); }
         if (!ok) {
             reason_ = Reason::BAD_VALUE;
@@ -1528,10 +1620,16 @@ namespace yr {
             String s;
             int64_t e = 0;
             Entity entity{ nullptr };
+            Array<float> fa;
+            Array<vec2> v2a;
+            Array<vec4> v4a;
         } scratch;
         const void* m = nullptr;
         void* object_ = const_cast<void*>(object);
         if (fd.address) { m = fd.address(object_); }
+        else if (fd.type == StageFieldType::FLOAT_ARRAY) { fd.get(object, &scratch.fa); m = &scratch.fa; }
+        else if (fd.type == StageFieldType::VEC2_ARRAY) { fd.get(object, &scratch.v2a); m = &scratch.v2a; }
+        else if (fd.type == StageFieldType::VEC4_ARRAY) { fd.get(object, &scratch.v4a); m = &scratch.v4a; }
         else if (fd.type == StageFieldType::BOOL) { fd.get(object, &scratch.b); m = &scratch.b; }
         else if (fd.type == StageFieldType::INT32) { fd.get(object, &scratch.i); m = &scratch.i; }
         else if (fd.type == StageFieldType::UINT32) { fd.get(object, &scratch.u); m = &scratch.u; }
@@ -1580,6 +1678,20 @@ namespace yr {
                 for (const Node& t : nodes) {
                     if (t.owner && *t.owner.get() == v.entity && !t.path.empty() && t.path[0] != '#') { v.text = t.path; break; }
                 }
+            }
+        }
+        else if (fd.type == StageFieldType::FLOAT_ARRAY || fd.type == StageFieldType::VEC2_ARRAY || fd.type == StageFieldType::VEC4_ARRAY) {
+            // 원소 차례로 펼친 수(vec2·vec4 는 앞에 float entry[n])
+            const uint8_t width = fd.type == StageFieldType::FLOAT_ARRAY ? 1 : fd.type == StageFieldType::VEC2_ARRAY ? 2 : 4;
+            const size_t count = width == 1 ? static_cast<const Array<float>*>(m)->size()
+                               : width == 2 ? static_cast<const Array<vec2>*>(m)->size() : static_cast<const Array<vec4>*>(m)->size();
+            v.kind = StageValue::Kind::LIST;
+            v.count = count ? width : 0;
+            v.list.reserve(count * width);
+            for (size_t k = 0; k < count; ++k) {
+                const float* f = width == 1 ? &(*static_cast<const Array<float>*>(m))[k]
+                               : width == 2 ? (*static_cast<const Array<vec2>*>(m))[k].entry : (*static_cast<const Array<vec4>*>(m))[k].entry;
+                for (uint8_t c = 0; c < width; ++c) { v.list.pushBack(double(f[c])); }
             }
         }
         else {

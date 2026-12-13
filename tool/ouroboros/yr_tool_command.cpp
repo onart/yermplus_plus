@@ -103,6 +103,15 @@ namespace yr::tool {
             else if (v.kind == StageValue::Kind::BOOL) { j[names[k]] = v.flag; }
             else if (v.kind == StageValue::Kind::STRING) { j[names[k]] = ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text.clone()).cStr(); }
             else if (v.kind == StageValue::Kind::REF) { j[names[k]] = ("@" + v.text).cStr(); }
+            else if (v.kind == StageValue::Kind::LIST) {
+                // 배열 칸(spec-53): {"list": 너비, "values": [펼친 수]} — 수 배열과 헷갈리지 않게 객체로
+                Json o = Json::object();
+                o["list"] = int64_t(v.count);
+                Json a = Json::array();
+                for (const double x : v.list) { a.pushBack(x); }
+                o["values"] = std::move(a);
+                j[names[k]] = std::move(o);
+            }
             else { j[names[k]] = nullptr; }
         }
         return j.dump();
@@ -698,6 +707,25 @@ namespace yr::tool {
                 else if (v.isBool()) {
                     out.kind = StageValue::Kind::BOOL;
                     out.flag = v.asBool();
+                }
+                else if (v.isObject() && v.contains("list") && v.contains("values") && v["list"].isNumber() && v["values"].isArray()) {
+                    // 배열 칸 값(위 write 의 꼴): 너비 0~4, 수 개수가 너비의 배수(너비 0 이면 빈 것)
+                    const double width = v["list"].asDouble();
+                    const Json& a = v["values"];
+                    if (!(width == 0 || width == 1 || width == 2 || width == 3 || width == 4) || (width == 0 && !a.empty()) ||
+                        (width > 0 && (a.empty() || a.size() % size_t(width) != 0))) {
+                        *error = String("setField: \"") + names[k] + "\" has a bad list";
+                        return nullptr;
+                    }
+                    out.kind = StageValue::Kind::LIST;
+                    out.count = uint8_t(width);
+                    for (size_t i = 0; i < a.size(); ++i) {
+                        if (!a.at(i).isNumber()) {
+                            *error = String("setField: \"") + names[k] + "\" needs numbers";
+                            return nullptr;
+                        }
+                        out.list.pushBack(a.at(i).asDouble());
+                    }
                 }
                 else if (v.isString()) {
                     const String t = v.asString();

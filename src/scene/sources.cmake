@@ -35,6 +35,8 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_input_behavior.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tile_map_data.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_material2d_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_temporal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_depth_pyramid.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ambient_occlusion.cpp

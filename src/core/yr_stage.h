@@ -77,6 +77,9 @@ namespace yr {
         ENUM,       // 열거형. 파일에는 이름
         NODE_REF,   // Entity. 파일에는 "@열쇠"
         ASSET,      // AssetRef<T>. 파일에는 애셋 경로(빈 글자면 칸 그대로). 장이 놓기 전에 주문해 다 준비된 뒤 놓음(축 3)
+        FLOAT_ARRAY,  // Array<float>. 파일에는 [a, b, …] (spec-53 J2D-2, StageValue::Kind::LIST)
+        VEC2_ARRAY,   // Array<vec2>. 파일에는 [[x, y], …]
+        VEC4_ARRAY,   // Array<vec4>. 파일에는 [[x, y, z, w], …]
     };
 
     /// 애셋 칸의 값(타입을 지운 강한 참조). 장이 주문 결과를 놓을 때까지 들고, 칸에 넣을 때 건넵니다.
@@ -141,7 +144,8 @@ namespace yr {
         /// 부품 객체 → 칸 주소. nullptr 이면 접근자 칸(set·get)입니다.
         void* (*address)(void* part) = nullptr;
         /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:
-        /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·String·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET).
+        /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·String·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET)·
+        /// Array<float>·Array<vec2>·Array<vec4>(배열 칸).
         /// set 이 false 면 값이 맞지 않는 것으로 셉니다(BAD_VALUE). get 은 쓰기(write)가 읽습니다(ASSET 은 부르지 않음).
         bool (*set)(void* part, const void* value) = nullptr;
         void (*get)(const void* part, void* value) = nullptr;
@@ -178,13 +182,16 @@ namespace yr {
             static constexpr bool VALID = std::is_same_v<U, bool> || std::is_same_v<U, int32_t> || std::is_same_v<U, uint32_t> ||
                                           std::is_same_v<U, float> || std::is_same_v<U, vec2> || std::is_same_v<U, vec3> ||
                                           std::is_same_v<U, vec4> || std::is_same_v<U, quat> || std::is_same_v<U, String> ||
-                                          std::is_same_v<U, Entity>;
+                                          std::is_same_v<U, Entity> || std::is_same_v<U, Array<float>> ||
+                                          std::is_same_v<U, Array<vec2>> || std::is_same_v<U, Array<vec4>>;
             static constexpr StageFieldType VALUE =
                 std::is_same_v<U, bool> ? StageFieldType::BOOL : std::is_same_v<U, int32_t> ? StageFieldType::INT32 :
                 std::is_same_v<U, uint32_t> ? StageFieldType::UINT32 : std::is_same_v<U, float> ? StageFieldType::FLOAT :
                 std::is_same_v<U, vec2> ? StageFieldType::VEC2 : std::is_same_v<U, vec3> ? StageFieldType::VEC3 :
                 std::is_same_v<U, vec4> ? StageFieldType::VEC4 : std::is_same_v<U, quat> ? StageFieldType::QUAT :
-                std::is_same_v<U, String> ? StageFieldType::STRING : StageFieldType::NODE_REF;
+                std::is_same_v<U, String> ? StageFieldType::STRING : std::is_same_v<U, Array<float>> ? StageFieldType::FLOAT_ARRAY :
+                std::is_same_v<U, Array<vec2>> ? StageFieldType::VEC2_ARRAY : std::is_same_v<U, Array<vec4>> ? StageFieldType::VEC4_ARRAY :
+                StageFieldType::NODE_REF;
         };
 
         /// AssetRef<T> 인지.

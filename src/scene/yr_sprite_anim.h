@@ -287,6 +287,9 @@ namespace yr {
 
         const SpriteAnimation* animation() const noexcept { return anim.get(); }
         uint32_t getColor() const noexcept { return color; }
+        /// 시트 i 의 머티리얼(색·높이·스페큘러는 여기에 — 장 부품이 머티리얼 애셋 값을 옮김, spec-53 J2D-2). setAnimation 전·범위 밖은 nullptr.
+        SpriteMaterial* material(uint32_t sheet) noexcept { return sheet < materialCount ? &materials[sheet] : nullptr; }
+        uint32_t materialCountOf() const noexcept { return materialCount; }
         /// 들어 있는 묶음(없으면 nullptr).
         const detail::SpriteAnimGroupBase* groupOf() const noexcept { return group; }
 

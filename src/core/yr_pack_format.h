@@ -66,8 +66,10 @@ namespace yr {
         TILE_MAP,
         /// 타임라인(JSON 텍스트, TimelineAsset — 사건·클립·값 트랙, 클립은 다른 타임라인을 하위로 참조). spec-41 TL4.
         TIMELINE,
+        /// 2D 머티리얼(.yrmat2d, JSON 텍스트, Material2DAsset — 종류·모드·공용 매개변수, 텍스처 없음). spec-53 J2D-1.
+        MATERIAL_2D,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 19;
+    constexpr uint32_t ASSET_TYPE_COUNT = 20;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

@@ -105,11 +105,16 @@ namespace yr {
             REF,
             /// 코드 빌더가 넣은 런타임 엔티티(파일에는 없음).
             ENTITY,
+            /// 배열 칸의 값(spec-53 J2D-2). count 는 원소 하나의 수 개수(1·2·3·4, 빈 목록은 0)이고 list 는 원소 차례로 펼친 수입니다.
+            /// 파일 꼴: [] = 빈 목록, 수 다섯 이상의 평평한 배열 = count 1, 길이가 같은(1~4) 수 배열들의 배열 = count 그 길이.
+            /// 수 1~4 개의 평평한 배열은 NUMBERS 로 읽으니 FLOAT_ARRAY 칸은 그것도 받습니다.
+            LIST,
         };
         Kind kind = Kind::NONE;
         uint8_t count = 0;
         bool flag = false;
         double numbers[4] = {};
+        DeepCopyArray<double> list;
         DeepCopyString text;
         Entity entity{ nullptr };
     };
@@ -165,7 +170,7 @@ namespace yr {
             DUPLICATE_KEY,
             /// 부품이 객체가 아니거나 type 이 빈 글자가 아님.
             BAD_PART,
-            /// 칸 값이 null·객체·5개 이상·수 아닌 원소의 배열.
+            /// 칸 값이 null·객체, 수와 배열이 섞인 배열, 안쪽 배열의 길이가 0·5 이상이거나 서로 다름, 안쪽에 수 아닌 원소.
             BAD_VALUE,
             /// override 항목이 객체가 아니거나 node·type 이 없음, 또는 embed 없는 override.
             BAD_OVERRIDE,
@@ -245,6 +250,10 @@ namespace yr {
         StageBuilder& set(StringView field, const vec3& v);
         StageBuilder& set(StringView field, const vec4& v);
         StageBuilder& set(StringView field, const quat& v);
+        /// 배열 칸(FLOAT_ARRAY·VEC2_ARRAY·VEC4_ARRAY)의 값. count 0 이면 빈 목록입니다.
+        StageBuilder& set(StringView field, const float* v, size_t count);
+        StageBuilder& set(StringView field, const vec2* v, size_t count);
+        StageBuilder& set(StringView field, const vec4* v, size_t count);
         /// 글자(string 칸·enum 이름). const char* 를 따로 받는 것은 bool 로 바뀌지 않게 하려는 것입니다.
         StageBuilder& set(StringView field, const char* v);
         StageBuilder& set(StringView field, StringView v);
