@@ -317,16 +317,16 @@ node SCRIPT_COMPILER
 
 node SCRIPT_VM
   what  해석 단위 VM 코어(spec-51 JR2): ScriptVm·ScriptModule·ScriptModuleBuilder — 레지스터 바이트코드(64비트 고정 명령, 타입별 명령, switch 디스패치), 8바이트 칸 프레임(태그 없음), 타입 ops 로 값 의미(struct 칸까지), 언어 정의 UB 의미, 부름당 단계·깊이·스택·메모리·시간 상한 + 함수별 파괴 표로 중단 정리·파일:줄 콜 스택 보고, BREAK 까우기 중단 훅 자리
-  needs CONTAINERS LOG MATH TIME SCRIPT_RUNTIME
-  file  src/script/yr_script_vm.h src/script/yr_script_vm.cpp
-  test  unit/scriptvm
+  needs CONTAINERS LOG MATH TIME SCRIPT_RUNTIME STAGE
+  file  src/script/yr_script_vm.h src/script/yr_script_vm.cpp src/script/yr_script_api.h src/script/yr_script_api.cpp
+  test  unit/scriptvm unit/scriptc unit/scriptapi
   work  JR
 
 node SCRIPT_API
-  what  해석 단위의 엔진 API(spec-51 JR4): 구운 표(타입·칸·함수·연결 함수 — tools/yr_scripting --api 가 src/script/gen 에 씀, 저장소에 넣음)·손으로 쓴 core 모듈(Entity)·ScriptApi(찾기·부품 찾기)·ScriptPermissions(배달·모드 기본 표)·연결 함수 칸 꼴 템플릿, YR_SCRIPT_OUTSIDE 꼬리표
-  needs CONTAINERS SCRIPT_VM STAGE GENERIC_UPDATE
-  file  src/script/yr_script_api.h src/script/yr_script_api.cpp src/script/yr_script_api_core.cpp src/script/gen/** src/core/yr_script_tag.h
-  test  unit/scriptvm unit/scriptc
+  what  해석 단위의 엔진 API 표(spec-51 JR4): 구운 표(타입·칸·함수·연결 함수 — tools/yr_scripting --api 가 src/script/gen 에 씀, 저장소에 넣음)·손으로 쓴 core 모듈(Entity), YR_SCRIPT_OUTSIDE 꼬리표. 표 꼴·ScriptApi·ScriptPermissions·연결 함수 템플릿(yr_script_api.h)은 SCRIPT_VM(캐시 다시 묶기가 씀)
+  needs CONTAINERS SCRIPT_VM STAGE GENERIC_UPDATE MATH TRANSFORM SCENE STAGE_SCENE GFX MESH_ASSET TEXTURE_ASSET MODEL_ASSET MATERIAL_ASSET
+  file  src/script/yr_script_api_core.cpp src/script/gen/** src/core/yr_script_tag.h
+  test  unit/scriptapi unit/scripting
   work  JR
 
 node TRANSFORM
