@@ -156,9 +156,10 @@ namespace yr {
         }
         
         gui.app->onAppCmd = nullptr;
-        if(glueTextInputEvent){   // GameTextInput 의 사본을 glue 의 것으로 되돌림(위 textInputEventWake)
-            GameTextInput_setEventCallback(GameActivity_getTextInput(gui.app->activity),
-                reinterpret_cast<GameTextInputEventCallback>(glueTextInputEvent), gui.app->activity);
+        if(glueTextInputEvent){   // GameTextInput 의 사본을 glue 의 것으로 되돌림(위 textInputEventWake). 등록했으면 GameTextInput 은 있음
+            if(GameTextInput* ti = GameActivity_getTextInput(gui.app->activity)){
+                GameTextInput_setEventCallback(ti, reinterpret_cast<GameTextInputEventCallback>(glueTextInputEvent), gui.app->activity);
+            }
         }
         glueTextInputEvent = nullptr;
 #if defined(YR_USE_GLES3)
@@ -438,6 +439,17 @@ namespace yr {
 
     /// 새 표면이 붙음. 이전 표면과 주소가 같을 수 있으므로 세대로 구분합니다.
     static void surfaceAttachedCallback(ANativeWindow* w){
+        // 소프트 키보드 글이 잠든 대기 루프를 깨우게 GameTextInput 에 등록(spec-49 EL, 위 textInputEventWake — 앱 요청 E4·E14).
+        // 창을 만들 때가 아니라 여기인 까닭: GameActivity 는 onCreate 네이티브 호출에서 GameActivity_onCreate(android_main 스레드
+        // 시작) 뒤에야 GameTextInput 을 만들고 glue 의 것을 등록하므로, 창 만들기가 그보다 빠르면 GameTextInput 이 nullptr 이거나
+        // 우리 등록이 덮입니다(E14 — S23 시작 때 SIGSEGV). 표면은 UI 스레드가 그 호출을 마친 뒤(surfaceCreated)에 오고, 키보드도 표면이
+        // 있어야 뜹니다. glue 의 것은 callbacks 에 그대로 있습니다(GameActivity 가 복사해 간 것과 같은 주소).
+        // 표면이 붙을 때마다 다시 등록합니다(같은 것을 다시 넣어도 무해, 액티비티가 다시 만들어져 GameTextInput 이 새로 생겨도 맞음).
+        if(GameTextInput* ti = GameActivity_getTextInput(gui.app->activity)){
+            if(!glueTextInputEvent) glueTextInputEvent = gui.app->activity->callbacks->onTextInputEvent;
+            GameTextInput_setEventCallback(ti, textInputEventWake, gui.app->activity);
+        }
+        else LOGWITH("GameTextInput not ready at surface attach: soft keyboard text will not wake the wait loop");
         gui.surfaceLost = false;
         ++gui.surfaceGeneration;
 #if defined(YR_USE_GLES3)
@@ -537,12 +549,7 @@ namespace yr {
         }
 #endif
         gui.app->onAppCmd = onAppCmd;
-        // 소프트 키보드 글이 잠든 대기 루프를 깨우게(spec-49 EL, 위 textInputEventWake). 키보드는 창이 생긴 뒤에야 뜨므로 여기서 바꿔도 UI 스레드와 겹치지 않습니다.
-        // glue 의 것은 callbacks 에 그대로 있습니다(GameActivity 가 onCreate 때 복사해 간 것과 같은 주소).
-        if(!glueTextInputEvent){
-            glueTextInputEvent = gui.app->activity->callbacks->onTextInputEvent;
-            GameTextInput_setEventCallback(GameActivity_getTextInput(gui.app->activity), textInputEventWake, gui.app->activity);
-        }
+        // 소프트 키보드 글의 깨움 등록은 표면이 붙을 때(surfaceAttachedCallback — E14).
         android_app_set_motion_event_filter(gui.app, nullptr); // 터치 외 입력 받음
         // 마우스 휠 축은 기본으로 꺼져 있습니다(X, Y 만 켜져 있음).
         GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_VSCROLL);
