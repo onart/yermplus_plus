@@ -271,7 +271,13 @@ namespace yr {
                 {
                     ui::Element* listEl = dropdown->child(dropdown->childCount() - 1);
                     if (listEl->childCount() != 3) { YR_LOG("[debugparam] dropdown items %u\n", unsigned(listEl->childCount())); return false; }
-                    click(listEl->child(2));
+                    // 항목은 목록 폭을 채움(E5): 글 옆 빈 곳(목록 오른쪽 끝 바로 안)을 눌러도 그 항목이 골라짐.
+                    const ui::Rect lr = listEl->rect(), ir = listEl->child(2)->rect();
+                    if (ir.width < lr.width * 0.9f) { YR_LOG("[debugparam] dropdown item width %g of list %g\n", double(ir.width), double(lr.width)); return false; }
+                    const vec2 edge(ir.x + ir.width - 2, ir.y + ir.height * 0.5f);
+                    root.pointerMove(-1, edge);
+                    root.pointerDown(-1, edge);
+                    root.pointerUp(-1, edge);
                 }
                 // 반영 전에는 표가 그대로.
                 if (DebugParam::get<bool, UiCheck>("lab/a_check", false)) { YR_LOG("[debugparam] applied too early\n"); return false; }

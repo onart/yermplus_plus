@@ -1114,6 +1114,8 @@ namespace yr::ui {
             Element* it = l->addChild("button");
             it->addClass("dropdown-item");
             if (i == selected_) { it->addClass("selected"); }
+            // 목록 폭을 다 채움(글 폭이면 항목 옆 빈 곳을 누를 때 목록 판이 눌림 — E5).
+            it->setProperty("width", "fill");
             it->setProperty("focusable", "true");
             if (optionOff_[i]) { it->setProperty("enabled", "false"); }
             // 이미 풀린 글이라 "@" 로 시작하면 "@@" 로 막음

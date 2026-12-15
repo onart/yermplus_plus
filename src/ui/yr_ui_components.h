@@ -49,7 +49,7 @@
 //           후보로 옮기며 보이게 당김)으로 움직이고 CHANGE(위치). 내용·보기 크기는 마지막 update 의 놓기 기준입니다.
 //   scroll-y  위치(UI 단위, 기본 0).   wheel-step  눈금 하나(기본 40).   drag-threshold  기본 8.
 // dropdown  button 처럼 고른 항목의 글을 보이고, 누르면 펼칩니다: 자식으로 목록(panel, 클래스 dropdown-list, 세로 쌓기, 너비 fill)을
-//           만들고 그 안에 항목마다 button(클래스 dropdown-item, 고른 것은 selected 도, focusable)을 둔 뒤 층(아래 막기)으로 올리고 고른
+//           만들고 그 안에 항목마다 button(클래스 dropdown-item, 고른 것은 selected 도, focusable, 너비 fill)을 둔 뒤 층(아래 막기)으로 올리고 고른
 //           항목에 포커스를 둡니다. 항목을 누르면 고르고(CHANGE, 번호) 닫고, 바깥을 누르거나 CANCEL 이면 닫습니다. 닫으면 포커스는 드롭다운.
 //           항목은 마크업의 option 자식들의 요소 글(@키 풀림)이거나 setOptions 의 것입니다.
 //           setOptionEnabled 로 끈 항목은 펼친 목록에서 enabled="false"(클래스 disabled — 누르거나 포커스로 고를 수 없음)입니다. 항목 목록이
