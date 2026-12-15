@@ -54,6 +54,8 @@
         <text text-valign="center">Icons</text>
         <check id="stage-camera" focusable="true"/>
         <text text-valign="center">Stage camera</text>
+        <check id="view-2d" focusable="true"/>
+        <text text-valign="center">2D</text>
       </panel>
       <viewport id="viewport" width="fill" height="fill"/>
     </panel>

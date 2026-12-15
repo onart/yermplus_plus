@@ -8,6 +8,8 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_export.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_journal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_gizmo.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_gizmo2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_gizmo2d_pick.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_idpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_inspector.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_log.cpp

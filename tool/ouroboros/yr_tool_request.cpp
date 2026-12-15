@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -99,7 +100,7 @@ namespace yr::tool {
 
     bool Request::waitsForHuman() const {
         return op == "command.apply" || op == "op.undo" || op == "op.redo" || op == "op.open" || op == "op.new" || op == "op.save" || op == "op.consolidate" || op == "notify.changed"
-            || op == "op.reload";
+            || op == "op.reload" || op == "op.drag2d";
     }
 
     // ---------------------------------------------------------------- ProjectPaths
@@ -743,6 +744,75 @@ namespace yr::tool {
                          { "distance", st.distance },
                          { "flySpeed", st.flySpeed },
                          { "framing", a.contains("frame") } });
+            }
+            else if (r.op == "op.camera2d") {
+                ToolCamera2D* cam = host_.viewCamera2D();
+                if (!open || !cam) {
+                    fail(RequestError::NO_STAGE, "no stage is open");
+                    continue;
+                }
+                bool bad = false;
+                if (a.contains("on")) {
+                    if (!a["on"].isBool()) { bad = true; }
+                    else { host_.setView2D(a["on"].asBool()); }
+                }
+                ToolCamera2D::State st = cam->state();
+                if (a.contains("position")) {
+                    const Json& v = a["position"];
+                    if (!v.isArray() || v.size() != 2 || !v.at(0).isNumber() || !v.at(1).isNumber()) { bad = true; }
+                    else { st.position = vec2(v.at(0).asFloat(), v.at(1).asFloat()); }
+                }
+                if (a.contains("zoom")) {
+                    if (!a["zoom"].isNumber() || !(a["zoom"].asDouble() > 0)) { bad = true; }
+                    else { st.zoom = a["zoom"].asFloat(); }
+                }
+                if (bad) {
+                    fail(RequestError::BAD_ARGS, "camera2d: on bool, position [x, y], zoom > 0, frame true");
+                    continue;
+                }
+                const bool framing = a.contains("frame") && a["frame"].isBool() && a["frame"].asBool();
+                if (!cam->setState(st)) {
+                    fail(RequestError::BAD_ARGS, "camera2d: position must be finite and zoom within 1/64..64");
+                    continue;
+                }
+                const bool framed = framing && host_.frameView2D();
+                host_.changed();
+                const ToolCamera2D::State now = cam->state();
+                ok(Json{ { "on", host_.view2D() }, { "position", { now.position.x, now.position.y } }, { "zoom", now.zoom }, { "framed", framed } });
+            }
+            else if (r.op == "op.drag2d") {
+                if (!open) {
+                    fail(RequestError::NO_STAGE, "no stage is open");
+                    continue;
+                }
+                auto point = [&](const char* name, vec2* out) {
+                    if (!a.contains(name)) { return false; }
+                    const Json& v = a[name];
+                    if (!v.isArray() || v.size() != 2 || !v.at(0).isNumber() || !v.at(1).isNumber()) { return false; }
+                    *out = vec2(v.at(0).asFloat(), v.at(1).asFloat());
+                    return std::isfinite(out->x) && std::isfinite(out->y);
+                };
+                vec2 from, to;
+                if (!point("from", &from) || !point("to", &to)) {
+                    fail(RequestError::BAD_ARGS, "\"from\" and \"to\" [x, y] (viewport pixels) are needed");
+                    continue;
+                }
+                int mode = -1;
+                if (a.contains("mode")) {
+                    const Json& m = a["mode"];
+                    mode = !m.isString() ? -2 : !std::strcmp(m.asString(), "move") ? 0 : !std::strcmp(m.asString(), "rotate") ? 1 : !std::strcmp(m.asString(), "scale") ? 2 : -2;
+                }
+                if (mode == -2) {
+                    fail(RequestError::BAD_ARGS, "\"mode\" is \"move\", \"rotate\" or \"scale\"");
+                    continue;
+                }
+                auto flag = [&](const char* name) { return a.contains(name) && a[name].isBool() && a[name].asBool(); };
+                String handle;
+                if (!host_.drag2D(from, to, flag("ctrl"), flag("shift"), flag("snap"), mode, &handle)) {
+                    fail(RequestError::NO_STAGE, "drag2d needs the 2D view on (op.camera2d {on: true}) and no drag in progress");
+                    continue;
+                }
+                ok(Json{ { "handle", handle.cStr() } });
             }
             else if (r.op == "op.reload") {
                 if (!doc) {

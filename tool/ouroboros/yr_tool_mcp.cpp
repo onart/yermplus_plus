@@ -72,7 +72,7 @@ namespace yr::tool {
         }
         if (method == "tools/list") {
             const Json queryOps = Json::array({ "query.tree", "query.node", "query.parts", "query.selection", "query.history", "query.log", "query.status" });
-            const Json opOps = Json::array({ "op.open", "op.new", "op.save", "op.undo", "op.redo", "op.select", "op.pick", "op.capture", "op.camera" });
+            const Json opOps = Json::array({ "op.open", "op.new", "op.save", "op.undo", "op.redo", "op.select", "op.pick", "op.capture", "op.camera", "op.camera2d", "op.drag2d" });
             Json tools = Json::array();
             tools.pushBack(Json{
                 { "name", "stage_query" },
@@ -101,7 +101,9 @@ namespace yr::tool {
                   "Operate the tool (not in the undo list). op.open/op.new {path (under assets), discard?}, op.save, op.undo, op.redo "
                   "(undoes the top step whoever made it and says what), op.select {nodes:[{id, scope?}|{path}]}, op.pick {x, y, ctrl?, shift?, alt?} "
                   "(viewport pixels), op.capture {path? (png in the project), base64?}, op.camera {position?, rotation? [yaw, pitch] degrees, "
-                  "pivot?, distance?, flySpeed?} or {frame: true}." },
+                  "pivot?, distance?, flySpeed?} or {frame: true}, op.camera2d {on? (2D view), position? [x, y] world at the top left, zoom? "
+                  "(pixels per unit), frame?}, op.drag2d {from: [x, y], to: [x, y], ctrl?, shift?, snap?, mode? (move|rotate|scale, "
+                  "kept like W/E/R)} (2D view: drag a gizmo handle, a selected node's body or its pivot as one undo step; otherwise just picks)." },
                 { "inputSchema", Json{ { "type", "object" },
                                        { "properties", Json{ { "op", Json{ { "type", "string" }, { "enum", opOps } } },
                                                              { "args", Json{ { "type", "object" } } } } },

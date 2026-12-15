@@ -191,7 +191,13 @@ namespace yr::tool {
         return node_.get();
     }
 
-    bool StageView::frame(const Stage& stage, const ToolCamera* tool) {
+    bool StageView::stageCamera2D(cmat3* out) const {
+        if (!attached2d_ || attached2d_ == &toolTransform2D_) { return false; }
+        *out = static_cast<const CameraRig2D*>(attached2d_)->transform.getGlobalTransform();
+        return true;
+    }
+
+    bool StageView::frame(const Stage& stage, const ToolCamera* tool, const ToolCamera2D* tool2d) {
         ++ticks_;
         for (size_t i = retired_.size(); i-- > 0;) {
             if (ticks_ >= retired_[i].at) { retired_.erase(retired_.begin() + ptrdiff_t(i)); }
@@ -222,8 +228,15 @@ namespace yr::tool {
                 if (it && !it->getMaterial()) { it->setMaterial(&gray_); }
             }
         }
-        // 2D 카메라: 장의 첫 Camera2D 의 리그, 없으면 떼어 원점 고정
-        if (cam2d) {
+        // 2D 카메라: 툴 2D 카메라(2D 보기), 아니면 장의 첫 Camera2D 의 리그, 없으면 떼어 원점 고정
+        if (tool2d) {
+            tool2d->apply(&toolTransform2D_);
+            if (attached2d_ != &toolTransform2D_) {
+                view2d_.camera.attachTo(&toolTransform2D_);
+                attached2d_ = &toolTransform2D_;
+            }
+        }
+        else if (cam2d) {
             if (attached2d_ != cam2d->rig) {
                 cam2d->applyTo(view2d_);
                 attached2d_ = cam2d->rig;

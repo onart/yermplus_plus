@@ -22,6 +22,9 @@
 //     op.select {"nodes": [{"id", "scope"?} | {"path"}]}   op.pick {"x", "y", "ctrl"?, "shift"?, "alt"?}
 //     op.capture {"path"? (프로젝트 안 .png), "base64"?: true}   op.camera {"position"?, "rotation"? (도: 요·피치), "pivot"?, "distance"?,
 //     "flySpeed"?} 또는 {"frame": true}
+//     op.camera2d {"on"?: 2D 보기 켜기·끄기, "position"? [x, y] (화면 왼쪽 위의 월드 점), "zoom"? (월드 한 단위의 픽셀), "frame"?: true} — spec-53 J2D-5
+//     op.drag2d {"from": [x, y], "to": [x, y], "ctrl"?, "shift"?, "snap"?, "mode"?: "move"·"rotate"·"scale"} — 2D 보기에서 누르고 끌어
+//     놓기(기즈모·몸·피벗 끌기는 명령 하나, 아니면 고르기만, mode 는 W·E·R 처럼 기즈모 꼴을 바꾸고 남김). 답 {"handle": "none"·"x"·"y"·"center"·"ring"·"body"·"pivot"}
 //     op.reload {"paths"?: [팩 경로…]}(assets 기준 또는 프로젝트 안 절대, 비우면 붙인 팩 모두) — 고쳐 쓰기(spec-17 T4, 감시를 끈 때·MCP 용)
 //   신호(파이프만): notify.changed {"stage", "nodes": [번호…], "settings"?, "assets"?: [팩 경로…]} — 따로 돈 CLI 가 저장한 뒤(P5).
 //                   assets 는 고쳐 쓰기 길로(감시가 이미 잡았으면 다시 붙여도 바뀐 것이 없어 한 번만)
@@ -152,6 +155,16 @@ namespace yr::tool {
         virtual ToolCamera* viewCamera() = 0;
         /// 선택(없으면 장 전체)에 카메라를 맞춤(다음 프레임).
         virtual void frameView() = 0;
+        /// 2D 보기(spec-53 J2D-5).
+        virtual bool view2D() const = 0;
+        virtual void setView2D(bool on) = 0;
+        virtual ToolCamera2D* viewCamera2D() = 0;
+        /// 툴 2D 카메라를 선택(없으면 장 전체)의 2D 경계에 바로 맞춤. 맞출 것이 없으면 false.
+        virtual bool frameView2D() = 0;
+        /// 2D 보기에서 뷰포트 픽셀 from 을 눌러 to 로 끌어 놓음(ctrl·shift 는 누를 때 고르기 수식키, snap 은 끌기 스냅). handle 은 잡은
+        /// 손잡이 이름("none" 이면 고르기만). mode 0·1·2 는 누르기 전에 기즈모 꼴을 옮기기·돌리기·크기로(남음), 음수면 그대로.
+        /// 2D 보기가 아니거나 다른 끌기 중이면 false.
+        virtual bool drag2D(const vec2& from, const vec2& to, bool ctrl, bool shift, bool snap, int mode, String* handle) = 0;
         /// 로그 끝 n 줄(오래된 것부터) — {"level", "text"} 배열.
         virtual Json logTail(size_t n) = 0;
         /// 툴 상태(프로젝트·붙은 클라이언트 등 — 장 부분은 Requests 가 더함).

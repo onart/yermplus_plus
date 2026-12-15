@@ -10,7 +10,7 @@
 // 패스는 RGBA8(뷰포트 성분이 그림으로 씀 — 겹그리기가 빌려 이어 그림) + 깊이 D32(저장·sampledAfter — 겹그리기가 읽음), LitPipeline TONEMAPPED.
 // 2D(spec-53 J2D-3): 장의 2D 빌트인(StageScene2DContext)이 놓이는 Scene2D 를 둘째 패스가 3D 그림 위에 이어 그립니다(색을 빌려 LOAD,
 //   SpritePipeline BACK_TO_FRONT). 카메라는 장의 첫 Camera2D(그 리그), 없으면 붙이지 않음(월드 원점이 화면 왼쪽 위, 1 단위 = 1 픽셀).
-//   툴 2D 카메라(끌어 옮기기·확대)는 J2D-5 기즈모와 함께.
+//   2D 보기(J2D-5)를 켜면 툴 2D 카메라(ToolCamera2D — 끌어 옮기기·확대, 장을 고치지 않음)로 봅니다.
 // HL 조명(spec-53 J2D-4): LIT 2D 항목은 G 버퍼 노드(화면 + 여유 띠, SpritePipeline::gbuffer)에 그려지고 Lighting2D 가 화면 크기 조명 노드에
 //   씁니다(빛 받는 것이 없는 픽셀은 알파 0). 섞기 노드가 그 결과를 3D 그림 위에 BLENDED 스프라이트 하나로 얹은 뒤 2D 노드가 이어 그립니다.
 //   설정은 장의 첫 Lighting2D 부품(없으면 그 기본값 — 환경광 0·그림자 없음·여유 띠 0.125). 여유 띠가 바뀌면 조명 노드들을 새로 만듭니다.
@@ -71,8 +71,10 @@ namespace yr::tool {
         static constexpr float TOOL_FOV = 1.04719755f, TOOL_NEAR = 0.1f;
 
         /// 그리기 전 매 프레임: 카메라를 고르고 머티리얼 없는 항목에 기본 머티리얼을 겁니다. tool 이 있으면 툴 카메라, 없으면
-        /// 장의 첫 Camera(없으면 기본). 장의 카메라를 쓰면 true. 2D 는 늘 장의 첫 Camera2D(없으면 원점 고정).
-        bool frame(const Stage& stage, const ToolCamera* tool);
+        /// 장의 첫 Camera(없으면 기본). 장의 카메라를 쓰면 true. 2D 는 tool2d 가 있으면 툴 2D 카메라, 없으면 장의 첫 Camera2D(없으면 원점 고정).
+        bool frame(const Stage& stage, const ToolCamera* tool, const ToolCamera2D* tool2d = nullptr);
+        /// 지난 frame 에 2D 보기가 붙은 장 Camera2D 리그의 전역 행렬(픽셀 = 그 역 × 월드). 툴 2D 카메라이거나 원점 고정이면 false.
+        bool stageCamera2D(cmat3* out) const;
         const Lens& lens() const noexcept { return lens_; }
 
     private:
@@ -94,8 +96,10 @@ namespace yr::tool {
         Scene2D<> scene2d_;
         View2D view2d_;
         UniquePtr<PassGraph> node2d_;
-        /// 2D 보기 카메라가 붙은 리그(없으면 nullptr — 원점 고정).
+        /// 2D 보기 카메라가 붙은 리그(툴 2D 카메라면 &toolTransform2D_, 없으면 nullptr — 원점 고정).
         const void* attached2d_ = nullptr;
+        /// 툴 2D 카메라의 말단.
+        Transform2D<> toolTransform2D_;
 
         // ---- HL 조명(J2D-4)
         UniquePtr<PassGraph> gbuffer_;

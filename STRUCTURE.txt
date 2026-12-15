@@ -1296,10 +1296,10 @@ node FAKE_GFX
 
 # ---------------------------------------------------------------- 저작도구(tool/ouroboros)
 node TOOL_BASE
-  what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더, 뷰의 2D 이어 그리기 — spec-53 J2D-3, 2D HL 조명 사슬 — J2D-4)
+  what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더, 뷰의 2D 이어 그리기 — spec-53 J2D-3, 2D HL 조명 사슬 — J2D-4, 툴 2D 카메라 — J2D-5)
   needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE SCENE_2D SPRITE LIGHT2D STAGE_SCENE_2D MUTEX MPSC_QUEUE ALGORITHM
   file  tool/ouroboros/yr_tool_view.* tool/ouroboros/yr_tool_camera.* tool/ouroboros/yr_tool_overlay.* tool/ouroboros/yr_tool_titlebar.* tool/ouroboros/yr_tool_log.* tool/ouroboros/ui/* tool/ouroboros/shaders/*
-  test  tool/stage2d
+  test  tool/stage2d unit/gizmo2d
   work  C J2D
 
 node LIGHTLAB
@@ -1318,10 +1318,10 @@ node TOOL
   # GPU_TEST_FRAME: 캡처가 tests/gpu/yr_gputest_image.h 를 씀
 
 node TOOL_EDIT
-  what  편집(명령·되돌리기·인스펙터·선택·기즈모·ID 패스 고르기·장 편집·저널, T2·T3·T6)
+  what  편집(명령·되돌리기·인스펙터·선택·기즈모·ID 패스 고르기·장 편집·저널, T2·T3·T6, 2D 기즈모·CPU 고르기 — spec-53 J2D-5)
   needs TOOL_BASE TOOL_PROJECT STAGE STAGE_SCENE STAGE_SCENE_2D UI_HINT LIT_ASSET FUNCTION ALGORITHM
-  file  tool/ouroboros/yr_tool_command.* tool/ouroboros/yr_tool_inspector.* tool/ouroboros/yr_tool_selection.* tool/ouroboros/yr_tool_gizmo.* tool/ouroboros/yr_tool_idpass.* tool/ouroboros/yr_tool_stage.* tool/ouroboros/yr_tool_journal.*
-  test  tool/capture tool/journal unit/journal tool/stage2d
+  file  tool/ouroboros/yr_tool_command.* tool/ouroboros/yr_tool_inspector.* tool/ouroboros/yr_tool_selection.* tool/ouroboros/yr_tool_gizmo.* tool/ouroboros/yr_tool_gizmo2d.* tool/ouroboros/yr_tool_gizmo2d_pick.cpp tool/ouroboros/yr_tool_idpass.* tool/ouroboros/yr_tool_stage.* tool/ouroboros/yr_tool_journal.*
+  test  tool/capture tool/journal unit/journal unit/gizmo2d tool/stage2d
   work  C J2D
 
 node TOOL_PROJECT

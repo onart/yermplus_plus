@@ -108,4 +108,51 @@ namespace yr::tool {
         t->setLocalRotation(rotation());
         t->setLocalScale(vec3(1.0f));
     }
+
+    bool ToolCamera2D::setState(const State& s) {
+        bool ok = true;
+        State n = s;
+        if (!std::isfinite(n.position.x) || !std::isfinite(n.position.y)) {
+            n.position = State().position;
+            ok = false;
+        }
+        if (!std::isfinite(n.zoom) || n.zoom < MIN_ZOOM || n.zoom > MAX_ZOOM) {
+            n.zoom = std::isfinite(n.zoom) ? yr::clamp(n.zoom, MIN_ZOOM, MAX_ZOOM) : State().zoom;
+            ok = false;
+        }
+        state_ = n;
+        return ok;
+    }
+
+    void ToolCamera2D::pan(float dx, float dy) {
+        if (!std::isfinite(dx) || !std::isfinite(dy)) { return; }
+        state_.position.x -= dx / state_.zoom;
+        state_.position.y -= dy / state_.zoom;
+    }
+
+    void ToolCamera2D::zoomAt(float steps, const vec2& pixel) {
+        if (!std::isfinite(steps) || !std::isfinite(pixel.x) || !std::isfinite(pixel.y)) { return; }
+        const vec2 w = toWorld(pixel);
+        state_.zoom = yr::clamp(state_.zoom * std::pow(1.15f, steps), MIN_ZOOM, MAX_ZOOM);
+        state_.position = vec2(w.x - pixel.x / state_.zoom, w.y - pixel.y / state_.zoom);
+    }
+
+    bool ToolCamera2D::frame(const vec2& lo, const vec2& hi, const vec2& viewport) {
+        const float w = hi.x - lo.x, h = hi.y - lo.y;
+        if (!std::isfinite(w) || !std::isfinite(h) || w < 0.0f || h < 0.0f || !(viewport.x > 0.0f) || !(viewport.y > 0.0f)) { return false; }
+        float z = state_.zoom;
+        if (w > 0.0f || h > 0.0f) {
+            z = yr::min(w > 0.0f ? viewport.x / (w * 1.1f) : MAX_ZOOM, h > 0.0f ? viewport.y / (h * 1.1f) : MAX_ZOOM);
+            z = yr::clamp(z, MIN_ZOOM, MAX_ZOOM);
+        }
+        state_.zoom = z;
+        state_.position = vec2((lo.x + hi.x) * 0.5f - viewport.x * 0.5f / z, (lo.y + hi.y) * 0.5f - viewport.y * 0.5f / z);
+        return true;
+    }
+
+    void ToolCamera2D::apply(Transform2D<>* t) const {
+        t->setLocalPosition(state_.position);
+        t->setLocalRotation(complex());
+        t->setLocalScale(vec2(1.0f / state_.zoom));
+    }
 }

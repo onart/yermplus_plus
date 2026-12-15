@@ -7,6 +7,12 @@
 //   날기     오른쪽을 누른 채: 마우스로 고개(look — 위치 그대로, 중심이 따라감), WASD·QE 로 움직임(fly), 휠 = 날기 속도(flySpeed).
 //   맞추기   F: 상자(선택의 AABB, 없으면 장 전체)가 시야에 들도록 중심·거리(frame).
 // 좌표는 엔진 규약(왼손, Y 위, 카메라 앞 +Z). 요가 양수면 앞이 +X 로, 피치가 양수면 고개를 숙입니다(quat::fromEuler 그대로).
+//
+// 툴 2D 카메라(spec-53 J2D-5, ToolCamera2D): 2D 보기를 켰을 때의 2D 보기 카메라. 장을 고치지 않습니다(장의 Camera2D 는 그대로).
+//   상태     position = 화면 왼쪽 위에 오는 월드 점, zoom = 월드 한 단위의 화면 픽셀 수(회전 없음 — 월드 y 아래, 화면과 같은 방향).
+//   조작     가운데 끌기·Alt + 왼쪽 끌기: 화면 이동(pan — 장면이 커서를 따라옴). 휠: 커서 아래 점을 고정한 채 확대(zoomAt).
+//            F: 상자(선택의 경계, 없으면 장 전체)가 화면에 들게(frame).
+//   놓기     apply 가 View2D 카메라 말단에 위치 position·크기 1/zoom 을 놓습니다(뷰 행렬 = 그 역 → 픽셀 = (월드 − position) × zoom).
 
 #include "../../src/core/yr_transform.h"
 #include "../../src/math/yr_math.h"
@@ -62,6 +68,35 @@ namespace yr::tool {
 
         /// 말단에 위치·회전을 놓습니다(크기 1).
         void apply(Transform3D<>* t) const;
+
+    private:
+        State state_;
+    };
+
+    class ToolCamera2D {
+    public:
+        struct State {
+            vec2 position{ 0, 0 };
+            float zoom = 1.0f;
+        };
+        static constexpr float MIN_ZOOM = 1.0f / 64.0f, MAX_ZOOM = 64.0f;
+
+        const State& state() const noexcept { return state_; }
+        /// 상태를 받습니다. 유한하지 않은 위치는 기본으로, 확대는 한계로 고칩니다. 고친 칸이 있으면 false.
+        bool setState(const State& s);
+        void reset() { state_ = State(); }
+
+        /// 픽셀 끌기만큼 화면 이동(dx 오른쪽 +, dy 아래 +).
+        void pan(float dx, float dy);
+        /// 확대를 steps 눈금만큼(양수 = 가까이, 눈금 하나 15%), 픽셀 pixel 아래의 월드 점은 그 자리에.
+        void zoomAt(float steps, const vec2& pixel);
+        /// 월드 상자 lo–hi 가 화면(viewport 픽셀)에 여백 10% 로 들게. 빈 상자(넓이·높이 둘 다 0 이면 그 점을 가운데로)·유한하지 않으면 false.
+        bool frame(const vec2& lo, const vec2& hi, const vec2& viewport);
+        vec2 toWorld(const vec2& pixel) const { return vec2(state_.position.x + pixel.x / state_.zoom, state_.position.y + pixel.y / state_.zoom); }
+        vec2 toPixel(const vec2& world) const { return vec2((world.x - state_.position.x) * state_.zoom, (world.y - state_.position.y) * state_.zoom); }
+
+        /// 말단에 위치·크기를 놓습니다(회전 없음).
+        void apply(Transform2D<>* t) const;
 
     private:
         State state_;

@@ -4,6 +4,7 @@
 #include "yr_tool_game.h"
 #include "yr_tool_export.h"
 #include "yr_tool_gizmo.h"
+#include "yr_tool_gizmo2d.h"
 #include "yr_tool_idpass.h"
 #include "yr_tool_inspector.h"
 #include "yr_tool_log.h"
@@ -327,7 +328,7 @@ namespace yr::tool {
             bool viewValid = false, gizmoShown = false;
             IdPass pickPass, maskPass;
             ViewOverlay overlay;
-            enum class ViewDrag : uint8_t { NONE, ORBIT, PAN, DOLLY, FLY, GIZMO };
+            enum class ViewDrag : uint8_t { NONE, ORBIT, PAN, DOLLY, FLY, GIZMO, PAN2D, GIZMO2D };
             ViewDrag viewDrag = ViewDrag::NONE;
             int64_t dragPointer = 0;
             vec2 dragLast{ 0, 0 };
@@ -339,6 +340,34 @@ namespace yr::tool {
             };
             Array<GizmoNode> gizmoNodes;
             bool gizmoMoved = false;
+            // ---- 2D 보기(spec-53 J2D-5): 툴 2D 카메라·2D 기즈모·CPU 고르기 ----
+            bool view2d = false;
+            ToolCamera2D camera2d;
+            /// camera2d 를 장 카메라에서 처음 맞춘 장(다른 장이면 다시 맞춤).
+            String camera2dStage;
+            Gizmo2D gizmo2d;
+            GizmoView2D gizmoView2d;
+            bool view2dValid = false, gizmo2dShown = false;
+            /// 2D 끌기의 노드(번호·시작 Transform2D 값·부모 전역).
+            struct Gizmo2DNode {
+                uint64_t id;
+                Gizmo2D::Local start;
+                Affine2D parent;
+            };
+            Array<Gizmo2DNode> gizmo2dNodes;
+            /// 2D 끌기가 고칠 수 있는 칸의 시작 값(놓을 때 바뀐 것만 명령으로).
+            struct Gizmo2DField {
+                uint64_t id;
+                const char* part;
+                const char* field;
+                StageValue before;
+            };
+            Array<Gizmo2DField> gizmo2dFields;
+            /// 피벗 끌기: 노드·부품·시작 pivot·크기·노드 전역·부모 전역.
+            uint64_t pivot2dId = 0;
+            const char* pivot2dPart = nullptr;
+            vec2 pivot2dStart{ 0, 0 }, pivot2dSize{ 0, 0 };
+            Affine2D pivot2dGlobal, pivot2dParent;
             /// 고르기: 요청(픽셀·수식키) → 1 = 이번 프레임에 그림·복사 → 2 = 읽기 기다림.
             bool pickWanted = false, pickCtrl = false, pickShift = false, pickAlt = false;
             vec2 pickPixel{ 0, 0 };
@@ -811,7 +840,9 @@ namespace yr::tool {
                     const bool overView = cur.x >= vr.x && cur.y >= vr.y && cur.x < vr.x + vr.width && cur.y < vr.y + vr.height;
                     const bool ctrlDown = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL);
                     const bool typingNow = dynamic_cast<ui::TextField*>(root.focus()) != nullptr;
-                    if (overView && !ctrlDown && !typingNow && viewDrag != ViewDrag::FLY && !gizmo.dragging()) {
+                    if (overView && !ctrlDown && !typingNow && viewDrag != ViewDrag::FLY && !gizmo.dragging() && !gizmo2d.dragging()) {
+                        // 2: 2D 보기 켜기·끄기(spec-53 J2D-5)
+                        if (w.isKeyDownNow(Key::D2)) { setView2D(!view2d); }
                         if (w.isKeyDownNow(Key::W)) { gizmo.mode = GizmoMode::MOVE; }
                         if (w.isKeyDownNow(Key::E)) { gizmo.mode = GizmoMode::ROTATE; }
                         if (w.isKeyDownNow(Key::R)) { gizmo.mode = GizmoMode::SCALE; }
@@ -820,7 +851,7 @@ namespace yr::tool {
                             settings.gizmoSpace = gizmo.space;
                             layoutDirty = true;
                         }
-                        if (w.isKeyDownNow(Key::F) && !stageCamera) { frameWanted = true; }
+                        if (w.isKeyDownNow(Key::F) && (!stageCamera || view2d)) { frameWanted = true; }
                     }
                     // 카메라 상태는 버튼을 다 놓으면 설정에(장 경로별)
                     if (cameraDirty && !w.isKeyDown(MouseButton::LEFT) && !w.isKeyDown(MouseButton::RIGHT) && !w.isKeyDown(MouseButton::MIDDLE)) {
@@ -849,7 +880,7 @@ namespace yr::tool {
                         if (b->shownText() != t) { b->setText(t); }
                     }
                 }
-                if (stageOpen && view) { view->frame(doc->stage(), stageCamera ? nullptr : &camera); }
+                if (stageOpen && view) { view->frame(doc->stage(), stageCamera ? nullptr : &camera, view2d ? &camera2d : nullptr); }
                 viewValid = false;
                 gizmoShown = false;
                 const RenderPass mainPass = view && view->node() ? view->node()->getPass() : RenderPass();
@@ -895,8 +926,8 @@ namespace yr::tool {
                     viewValid = std::isfinite(gv.forward.length2()) && std::isfinite(gv.right.length2());
                     const vec3 camUp = gv.forward.cross(gv.right);
 
-                    // F: 선택(없으면 장 전체)의 월드 경계에 맞춤
-                    if (frameWanted) {
+                    // F: 선택(없으면 장 전체)의 월드 경계에 맞춤(2D 보기면 아래 2D 쪽에서)
+                    if (frameWanted && !view2d) {
                         frameWanted = false;
                         vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
                         bool any = false;
@@ -977,7 +1008,7 @@ namespace yr::tool {
                         cmat4 model;
                     };
                     Array<Icon> icons;
-                    if (settings.showIcons) {
+                    if (settings.showIcons && !view2d) {
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
                             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
@@ -1089,7 +1120,7 @@ namespace yr::tool {
                     // 격자: 칸은 카메라 높이에 따라 10 배씩, 가운데는 큰 칸에 맞춰 카메라 아래
                     of.viewProj = passVP;
                     of.eye = gv.eye;
-                    of.grid = settings.showGrid;
+                    of.grid = settings.showGrid && !view2d;
                     {
                         const float h = yr::max(std::fabs(gv.eye.y), 0.05f);
                         const float cell = std::pow(10.0f, std::floor(std::log10(h)));
@@ -1119,7 +1150,7 @@ namespace yr::tool {
                         const auto t = s.nodeView(k).entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
                         if (t && t->transform) { targets.pushBack(t->transform); }
                     }
-                    gizmoShown = !targets.empty() && viewValid;
+                    gizmoShown = !targets.empty() && viewValid && !view2d;
                     if (gizmoShown && !gizmo.dragging()) {
                         const cmat4 g = targets.back()->getGlobalTransform();
                         vec3 origin(g.entry[12], g.entry[13], g.entry[14]);
@@ -1210,6 +1241,103 @@ namespace yr::tool {
                             }
                             push(OverlayMesh::BOX, basis(o, a[0] * (0.09f * k), a[1] * (0.09f * k), a[2] * (0.09f * k)),
                                  lit == GizmoHandle::CENTER ? hot : vec4(0.9f, 0.9f, 0.9f, 1.0f), noClip);
+                        }
+                    }
+                    // ---- 2D 보기(spec-53 J2D-5): 선택 사각·그리지 않는 2D 노드 점·2D 기즈모(화면 픽셀 공간에서 그림) ----
+                    gizmo2dShown = false;
+                    if (view2d) {
+                        updateView2D();
+                        if (frameWanted) {
+                            frameWanted = false;
+                            frame2D();
+                            updateView2D();
+                        }
+                        const cmat4 pixelVP = orthographic<cmat4>(0.0f, float(pw), float(ph), 0.0f, -1.0f, 1.0f, mainPass.clipConvention());
+                        const GizmoView2D& g2 = gizmoView2d;
+                        // 열(x·y 는 화면 평면, z 는 셋째 축)과 자리로 모델 행렬
+                        auto basis2 = [](const vec2& p, const vec2& x, const vec2& y, const vec3& z) {
+                            cmat4 m;
+                            m.entry[0] = x.x;
+                            m.entry[1] = x.y;
+                            m.entry[2] = 0.0f;
+                            m.entry[4] = y.x;
+                            m.entry[5] = y.y;
+                            m.entry[6] = 0.0f;
+                            m.entry[8] = z.x;
+                            m.entry[9] = z.y;
+                            m.entry[10] = z.z;
+                            m.entry[12] = p.x;
+                            m.entry[13] = p.y;
+                            m.entry[14] = 0.0f;
+                            return m;
+                        };
+                        auto push2 = [&](OverlayMesh mesh, const cmat4& model, const vec4& color, float width) {
+                            ViewOverlay::Shape sh;
+                            sh.mesh = mesh;
+                            sh.mvp = pixelVP * model;
+                            sh.color = color;
+                            sh.width = width;
+                            of.shapes.pushBack(sh);
+                        };
+                        auto line2 = [&](const vec2& a, const vec2& b, const vec4& color, float width) {
+                            push2(OverlayMesh::LINE, basis2(a, vec2(0, 0), vec2(0, 0), vec3(b.x - a.x, b.y - a.y, 0.0f)), color, width);
+                        };
+                        const vec4 sel(outlineColor[0], outlineColor[1], outlineColor[2], 1.0f);
+                        Array<Item2D> items;
+                        vec2 corners[4];
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            const Stage::NodeView v = s.nodeView(i);
+                            if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                            const bool picked = v.id && selection.contains({ v.scope, v.id });
+                            items.clear();
+                            nodeItems2D(v.entity, nullptr, &items);
+                            if (items.empty()) {
+                                Affine2D g;
+                                if (settings.showIcons && nodeGlobal2D(v.entity, &g)) {
+                                    const vec2 c = g2.toPixel.point(g.t);
+                                    push2(OverlayMesh::CIRCLE, basis2(c, vec2(DOT2D_PIXELS, 0), vec2(0, DOT2D_PIXELS), vec3(0, 0, 1)),
+                                          picked ? sel : vec4(1.0f, 0.86f, 0.35f, 0.9f), 1.5f);
+                                }
+                                continue;
+                            }
+                            if (!picked) { continue; }
+                            for (const Item2D& it : items) {
+                                if (!itemCorners2D(it, corners)) { continue; }
+                                for (int c = 0; c < 4; ++c) { line2(g2.toPixel.point(corners[c]), g2.toPixel.point(corners[(c + 1) % 4]), sel, 1.5f); }
+                            }
+                        }
+                        if (view2dValid && placeGizmo2D()) {
+                            const float L = Gizmo2D::SIZE_PIXELS;
+                            const vec2 o = g2.toPixel.point(gizmo2d.origin());
+                            const vec2 a[2] = { gizmo2d.screenAxis(g2, 0), gizmo2d.screenAxis(g2, 1) };
+                            const vec4 axisColors[2] = { vec4(0.92f, 0.28f, 0.24f, 1.0f), vec4(0.42f, 0.80f, 0.30f, 1.0f) };
+                            const vec4 hot(1.0f, 0.86f, 0.10f, 1.0f), ring(0.27f, 0.52f, 0.96f, 1.0f), white(0.95f, 0.95f, 0.95f, 1.0f);
+                            const Gizmo2DHandle lit = gizmo2d.dragging() ? gizmo2d.active() : gizmo2d.hover;
+                            const Gizmo2DHandle axisHandles[2] = { Gizmo2DHandle::X, Gizmo2DHandle::Y };
+                            const vec3 flat(0.0f, 0.0f, 0.5f);
+                            if (gizmo2d.mode == GizmoMode::MOVE) {
+                                vec4 c = lit == Gizmo2DHandle::CENTER || lit == Gizmo2DHandle::BODY ? hot : ring;
+                                c.w = 0.35f;
+                                push2(OverlayMesh::SQUARE, basis2(o + (a[0] + a[1]) * (0.2f * L), a[0] * (0.25f * L), a[1] * (0.25f * L), flat), c, 2.0f);
+                                for (int i = 0; i < 2; ++i) {
+                                    push2(OverlayMesh::ARROW, basis2(o, vec2(-a[i].y, a[i].x) * L, vec2(0, 0), vec3(a[i].x * 1.15f * L, a[i].y * 1.15f * L, 0.0f)),
+                                          lit == axisHandles[i] ? hot : axisColors[i], 2.0f);
+                                }
+                            }
+                            else if (gizmo2d.mode == GizmoMode::ROTATE) {
+                                push2(OverlayMesh::CIRCLE, basis2(o, vec2(L, 0), vec2(0, L), vec3(0, 0, 1)), lit == Gizmo2DHandle::RING ? hot : ring, 2.0f);
+                            }
+                            else {
+                                for (int i = 0; i < 2; ++i) {
+                                    const vec4 c = lit == axisHandles[i] ? hot : axisColors[i];
+                                    line2(o, o + a[i] * L, c, 2.0f);
+                                    push2(OverlayMesh::BOX, basis2(o + a[i] * L, a[0] * (0.06f * L), a[1] * (0.06f * L), flat), c, 2.0f);
+                                }
+                                push2(OverlayMesh::BOX, basis2(o, a[0] * (0.08f * L), a[1] * (0.08f * L), flat), lit == Gizmo2DHandle::CENTER ? hot : white, 2.0f);
+                            }
+                            if (gizmo2d.pivotHandle && gizmo2d.mode != GizmoMode::SCALE) {
+                                push2(OverlayMesh::CIRCLE, basis2(o, vec2(5, 0), vec2(0, 5), vec3(0, 0, 1)), lit == Gizmo2DHandle::PIVOT ? hot : white, 2.0f);
+                            }
                         }
                     }
                 }
@@ -1459,17 +1587,337 @@ namespace yr::tool {
             }
 
             /// 뷰포트 픽셀 (x, y) 를 누른 것처럼 고릅니다(T7 의 조작 꼴, --pick). 결과는 1~2 프레임 뒤(onPick).
+            /// 2D 보기면 CPU 로 바로 고릅니다(spec-53 J2D-5).
             void pickAt(float x, float y, bool ctrl, bool shift, bool alt) {
-                pickWanted = true;
                 pickPixel = vec2(x, y);
                 pickCtrl = ctrl;
                 pickShift = shift;
                 pickAlt = alt;
+                if (view2d) {
+                    const uint32_t slot = pick2D(pickPixel);
+                    pickDone = true;
+                    captureHold = 2;
+                    applyPick(slot == Stage::NONE ? 0 : slot + 1);
+                    return;
+                }
+                pickWanted = true;
+            }
+
+            // ---- 2D 보기(spec-53 J2D-5) ----
+            /// 그리지 않는 2D 노드(Transform2D 만 — 빛·마스크·카메라·묶음)의 점 반지름(픽셀, 고르기도 이 안).
+            static constexpr float DOT2D_PIXELS = 6.0f;
+
+            /// 뷰포트 픽셀(왼쪽 위 원점)의 2D 노드 칸(없으면 Stage::NONE). 그리기 항목 경계 안이면 맞고, 겹치면 앞에 그려진 것,
+            /// 그리지 않는 노드는 점(아이콘을 보일 때만)이 이깁니다.
+            uint32_t pick2D(const vec2& pixel) const {
+                if (!doc || !doc->isOpen()) { return Stage::NONE; }
+                const Stage& s = doc->stage();
+                const vec2 c(pixel.x + 0.5f, pixel.y + 0.5f);
+                const vec2 p = camera2d.toWorld(c);
+                uint32_t best = Stage::NONE;
+                int32_t bestPriority = 0;
+                float bestKey = 0.0f;
+                Array<Item2D> items;
+                for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                    const Stage::NodeView v = s.nodeView(i);
+                    if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                    items.clear();
+                    nodeItems2D(v.entity, nullptr, &items);
+                    if (items.empty()) {
+                        Affine2D g;
+                        if (settings.showIcons && nodeGlobal2D(v.entity, &g) && (camera2d.toPixel(g.t) - c).length() <= DOT2D_PIXELS) {
+                            best = i;
+                            bestPriority = std::numeric_limits<int32_t>::max();
+                            bestKey = std::numeric_limits<float>::lowest();
+                        }
+                        continue;
+                    }
+                    for (const Item2D& it : items) {
+                        if (!itemContains2D(it, p)) { continue; }
+                        int32_t pr = 0;
+                        float k = 0.0f;
+                        itemOrder2D(it, &pr, &k);
+                        if (best == Stage::NONE || pr > bestPriority || (pr == bestPriority && k <= bestKey)) {
+                            best = i;
+                            bestPriority = pr;
+                            bestKey = k;
+                        }
+                    }
+                }
+                return best;
+            }
+
+            /// 피벗 손잡이를 둘 부품 이름(pivot 칸이 듣는 것 — Shape, 시트가 없는 Sprite·NineSlice). 없으면 nullptr.
+            static const char* pivotPart2D(const Entity& e) {
+                if (e.getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>()) { return "Shape"; }
+                if (const auto c = e.getComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>()) { return c->sheet ? nullptr : "Sprite"; }
+                if (const auto c = e.getComponent<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>()) { return c->sheet ? nullptr : "NineSlice"; }
+                return nullptr;
+            }
+
+            /// 2D 기즈모의 보기를 툴 2D 카메라·뷰포트 크기로(event·요청이 바로 쓸 수 있게).
+            bool updateView2D() {
+                view2dValid = false;
+                if (!viewport) { return false; }
+                const float pw = float(viewport->pixelWidth()), ph = float(viewport->pixelHeight());
+                if (!(pw > 0.0f) || !(ph > 0.0f)) { return false; }
+                const ToolCamera2D::State& st = camera2d.state();
+                Affine2D w;
+                w.x = vec2(st.zoom, 0.0f);
+                w.y = vec2(0.0f, st.zoom);
+                w.t = vec2(-st.position.x * st.zoom, -st.position.y * st.zoom);
+                view2dValid = gizmoView2d.set(w, vec2(pw, ph));
+                return view2dValid;
+            }
+
+            /// 고른 것 중 고칠 수 있고 Transform2D 가 있는 노드에 2D 기즈모를 놓습니다(끄는 중이면 중심 그대로). 놓았으면 true.
+            bool placeGizmo2D() {
+                gizmo2dShown = false;
+                gizmo2d.mode = gizmo.mode;
+                gizmo2d.space = gizmo.space;
+                gizmo2d.pivot = gizmo.pivot;
+                gizmo2d.pivotHandle = false;
+                if (!view2d || !view2dValid || !doc || !doc->isOpen()) { return false; }
+                const Stage& s = doc->stage();
+                Affine2D primary;
+                uint32_t primarySlot = Stage::NONE;
+                vec2 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+                for (const Selection::Node& n : selection.nodes()) {
+                    const uint32_t k = s.findId(n.first, n.second);
+                    if (k == Stage::NONE || !s.nodeView(k).editable()) { continue; }
+                    Affine2D g;
+                    if (!nodeGlobal2D(s.nodeView(k).entity, &g)) { continue; }
+                    primary = g;
+                    primarySlot = k;
+                    lo = vec2(yr::min(lo.x, g.t.x), yr::min(lo.y, g.t.y));
+                    hi = vec2(yr::max(hi.x, g.t.x), yr::max(hi.y, g.t.y));
+                }
+                if (primarySlot == Stage::NONE) { return false; }
+                if (!gizmo2d.dragging()) {
+                    gizmo2d.place(gizmo.pivot == GizmoPivot::CENTER ? (lo + hi) * 0.5f : primary.t,
+                                  gizmo.space == GizmoSpace::LOCAL ? std::atan2(primary.x.y, primary.x.x) : 0.0f);
+                }
+                gizmo2d.pivotHandle = gizmo.pivot == GizmoPivot::LAST && pivotPart2D(s.nodeView(primarySlot).entity) != nullptr;
+                gizmo2dShown = true;
+                return true;
+            }
+
+            /// 픽셀을 누름: 손잡이면 그 끌기, 아니면 고르기(바로)를 하고 고른 노드의 몸이면 몸 끌기(Ctrl·Shift 고르기는 끌지 않음).
+            /// 이미 고른 노드를 수식키 없이 누르면 선택을 그대로 두고 함께 끕니다. 끌기를 시작했으면 true(grabbed = 잡은 손잡이).
+            bool press2D(const vec2& pixel, bool ctrl, bool shift, bool alt, Gizmo2DHandle* grabbed) {
+                if (grabbed) { *grabbed = Gizmo2DHandle::NONE; }
+                if (!doc || !doc->isOpen() || !updateView2D()) { return false; }
+                placeGizmo2D();
+                Gizmo2DHandle h = gizmo2dShown ? gizmo2d.hit(gizmoView2d, pixel) : Gizmo2DHandle::NONE;
+                if (h == Gizmo2DHandle::NONE) {
+                    const Stage& s = doc->stage();
+                    const uint32_t slot = pick2D(pixel);
+                    bool keep = false;
+                    if (slot != Stage::NONE && !ctrl && !shift) {
+                        uint32_t o = alt ? slot : Selection::outer(s, slot);
+                        if (o != Stage::NONE && !s.nodeView(o).id) { o = Selection::outer(s, o); }
+                        keep = o != Stage::NONE && selection.contains({ s.nodeView(o).scope, s.nodeView(o).id });
+                    }
+                    if (!keep) {
+                        pickPixel = pixel;
+                        pickCtrl = ctrl;
+                        pickShift = shift;
+                        pickAlt = alt;
+                        applyPick(slot == Stage::NONE ? 0 : slot + 1);
+                    }
+                    if (slot == Stage::NONE || ctrl || shift || !placeGizmo2D()) { return false; }
+                    h = Gizmo2DHandle::BODY;
+                }
+                if (!begin2D(h, pixel)) { return false; }
+                if (grabbed) { *grabbed = h; }
+                viewDrag = ViewDrag::GIZMO2D;
+                return true;
+            }
+
+            /// 2D 끌기 시작: 노드마다 시작 Transform2D 값·부모 전역, 고칠 칸의 시작 값(피벗이면 그 부품 pivot 도).
+            bool begin2D(Gizmo2DHandle h, const vec2& pixel) {
+                if (!gizmo2d.beginDrag(h, gizmoView2d, pixel)) { return false; }
+                gizmo2dNodes.clear();
+                gizmo2dFields.clear();
+                pivot2dPart = nullptr;
+                gizmoMoved = false;
+                const Stage& s = doc->stage();
+                auto remember = [&](uint64_t id, uint32_t k, const char* part, const char* field) {
+                    Gizmo2DField f;
+                    f.id = id;
+                    f.part = part;
+                    f.field = field;
+                    if (s.getField(k, part, field, &f.before)) { gizmo2dFields.pushBack(std::move(f)); }
+                };
+                auto numbers = [&](uint32_t k, const char* part, const char* field, float* out, uint8_t n) {
+                    StageValue v;
+                    if (!s.getField(k, part, field, &v) || v.kind != StageValue::Kind::NUMBERS || v.count < n) { return false; }
+                    for (uint8_t i = 0; i < n; ++i) { out[i] = float(v.numbers[i]); }
+                    return true;
+                };
+                uint32_t primarySlot = Stage::NONE;
+                for (const Selection::Node& sn : selection.nodes()) {
+                    const uint32_t k = s.findId(sn.first, sn.second);
+                    if (k == Stage::NONE || !s.nodeView(k).editable()) { continue; }
+                    const Stage::NodeView v = s.nodeView(k);
+                    Affine2D g;
+                    if (!nodeGlobal2D(v.entity, &g)) { continue; }
+                    Gizmo2DNode n;
+                    n.id = v.id;
+                    float p[2] = { 0, 0 }, r[1] = { 0 }, c[2] = { 1, 1 };
+                    numbers(k, "Transform2D", "position", p, 2);
+                    numbers(k, "Transform2D", "rotation", r, 1);
+                    numbers(k, "Transform2D", "scale", c, 2);
+                    n.start.position = vec2(p[0], p[1]);
+                    n.start.rotation = r[0];
+                    n.start.scale = vec2(c[0], c[1]);
+                    // 부모 노드에 Transform2D 가 없으면 맨 위(놓기와 같음)
+                    if (v.parent != Stage::NONE) { nodeGlobal2D(s.nodeView(v.parent).entity, &n.parent); }
+                    gizmo2dNodes.pushBack(n);
+                    remember(v.id, k, "Transform2D", "position");
+                    remember(v.id, k, "Transform2D", "rotation");
+                    remember(v.id, k, "Transform2D", "scale");
+                    primarySlot = k;
+                }
+                if (h == Gizmo2DHandle::PIVOT) {
+                    const char* part = primarySlot != Stage::NONE ? pivotPart2D(s.nodeView(primarySlot).entity) : nullptr;
+                    float pv[2] = { 0, 0 }, sz[2] = { 0, 0 };
+                    if (!part || !numbers(primarySlot, part, "pivot", pv, 2)) {
+                        gizmo2d.endDrag();
+                        gizmo2dNodes.clear();
+                        gizmo2dFields.clear();
+                        return false;
+                    }
+                    const Stage::NodeView v = s.nodeView(primarySlot);
+                    numbers(primarySlot, part, "size", sz, 2);
+                    // 크기 0(텍스처 픽셀 크기)이면 그 부품 항목의 지역 경계에서
+                    if (sz[0] == 0.0f || sz[1] == 0.0f) {
+                        Array<Item2D> its;
+                        nodeItems2D(v.entity, part, &its);
+                        if (!its.empty() && its[0].item->getLocalBoundsKind() == SceneBounds2D::AABB) {
+                            const AABB2D b = its[0].item->getLocalAABB();
+                            if (!b.isEmpty()) {
+                                if (sz[0] == 0.0f) { sz[0] = b.max.x - b.min.x; }
+                                if (sz[1] == 0.0f) { sz[1] = b.max.y - b.min.y; }
+                            }
+                        }
+                    }
+                    pivot2dPart = part;
+                    pivot2dId = v.id;
+                    pivot2dStart = vec2(pv[0], pv[1]);
+                    pivot2dSize = vec2(sz[0], sz[1]);
+                    nodeGlobal2D(v.entity, &pivot2dGlobal);
+                    pivot2dParent = gizmo2dNodes.back().parent;
+                    remember(v.id, primarySlot, part, "pivot");
+                }
+                return true;
+            }
+
+            /// 끄는 동안: 시작부터의 변화를 노드마다 바로(살아 있는 부품). Ctrl 이면 스냅(이동·피벗은 월드 1 단위 — 픽셀 격자).
+            void move2D(const vec2& pixel, bool snapOn) {
+                if (!gizmo2d.dragging() || !doc || !doc->isOpen()) { return; }
+                GizmoSnap snap = settings.snap;
+                snap.move = 1.0f;
+                const Gizmo2DDelta d = gizmo2d.drag(gizmoView2d, pixel, snapOn ? &snap : nullptr);
+                Stage& s = doc->stage();
+                auto set = [&](uint32_t k, const char* part, const char* field, const float* v, uint8_t n) {
+                    StageValue x;
+                    x.kind = StageValue::Kind::NUMBERS;
+                    x.count = n;
+                    for (uint8_t i = 0; i < n; ++i) { x.numbers[i] = double(v[i]); }
+                    s.setField(k, part, field, x, doc->registry(), doc->assets());
+                };
+                if (gizmo2d.active() == Gizmo2DHandle::PIVOT) {
+                    const uint32_t k = s.findId(0, pivot2dId);
+                    if (k == Stage::NONE || !pivot2dPart) { return; }
+                    // 새 원점의 노드 지역 자리 / 크기 = pivot 의 변화, 위치는 부모 공간의 새 원점(그림은 제자리)
+                    Affine2D inv, parentInv;
+                    pivot2dGlobal.inverse(&inv);
+                    pivot2dParent.inverse(&parentInv);
+                    const vec2 l = inv.point(d.pivotTo);
+                    const float np[2] = { pivot2dStart.x + (pivot2dSize.x != 0.0f ? l.x / pivot2dSize.x : 0.0f),
+                                          pivot2dStart.y + (pivot2dSize.y != 0.0f ? l.y / pivot2dSize.y : 0.0f) };
+                    const vec2 pos = parentInv.point(d.pivotTo);
+                    const float pp[2] = { pos.x, pos.y };
+                    set(k, pivot2dPart, "pivot", np, 2);
+                    set(k, "Transform2D", "position", pp, 2);
+                }
+                else {
+                    for (const Gizmo2DNode& g : gizmo2dNodes) {
+                        const uint32_t k = s.findId(0, g.id);
+                        if (k == Stage::NONE) { continue; }
+                        const Gizmo2D::Local l = Gizmo2D::apply(g.start, g.parent, d);
+                        const float p[2] = { l.position.x, l.position.y }, r[1] = { l.rotation }, c[2] = { l.scale.x, l.scale.y };
+                        set(k, "Transform2D", "position", p, 2);
+                        set(k, "Transform2D", "rotation", r, 1);
+                        set(k, "Transform2D", "scale", c, 2);
+                    }
+                }
+                gizmoMoved = true;
+            }
+
+            /// 놓음: 끌기 한 번 = 명령 하나(바뀐 칸만, 여럿이면 묶음 — 3D 기즈모와 같음).
+            void release2D() {
+                const Gizmo2DHandle h = gizmo2d.active();
+                gizmo2d.endDrag();
+                if (doc && doc->isOpen() && gizmoMoved) {
+                    Stage& s = doc->stage();
+                    const char* what = h == Gizmo2DHandle::PIVOT ? "gizmo pivot" : h == Gizmo2DHandle::BODY ? "gizmo move"
+                                     : gizmo2d.mode == GizmoMode::MOVE ? "gizmo move" : gizmo2d.mode == GizmoMode::ROTATE ? "gizmo rotate" : "gizmo scale";
+                    auto group = makeUnique<GroupCommand>(what);
+                    for (const Gizmo2DField& f : gizmo2dFields) {
+                        const uint32_t k = s.findId(0, f.id);
+                        if (k == Stage::NONE) { continue; }
+                        StageValue after;
+                        if (!s.getField(k, f.part, f.field, &after)) { continue; }
+                        bool same = after.kind == f.before.kind && after.count == f.before.count;
+                        for (size_t i = 0; same && i < f.before.count && i < 4; ++i) { same = std::fabs(after.numbers[i] - f.before.numbers[i]) <= 1e-7; }
+                        if (!same) { group->commands.pushBack(makeUnique<SetFieldCommand>(f.id, f.part, f.field, f.before, after)); }
+                    }
+                    if (group->commands.size() == 1) { doc->history().push(std::move(group->commands[0])); }
+                    else if (!group->commands.empty()) { doc->history().push(std::move(group)); }
+                    inspectorDirty = true;
+                }
+                gizmo2dNodes.clear();
+                gizmo2dFields.clear();
+                pivot2dPart = nullptr;
+                gizmoMoved = false;
+            }
+
+            /// 툴 2D 카메라를 선택(없으면 장 전체)의 2D 경계에 맞춤. 맞출 것이 없으면 false.
+            bool frame2D() {
+                if (!doc || !doc->isOpen() || !viewport) { return false; }
+                const Stage& s = doc->stage();
+                vec2 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+                bool any = false;
+                auto extend = [&](const vec2& p) {
+                    lo = vec2(yr::min(lo.x, p.x), yr::min(lo.y, p.y));
+                    hi = vec2(yr::max(hi.x, p.x), yr::max(hi.y, p.y));
+                    any = true;
+                };
+                Array<uint8_t> in(s.nodeSlots(), 0);
+                Array<Item2D> items;
+                vec2 corners[4];
+                for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                    const Stage::NodeView v = s.nodeView(i);
+                    if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                    in[i] = selection.empty() || selection.contains({ v.scope, v.id }) || (v.parent != Stage::NONE && in[v.parent]);
+                    if (!in[i]) { continue; }
+                    items.clear();
+                    nodeItems2D(v.entity, nullptr, &items);
+                    for (const Item2D& it : items) {
+                        if (!itemCorners2D(it, corners)) { continue; }
+                        for (const vec2& c : corners) { extend(c); }
+                    }
+                    Affine2D g;
+                    if (items.empty() && nodeGlobal2D(v.entity, &g)) { extend(g.t); }
+                }
+                return any && camera2d.frame(lo, hi, vec2(float(viewport->pixelWidth()), float(viewport->pixelHeight())));
             }
 
             // ---- RequestHost(spec-17 T7): 요청이 부르는 툴 상태 ----
             StageDoc* stageDoc() override { return doc.get(); }
-            bool humanEditing() const override { return (doc && doc->history().isOpen()) || viewDrag == ViewDrag::GIZMO; }
+            bool humanEditing() const override { return (doc && doc->history().isOpen()) || viewDrag == ViewDrag::GIZMO || viewDrag == ViewDrag::GIZMO2D; }
             void openStage(const String& path, bool create, bool discard, Function<void(bool, const String&)> done) override {
                 // 장 줄과 같은 길(stageWanted — 이번 tick 에 엶)
                 if (discard) { discardArmed = path.clone(); }
@@ -1484,8 +1932,8 @@ namespace yr::tool {
             }
             bool pick(float x, float y, bool ctrl, bool shift, bool alt, Function<void(Selection::Node)> done) override {
                 if (!viewport || !doc || !doc->isOpen() || pickReply) { return false; }
+                pickReply = std::move(done);   // 2D 보기는 pickAt 안에서 바로 답함
                 pickAt(x, y, ctrl, shift, alt);
-                pickReply = std::move(done);
                 activity = yr::max(activity, 8u);
                 return true;
             }
@@ -1502,6 +1950,49 @@ namespace yr::tool {
                 return &camera;
             }
             void frameView() override { frameWanted = true; }
+            bool view2D() const override { return view2d; }
+            /// 2D 보기를 켜고 끕니다. 처음 켤 때(장마다) 툴 2D 카메라를 지금 보이는 장 Camera2D(없으면 원점·1:1)에 맞춥니다.
+            void setView2D(bool on) override {
+                if (on == view2d || viewDrag == ViewDrag::GIZMO) { return; }
+                if (viewDrag == ViewDrag::GIZMO2D) { release2D(); }
+                viewDrag = ViewDrag::NONE;
+                gizmo2d.hover = Gizmo2DHandle::NONE;
+                view2d = on;
+                if (on && doc && doc->isOpen() && camera2dStage != doc->path()) {
+                    camera2dStage = doc->path().clone();
+                    ToolCamera2D::State st;
+                    cmat3 m;
+                    if (view && view->stageCamera2D(&m)) {
+                        const Affine2D a = Affine2D::from(m);
+                        const float k = a.x.length();
+                        if (k > 0.0f && std::isfinite(k)) {
+                            st.zoom = 1.0f / k;
+                            st.position = a.t;
+                        }
+                    }
+                    camera2d.setState(st);
+                }
+                if (auto* c = dynamic_cast<ui::Check*>(root.find("view-2d"))) {
+                    if (c->checked() != on) { c->setChecked(on); }
+                }
+                activity = yr::max(activity, 4u);
+            }
+            ToolCamera2D* viewCamera2D() override { return &camera2d; }
+            bool frameView2D() override { return frame2D(); }
+            bool drag2D(const vec2& from, const vec2& to, bool ctrl, bool shift, bool snap, int mode, String* handle) override {
+                if (!view2d || !viewport || !doc || !doc->isOpen() || viewDrag != ViewDrag::NONE) { return false; }
+                if (mode >= 0 && mode <= 2) { gizmo.mode = GizmoMode(mode); }
+                Gizmo2DHandle h = Gizmo2DHandle::NONE;
+                if (press2D(from, ctrl, shift, false, &h)) {
+                    move2D(to, snap);
+                    release2D();
+                    viewDrag = ViewDrag::NONE;
+                }
+                const char* names[7] = { "none", "x", "y", "center", "ring", "body", "pivot" };
+                *handle = names[size_t(h)];
+                changed();
+                return true;
+            }
             Json logTail(size_t n) override {
                 Json out = Json::array();
                 const size_t from = history.size() > n ? history.size() - n : 0;
@@ -2123,6 +2614,45 @@ namespace yr::tool {
                     const vec2 pixel((ev.pos.x - vr.x) * sx, (ev.pos.y - vr.y) * sy);
                     Window& w = Window::getMainWindow();
                     const bool alt = w.isKeyDown(Key::LEFT_ALT) || w.isKeyDown(Key::RIGHT_ALT);
+                    // 2D 보기(spec-53 J2D-5): 가운데·Alt + 왼쪽 끌기 = 화면 이동, 휠 = 확대, 왼쪽 = 2D 기즈모·몸 끌기·고르기(CPU)
+                    if (view2d) {
+                        const bool ctrl2 = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL);
+                        const bool shift2 = w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT);
+                        if (ev.type == ui::EventType::POINTER_DOWN) {
+                            if (viewDrag != ViewDrag::NONE) { return true; }
+                            if (ev.pointer == -3 || (ev.pointer == -1 && alt)) { viewDrag = ViewDrag::PAN2D; }
+                            else if (ev.pointer == -1) {
+                                press2D(pixel, ctrl2, shift2, alt, nullptr);
+                                if (viewDrag == ViewDrag::NONE) { return true; }
+                            }
+                            if (viewDrag == ViewDrag::NONE) { return false; }
+                            dragPointer = ev.pointer;
+                            dragLast = ev.pos;
+                            return true;
+                        }
+                        if (ev.type == ui::EventType::POINTER_MOVE) {
+                            if (viewDrag == ViewDrag::NONE) {
+                                gizmo2d.hover = gizmo2dShown && view2dValid ? gizmo2d.hit(gizmoView2d, pixel) : Gizmo2DHandle::NONE;
+                                return false;
+                            }
+                            if (ev.pointer != dragPointer) { return false; }
+                            const float dx = (ev.pos.x - dragLast.x) * sx, dy = (ev.pos.y - dragLast.y) * sy;
+                            dragLast = ev.pos;
+                            if (viewDrag == ViewDrag::PAN2D) { camera2d.pan(dx, dy); }
+                            else if (viewDrag == ViewDrag::GIZMO2D) { move2D(pixel, ctrl2); }
+                            return true;
+                        }
+                        if ((ev.type == ui::EventType::POINTER_UP || ev.type == ui::EventType::POINTER_CANCEL) && viewDrag != ViewDrag::NONE && ev.pointer == dragPointer) {
+                            if (viewDrag == ViewDrag::GIZMO2D) { release2D(); }
+                            viewDrag = ViewDrag::NONE;
+                            return true;
+                        }
+                        if (ev.type == ui::EventType::WHEEL) {
+                            camera2d.zoomAt(ev.delta.y, pixel);
+                            return true;
+                        }
+                        return false;
+                    }
                     Ray3D ray;
                     const bool hasRay = viewValid && gizmoView.ray(vec2(pixel.x + 0.5f, pixel.y + 0.5f), &ray);
                     if (ev.type == ui::EventType::POINTER_DOWN) {
@@ -2311,6 +2841,15 @@ namespace yr::tool {
                             *flag = ev.value != 0;
                             if (saved && !headless) { layoutDirty = true; }
                             if (!saved) { viewDrag = ViewDrag::NONE; }
+                            return false;
+                        });
+                    }
+                    // 2D 보기(spec-53 J2D-5)
+                    if (auto* c = dynamic_cast<ui::Check*>(root.find("view-2d"))) {
+                        c->setChecked(view2d);
+                        c->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CHANGE) { return false; }
+                            setView2D(ev.value != 0);
                             return false;
                         });
                     }

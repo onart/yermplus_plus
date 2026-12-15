@@ -10,6 +10,11 @@ stage (built-in "yr:" materials, no textures — the view has no Camera2D, so wo
 J2D-4 (passes and effects) rides along: a LIT shape under a Light2D with the stage's Lighting2D (the view's G-buffer -> Lighting2D -> blend
 chain: lit in A, ambient only once B turns the light's intensity to 0, background untouched around it), and a white rect with a scissor
 that keeps its left half (B clears the scissor -> whole rect).
+J2D-5 (2D view, picking, gizmo) on the reopened stage:
+  D  op.camera2d on (no Camera2D: origin, 1:1), CPU picks (shape, empty spot, a dot node over a shape, the front of two overlapping shapes —
+     the capture agrees), pan/zoom moves the picture and the picks, frame centres the selection, op.drag2d body / X arrow / ring / X
+     scale / snapped move / pivot (picture unchanged) — each one undo step that undo takes back; with the 2D view off the 2D nodes are
+     not picked and op.drag2d is refused.
 
   python tests/tool/stage2d.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12]
 
@@ -295,6 +300,107 @@ def main():
             if b is not None:
                 same = c.w == b.w and c.h == b.h and all(abs(x - y) <= 1 for x, y in zip(c.px, b.px))
                 check(same, "C capture equals B")
+        # ---- D: 2D view, picks, gizmo drags (stage as C reopened it: bar upright, line at y 260)
+        def ref(o):
+            n = o.get("result", {}).get("node") if o.get("ok") else "error"
+            return n["id"] if isinstance(n, dict) else n
+
+        def value(o, part, name):
+            f = field(o["result"], part, name) if o.get("ok") else None
+            return f["value"] if f else None
+
+        def near(v, want, e=1e-3):
+            return isinstance(v, list) and len(v) == len(want) and all(abs(x - y) <= e for x, y in zip(v, want))
+
+        q = lambda i, n: {"id": i, "op": "query.node", "args": {"id": n}}
+        undo = lambda i: {"id": i, "op": "op.undo"}
+        lines = [
+            {"id": 1, "op": "op.camera2d", "args": {"on": True}},
+            {"id": 2, "op": "op.pick", "args": {"x": 120, "y": 100}},
+            {"id": 3, "op": "op.pick", "args": {"x": 20, "y": 20}},
+            {"id": 4, "op": "op.pick", "args": {"x": 225, "y": 160}},
+            {"id": 5, "op": "op.pick", "args": {"x": 240, "y": 170}},
+            {"id": 6, "op": "op.camera2d", "args": {"position": [50, 40], "zoom": 2}},
+            {"id": 7, "op": "op.capture", "args": {"path": "shots/d1.png"}},
+            {"id": 8, "op": "op.pick", "args": {"x": 140, "y": 120}},
+            {"id": 9, "op": "op.camera2d", "args": {"frame": True}},
+            {"id": 10, "op": "op.camera2d", "args": {"position": [0, 0], "zoom": 1}},
+            {"id": 11, "op": "command.apply", "args": {"commands": [
+                {"cmd": "setField", "node": ORB, "part": "Transform2D", "field": "position", "after": [150, 110]}]}},
+            {"id": 12, "op": "op.pick", "args": {"x": 160, "y": 110}},
+            {"id": 13, "op": "op.pick", "args": {"x": 90, "y": 100}},
+            {"id": 14, "op": "op.capture", "args": {"path": "shots/d2.png"}},
+            undo(15),
+            # box selected (13), gizmo at its origin (120, 100), 90 px handles: body, X arrow, ring, X scale end, snapped move, pivot
+            {"id": 16, "op": "op.drag2d", "args": {"from": [90, 120], "to": [100, 125]}},
+            q(17, BOX), undo(18),
+            {"id": 19, "op": "op.drag2d", "args": {"from": [180, 100], "to": [200, 130]}},
+            q(20, BOX), undo(21),
+            {"id": 22, "op": "op.drag2d", "args": {"from": [210, 100], "to": [120, 190], "mode": "rotate"}},
+            q(23, BOX), undo(24),
+            {"id": 25, "op": "op.drag2d", "args": {"from": [210, 100], "to": [255, 100], "mode": "scale"}},
+            q(26, BOX), undo(27),
+            {"id": 28, "op": "op.drag2d", "args": {"from": [180, 100], "to": [193.4, 100], "snap": True, "mode": "move"}},
+            q(29, BOX), undo(30),
+            # pictures without a selection (the gizmo and the selection outline follow the origin)
+            {"id": 31, "op": "op.select", "args": {"nodes": []}},
+            {"id": 32, "op": "op.capture", "args": {"path": "shots/d3.png"}},
+            {"id": 33, "op": "op.select", "args": {"nodes": [{"id": BOX}]}},
+            {"id": 34, "op": "op.drag2d", "args": {"from": [120, 100], "to": [150, 110]}},
+            q(35, BOX),
+            {"id": 36, "op": "op.select", "args": {"nodes": []}},
+            {"id": 37, "op": "op.capture", "args": {"path": "shots/d4.png"}},
+            undo(38), q(39, BOX),
+            {"id": 40, "op": "op.camera2d", "args": {"on": False}},
+            {"id": 41, "op": "op.pick", "args": {"x": 120, "y": 100}},
+            {"id": 42, "op": "op.drag2d", "args": {"from": [90, 120], "to": [100, 125]}},
+        ]
+        code, out, err = batch(lines)
+        check(code in (0, 1) and len(out) == len(lines), "D batch exit %s lines %d %s" % (code, len(out), out[-1:] if out else err[-600:]))
+        bad = [o for o in out[:-1] if not o.get("ok")]
+        check(not bad, "D replies not ok: %s" % bad[:2])
+        if len(out) == len(lines) and not bad:
+            r = out[0]["result"]
+            check(r["on"] is True and r["position"] == [0, 0] and r["zoom"] == 1, "D camera2d on without Camera2D %s" % r)
+            check(ref(out[1]) == BOX, "D pick shape %s" % ref(out[1]))
+            check(ref(out[2]) is None, "D pick empty spot %s" % ref(out[2]))
+            check(ref(out[3]) == LAMP, "D pick dot over a shape %s" % ref(out[3]))
+            check(ref(out[4]) == LIT, "D pick shape beside the dot %s" % ref(out[4]))
+            r = out[5]["result"]
+            check(r["position"] == [50, 40] and r["zoom"] == 2, "D camera2d pan/zoom %s" % r)
+            d1 = Image(os.path.join(project, "shots", "d1.png"))
+            # box world (70..170, 70..130) -> pixels (40..240, 60..180) at zoom 2 from (50, 40)
+            check(d1.share(60, 80, 220, 160, red) > 0.9, "D zoomed box: %.3f" % d1.share(60, 80, 220, 160, red))
+            check(d1.share(60, 40, 220, 55, red) < 0.05, "D nothing red above the zoomed box: %.3f" % d1.share(60, 40, 220, 55, red))
+            check(ref(out[7]) == BOX, "D pick through the zoomed view %s" % ref(out[7]))
+            r = out[8]["result"]
+            cx, cy = r["position"][0] + d1.w * 0.5 / r["zoom"], r["position"][1] + d1.h * 0.5 / r["zoom"]
+            check(r["framed"] is True and abs(cx - 120) < 1 and abs(cy - 100) < 1 and r["zoom"] > 1, "D frame centres the box %s (%.1f, %.1f)" % (r, cx, cy))
+            check(ref(out[11]) == ORB and ref(out[12]) == BOX, "D overlap: front orb %s, box beside it %s" % (ref(out[11]), ref(out[12])))
+            d2 = Image(os.path.join(project, "shots", "d2.png"))
+            check(not red(*d2.at(160, 110)) and red(*d2.at(90, 100)), "D overlap picture: orb drawn over the box %s %s" % (d2.at(160, 110), d2.at(90, 100)))
+            base = out[14]["result"]["position"]
+            check(out[10]["result"]["position"] == base + 1, "D history %s -> %s" % (out[10]["result"]["position"], base))
+            drags = [(15, "body", "Transform2D", "position", [130, 105]), (18, "x", "Transform2D", "position", [140, 100]),
+                     (21, "ring", "Transform2D", "rotation", math.pi / 2), (24, "x", "Transform2D", "scale", [1.5, 1]),
+                     (27, "x", "Transform2D", "position", [133, 100])]
+            for i, h, part, name, want in drags:
+                got = value(out[i + 1], part, name)
+                check(out[i]["result"]["handle"] == h, "D drag %d handle %s" % (i + 1, out[i]["result"]))
+                ok = near(got, want, 1e-4) if isinstance(want, list) else got is not None and abs(got - want) < 1e-4
+                check(ok, "D drag %d %s.%s %s (want %s)" % (i + 1, part, name, got, want))
+                check(out[i + 2]["result"]["position"] == base, "D drag %d is one undo step: %s" % (i + 1, out[i + 2]["result"]))
+            r = out[33]["result"]["handle"]
+            check(r == "pivot", "D pivot handle %s" % r)
+            check(near(value(out[34], "Transform2D", "position"), [150, 110]) and near(value(out[34], "Shape", "pivot"), [0.8, 0.6666667], 1e-4),
+                  "D pivot drag %s %s" % (value(out[34], "Transform2D", "position"), value(out[34], "Shape", "pivot")))
+            d3, d4 = Image(os.path.join(project, "shots", "d3.png")), Image(os.path.join(project, "shots", "d4.png"))
+            diff = max(abs(x - y) for x, y in zip(d3.px, d4.px)) if d3.w == d4.w and d3.h == d4.h else 999
+            check(diff <= 1, "D pivot drag keeps the picture: max diff %d" % diff)
+            check(out[37]["result"]["position"] == base and near(value(out[38], "Transform2D", "position"), [120, 100])
+                  and near(value(out[38], "Shape", "pivot"), [0.5, 0.5]), "D pivot undo %s %s" % (out[37]["result"], value(out[38], "Shape", "pivot")))
+            check(out[39]["result"]["on"] is False and ref(out[40]) is None, "D 2D off: 2D nodes not picked %s" % ref(out[40]))
+            check(not out[41].get("ok"), "D 2D off: drag2d refused %s" % out[41])
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
