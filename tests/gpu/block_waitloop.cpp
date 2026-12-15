@@ -34,7 +34,6 @@
 #   endif
 #   include <windows.h>
 #elif defined(YR_PLATFORM_ANDROID)
-#   include <game-activity/native_app_glue/android_native_app_glue.h>
 #   include <jni.h>
 #   include <time.h>
 #   include <dirent.h>
@@ -429,19 +428,19 @@ namespace yr {
                     return {};
                 });
 #elif defined(YR_PLATFORM_ANDROID)
-                android_app* app = static_cast<android_app*>(detail::androidApp());
-                JavaVM* vm = app ? app->activity->vm : nullptr;
-                pool.post([this, now, vm, app]() -> variant8 {
+                // 앱용 공개 다리(yr_gui.h yr::android — E1)로: 작업 스레드에서 JniScope 가 붙이고 뗌.
+                pool.post([this, now]() -> variant8 {
                     const TimePoint at = now + INPUT_DELAY;
                     while(!stopHelpers.load() && TimePoint::now() < at) sleepFor(Duration::ms(5));
                     if(stopHelpers.load()) return {};
                     bool posted = false;
-                    JNIEnv* env = nullptr;
-                    if(vm && vm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {
+                    android::JniScope j;
+                    JNIEnv* env = j.env;
+                    if(env && android::activity()) {
                         // Instrumentation 주입은 INJECT_EVENTS 권한이 있어야 합니다(2026-12-09 S23 SecurityException). 그래서 MainActivity.yrTestKey 가
                         // UI 스레드에서 액티비티에 KeyEvent 를 보냅니다 — 실제 키와 같은 Java(dispatchKeyEvent) → GameActivity → 글루(루퍼 깨움) 길이고,
                         // 커널·InputDispatcher 만 건너뜁니다. 지연에는 UI 스레드로 넘기는 몫이 들어갑니다.
-                        jobject act = app->activity->javaGameActivity;
+                        jobject act = android::activity();
                         jclass cls = env->GetObjectClass(act);
                         jmethodID send = cls ? env->GetMethodID(cls, "yrTestKey", "(I)V") : nullptr;
                         if(send) {
@@ -460,7 +459,6 @@ namespace yr {
                             if(u) env->ReleaseStringUTFChars(msg, u);
                             if(env->ExceptionCheck()) env->ExceptionClear();
                         }
-                        vm->DetachCurrentThread();
                     }
                     if(!posted) { inputFailed.store(true); Context::wake(); }
                     return {};

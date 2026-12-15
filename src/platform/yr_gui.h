@@ -20,6 +20,13 @@
 #include "../core/yr_ticket_vector.h"
 #include "../math/yr_math.h"
 
+#if defined(YR_PLATFORM_ANDROID)
+// <jni.h> 의 JavaVM·JNIEnv·jobject 와 같은 타입(앞 선언만 — 쓰는 쪽이 <jni.h> 를 넣음).
+struct _JavaVM;
+struct _JNIEnv;
+class _jobject;
+#endif
+
 namespace yr {
 
     /// 플랫폼 공통 키 코드. 값이 0 부터 빈틈없이 이어져 상태 배열의 인덱스로 바로 씁니다.
@@ -393,6 +400,34 @@ namespace yr {
     /// "중단"/"계속" 단추, "다시 보지 않기" 체크(이 실행에서 같은 파일:줄은 다시 띄우지 않음 — 로그는 계속). 여러 스레드의 창은 차례로 하나씩.
     /// "중단"이면 true(호출 자리에서 트랩).
     bool showDebugAlertDialog(const char* file, int line, const char* func, const char* text);
+#endif
+
+#if defined(YR_PLATFORM_ANDROID)
+    /// 앱용 android 다리(JNI — 앱 요청 E1). 진입점이 받은 GameActivity 의 것이라 창이 생기기 전에도 씁니다(진입점 전이면 nullptr).
+    /// 권한·다른 앱으로 열기·저장소 목록처럼 엔진이 감싸지 않은 Java API 를 앱이 직접 부를 때 씁니다.
+    namespace android {
+        /// 프로세스의 JavaVM(<jni.h> 의 JavaVM*).
+        _JavaVM* javaVM();
+        /// GameActivity 의 Java 객체(<jni.h> 의 jobject, 전역 참조 — 액티비티가 쥐므로 놓지 않음). 클래스 로더·Context 로 씁니다.
+        _jobject* activity();
+
+        /// 이 스레드의 JNIEnv 를 쥡니다. 붙어 있지 않았으면 붙이고 끝에 뗍니다. 지역 참조는 틀(PushLocalFrame(32)) 안에서 만들어
+        /// 나갈 때 한꺼번에 놓습니다(android_main·작업 스레드는 Java 로 돌아가지 않아 지역 참조가 저절로 풀리지 않음). 끝에 남은
+        /// 예외는 지웁니다. env 가 nullptr 이면 붙지 못한 것(진입점 전 포함). 엔진 안의 JNI 도 이것을 씁니다.
+        class JniScope {
+        public:
+            JniScope();
+            ~JniScope();
+            /// 예외가 났으면 지우고 true.
+            bool failed();
+            _JNIEnv* env{};
+        private:
+            bool attached = false;
+            bool framed = false;
+            JniScope(const JniScope&) = delete;
+            JniScope& operator=(const JniScope&) = delete;
+        };
+    }
 #endif
 
     class pWindow{

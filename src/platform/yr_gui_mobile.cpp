@@ -390,38 +390,40 @@ namespace yr {
         w.selectionEnd = st->selection.end;
     }
 
-    /// 이 스레드의 JNIEnv. 붙어 있지 않으면 붙였다가 뗍니다. 지역 참조는 틀(PushLocalFrame) 안에서 만들고 나갈 때 한꺼번에 놓습니다
-    /// (android_main 스레드는 Java 로 돌아가지 않아 지역 참조가 저절로 풀리지 않음). 남은 예외는 지웁니다.
-    class JniScope {
-        public:
-            JniScope(){
-                JavaVM* vm = gui.app->activity->vm;
-                if(vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED){
-                    if(vm->AttachCurrentThread(&env, nullptr) != JNI_OK){ env = nullptr; return; }
-                    attached = true;
-                }
-                if(env && env->PushLocalFrame(32) != 0){ env->ExceptionClear(); framed = false; }
-                else framed = env != nullptr;
-            }
-            ~JniScope(){
-                if(!env) return;
-                if(env->ExceptionCheck()) env->ExceptionClear();
-                if(framed) env->PopLocalFrame(nullptr);
-                if(attached) gui.app->activity->vm->DetachCurrentThread();
-            }
-            /// 예외가 났으면 지우고 true.
-            bool failed(){
-                if(!env->ExceptionCheck()) return false;
-                env->ExceptionClear();
-                return true;
-            }
-            JNIEnv* env{};
-        private:
-            bool attached = false;
-            bool framed = false;
-            JniScope(const JniScope&) = delete;
-            JniScope& operator=(const JniScope&) = delete;
-    };
+    // ---- 앱용 android 다리(yr_gui.h, 앱 요청 E1) ----
+    _JavaVM* android::javaVM(){
+        return gui.app && gui.app->activity ? gui.app->activity->vm : nullptr;
+    }
+
+    _jobject* android::activity(){
+        return gui.app && gui.app->activity ? gui.app->activity->javaGameActivity : nullptr;
+    }
+
+    android::JniScope::JniScope(){
+        JavaVM* vm = javaVM();
+        if(!vm) return;
+        if(vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED){
+            if(vm->AttachCurrentThread(&env, nullptr) != JNI_OK){ env = nullptr; return; }
+            attached = true;
+        }
+        if(env && env->PushLocalFrame(32) != 0){ env->ExceptionClear(); framed = false; }
+        else framed = env != nullptr;
+    }
+
+    android::JniScope::~JniScope(){
+        if(!env) return;
+        if(env->ExceptionCheck()) env->ExceptionClear();
+        if(framed) env->PopLocalFrame(nullptr);
+        if(attached) javaVM()->DetachCurrentThread();
+    }
+
+    bool android::JniScope::failed(){
+        if(!env->ExceptionCheck()) return false;
+        env->ExceptionClear();
+        return true;
+    }
+
+    using android::JniScope;
 
     static void windowCloseCallback(){
         gui.closed = true;
