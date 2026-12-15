@@ -63,10 +63,12 @@ namespace yr {
     // android_main 스레드의 루퍼. Context::wake 가 아무 스레드에서 ALooper_wake 로 깨웁니다(gui 는 창을 부술 때 통째로 비워서 따로 둠).
     static std::atomic<ALooper*> mainLooper{nullptr};
     // glue 의 소프트 키보드 글 콜백(Java UI 스레드)은 깃발(textInputState)만 세우고 루퍼를 깨우지 않습니다(games-activity 3.0.5).
-    // 창이 있는 동안 감싸서 루퍼를 깨웁니다.
+    // 창이 있는 동안 감싸서 루퍼를 깨웁니다. 실제 키보드 글은 callbacks->onTextInputEvent 가 아니라 GameTextInput 에 든 사본을 부릅니다
+    // (GameActivity 가 onCreate 때 그 주소를 GameTextInput_setEventCallback 으로 복사, 맥락은 activity) — 그래서 그쪽에 다시 등록합니다.
+    // callbacks 만 바꿔 끼우던 때는 이 함수가 불리지 않아 다음 터치 전까지 글이 안 보였습니다(앱 요청 E4, YRExplorer 기기 확인).
     static void (*glueTextInputEvent)(GameActivity*, const GameTextInputState*) = nullptr;
-    static void textInputEventWake(GameActivity* activity, const GameTextInputState* state){
-        if(glueTextInputEvent) glueTextInputEvent(activity, state);
+    static void textInputEventWake(void* context, const GameTextInputState* state){
+        if(glueTextInputEvent) glueTextInputEvent(static_cast<GameActivity*>(context), state);
         detail::wakeNextTick(WakeReason::INPUT);
         if(ALooper* l = mainLooper.load(std::memory_order_acquire)) ALooper_wake(l);
     }
@@ -154,8 +156,9 @@ namespace yr {
         }
         
         gui.app->onAppCmd = nullptr;
-        if(gui.app->activity->callbacks->onTextInputEvent == textInputEventWake){
-            gui.app->activity->callbacks->onTextInputEvent = glueTextInputEvent;
+        if(glueTextInputEvent){   // GameTextInput 의 사본을 glue 의 것으로 되돌림(위 textInputEventWake)
+            GameTextInput_setEventCallback(GameActivity_getTextInput(gui.app->activity),
+                reinterpret_cast<GameTextInputEventCallback>(glueTextInputEvent), gui.app->activity);
         }
         glueTextInputEvent = nullptr;
 #if defined(YR_USE_GLES3)
@@ -535,9 +538,10 @@ namespace yr {
 #endif
         gui.app->onAppCmd = onAppCmd;
         // 소프트 키보드 글이 잠든 대기 루프를 깨우게(spec-49 EL, 위 textInputEventWake). 키보드는 창이 생긴 뒤에야 뜨므로 여기서 바꿔도 UI 스레드와 겹치지 않습니다.
-        if(gui.app->activity->callbacks->onTextInputEvent != textInputEventWake){
+        // glue 의 것은 callbacks 에 그대로 있습니다(GameActivity 가 onCreate 때 복사해 간 것과 같은 주소).
+        if(!glueTextInputEvent){
             glueTextInputEvent = gui.app->activity->callbacks->onTextInputEvent;
-            gui.app->activity->callbacks->onTextInputEvent = textInputEventWake;
+            GameTextInput_setEventCallback(GameActivity_getTextInput(gui.app->activity), textInputEventWake, gui.app->activity);
         }
         android_app_set_motion_event_filter(gui.app, nullptr); // 터치 외 입력 받음
         // 마우스 휠 축은 기본으로 꺼져 있습니다(X, Y 만 켜져 있음).
