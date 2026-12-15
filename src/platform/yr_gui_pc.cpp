@@ -810,6 +810,8 @@ namespace yr {
         getSize(width, height);
     }
 
+    int Window::getSoftKeyboardHeight() const { return 0; }
+
     bool Window::setSize(int width, int height){
         if(!p || width <= 0 || height <= 0 || WV->fullscreen.active()) return false;
         GLFWwindow* h = WV->handle;

@@ -315,6 +315,11 @@ namespace yr {
             void showSoftKeyboard();
             /// 소프트 키보드를 내립니다. windows·linux 는 아무 일도 하지 않습니다.
             void hideSoftKeyboard();
+            /// 창 아래에서 소프트 키보드가 덮는 높이(px, 창 좌표 — 앱 요청 E6). 내려가 있으면 0. android 는 GameActivity 창 insets 의
+            /// IME 종류 아래 변이라 키보드 밑의 내비 바까지 듭니다(getSafeArea 의 아래 여백과 겹침 — 둘 중 큰 쪽을 비키면 됨).
+            /// getSafeArea 처럼 pollEvents 에서 갱신되는 사본이고(키보드가 오르내리면 그 tick 이 깸) 바뀜 콜백은 없습니다.
+            /// 창 높이로 자르고, 표면이 없으면 0. windows·linux·web 은 늘 0(모바일 브라우저 키보드는 아직 모름).
+            int getSoftKeyboardHeight() const;
         public:
             // ---- 시스템 파일 고르기 ----
             // 콜백은 **바로 부르지 않고** 뒤의 pollEvents 안에서 부릅니다. 요청이 겹치면 들어온 차례로 하나씩 고릅니다.

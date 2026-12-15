@@ -878,6 +878,7 @@ namespace yr {
         *y = 0;
         getSize(width, height);
     }
+    int Window::getSoftKeyboardHeight() const { return 0; }
     bool Window::setSize(int, int){ return false; }
     bool Window::setRect(int, int, int, int){ return false; }
     bool Window::setDecorated(bool){ return false; }

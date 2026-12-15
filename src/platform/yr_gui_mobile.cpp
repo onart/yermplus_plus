@@ -28,6 +28,7 @@ namespace yr {
         int width, height;
         // 창 insets(px, 변마다 systemBars ∪ displayCutout). INSETS_CHANGED·표면 붙음·크기 바뀜 때 읽음(getSafeArea).
         int insetLeft = 0, insetTop = 0, insetRight = 0, insetBottom = 0;
+        int insetIme = 0;   // 소프트 키보드(IME insets 의 아래 변, px — getSoftKeyboardHeight, E6)
         bool active = false; // =true
         bool minimized = false; // APP_CMD_STOP ~ START. 화면에서 완전히 사라진 동안
         bool closed = false;
@@ -203,6 +204,9 @@ namespace yr {
         gui.insetTop = bars.top > cutout.top ? bars.top : cutout.top;
         gui.insetRight = bars.right > cutout.right ? bars.right : cutout.right;
         gui.insetBottom = bars.bottom > cutout.bottom ? bars.bottom : cutout.bottom;
+        ARect ime{};
+        GameActivity_getWindowInsets(gui.app->activity, GAMECOMMON_INSETS_TYPE_IME, &ime);
+        gui.insetIme = ime.bottom;
     }
 
     /// lo <= v <= hi 를 비교 하나로. 부호 없는 뺄셈이라 v 가 lo 보다 작으면 큰 수가 되어 걸러집니다. lo <= hi 여야 합니다.
@@ -1003,6 +1007,12 @@ namespace yr {
         *y = t;
         *width = r - l;
         *height = b - t;
+    }
+    int Window::getSoftKeyboardHeight() const {
+        int w = 0, h = 0;
+        getSize(&w, &h);
+        if(w == 0 || h == 0 || gui.insetIme <= 0) return 0;
+        return gui.insetIme > h ? h : gui.insetIme;
     }
     bool Window::setSize(int, int){ return false; }
     bool Window::setRect(int, int, int, int){ return false; }
