@@ -21,6 +21,7 @@
 //   transformPoint·transformDir·projectPoint 행렬로 점(w = 1)·방향(w = 0)을 옮김, 원근 나눗셈 판.
 //   floatToHalf·halfToFloat 반정밀도(f16) 변환. srgbToLinear·linearToSrgb sRGB 전달 함수.
 // 투영·뷰 행렬(카메라)은 yr_projection.h 에 있습니다.
+// 벡터의 min·max 는 여기(칸마다), 스칼라 min·max·clamp 는 ../core/yr_algorithm.h 에 있습니다(이 헤더는 끌어오지 않음 — 쓰는 쪽이 include).
 //
 // 좌표 규약(엔진 전체).
 //   3D  왼손, Y-up, 카메라 앞 +Z(화면 오른쪽 +X, 위 +Y, 안쪽 +Z). 월드·뷰 공간 모두 같습니다.
