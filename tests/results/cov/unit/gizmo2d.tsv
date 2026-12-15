@@ -1,0 +1,22 @@
+# testrec_cov=1	test=unit/gizmo2d	tree=9b9dcf954f5ce4d20c0802d0d665d91cee784b18	commit=be29b08e7656bf8af2311024f416ac69e1d4b6b4
+# files=19
+path	kind	blob	hit	funcs
+src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_transform.h	whole	20f1e6618c269b32552e22d66f0a8baf3099504b	-	-
+src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
+src/math/yr_math.h	whole	c224e9fa215b8f3af590000a0667bc352dda84be	-	-
+src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
+src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
+src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
+tests/unit/gizmo2d/build.bat	whole	411d7151759e88f999598834785a265111c90e22	-	-
+tests/unit/gizmo2d/test_gizmo2d.cpp	whole	7713104225cc8bd4d75222991e8511c43af3997c	-	-
+tool/ouroboros/yr_tool_camera.cpp	whole	5988ac0377af269dfd0bed19390e95abc81baa06	-	-
+tool/ouroboros/yr_tool_camera.h	whole	b8f8b2728e892694dd99f3c1e8ef0ea36f3bb4b5	-	-
+tool/ouroboros/yr_tool_gizmo.h	whole	478632f2f6b978397bda75f8ba54437815f3188d	-	-
+tool/ouroboros/yr_tool_gizmo2d.cpp	whole	7fd2b06c744cbf792ba4e5f25815ab3d21550550	-	-
+tool/ouroboros/yr_tool_gizmo2d.h	whole	cf683a228aaab4d3846550cb58f0ec2aa56fa8d1	-	-

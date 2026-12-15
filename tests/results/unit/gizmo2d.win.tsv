@@ -1,0 +1,5 @@
+# testrec=1	test=unit/gizmo2d	platform=win	suite=c5566210be90
+# own=4ce236d0fdb8	tree=9b9dcf954f5ce4d20c0802d0d665d91cee784b18	commit=be29b08e7656bf8af2311024f416ac69e1d4b6b4	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-15T20:58:33	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	2444	9b9dcf954f5c	be29b08e7656+	2026-12-15
