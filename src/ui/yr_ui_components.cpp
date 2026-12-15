@@ -420,9 +420,10 @@ namespace yr::ui {
         place_ = ValuePlace::END;
         show_ = ValueShow::ALWAYS;
         valueWidth_ = 48;
+        valueEdit_ = true;
         const Document* doc = root() ? root()->document() : nullptr;
         for (const char* name : { "min", "max", "step", "thumb-width", "fill-color", "thumb-color", "fill-image", "thumb-image", "value-place", "value-show",
-                                  "value-width" }) {
+                                  "value-width", "value-edit" }) {
             const StringView n = name;
             const StringView v = property(n, &found);
             if (!found) { continue; }
@@ -446,6 +447,10 @@ namespace yr::ui {
                 if (v == "always") { show_ = ValueShow::ALWAYS; }
                 else if (v == "active") { show_ = ValueShow::ACTIVE; }
                 else if (v == "never") { show_ = ValueShow::NEVER; }
+                else { bad = true; }
+            }
+            else if (n == "value-edit") {
+                if (v == "true" || v == "false") { valueEdit_ = v == "true"; }
                 else { bad = true; }
             }
             else if (n == "fill-color" || n == "thumb-color") {
@@ -662,6 +667,7 @@ namespace yr::ui {
         if (event.type == EventType::NAVIGATE) {
             if (event.target != this) { return false; }
             if (event.navigation == Navigation::CONFIRM) {
+                if (!valueEdit_) { return false; }
                 beginEdit();
                 return true;
             }
@@ -683,12 +689,12 @@ namespace yr::ui {
                 if (event.target != this) { return false; }
                 // end 칸을 누름 → 입력 모드(끌기 아님).
                 if (place_ == ValuePlace::END && local && l.x >= bx + bw) {
-                    beginEdit();
+                    if (valueEdit_) { beginEdit(); }
                     return true;
                 }
                 const double now = TimePoint::now().sinceEpoch().seconds();
-                // 마우스: 0.4 초 안에 두 번 누르면 입력 모드.
-                if (event.pointer < 0) {
+                // 마우스: 0.4 초 안에 두 번 누르면 입력 모드. value-edit 가 거짓이면 둘 다 보지 않음(보통 끌기).
+                if (valueEdit_ && event.pointer < 0) {
                     if (lastPress_ >= 0 && now - lastPress_ < 0.4) {
                         lastPress_ = -1;
                         beginEdit();
@@ -697,7 +703,7 @@ namespace yr::ui {
                     lastPress_ = now;
                 }
                 // 터치: 길게 누르기 후보(뗄 때 봄).
-                else {
+                else if (valueEdit_) {
                     longPress_ = true;
                     pressTime_ = now;
                     pressPos_ = event.pos;

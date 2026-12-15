@@ -38,6 +38,8 @@
 //     누른 뒤 뗌(누른 자리로 옮긴 값은 되돌림) / 포커스 중 CONFIRM 이면 입력 모드: 안에 input(클래스 value-input — end 면 칸에, 아니면 내용
 //     상자를 채움)을 만들고 포커스, 클래스 editing. Enter·포커스 잃음은 확정(범위로 자르고 step 에 맞춤, 못 읽으면 그대로, 바뀌면 CHANGE),
 //     Escape 는 취소. 마우스·터치는 포인터 번호(마우스 -1)로 가립니다(플랫폼으로 고르지 않음).
+//     value-edit  false 면 직접 입력을 끕니다(기본 true): end 칸을 눌러도 아무 일 없고, 두 번·길게 누름은 보통 끌기, CONFIRM 은 먹지
+//     않습니다. 이미 입력 중이면 그 입력은 끝날 때까지 갑니다.
 // progress  진행 막대. min·max·value, fill-color·fill-image(막대 왼쪽부터 값만큼).
 //   값 글: slider 와 같은 속성(value-place 기본 inside — thumb 는 채움 끝 위), 더해 percent  true 면 (value − min)/(max − min) × 100 에 "%"
 //   (precision 이 없으면 0). active 는 hover 일 때. 직접 입력은 없음.
@@ -268,6 +270,7 @@ namespace yr::ui {
         ValuePlace place_ = ValuePlace::END;
         ValueShow show_ = ValueShow::ALWAYS;
         float valueWidth_ = 48;
+        bool valueEdit_ = true;   // value-edit: 직접 입력 길을 여는지(E7)
         String formatted_;
         TextField* field_ = nullptr;
         /// 마우스 두 번 누름(시각, 초 — 음수면 없음)·터치 길게 누름(누른 시각·자리·누르기 전 값, 아직 후보인지).

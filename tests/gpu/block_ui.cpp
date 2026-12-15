@@ -475,6 +475,42 @@ namespace yr {
                     if (vinside->editing()) { fail("short touch is not edit"); }
                     vinside->setValue(0.0f);
                 }
+                // ⑦ value-edit="false"(E7): end 칸 누름·CONFIRM·마우스 두 번·터치 길게 누름 모두 입력 모드가 아님. 두 번·길게는 보통 끌기.
+                {
+                    for (ui::Slider* s : { vend, vthumb, vinside }) { s->setProperty("value-edit", "false"); }
+                    root.update();
+                    const ui::Rect r = vend->rect();
+                    const vec2 cell(r.x + r.width - 10, r.y + r.height * 0.5f);
+                    root.pointerMove(-1, cell);
+                    root.pointerDown(-1, cell);
+                    root.pointerUp(-1, cell);
+                    root.update();
+                    if (vend->editing() || vend->value() != 5.0f) { fail("no edit: end cell"); }
+                    root.setFocus(vend);
+                    root.navigate(ui::Navigation::CONFIRM);
+                    root.update();
+                    if (vend->editing()) { fail("no edit: confirm"); }
+                    root.setFocus(nullptr);
+                    const vec2 c = center(vthumb);
+                    root.pointerMove(-1, c);
+                    root.pointerDown(-1, c);
+                    root.pointerUp(-1, c);
+                    root.pointerDown(-1, c);
+                    root.pointerUp(-1, c);
+                    root.update();
+                    if (vthumb->editing()) { fail("no edit: double click"); }
+                    const vec2 ci = center(vinside);
+                    root.pointerDown(5, ci);
+                    const float moved = vinside->value();
+                    sleepFor(Duration::ms(550));
+                    root.pointerUp(5, ci);
+                    root.update();
+                    if (vinside->editing() || vinside->value() != moved || moved == 0.0f) { fail("no edit: long press drags"); }
+                    for (ui::Slider* s : { vend, vthumb, vinside }) { s->setProperty("value-edit", "true"); }
+                    vthumb->setValue(0.25f);
+                    vinside->setValue(0.0f);
+                    root.update();
+                }
                 // ⑥ active: hover 일 때만(그림 검사는 hover 없는 끝 상태에서 글이 없음을 봄).
                 root.pointerMove(-1, center(vinside));
                 if (!vinside->hasClass("hover")) { fail("hover"); }
