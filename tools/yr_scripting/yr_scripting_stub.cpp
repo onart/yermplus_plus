@@ -38,6 +38,8 @@ namespace yrs {
             bool boolean(bool val) override {
                 if (!frames_.empty() && frames_.back().key == StringView("isImplicit") && val) { frames_.back().implicit = true; }
                 if (!frames_.empty() && frames_.back().key == StringView("completeDefinition") && val) { frames_.back().complete = true; }
+                if (!frames_.empty() && frames_.back().key == StringView("isBitfield") && val) { frames_.back().bitfield = true; }
+                if (!frames_.empty() && frames_.back().key == StringView("explicitlyDeleted") && val) { frames_.back().deleted = true; }
                 return true;
             }
             bool number_integer(number_integer_t val) override {
@@ -59,9 +61,17 @@ namespace yrs {
                 else if (f.isDecl && f.key == StringView("name")) { f.name = String(v); }
                 else if (f.isDecl && f.key == StringView("access")) { f.access = String(v); }
                 else if (f.isDecl && f.key == StringView("tagUsed")) { f.tag = String(v); }
+                else if (f.isDecl && f.key == StringView("storageClass")) { f.storage = String(v); }
+                else if (f.isDecl && f.key == StringView("id")) { f.id = String(v); }
+                else if (f.role == StringView("decl") && f.key == StringView("id")) { f.declId = String(v); }
+                else if (f.role == StringView("decl") && f.key == StringView("kind")) { f.declKind = String(v); }
                 else if (f.key == StringView("qualType") && f.role == StringView("type") && frames_.size() >= 2) {
                     Frame& parent = frames_[frames_.size() - 2];
                     if (parent.isDecl && parent.qualType.empty()) { parent.qualType = String(v); }
+                }
+                else if (f.key == StringView("desugaredQualType") && f.role == StringView("type") && frames_.size() >= 2) {
+                    Frame& parent = frames_[frames_.size() - 2];
+                    if (parent.isDecl && parent.desugared.empty()) { parent.desugared = String(v); }
                 }
                 return true;
             }
@@ -75,6 +85,7 @@ namespace yrs {
             }
             bool key(string_t& val) override {
                 if (!frames_.empty()) { frames_.back().key = String(val.data(), val.size()); }
+                if (!frames_.empty() && frames_.back().isDecl && StringView(val.data(), val.size()) == StringView("defaultArg")) { frames_.back().hasDefault = true; }
                 return true;
             }
             bool end_object() override {
@@ -85,6 +96,15 @@ namespace yrs {
                     frames_.back().file = file_.clone();
                     frames_.back().line = line_;
                     frames_.back().hasLoc = true;
+                }
+                if (!f.isDecl && f.role == StringView("decl") && f.declKind == StringView("ClassTemplateSpecializationDecl")) {
+                    // 인스턴스 별칭(YRS_I<k>)의 타입이 가리키는 특수화(그 안 멤버의 owner 를 나중에 이름으로 바꿈)
+                    for (size_t i = frames_.size(); i-- > 0;) {
+                        if (frames_[i].isDecl && frames_[i].kind == StringView("TypeAliasDecl")) {
+                            if (frames_[i].name.view().startsWith("YRS_I") && frames_[i].specId.empty()) { frames_[i].specId = f.declId.clone(); }
+                            break;
+                        }
+                    }
                 }
                 if (f.isDecl) {
                     // 템플릿 정의: 안쪽 record 의 completeDefinition 을 바깥 ClassTemplateDecl 로(frames_ 끝은 "inner" 배열)
@@ -129,8 +149,16 @@ namespace yrs {
             struct Frame {
                 String role, key;
                 bool isDecl = false, isArray = false, implicit = false, hasLoc = false, complete = false;
+                /// FieldDecl 비트 칸 / YR_SCRIPT_OUTSIDE(안쪽 AnnotateAttr 가 닫힐 때 표시).
+                bool bitfield = false, outside = false;
+                /// = delete 한 함수(부를 수 없음 — 남기지 않음).
+                bool deleted = false;
+                /// 템플릿 인자 선언에 기본값이 있음 / 템플릿에 기본값 없는 인자가 있음.
+                bool hasDefault = false, paramNoDefault = false;
                 uint32_t line = 0;
-                String kind, name, access, tag, file, qualType;
+                String kind, name, access, tag, file, qualType, storage;
+                /// 선언 id·desugaredQualType(별칭)·"decl" 참조 객체의 id·kind·인스턴스 별칭이 가리키는 특수화 id.
+                String id, desugared, declId, declKind, specId;
                 /// record 안에서 지금까지의 접근(AccessSpecDecl 가 바꿈 — 비면 tag 기본: class 는 private, 그 밖은 public).
                 String current;
             };
@@ -157,11 +185,45 @@ namespace yrs {
                     }
                     return;
                 }
+                if (kind == "TemplateTypeParmDecl" || kind == "NonTypeTemplateParmDecl" || kind == "TemplateTemplateParmDecl") {
+                    // 기본값 없는 템플릿 인자: 바로 위 템플릿 선언에 표시(인자가 모두 기본값인 메서드 템플릿만 name<> 로 받음)
+                    if (!f.hasDefault) {
+                        for (size_t i = frames_.size(); i-- > 0;) {
+                            if (frames_[i].isDecl) {
+                                frames_[i].paramNoDefault = true;
+                                break;
+                            }
+                        }
+                    }
+                    return;
+                }
+                if (kind == "AnnotateAttr") {
+                    // YR_SCRIPT_OUTSIDE(엔진 꼬리표는 이것 하나라 글은 보지 않음): 바로 위 선언에
+                    for (size_t i = frames_.size(); i-- > 0;) {
+                        if (frames_[i].isDecl) {
+                            frames_[i].outside = true;
+                            break;
+                        }
+                    }
+                    return;
+                }
+                if (kind == "TypeAliasDecl" && f.name.view().startsWith("YRS_I")) {
+                    // 생성기가 덧붙인 인스턴스 별칭(번역 단위 안 — 대상 헤더 밖)
+                    Instance in;
+                    in.index = uint32_t(std::strtoul(f.name.cStr() + 5, nullptr, 10));
+                    in.specId = f.specId.clone();
+                    in.spelling = f.desugared.empty() ? f.qualType.clone() : f.desugared.clone();
+                    instances_.pushBack(std::move(in));
+                    return;
+                }
                 const bool type = kind == "CXXRecordDecl" || kind == "ClassTemplateDecl" || kind == "EnumDecl" || kind == "TypeAliasDecl" ||
                                   kind == "TypedefDecl" || kind == "TypeAliasTemplateDecl";
                 const bool function = kind == "FunctionDecl" || kind == "FunctionTemplateDecl";
                 const bool method = kind == "CXXMethodDecl";
-                if (!type && !function && !method) { return; }
+                const bool field = kind == "FieldDecl";
+                if (!type && !function && !method && !field) { return; }
+                if (field && f.bitfield) { return; }
+                if ((function || method) && f.deleted) { return; }
                 if (f.implicit || f.name.empty() || f.name[0] == '_' || !f.hasLoc) { return; }
                 const int32_t target = targetOf(f.file);
                 if (target < 0) { return; }
@@ -172,6 +234,13 @@ namespace yrs {
                 for (const Frame& a : frames_) {
                     if (a.isDecl && a.kind != StringView("TranslationUnitDecl") && a.kind != StringView("LinkageSpecDecl")) { decls.pushBack(&a); }
                 }
+                // 인자가 모두 기본값인 메서드 템플릿(template<class Gate = void> void f(…)): 템플릿 선언을 건너 보통 메서드처럼(name<> 로 부름)
+                bool defaulted = false;
+                if (method && decls.size() >= 2 && decls[decls.size() - 1]->kind == StringView("FunctionTemplateDecl")) {
+                    if (decls[decls.size() - 1]->paramNoDefault) { return; }
+                    decls.popBack();
+                    defaulted = true;
+                }
                 for (size_t i = 0; i < decls.size(); ++i) {
                     const Frame& a = *decls[i];
                     if (a.kind == StringView("NamespaceDecl")) {
@@ -180,24 +249,57 @@ namespace yrs {
                         scope += "::";
                         continue;
                     }
-                    if (method && i + 1 == decls.size() && a.kind == StringView("CXXRecordDecl")) {
+                    const bool spec = a.kind == StringView("ClassTemplateSpecializationDecl");
+                    if ((method || field || (spec && kind == "TypeAliasDecl")) && i + 1 == decls.size() && (a.kind == StringView("CXXRecordDecl") || spec)) {
                         owner = &a;
+                        continue;
+                    }
+                    // 특수화(인스턴스)는 바깥 ClassTemplateDecl 안에 있음
+                    if (a.kind == StringView("ClassTemplateDecl") && i + 2 == decls.size() && decls[i + 1]->kind == StringView("ClassTemplateSpecializationDecl")) {
                         continue;
                     }
                     return;   // 함수 안·record 안(메서드 밖)·템플릿 안은 남기지 않음
                 }
-                if (method) {
-                    if (!owner || owner->implicit || owner->name.empty()) { return; }
+                if (owner) {
+                    if (owner->implicit || owner->name.empty()) { return; }
                     const StringView access = !f.access.empty() ? f.access.view()
                                             : !owner->current.empty() ? owner->current.view()
                                             : owner->tag == StringView("class") ? StringView("private") : StringView("public");
                     if (access != "public") { return; }
+                    // 특수화 멤버의 owner 는 "#<id>" — makeStub 이 인스턴스 이름으로 바꾸거나 버림
+                    const String ownerName = owner->kind == StringView("ClassTemplateSpecializationDecl") ? String("#") + owner->id.view() : scope + owner->name.view();
+                    if (!method && !field) {
+                        // 특수화 안 멤버 별칭(using Vec = …): 대상은 풀린 타입
+                        StubType t;
+                        t.name = ownerName + "::" + f.name.view();
+                        t.kind = "alias";
+                        t.complete = true;
+                        t.target = f.desugared.empty() ? f.qualType.clone() : f.desugared.clone();
+                        t.header = spellings_[size_t(target)].clone();
+                        t.file = slashed(f.file);
+                        t.line = f.line;
+                        out_->types.pushBack(std::move(t));
+                        return;
+                    }
+                    if (field) {
+                        StubField fd;
+                        fd.owner = ownerName.clone();
+                        fd.name = f.name.clone();
+                        fd.type = f.qualType.clone();
+                        fd.file = slashed(f.file);
+                        fd.line = f.line;
+                        out_->fields.pushBack(std::move(fd));
+                        return;
+                    }
                     StubFunction fn;
-                    fn.owner = scope + owner->name.view();
+                    fn.owner = ownerName.clone();
                     fn.name = f.name.clone();
                     fn.type = f.qualType.clone();
                     fn.file = slashed(f.file);
                     fn.line = f.line;
+                    fn.isStatic = f.storage == StringView("static");
+                    fn.outside = f.outside || owner->outside;
+                    fn.defaultedTemplate = defaulted;
                     out_->functions.pushBack(std::move(fn));
                     return;
                 }
@@ -208,6 +310,7 @@ namespace yrs {
                     fn.type = f.qualType.clone();
                     fn.file = slashed(f.file);
                     fn.line = f.line;
+                    fn.outside = f.outside;
                     out_->functions.pushBack(std::move(fn));
                     return;
                 }
@@ -217,7 +320,9 @@ namespace yrs {
                         if (f.complete) {
                             t.file = slashed(f.file);
                             t.line = f.line;
+                            t.complete = true;
                         }
+                        t.outside = t.outside || f.outside;
                         return;
                     }
                 }
@@ -227,6 +332,10 @@ namespace yrs {
                 t.file = slashed(f.file);
                 t.line = f.line;
                 t.isTemplate = kind == "ClassTemplateDecl" || kind == "TypeAliasTemplateDecl";
+                // enum·별칭은 늘 완전(별칭의 대상은 따로), record 는 정의가 보일 때
+                t.complete = f.complete || kind == "EnumDecl" || kind == "TypeAliasDecl" || kind == "TypedefDecl";
+                t.outside = f.outside;
+                if (kind == "TypeAliasDecl" || kind == "TypedefDecl") { t.target = f.qualType.clone(); }
                 if (kind == "EnumDecl") { t.kind = "enum"; }
                 else if (kind == "TypeAliasDecl" || kind == "TypedefDecl" || kind == "TypeAliasTemplateDecl") { t.kind = "alias"; }
                 else if (f.tag == StringView("union")) { t.kind = "union"; }
@@ -235,9 +344,21 @@ namespace yrs {
                 out_->types.pushBack(std::move(t));
             }
 
+        public:
+            /// 인스턴스 별칭 YRS_I<index> 가 가리킨 특수화.
+            struct Instance {
+                uint32_t index = 0;
+                String specId;
+                /// 풀린 C++ 이름("yr::Transform<3, yr::Affine::AFFINE>").
+                String spelling;
+            };
+            const Array<Instance>& instances() const { return instances_; }
+
+        private:
             const Array<String>& targets_;
             const Array<String>& spellings_;
             Stub* out_;
+            Array<Instance> instances_;
             Array<Frame> frames_;
             String file_;
             uint32_t line_ = 0;
@@ -270,6 +391,7 @@ namespace yrs {
                 else { spellings.pushBack(std::move(slashed)); }
                 targets.pushBack(key.clone());
             }
+            text += a.extraSource.view();
             std::ofstream f(tu, std::ios::binary | std::ios::trunc);
             f.write(text.data(), std::streamsize(text.size()));
             if (!f) {
@@ -295,10 +417,57 @@ namespace yrs {
         Stub stub;
         stub.name = a.name.clone();
         bool parsed = false;
+        Array<AstReader::Instance> instances;
         {
             std::ifstream in(fs::u8path(ast.cStr()), std::ios::binary);
             AstReader reader(targets, spellings, &stub);
             parsed = in && nlohmann::json::sax_parse(in, &reader);
+            for (const AstReader::Instance& i : reader.instances()) {
+                AstReader::Instance c;
+                c.index = i.index;
+                c.specId = i.specId.clone();
+                c.spelling = i.spelling.clone();
+                instances.pushBack(std::move(c));
+            }
+        }
+        // 특수화 멤버("#<id>…")를 인스턴스 이름(a.instances[k])으로, 짝이 없는 특수화(헤더가 스스로 쓴 것)는 버림
+        {
+            auto rename = [&](String* name) -> bool {
+                if (name->empty() || (*name)[0] != '#') { return true; }
+                const size_t sep = name->view().find(StringView("::"));
+                const StringView id = name->view().substr(1, (sep == StringView::NPOS ? name->size() : sep) - 1);
+                for (const AstReader::Instance& i : instances) {
+                    if (i.specId == id && i.index < a.instances.size()) {
+                        *name = a.instances[i.index] + (sep == StringView::NPOS ? StringView() : name->view().substr(sep));
+                        return true;
+                    }
+                }
+                return false;
+            };
+            Array<StubType> types;
+            for (StubType& t : stub.types) {
+                if (rename(&t.name)) { types.pushBack(std::move(t)); }
+            }
+            for (const AstReader::Instance& i : instances) {
+                if (i.index >= a.instances.size() || i.specId.empty()) { continue; }
+                StubType t;
+                t.name = a.instances[i.index].clone();
+                t.kind = "class";
+                t.complete = true;
+                t.target = i.spelling.clone();   // 인스턴스: 풀린 C++ 이름(생성기는 이름 그대로 씀 — 적어 둠)
+                types.pushBack(std::move(t));
+            }
+            stub.types = std::move(types);
+            Array<StubFunction> functions;
+            for (StubFunction& f : stub.functions) {
+                if (rename(&f.owner)) { functions.pushBack(std::move(f)); }
+            }
+            stub.functions = std::move(functions);
+            Array<StubField> fields;
+            for (StubField& f : stub.fields) {
+                if (rename(&f.owner)) { fields.pushBack(std::move(f)); }
+            }
+            stub.fields = std::move(fields);
         }
         fs::remove(fs::u8path(ast.cStr()), ec);
         if (!parsed) {
@@ -317,6 +486,9 @@ namespace yrs {
             o["header"] = t.header.cStr();
             o["file"] = t.file.cStr();
             o["line"] = int64_t(t.line);
+            if (t.complete) { o["complete"] = true; }
+            if (t.outside) { o["outside"] = true; }
+            if (!t.target.empty()) { o["target"] = t.target.cStr(); }
             types.pushBack(std::move(o));
         }
         j["types"] = std::move(types);
@@ -328,9 +500,23 @@ namespace yrs {
             o["type"] = f.type.cStr();
             o["file"] = f.file.cStr();
             o["line"] = int64_t(f.line);
+            if (f.isStatic) { o["static"] = true; }
+            if (f.defaultedTemplate) { o["defaulted"] = true; }
+            if (f.outside) { o["outside"] = true; }
             functions.pushBack(std::move(o));
         }
         j["functions"] = std::move(functions);
+        yr::Json fields = yr::Json::array();
+        for (const StubField& f : stub.fields) {
+            yr::Json o = yr::Json::object();
+            o["owner"] = f.owner.cStr();
+            o["name"] = f.name.cStr();
+            o["type"] = f.type.cStr();
+            o["file"] = f.file.cStr();
+            o["line"] = int64_t(f.line);
+            fields.pushBack(std::move(o));
+        }
+        j["fields"] = std::move(fields);
         const String text = j.dump(1) + "\n";
         std::ofstream o(out, std::ios::binary | std::ios::trunc);
         o.write(text.data(), std::streamsize(text.size()));
@@ -369,6 +555,9 @@ namespace yrs {
             t.header = o["header"].isString() ? String(o["header"].asString()) : String();
             t.file = o["file"].isString() ? String(o["file"].asString()) : String();
             t.line = o["line"].isInteger() ? uint32_t(o["line"].asInt64()) : 0;
+            t.complete = o["complete"].isBool() && o["complete"].asBool();
+            t.outside = o["outside"].isBool() && o["outside"].asBool();
+            t.target = o["target"].isString() ? String(o["target"].asString()) : String();
             out->types.pushBack(std::move(t));
         }
         const yr::Json& functions = j["functions"];
@@ -380,7 +569,21 @@ namespace yrs {
             f.type = o["type"].isString() ? String(o["type"].asString()) : String();
             f.file = o["file"].isString() ? String(o["file"].asString()) : String();
             f.line = o["line"].isInteger() ? uint32_t(o["line"].asInt64()) : 0;
+            f.isStatic = o["static"].isBool() && o["static"].asBool();
+            f.defaultedTemplate = o["defaulted"].isBool() && o["defaulted"].asBool();
+            f.outside = o["outside"].isBool() && o["outside"].asBool();
             out->functions.pushBack(std::move(f));
+        }
+        const yr::Json& fields = j["fields"];
+        for (size_t i = 0; fields.isArray() && i < fields.size(); ++i) {
+            const yr::Json& o = fields.at(i);
+            StubField f;
+            f.owner = o["owner"].isString() ? String(o["owner"].asString()) : String();
+            f.name = o["name"].isString() ? String(o["name"].asString()) : String();
+            f.type = o["type"].isString() ? String(o["type"].asString()) : String();
+            f.file = o["file"].isString() ? String(o["file"].asString()) : String();
+            f.line = o["line"].isInteger() ? uint32_t(o["line"].asInt64()) : 0;
+            out->fields.pushBack(std::move(f));
         }
         return true;
     }

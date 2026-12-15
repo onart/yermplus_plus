@@ -8,7 +8,7 @@ rem   build.bat mut       like release; the mutation runner sets SCRIPTING_SRC t
 rem                       and FRONT_SRC to a mutated copy of src\script (the front end the engine shares, spec-51 JR3)
 rem Build units (JIb): stubs with the real clang-cl (YR_SCRIPTING_CLANG, else the Visual Studio LLVM component), the generator per unit
 rem (units\project.yrproject: core, play), test_scripting_units, and the boundary check (a stale play header must not compile against
-rem a core regenerated from units\variant).
+rem a core regenerated from units\variant), then the engine API drift check (src\script\gen against a fresh --api run, spec-51 JR4).
 rem Engine dependency objs are built once into build\unit\scripting\MODE\deps (ECS, assets, log) and deps_tool (generator core);
 rem the stage sources are rebuilt every time (like unit\stage).
 
@@ -53,7 +53,7 @@ if not exist "%OUT%\deps\done.txt" (
 
 rem 1) generator and the in-process front test (SCRIPTING_SRC + FRONT_SRC)
 if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_api.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 if not exist "%OUT%\front\" mkdir "%OUT%\front"
 cl %FLAGS% /MP /Fe:"%OUT%\front\test_scripting_front.exe" /Fo:"%OUT%\front\\" /Fd:"%OUT%\front\\" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%ROOT%\src\core" "%~dp0test_scripting_front.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 set "FAILED=0"
@@ -109,4 +109,27 @@ findstr /c:"C2338" "%UOUT%\variant\stale.log" | findstr /c:"Pad" >nul || (
     set "FAILED=1"
 )
 if "%FAILED%"=="0" echo OK: boundary static_assert stops the stale header
+
+rem 5) drift (spec-51 JR4): the engine API tables committed in src\script\gen must equal a fresh --api run over the current headers
+set "AOUT=%OUT%\api"
+if exist "%AOUT%\" rmdir /s /q "%AOUT%"
+"%TOOL%" --api --clang "%CLANG%" --src "%ROOT%\src" --out "%AOUT%\gen" --work "%AOUT%\work" > "%OUT%\api.log" 2>&1 || (
+    echo FAIL api: yr_scripting --api failed, see %OUT%\api.log
+    exit /b 1
+)
+set "DRIFT=0"
+for %%F in ("%ROOT%\src\script\gen\*.cpp") do (
+    fc /b "%%F" "%AOUT%\gen\%%~nxF" >nul 2>nul || (
+        echo FAIL api drift: %%~nxF differs from a fresh --api run - regenerate src\script\gen
+        set "DRIFT=1"
+    )
+)
+for %%F in ("%AOUT%\gen\*.cpp") do (
+    if not exist "%ROOT%\src\script\gen\%%~nxF" (
+        echo FAIL api drift: %%~nxF is new - regenerate src\script\gen
+        set "DRIFT=1"
+    )
+)
+if "%DRIFT%"=="1" set "FAILED=1"
+if "%DRIFT%"=="0" echo OK: src\script\gen matches a fresh --api run
 exit /b %FAILED%

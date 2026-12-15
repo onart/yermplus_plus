@@ -20,6 +20,12 @@ namespace yrs {
         /// class·struct·union·enum·alias.
         String kind;
         bool isTemplate = false;
+        /// 정의가 보임(앞선 선언만이면 false — 크기를 모름).
+        bool complete = false;
+        /// 바깥(파일·네트워크·프로세스 등)에 닿음 — 선언 자리 YR_SCRIPT_OUTSIDE(spec-51 JR4). 「모드」 기본 표가 뺌.
+        bool outside = false;
+        /// 별칭(alias)의 대상 qualType(spec-51 JR4 — 해석 단위가 별칭을 풂).
+        String target;
         /// 정의한 헤더를 넣는 꼴(--spell-root 아래면 그 기준 상대 경로, 아니면 '/' 로 쓴 절대 경로).
         String header;
         /// 선언 자리(정의가 있으면 정의 — LSP 정의로 가기, JId): '/' 로 쓴 clang 경로·1 부터 줄(모르면 빈 글·0).
@@ -37,6 +43,23 @@ namespace yrs {
         /// 선언 자리(LSP 정의로 가기, JId).
         String file;
         uint32_t line = 0;
+        /// static 메서드(spec-51 JR4 — 굽기는 안 씀).
+        bool isStatic = false;
+        /// YR_SCRIPT_OUTSIDE(자신 또는 메서드면 그 record).
+        bool outside = false;
+        /// 템플릿 인자가 모두 기본값인 메서드 템플릿(name<> 로 부름 — spec-51 JR4).
+        bool defaultedTemplate = false;
+    };
+
+    /// 공개 데이터 칸(spec-51 JR4 — 해석 단위가 C++ 값의 칸 타입을 알아야 함. 굽기는 안 씀). 비트 칸·static 은 남기지 않음.
+    struct StubField {
+        /// record 의 온 이름.
+        String owner;
+        String name;
+        /// clang qualType("float").
+        String type;
+        String file;
+        uint32_t line = 0;
     };
 
     struct Stub {
@@ -44,6 +67,7 @@ namespace yrs {
         String name;
         Array<StubType> types;
         Array<StubFunction> functions;
+        Array<StubField> fields;
     };
 }
 

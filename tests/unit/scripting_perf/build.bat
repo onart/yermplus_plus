@@ -30,7 +30,7 @@ if not exist "%OUT%\deps\done.txt" (
 
 rem 1) generator
 if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SRC%" /I"%ROOT%\src\script" /I"%ROOT%\src\core" "%SRC%\yr_scripting.cpp" "%ROOT%\src\script\yr_script_front.cpp" "%ROOT%\src\script\yr_script_check.cpp" "%SRC%\yr_scripting_emit.cpp" "%SRC%\yr_scripting_lsp.cpp" "%SRC%\yr_scripting_project.cpp" "%SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SRC%" /I"%ROOT%\src\script" /I"%ROOT%\src\core" "%SRC%\yr_scripting.cpp" "%SRC%\yr_scripting_api.cpp" "%ROOT%\src\script\yr_script_front.cpp" "%ROOT%\src\script\yr_script_check.cpp" "%SRC%\yr_scripting_emit.cpp" "%SRC%\yr_scripting_lsp.cpp" "%SRC%\yr_scripting_project.cpp" "%SRC%\yr_scripting_stub.cpp" "%OUT%\deps_tool\*.obj" || exit /b 1
 
 rem 2) math stub (clang-cl) and the unit perf
 set "CLANG=%YR_SCRIPTING_CLANG%"

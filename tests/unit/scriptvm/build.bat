@@ -38,6 +38,6 @@ if not exist "%OUT%\deps\done.txt" (
 )
 
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_vm.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src\core" "%~dp0test_script_vm.cpp" "%VM_SRC%\yr_script_vm.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_vm.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src\core" "%~dp0test_script_vm.cpp" "%VM_SRC%\yr_script_vm.cpp" "%ROOT%\src\script\yr_script_api.cpp" "%OUT%\deps\*.obj" || exit /b 1
 "%OUT%\test\test_script_vm.exe"
 exit /b %ERRORLEVEL%

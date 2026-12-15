@@ -142,7 +142,78 @@ namespace yr {
             uint16_t vm = 0;
             bool costly = false;
             bool ok = false;
+            /// 엔진 C++ 타입인데 기본 생성이 없음.
+            bool noDefault = false;
         };
+
+        /// 엔진 API 를 스텁으로 옮긴 표(spec-51 JR4): unit.stubs[i] ↔ 모듈 modules[i], 그 함수·칸 k ↔ 모듈 표 번호.
+        struct NativeTables {
+            const ScriptApi* api = nullptr;
+            Array<const ScriptApiModule*> modules;
+            Array<Array<uint32_t>> functions;
+            Array<Array<uint32_t>> fields;
+        };
+
+        /// 권한이 연 모듈의 표를 스텁으로(검사가 이름·시그니처를 맞댐). core(Entity)는 스텁이 아님 — 컴파일러가 바로 찾음.
+        void buildStubs(const ScriptApi& api, const ScriptPermissions& perm, Unit* u, NativeTables* n) {
+            n->api = &api;
+            for (uint32_t mi = 0; mi < api.moduleCount(); mi++) {
+                const ScriptApiModule& m = api.module(mi);
+                if (StringView(m.name) == "core" || !perm.moduleOpen(StringView(m.name))) { continue; }
+                yrs::Stub st;
+                st.name = String(m.name);
+                Array<uint32_t> functions, fields;
+                auto removedType = [&](StringView name) {
+                    for (uint32_t k = 0; k < m.typeCount; k++) {
+                        if (StringView(m.types[k].name) != name) { continue; }
+                        return ((m.types[k].flags & ScriptApiType::OUTSIDE) != 0 && !perm.outside) || perm.symbolRemoved(name);
+                    }
+                    return false;
+                };
+                for (uint32_t k = 0; k < m.typeCount; k++) {
+                    const ScriptApiType& t = m.types[k];
+                    if (removedType(StringView(t.name))) { continue; }
+                    yrs::StubType ty;
+                    ty.name = String(t.name);
+                    ty.kind = String(t.kind);
+                    ty.complete = true;
+                    ty.outside = (t.flags & ScriptApiType::OUTSIDE) != 0;
+                    ty.target = String(t.target);
+                    st.types.pushBack(static_cast<yrs::StubType&&>(ty));
+                }
+                for (uint32_t k = 0; k < m.functionCount; k++) {
+                    const ScriptApiFunction& f = m.functions[k];
+                    const StringView owner(f.owner);
+                    // 연결 함수가 없는 줄(칸 꼴에 못 드는 반환·인자 — 템플릿이 nullptr 를 줌)은 없는 것과 같음
+                    if (!f.thunk || ((f.flags & ScriptApiFunction::OUTSIDE) != 0 && !perm.outside)) { continue; }
+                    if (owner.empty() ? perm.symbolRemoved(StringView(f.name)) : (removedType(owner) || perm.symbolRemoved((String(owner) + "::" + f.name).view()))) {
+                        continue;
+                    }
+                    yrs::StubFunction sf;
+                    sf.owner = String(owner);
+                    sf.name = String(f.name);
+                    sf.type = String(f.type);
+                    sf.isStatic = (f.flags & ScriptApiFunction::STATIC) != 0;
+                    sf.outside = (f.flags & ScriptApiFunction::OUTSIDE) != 0;
+                    st.functions.pushBack(static_cast<yrs::StubFunction&&>(sf));
+                    functions.pushBack(k);
+                }
+                for (uint32_t k = 0; k < m.fieldCount; k++) {
+                    const ScriptApiField& f = m.fields[k];
+                    if (removedType(StringView(f.owner)) || perm.symbolRemoved((String(f.owner) + "::" + f.name).view())) { continue; }
+                    yrs::StubField sf;
+                    sf.owner = String(f.owner);
+                    sf.name = String(f.name);
+                    sf.type = String(f.type);
+                    st.fields.pushBack(static_cast<yrs::StubField&&>(sf));
+                    fields.pushBack(k);
+                }
+                u->stubs.pushBack(static_cast<yrs::Stub&&>(st));
+                n->modules.pushBack(&m);
+                n->functions.pushBack(static_cast<Array<uint32_t>&&>(functions));
+                n->fields.pushBack(static_cast<Array<uint32_t>&&>(fields));
+            }
+        }
 
         /// 자리: 프레임 칸(slot)의 값 또는 포인터 칸(slot)이 가리키는 값 — 둘 다 byte 오프셋을 더함.
         struct Place {
@@ -180,7 +251,7 @@ namespace yr {
 
         class Gen {
         public:
-            Gen(Unit* unit, Array<yrs::Diag>* diags) : u_(unit), diags_(diags) {}
+            Gen(Unit* unit, Array<yrs::Diag>* diags, const NativeTables* natives) : u_(unit), diags_(diags), n_(natives) {}
 
             bool run(ScriptModule* out, uint64_t hash) {
                 b_.setSourceHash(hash);
@@ -196,7 +267,8 @@ namespace yr {
                 for (uint32_t f = 0; f < u_->functions.size(); f++) {
                     funcIndex_[f] = NONE;
                     const Function& fn = u_->functions[f];
-                    if (fn.hook != Function::Hook::NONE) { continue; }   // 수명 훅은 JR5
+                    // 수명 훅(Entity 인자)은 엔진 표가 있을 때만 "Part::update" 로 짓기만 함 — 엔진이 부르는 길은 JR5
+                    if (fn.hook != Function::Hook::NONE && !n_) { continue; }
                     if (fn.owner != NONE && !declInfo_[fn.owner].ok) { continue; }
                     String name = fn.owner == NONE ? fn.name.clone() : u_->decls[fn.owner].name + "::" + fn.name.view();
                     uint32_t params = fn.owner == NONE ? 0 : 1;
@@ -291,7 +363,10 @@ namespace yr {
                                 ti.costly = true;
                                 ti.ok = true;
                                 break;
-                            case Builtin::ENTITY: notInterpreted(file, line, column, "Entity"); break;
+                            case Builtin::ENTITY:
+                                if (n_) { ti = nativeInfo(StringView("yr::Entity"), file, line, column); }
+                                else { notInterpreted(file, line, column, "Entity"); }
+                                break;
                         }
                         break;
                     case Ty::Kind::ENUM: ti = enumInfo(t.ref); break;
@@ -304,10 +379,20 @@ namespace yr {
                     case Ty::Kind::LAMBDA:
                         if (closureType(t.ref)) { ti = lambdaType_[t.ref]; }
                         break;
-                    case Ty::Kind::CPP: notInterpreted(file, line, column, String("C++ 타입 '") + t.cpp.view() + "'"); break;
+                    case Ty::Kind::CPP:
+                        if (n_) { ti = nativeInfo(t.cpp.view(), file, line, column); }
+                        else { notInterpreted(file, line, column, String("C++ 타입 '") + t.cpp.view() + "'"); }
+                        break;
                     case Ty::Kind::ASSET: notInterpreted(file, line, column, "애셋 칸"); break;
-                    case Ty::Kind::HANDLE: notInterpreted(file, line, column, "부품 핸들"); break;
-                    case Ty::Kind::UNKNOWN: notInterpreted(file, line, column, "C++ 값"); break;
+                    case Ty::Kind::HANDLE:
+                        // 빌트인 부품 핸들 = (부품 종류(타입에 있음), Entity) — 값은 Entity
+                        if (n_ && t.ref == NONE) { ti = nativeInfo(StringView("yr::Entity"), file, line, column); }
+                        else { notInterpreted(file, line, column, t.ref == NONE ? StringView("부품 핸들") : StringView("스크립트 부품 핸들(JR5)")); }
+                        break;
+                    case Ty::Kind::UNKNOWN:
+                        if (n_) { error(file, line, column, "타입을 모르는 C++ 값입니다(엔진 표에 없는 타입이거나 시그니처를 못 읽는 함수·칸) — 해석 단위에서 쓸 수 없습니다"); }
+                        else { notInterpreted(file, line, column, "C++ 값"); }
+                        break;
                     default: error(file, line, column, "값 타입이 아닙니다"); break;
                 }
                 return ti;
@@ -348,6 +433,235 @@ namespace yr {
             bool enumSigned(uint32_t decl) const {
                 const yrs::IntType t = u_->decls[decl].underlying;
                 return t == yrs::IntType::NONE || t == yrs::IntType::INT8 || t == yrs::IntType::INT16 || t == yrs::IntType::INT32 || t == yrs::IntType::INT64;
+            }
+
+            // ================================================================ 엔진(spec-51 JR4)
+            /// 이름의 엔진 타입(연 모듈 → core). 없으면 nullptr.
+            const ScriptApiType* apiTypeOf(StringView name, StringView* module) const {
+                if (!n_) { return nullptr; }
+                for (const ScriptApiModule* m : n_->modules) {
+                    for (uint32_t k = 0; k < m->typeCount; k++) {
+                        if (StringView(m->types[k].name) == name) {
+                            *module = StringView(m->name);
+                            return &m->types[k];
+                        }
+                    }
+                }
+                const ScriptApiType* t = n_->api->findType(StringView("core"), name);
+                if (t) { *module = StringView("core"); }
+                return t;
+            }
+            TypeInfo nativeInfo(StringView name, uint32_t file, uint32_t line, uint32_t column) {
+                TypeInfo ti;
+                StringView module;
+                const ScriptApiType* t = apiTypeOf(name, &module);
+                if (!t) {
+                    error(file, line, column, String("엔진 표에 없는 C++ 타입 '") + name + "'");
+                    return ti;
+                }
+                if ((t->flags & ScriptApiType::VALUE) == 0) {
+                    error(file, line, column, String("C++ 타입 '") + name + "' 는 값으로 담을 수 없습니다(복사·대입·파괴가 안 됨) — 포인터 칸·부품으로만 닿습니다");
+                    return ti;
+                }
+                ti.size = t->size;
+                ti.align = t->align;
+                ti.vm = b_.apiType(module, *t);
+                ti.costly = t->ops != nullptr;
+                ti.noDefault = (t->flags & ScriptApiType::DEFAULT) == 0;
+                ti.ok = true;
+                return ti;
+            }
+            /// 검사가 고른 엔진 함수·칸(stubs[s] 의 k 번째).
+            const ScriptApiFunction& apiFunction(uint32_t s, uint32_t k) const { return n_->modules[s]->functions[n_->functions[s][k]]; }
+            const ScriptApiField& apiField(uint32_t s, uint32_t k) const { return n_->modules[s]->fields[n_->fields[s][k]]; }
+            /// core 모듈의 함수(Entity).
+            const ScriptApiFunction* coreFunction(StringView owner, StringView name) const {
+                const ScriptApiModule* m = n_ ? n_->api->findModule(StringView("core")) : nullptr;
+                for (uint32_t k = 0; m && k < m->functionCount; k++) {
+                    if (StringView(m->functions[k].owner) == owner && StringView(m->functions[k].name) == name) { return &m->functions[k]; }
+                }
+                return nullptr;
+            }
+            /// 빌트인 부품 cpp 의 부품 표 번호(PGET·PHAS). 등록표에 없으면 알림.
+            uint32_t partIndex(StringView cpp, const Expr& x) {
+                StringView module;
+                const ScriptApiType* t = apiTypeOf(cpp, &module);
+                ScriptPartGet get = nullptr;
+                void* context = nullptr;
+                if (!t || !n_->api->findPart(*t, &get, &context)) {
+                    error(x, String("부품 '") + cpp + "' 를 찾을 등록표가 없습니다(ScriptApi 의 registry 에 빌트인 부품을 등록하십시오)");
+                    return 0;
+                }
+                return b_.part(module, cpp, get, context);
+            }
+            /// 핸들 식이 가리키는 부품 객체 포인터 칸(떨어졌으면 그 부름 중단).
+            uint16_t handleObject(uint32_t e, uint32_t line) {
+                const uint32_t part = partIndex(u_->exprs[e].type.cpp.view(), u_->exprs[e]);
+                const uint16_t entity = address(e);
+                const uint16_t d = alloc(1);
+                emit(Op::PGET, d, entity, part, line);
+                return d;
+            }
+            /// 받는 식(메서드의 self·칸의 객체)의 포인터 칸.
+            uint16_t objectPointer(uint32_t e, uint32_t line) {
+                if (u_->exprs[e].type.kind == Ty::Kind::HANDLE) { return handleObject(e, line); }
+                return pointerTo(isLvalue(e) ? place(e) : materialize(e), line);
+            }
+            /// 엔진 칸(MEMBER — 검사가 고름)의 자리. 포인터 칸은 따라감(null 이면 중단).
+            Place nativeField(uint32_t e) {
+                const Expr& x = u_->exprs[e];
+                const uint32_t line = x.line;
+                const uint16_t obj = objectPointer(x.a, line);
+                const uint32_t ref = b_.field(StringView(n_->modules[x.nativeStub]->name), apiField(x.nativeStub, x.nativeItem));
+                const uint16_t d = alloc(1);
+                emit(Op::NFIELD, d, obj, ref, line);
+                Place p;
+                p.frame = false;
+                p.slot = d;
+                if (x.fieldPointer) {
+                    const uint16_t q = alloc(1);
+                    emit(Op::LDB, q, d, uint32_t(sizeof(void*)), line);
+                    emit(Op::PCHECK, q, 0, 0, line);
+                    p.slot = q;
+                }
+                return p;
+            }
+            /// 받는 식이 부작용 없는 사슬(이름·칸)인지 — 인자 뒤에 풀어도 같음.
+            bool pureChain(uint32_t e) const {
+                const Expr& x = u_->exprs[e];
+                if (x.kind == Expr::Kind::NAME) { return true; }
+                if (x.kind == Expr::Kind::MEMBER) { return pureChain(x.a); }
+                return false;
+            }
+            /// 식 안에 부르기가 있는지(쓰기 참조만 보면 refOnly).
+            bool containsCall(uint32_t e, bool refOnly) const {
+                if (e == NONE) { return false; }
+                const Expr& x = u_->exprs[e];
+                if (x.kind == Expr::Kind::LAMBDA) { return false; }
+                if (x.kind == Expr::Kind::CALL && (!refOnly || (x.nativeStub != NONE && x.nativeRetRef))) { return true; }
+                if (containsCall(x.a, refOnly) || containsCall(x.b, refOnly) || containsCall(x.c, refOnly)) { return true; }
+                for (uint32_t a : x.args) {
+                    if (containsCall(a, refOnly)) { return true; }
+                }
+                return false;
+            }
+            /// 쓰기 참조(포인터 칸) 반환을 자리로 쓰는 부르기.
+            bool refCall(uint32_t e) const {
+                const Expr& x = u_->exprs[e];
+                return x.kind == Expr::Kind::CALL && x.nativeStub != NONE && x.nativeRetRef;
+            }
+            /// 검사는 싸다고 보지만(복사) VM 에서는 비싼 값(Entity·빌트인 부품 핸들): 옮기지 않은 자리에서 읽으면 복사.
+            static bool copiedCostly(const Ty& t) { return isBuiltin(t, Builtin::ENTITY) || t.kind == Ty::Kind::HANDLE; }
+
+            /// 엔진 함수 f(모듈 module)를 부름. selfExpr 은 메서드의 받는 식(NONE 이면 함수·static). 인자는 왼쪽부터 셈, 받는 쪽은 사슬이면
+            /// 인자 뒤에 풂(엔진 포인터가 인자 셈 동안 낡지 않게). 결과 칸(void 면 0). retRef 면 그 칸이 포인터(null 이면 중단).
+            uint16_t nativeInvoke(const Expr& x, StringView module, const ScriptApiFunction& f, uint32_t selfExpr, const Array<uint32_t>& args,
+                                  const Array<uint8_t>& refs, const Ty& ret, bool retRef) {
+                const uint32_t line = x.line;
+                uint16_t selfPtr = 0xFFFF;
+                if (selfExpr != NONE && !pureChain(selfExpr)) {
+                    if (containsCall(selfExpr, true)) {
+                        for (uint32_t a : args) {
+                            if (containsCall(a, false)) {
+                                error(x, "받는 쪽이 엔진의 쓰기 참조인 동안 인자에서 다시 부를 수 없습니다 — 받는 쪽이나 인자를 지역에 먼저 담으십시오");
+                                return 0;
+                            }
+                        }
+                    }
+                    selfPtr = objectPointer(selfExpr, line);
+                }
+                // 칸 배치(yr_script_api.h scriptArgSlot)
+                Array<uint32_t> offs;
+                Array<TypeInfo> infos;
+                uint32_t at = selfExpr != NONE ? 1 : 0;
+                for (uint32_t i = 0; i < args.size(); i++) {
+                    const bool r = i < refs.size() && refs[i] != 0;
+                    TypeInfo ti;
+                    if (r) {
+                        ti.size = 8;
+                        ti.align = 8;
+                        ti.ok = true;
+                    }
+                    else { ti = typeInfo(u_->exprs[args[i]].type, x.file, line, x.column); }
+                    if (!ti.ok) { return 0; }
+                    at = scriptArgSlot(at, ti.align);
+                    offs.pushBack(at);
+                    at += r ? 1 : slotsOf(ti.size);
+                    infos.pushBack(ti);
+                }
+                const uint32_t argSlots = at;
+                TypeInfo ri;
+                uint32_t retSlots = 0;
+                if (ret.kind != Ty::Kind::VOID) {
+                    if (retRef) { retSlots = 1; }
+                    else {
+                        ri = typeInfo(ret, x.file, line, x.column);
+                        if (!ri.ok) { return 0; }
+                        retSlots = slotsOf(ri.size);
+                    }
+                }
+                if (top_ & 1) { alloc(1); }
+                const uint16_t base = uint16_t(top_);
+                const uint32_t span = argSlots > retSlots ? argSlots : retSlots;
+                alloc(span == 0 ? 1 : span);
+                const uint32_t tempMark = uint32_t(temps_.size());
+                // 인자를 부를 자리에 바로 지음(비싼 값은 연결 함수가 파괴 — 그때까지 파괴 표로 지킴)
+                Array<ScriptField> costly;
+                Array<uint32_t> costlyStart;
+                for (uint32_t i = 0; i < args.size(); i++) {
+                    const uint32_t a = args[i];
+                    const uint16_t slot = uint16_t(base + offs[i]);
+                    if (i < refs.size() && refs[i] != 0) {
+                        const uint16_t ptr = pointerTo(place(a), line);
+                        emit(Op::MOV, slot, ptr, 0, line);
+                        continue;
+                    }
+                    Place p;
+                    p.slot = slot;
+                    if (infos[i].costly) {
+                        if (isLvalue(a) && !u_->exprs[a].move) {
+                            // 산 값(지역·칸·인자)은 복사해 넘김(const T&·값 인자 — C++ 와 같음)
+                            const uint16_t src = address(a);
+                            const uint16_t dst = pointerTo(p, line);
+                            emit(Op::VCOPY, dst, src, infos[i].vm, line);
+                        }
+                        else { constructAt(a, p, u_->exprs[a].type); }
+                        ScriptField c;
+                        c.offset = offs[i];
+                        c.type = infos[i].vm;
+                        costly.pushBack(c);
+                        costlyStart.pushBack(here());
+                    }
+                    else { constructAt(a, p, u_->exprs[a].type); }
+                }
+                if (!ok_) { return 0; }
+                if (selfExpr != NONE) {
+                    if (selfPtr == 0xFFFF) { selfPtr = objectPointer(selfExpr, line); }
+                    emit(Op::MOV, base, selfPtr, 0, line);
+                }
+                const uint16_t retVm = ret.kind == Ty::Kind::VOID || retRef ? B::VOID : ri.vm;
+                const uint32_t native = b_.native(module, f, uint16_t(argSlots), retVm, retRef, costly.data(), uint32_t(costly.size()));
+                const uint32_t pc = emit(Op::NCALL, base, native, 0, line);
+                for (uint32_t i = 0; i < costly.size(); i++) { b_.live(func_, uint16_t(base + costly[i].offset), costly[i].type, costlyStart[i], pc + 1); }
+                // 인자 셈이 위 칸에 임시를 남겼으면 그 칸은 문 끝까지 지킴
+                if (temps_.size() == tempMark) { top_ = base + (retSlots == 0 ? 1 : retSlots); }
+                if (ret.kind == Ty::Kind::VOID) { return 0; }
+                if (retRef) { emit(Op::PCHECK, base, 0, 0, line); }
+                else if (ri.costly) { ownTemp(base, ri.vm); }
+                return base;
+            }
+
+            /// 핸들 식의 참·거짓(부품이 붙어 있는가) 또는 bool 값.
+            uint16_t truth(uint32_t e) {
+                const Expr& x = u_->exprs[e];
+                if (x.type.kind == Ty::Kind::HANDLE && n_) {
+                    const uint32_t part = partIndex(x.type.cpp.view(), x);
+                    const uint16_t entity = address(e);
+                    const uint16_t d = alloc(1);
+                    emit(Op::PHAS, d, entity, part, x.line);
+                    return d;
+                }
+                return value(e);
             }
 
             /// 부품·struct 의 배치(C++ 와 같은 자연 정렬). 처음 부를 때 VM 타입을 만듦.
@@ -877,7 +1191,7 @@ namespace yr {
                 const uint32_t tm = uint32_t(temps_.size());
                 const uint16_t c = alloc(1);
                 const uint32_t topMark = top_;
-                const uint16_t v = value(e);
+                const uint16_t v = truth(e);
                 if (v != c) { emit(Op::MOV, c, v, 0, u_->exprs[e].line); }
                 endFull(tm, topMark, u_->exprs[e].line);
                 return c;
@@ -897,6 +1211,10 @@ namespace yr {
                         mp.whole = false;
                         memberInit(mp, d.members[i], line);
                     }
+                    return;
+                }
+                if (ti.noDefault) {
+                    error(file_, line, 0, String("C++ 타입 '") + t.cpp.view() + "' 는 기본값이 없습니다 — 값을 주십시오");
                     return;
                 }
                 if (ti.costly) {
@@ -999,7 +1317,12 @@ namespace yr {
                 if (x.kind == Expr::Kind::NAME) {
                     return x.ref == Expr::Ref::LOCAL || x.ref == Expr::Ref::PARAM || x.ref == Expr::Ref::CAPTURE || x.ref == Expr::Ref::FIELD;
                 }
-                if (x.kind == Expr::Kind::MEMBER) { return isLvalue(x.a); }
+                if (x.kind == Expr::Kind::MEMBER) {
+                    // 엔진 칸: 포인터를 따라간 값·부품 객체의 칸은 늘 자리
+                    if (x.nativeStub != NONE && (x.fieldPointer || u_->exprs[x.a].type.kind == Ty::Kind::HANDLE)) { return true; }
+                    return isLvalue(x.a);
+                }
+                if (refCall(e)) { return true; }
                 if (x.kind == Expr::Kind::ASSIGN) { return true; }
                 if (x.kind == Expr::Kind::UNARY && (x.text == StringView("++") || x.text == StringView("--"))) { return true; }
                 return false;
@@ -1021,6 +1344,7 @@ namespace yr {
                         return Place();
                     }
                     case Expr::Kind::MEMBER: {
+                        if (x.nativeStub != NONE && n_) { return nativeField(e); }
                         const Ty& bt = u_->exprs[x.a].type;
                         Place base = isLvalue(x.a) ? place(x.a) : materialize(x.a);
                         if (bt.kind == Ty::Kind::STRUCT || bt.kind == Ty::Kind::PART) {
@@ -1044,6 +1368,15 @@ namespace yr {
                     }
                     case Expr::Kind::ASSIGN: return assign(e);
                     case Expr::Kind::UNARY: return incDec(e, true);
+                    case Expr::Kind::CALL:
+                        if (refCall(e)) {
+                            // 쓰기 참조를 돌려주는 엔진 부르기: 결과 칸이 포인터(PCHECK 함)
+                            Place p;
+                            p.frame = false;
+                            p.slot = call(e);
+                            return p;
+                        }
+                        return materialize(e);
                     default: return materialize(e);
                 }
             }
@@ -1139,6 +1472,13 @@ namespace yr {
                     }
                     case Expr::Kind::NAME:
                     case Expr::Kind::MEMBER: {
+                        if (!x.move && copiedCostly(x.type)) {
+                            // Entity·핸들은 검사에서 싼 값(복사) — 참조 셈 복사
+                            const uint16_t src = address(e);
+                            const uint16_t ptr = pointerTo(dst, line);
+                            emit(Op::VCOPY, ptr, src, ti.vm, line);
+                            return;
+                        }
                         if (!x.move && x.ref != Expr::Ref::LOCAL) {
                             error(x, "비싼 값은 clone(x) 로 복사하십시오");
                             return;
@@ -1177,6 +1517,13 @@ namespace yr {
                             constructCostly(a, dst);
                             return;
                         }
+                        if (refCall(e)) {
+                            // 엔진이 돌려준 쓰기 참조: 그 값을 복사
+                            const uint16_t r = call(e);
+                            const uint16_t ptr = pointerTo(dst, line);
+                            emit(Op::VCOPY, ptr, r, ti.vm, line);
+                            return;
+                        }
                         // 함수: 결과 칸(부른 자리)에서 옮김
                         const uint16_t r = call(e);
                         const uint16_t src = alloc(1), ptr = pointerTo(dst, line);
@@ -1213,7 +1560,7 @@ namespace yr {
             uint16_t condValue(uint32_t e) {
                 const uint16_t c = alloc(1);
                 const uint32_t tm = uint32_t(temps_.size()), topMark = top_;
-                const uint16_t v = value(e);
+                const uint16_t v = truth(e);
                 if (v != c) { emit(Op::MOV, c, v, 0, u_->exprs[e].line); }
                 endFull(tm, topMark, u_->exprs[e].line);
                 return c;
@@ -1264,7 +1611,7 @@ namespace yr {
                         return 0;
                     }
                     case Expr::Kind::MEMBER:
-                        if (x.deref) {
+                        if (x.deref && (x.nativeStub == NONE || !n_)) {
                             notInterpreted(x.file, x.line, x.column, String("C++ 멤버 '") + x.text.view() + "'");
                             return 0;
                         }
@@ -1276,7 +1623,14 @@ namespace yr {
                             load(p, t, d, line);
                             return d;
                         }
-                    case Expr::Kind::CALL: return call(e);
+                    case Expr::Kind::CALL:
+                        if (refCall(e)) {
+                            const Place p = place(e);
+                            const uint16_t d = allocFor(typeInfo(t, x.file, line, x.column));
+                            load(p, t, d, line);
+                            return d;
+                        }
+                        return call(e);
                     case Expr::Kind::UNARY: return unary(e);
                     case Expr::Kind::POSTFIX: return incDecValue(e);
                     case Expr::Kind::BINARY: return binary(e);
@@ -1325,16 +1679,10 @@ namespace yr {
                     return d;
                 }
                 const Ty& at = u_->exprs[x.a].type;
-                const uint16_t a = value(x.a);
+                const uint16_t a = op == "!" ? truth(x.a) : value(x.a);
                 const TypeInfo ti = typeInfo(x.type, x.file, line, x.column);
                 const uint16_t d = allocFor(ti);
-                if (op == "!") {
-                    if (at.kind == Ty::Kind::HANDLE) {
-                        notInterpreted(x.file, line, x.column, "부품 핸들");
-                        return d;
-                    }
-                    emit(Op::NOT_B, d, a, 0, line);
-                }
+                if (op == "!") { emit(Op::NOT_B, d, a, 0, line); }
                 else if (op == "~") { emit(Op::NOT_I32, d, a, 0, line); }
                 else if (op == "-") {
                     const uint32_t w = vecWidth(at);
@@ -1405,8 +1753,21 @@ namespace yr {
                 }
                 const Ty& at = u_->exprs[x.a].type;
                 const Ty& bt = u_->exprs[x.b].type;
+                if (isBuiltin(at, Builtin::ENTITY) && isBuiltin(bt, Builtin::ENTITY) && (op == "==" || op == "!=") && n_) {
+                    const ScriptApiFunction* f = coreFunction(StringView(), StringView("yr::entitySame"));
+                    if (!f) {
+                        error(x, "엔진 표에 yr::entitySame 이 없습니다");
+                        return 0;
+                    }
+                    Array<uint32_t> args;
+                    args.pushBack(x.a);
+                    args.pushBack(x.b);
+                    const uint16_t r = nativeInvoke(x, StringView("core"), *f, NONE, args, Array<uint8_t>(), builtinTy(Builtin::BOOL), false);
+                    if (op == "!=") { emit(Op::NOT_B, r, r, 0, line); }
+                    return r;
+                }
                 if (at.kind == Ty::Kind::HANDLE || bt.kind == Ty::Kind::HANDLE || isBuiltin(at, Builtin::ENTITY)) {
-                    notInterpreted(x.file, line, x.column, "Entity·부품 핸들");
+                    notInterpreted(x.file, line, x.column, "핸들 비교·Entity 의 이 연산");
                     return 0;
                 }
                 const bool cmp = op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=";
@@ -1494,11 +1855,23 @@ namespace yr {
                 const TypeInfo ti = typeInfo(t, x.file, line, x.column);
                 if (!ti.ok) { return Place(); }
                 const StringView op = x.text.view();
+                if (u_->exprs[x.a].kind == Expr::Kind::MEMBER && u_->exprs[x.a].fieldPointer) {
+                    error(x, "엔진의 포인터 칸에는 대입할 수 없습니다(해석 단위는 포인터를 따라간 값만 봄)");
+                    return Place();
+                }
                 if (op == "=") {
                     if (ti.costly) {
                         // 오른쪽을 임시에 지어(지역이면 그 자리) 옮겨 대입
                         const Expr& r = u_->exprs[x.b];
                         uint16_t src = 0;
+                        if (copiedCostly(t) && !r.move && isLvalue(x.b)) {
+                            // Entity·핸들: 복사 대입
+                            src = address(x.b);
+                            const Place p = place(x.a);
+                            const uint16_t dst = pointerTo(p, line);
+                            emit(Op::VCOPY_ASSIGN, dst, src, ti.vm, line);
+                            return p;
+                        }
                         if ((r.kind == Expr::Kind::NAME || r.kind == Expr::Kind::MEMBER) && isLvalue(x.b)) {
                             if (!r.move && r.ref != Expr::Ref::LOCAL) {
                                 error(r, "비싼 값은 clone(x) 로 복사하십시오");
@@ -1580,9 +1953,37 @@ namespace yr {
                 const Expr& x = u_->exprs[e];
                 const uint32_t line = x.line;
                 const Expr& callee = u_->exprs[x.a];
+                const bool onEntity = callee.kind == Expr::Kind::MEMBER && isBuiltin(u_->exprs[callee.a].type, Builtin::ENTITY);
                 if (!x.typeArg.empty()) {
+                    if (n_ && onEntity && callee.text == StringView("getComponent") && x.type.kind == Ty::Kind::HANDLE && x.type.ref == NONE) {
+                        // 핸들 = (부품 종류, Entity 복사) — 찾기는 쓸 때마다(PGET·PHAS)
+                        partIndex(x.type.cpp.view(), x);
+                        const TypeInfo ti = typeInfo(x.type, x.file, line, x.column);
+                        if (!ti.ok) { return 0; }
+                        const uint16_t src = address(callee.a);
+                        const uint16_t d = allocFor(ti);
+                        Place p;
+                        p.slot = d;
+                        const uint16_t ptr = pointerTo(p, line);
+                        emit(Op::VCOPY, ptr, src, ti.vm, line);
+                        ownTemp(d, ti.vm);
+                        return d;
+                    }
                     notInterpreted(x.file, line, x.column, String("'") + callee.text.view() + "<" + x.typeArg.view() + ">'");
                     return 0;
+                }
+                if (n_ && onEntity) {
+                    const ScriptApiFunction* f = coreFunction(StringView("yr::Entity"), callee.text.view());
+                    if (!f) {
+                        error(x, String("엔진 표에 Entity::") + callee.text.view() + " 가 없습니다");
+                        return 0;
+                    }
+                    return nativeInvoke(x, StringView("core"), *f, callee.a, x.args, Array<uint8_t>(), x.type, false);
+                }
+                if (n_ && x.nativeStub != NONE) {
+                    const ScriptApiFunction& f = apiFunction(x.nativeStub, x.nativeItem);
+                    const bool method = callee.kind == Expr::Kind::MEMBER && (f.flags & ScriptApiFunction::STATIC) == 0;
+                    return nativeInvoke(x, StringView(n_->modules[x.nativeStub]->name), f, method ? callee.a : NONE, x.args, x.nativeRefs, x.type, x.nativeRetRef);
                 }
                 if (callee.kind == Expr::Kind::NAME) {
                     switch (callee.ref) {
@@ -1707,7 +2108,7 @@ namespace yr {
                 }
                 const uint32_t a = x.args[0];
                 const Ty& from = u_->exprs[a].type;
-                const uint16_t v = value(a);
+                const uint16_t v = b == Builtin::BOOL ? truth(a) : value(a);
                 const uint16_t d = alloc(1);
                 if (b == Builtin::BOOL) {
                     emit(Op::MOV, d, v, 0, line);
@@ -1745,6 +2146,7 @@ namespace yr {
 
             Unit* u_;
             Array<yrs::Diag>* diags_;
+            const NativeTables* n_ = nullptr;
             bool ok_ = true;
             ScriptModuleBuilder b_;
             Array<TypeInfo> declInfo_;
@@ -1771,6 +2173,11 @@ namespace yr {
         };
     }
 
+    void ScriptCompiler::setApi(const ScriptApi* api, const ScriptPermissions& permissions) {
+        api_ = api;
+        permissions_ = permissions.clone();
+    }
+
     void ScriptCompiler::addSource(StringView path, StringView text) {
         Source s;
         s.path = String(path);
@@ -1794,11 +2201,13 @@ namespace yr {
         diags_.clear();
         Unit unit;
         Array<yrs::Diag> diags;
+        NativeTables natives;
+        if (api_) { buildStubs(*api_, permissions_, &unit, &natives); }
         bool ok = true;
         for (const Source& s : sources_) { ok = yrs::parseFile(s.text.view(), s.path.view(), s.path.view(), &unit, &diags) && ok; }
         if (ok) { ok = yrs::resolve(&unit, &diags); }
         if (ok) {
-            Gen g(&unit, &diags);
+            Gen g(&unit, &diags, api_ ? &natives : nullptr);
             ok = g.run(out, sourceHash());
         }
         for (const yrs::Diag& d : diags) { diags_.pushBack(yrs::formatDiag(unit, d)); }

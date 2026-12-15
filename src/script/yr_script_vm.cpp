@@ -7,6 +7,7 @@
 #include "../core/yr_scripting.h"
 #include "../core/yr_time.h"
 #include "../math/yr_math.h"
+#include "yr_script_api.h"
 
 namespace yr {
 
@@ -87,6 +88,7 @@ namespace yr {
                 case ScriptStatus::MEMORY_LIMIT: return "memory limit";
                 case ScriptStatus::TIME_LIMIT: return "time limit";
                 case ScriptStatus::BAD_CALL: return "bad call";
+                case ScriptStatus::NULL_ACCESS: return "null access (removed part or null pointer)";
             }
             return "?";
         }
@@ -225,7 +227,7 @@ namespace yr {
 
     namespace {
         constexpr uint32_t CACHE_MAGIC = 0x42535259u;   // "YRSB"
-        constexpr uint32_t CACHE_FORMAT = 1;
+        constexpr uint32_t CACHE_FORMAT = 2;
         /// 머리 4 낱말 뒤 체크섬 자리(바이트).
         constexpr size_t CACHE_SUM_AT = 16;
 
@@ -321,7 +323,7 @@ namespace yr {
         if (!valid_) { return false; }
         constexpr uint32_t builtins = ScriptModuleBuilder::BUILTIN_COUNT;
         for (uint32_t t = builtins; t < types_.size(); t++) {
-            if (!types_[t].struct_) { return false; }
+            if (!types_[t].struct_ && types_[t].apiModule.empty()) { return false; }   // 손으로 만든 네이티브 타입은 이름으로 못 묶음
         }
         Writer w{ out };
         w.u32(CACHE_MAGIC);
@@ -335,6 +337,7 @@ namespace yr {
         w.u32(uint32_t(types_.size() - builtins));
         for (uint32_t t = builtins; t < types_.size(); t++) {
             const Type& ty = types_[t];
+            w.str(ty.apiModule);   // 비면 struct
             w.str(ty.name);
             w.u32(ty.size);
             w.u32(ty.align);
@@ -343,6 +346,32 @@ namespace yr {
                 w.u32(f.offset);
                 w.u16(f.type);
             }
+        }
+        w.u32(uint32_t(natives_.size()));
+        for (const Native& n : natives_) {
+            w.str(n.module);
+            w.str(n.owner);
+            w.str(n.name);
+            w.str(n.type);
+            w.u16(n.argSlots);
+            w.u16(n.retType);
+            w.u16(n.retPointer ? 1 : 0);
+            w.u32(uint32_t(n.costlyArgs.size()));
+            for (const ScriptField& c : n.costlyArgs) {
+                w.u32(c.offset);
+                w.u16(c.type);
+            }
+        }
+        w.u32(uint32_t(fieldRefs_.size()));
+        for (const FieldRef& f : fieldRefs_) {
+            w.str(f.module);
+            w.str(f.owner);
+            w.str(f.name);
+        }
+        w.u32(uint32_t(parts_.size()));
+        for (const PartRef& p : parts_) {
+            w.str(p.module);
+            w.str(p.name);
         }
         w.u32(uint32_t(constants_.size()));
         for (uint64_t k : constants_) { w.u64(k); }
@@ -387,7 +416,7 @@ namespace yr {
         return true;
     }
 
-    bool ScriptModule::load(const uint8_t* bytes, size_t size) {
+    bool ScriptModule::load(const uint8_t* bytes, size_t size, const ScriptApi* api) {
         *this = ScriptModule();
         Reader r{ bytes, size };
         if (r.u32() != CACHE_MAGIC || r.u32() != CACHE_FORMAT || r.u32() != uint32_t(Op::COUNT_) || r.u32() != uint32_t(sizeof(void*)) || !r.ok) {
@@ -402,9 +431,10 @@ namespace yr {
             const String f = r.str();
             if (b.file(f.view()) != i) { return false; }   // 겹친 이름(save 는 겹침 없이 씀)
         }
-        const uint32_t types = r.count(16);
+        const uint32_t types = r.count(20);
         Array<ScriptField> fields;
         for (uint32_t i = 0; i < types && r.ok; i++) {
+            const String module = r.str();
             const String name = r.str();
             const uint32_t tsize = r.u32(), align = r.u32();
             const uint32_t n = r.count(6);
@@ -416,7 +446,47 @@ namespace yr {
                 fields.pushBack(f);
             }
             if (!r.ok) { return false; }
-            b.structType(name.view(), tsize, align, fields.data(), uint32_t(fields.size()));
+            if (module.empty()) {
+                b.structType(name.view(), tsize, align, fields.data(), uint32_t(fields.size()));
+                continue;
+            }
+            // 엔진 타입: 이름으로 다시 묶음, 크기·정렬이 그대로여야 함(바이트코드의 칸 배치)
+            const ScriptApiType* t = api ? api->findType(module.view(), name.view()) : nullptr;
+            if (!t || t->size != tsize || t->align != align || n != 0) { return false; }
+            if (b.apiType(module.view(), *t) != ScriptModuleBuilder::BUILTIN_COUNT + i) { return false; }
+        }
+        const uint32_t natives = r.count(30);
+        for (uint32_t i = 0; i < natives && r.ok; i++) {
+            const String module = r.str(), owner = r.str(), name = r.str(), type = r.str();
+            const uint16_t argSlots = r.u16(), retType = r.u16(), retPointer = r.u16();
+            const uint32_t n = r.count(6);
+            fields.clear();
+            for (uint32_t k = 0; k < n && r.ok; k++) {
+                ScriptField f;
+                f.offset = r.u32();
+                f.type = r.u16();
+                fields.pushBack(f);
+            }
+            if (!r.ok) { return false; }
+            const ScriptApiFunction* f = api ? api->findFunction(module.view(), owner.view(), name.view(), type.view()) : nullptr;
+            if (!f) { return false; }
+            b.native(module.view(), *f, argSlots, retType, retPointer != 0, fields.data(), uint32_t(fields.size()));
+        }
+        const uint32_t fieldRefs = r.count(12);
+        for (uint32_t i = 0; i < fieldRefs && r.ok; i++) {
+            const String module = r.str(), owner = r.str(), name = r.str();
+            const ScriptApiField* f = api && r.ok ? api->findField(module.view(), owner.view(), name.view()) : nullptr;
+            if (!f) { return false; }
+            b.field(module.view(), *f);
+        }
+        const uint32_t parts = r.count(8);
+        for (uint32_t i = 0; i < parts && r.ok; i++) {
+            const String module = r.str(), name = r.str();
+            const ScriptApiType* t = api && r.ok ? api->findType(module.view(), name.view()) : nullptr;
+            ScriptPartGet get = nullptr;
+            void* context = nullptr;
+            if (!t || !api->findPart(*t, &get, &context)) { return false; }
+            b.part(module.view(), name.view(), get, context);
         }
         const uint32_t constants = r.count(8);
         for (uint32_t i = 0; i < constants && r.ok; i++) { b.constant(r.u64()); }
@@ -529,6 +599,81 @@ namespace yr {
         t.costly = true;
         m_.types_.pushBack(static_cast<ScriptModule::Type&&>(t));
         return uint16_t(m_.types_.size() - 1);
+    }
+
+    uint16_t ScriptModuleBuilder::apiType(StringView module, const ScriptApiType& t) {
+        for (uint32_t i = BUILTIN_COUNT; i < m_.types_.size(); i++) {
+            if (m_.types_[i].apiModule == module && m_.types_[i].name == StringView(t.name)) { return uint16_t(i); }
+        }
+        if (m_.types_.size() >= VOID || t.size == 0 || t.align == 0 || (t.align & (t.align - 1)) != 0) {
+            failed_ = true;
+            failReason_ = String("bad api type ") + t.name;
+            return 0;
+        }
+        ScriptModule::Type ty;
+        ty.name = String(t.name);
+        ty.apiModule = String(module);
+        ty.size = t.size;
+        ty.align = t.align;
+        ty.ops = t.ops;
+        ty.costly = t.ops != nullptr;
+        m_.types_.pushBack(static_cast<ScriptModule::Type&&>(ty));
+        return uint16_t(m_.types_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::native(StringView module, const ScriptApiFunction& f, uint16_t argSlots, uint16_t retType, bool retPointer,
+                                         const ScriptField* costlyArgs, uint32_t costlyCount) {
+        ScriptModule::Native n;
+        n.module = String(module);
+        n.owner = String(f.owner);
+        n.name = String(f.name);
+        n.type = String(f.type);
+        n.thunk = f.thunk;
+        n.argSlots = argSlots;
+        n.retType = retType;
+        n.retPointer = retPointer;
+        for (uint32_t i = 0; i < costlyCount; i++) { n.costlyArgs.pushBack(costlyArgs[i]); }
+        if (!f.thunk) {
+            failed_ = true;
+            failReason_ = String("api function without thunk ") + f.name;
+        }
+        m_.natives_.pushBack(static_cast<ScriptModule::Native&&>(n));
+        return uint32_t(m_.natives_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::field(StringView module, const ScriptApiField& f) {
+        for (uint32_t i = 0; i < m_.fieldRefs_.size(); i++) {
+            const ScriptModule::FieldRef& r = m_.fieldRefs_[i];
+            if (r.module == module && r.owner == StringView(f.owner) && r.name == StringView(f.name)) { return i; }
+        }
+        ScriptModule::FieldRef r;
+        r.module = String(module);
+        r.owner = String(f.owner);
+        r.name = String(f.name);
+        r.address = f.address;
+        if (!f.address) {
+            failed_ = true;
+            failReason_ = String("api field without address ") + f.name;
+        }
+        m_.fieldRefs_.pushBack(static_cast<ScriptModule::FieldRef&&>(r));
+        return uint32_t(m_.fieldRefs_.size() - 1);
+    }
+
+    uint32_t ScriptModuleBuilder::part(StringView module, StringView name, ScriptPartGet get, void* context) {
+        for (uint32_t i = 0; i < m_.parts_.size(); i++) {
+            if (m_.parts_[i].module == module && m_.parts_[i].name == name) { return i; }
+        }
+        ScriptModule::PartRef r;
+        r.module = String(module);
+        r.name = String(name);
+        r.get = get;
+        r.context = context;
+        if (!get) {
+            failed_ = true;
+            failReason_ = String("part without get ") + name;
+        }
+        m_.parts_.pushBack(static_cast<ScriptModule::PartRef&&>(r));
+        return uint32_t(m_.parts_.size() - 1);
     }
 
     uint16_t ScriptModuleBuilder::structType(StringView name, uint32_t size, uint32_t align, const ScriptField* fields, uint32_t count) {
@@ -761,6 +906,23 @@ namespace yr {
                         // 반환값은 칸 0 으로 옮겨지므로 겹치면 안 됨(a == 0 이면 그 자리 그대로).
                         ok = f.retType == VOID || (in(o.a, retSlots) && (o.a == 0 || o.a >= retSlots));
                         break;
+                    case Op::NCALL: {
+                        if (o.b >= m_.natives_.size()) {
+                            ok = false;
+                            break;
+                        }
+                        const ScriptModule::Native& n = m_.natives_[o.b];
+                        const uint32_t nret = n.retPointer ? 1 : n.retType == VOID || n.retType >= typeCount ? 0 : slotsOf(m_.types_[n.retType].size);
+                        ok = (o.a & 1) == 0 && in(o.a, n.argSlots) && in(o.a, nret) && (n.retPointer || n.retType == VOID || n.retType < typeCount);
+                        for (const ScriptField& c : n.costlyArgs) {
+                            ok = ok && c.type < typeCount && m_.types_[c.type].costly && c.offset + slotsOf(m_.types_[c.type].size) <= n.argSlots;
+                        }
+                        break;
+                    }
+                    case Op::NFIELD: ok = in(o.a, 1) && in(o.b, 1) && o.c < m_.fieldRefs_.size(); break;
+                    case Op::PCHECK: ok = in(o.a, 1); break;
+                    case Op::PGET: case Op::PHAS: ok = in(o.a, 1) && in(o.b, 1) && o.c < m_.parts_.size(); break;
+
                     default: ok = false; break;
                 }
                 if (!ok) {
@@ -1250,6 +1412,57 @@ namespace yr {
                     fp = stack_ + fr->base;
                     pc = fr->pc + 1;
                     continue;
+                }
+                case Op::NCALL: {
+                    YR_COUNT_STEP();
+                    const ScriptModule::Native& n = m.natives_[ins.b];
+                    uint64_t* base = fp + ins.a;
+                    // 연결 함수가 파괴하는 비싼 인자의 힙은 셈에서 뺌, 반환값은 더함(엔진 안 할당은 세지 않음)
+                    if (budget) {
+                        for (const ScriptField& c : n.costlyArgs) { budget->used -= values.heap(c.type, base + c.offset); }
+                    }
+                    n.thunk(base);
+                    if (!n.retPointer && n.retType != VOID_TYPE) {
+                        YR_CHARGE_BEGIN(n.retType, nullptr, nullptr);
+                        YR_CHARGE_END(n.retType, base, nullptr)
+                    }
+                    break;
+                }
+                case Op::NFIELD: {
+                    void* o = rdPtr(fp, ins.b);
+                    if (!o) {
+                        why = ScriptStatus::NULL_ACCESS;
+                        livePc = pc;
+                        reportPc = pc;
+                        goto abort;
+                    }
+                    wrPtr(fp, ins.a, m.fieldRefs_[ins.c].address(o));
+                    break;
+                }
+                case Op::PCHECK:
+                    if (!rdPtr(fp, ins.a)) {
+                        why = ScriptStatus::NULL_ACCESS;
+                        livePc = pc;
+                        reportPc = pc;
+                        goto abort;
+                    }
+                    break;
+                case Op::PGET:
+                case Op::PHAS: {
+                    const ScriptModule::PartRef& part = m.parts_[ins.c];
+                    void* o = part.get(part.context, *static_cast<const Entity*>(rdPtr(fp, ins.b)));
+                    if (Op(ins.op) == Op::PHAS) {
+                        wrBool(fp, ins.a, o != nullptr);
+                        break;
+                    }
+                    if (!o) {
+                        why = ScriptStatus::NULL_ACCESS;
+                        livePc = pc;
+                        reportPc = pc;
+                        goto abort;
+                    }
+                    wrPtr(fp, ins.a, o);
+                    break;
                 }
                 default: break;
             }

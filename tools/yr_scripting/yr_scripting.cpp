@@ -10,6 +10,8 @@
 //       스텁(spec-37 JIb, yr_scripting_stub.h)
 //   yr_scripting --lsp [--stub-dir <폴더>] [--engine-src <폴더>]
 //       언어 서버(spec-37 JId, yr_scripting_lsp.h)
+//   yr_scripting --api --clang <clang-cl> --src <엔진 src> --out <src/script/gen> [--work <폴더>] [-D <정의>]...
+//       해석 단위의 엔진 API 구운 표(spec-51 JR4, yr_scripting_api.h)
 //
 // 산출은 내용이 바뀔 때만 다시 씁니다(쓰는 C++ 를 쓸데없이 다시 짓지 않게). 표지 파일은 늘 새로 써서 빌드 시스템이 이 단계를 끝난 것으로
 // 봅니다(CMake: OUTPUT 표지, BYPRODUCTS 산출). --project 를 주면 그 "parts" 표(부품 이름 → period·priority·reap)를 읽고 depfile 에 넣습니다.
@@ -24,6 +26,7 @@
 #include <system_error>
 
 #include "yr_json.h"
+#include "yr_scripting_api.h"
 #include "yr_scripting_emit.h"
 #include "yr_script_front.h"
 #include "yr_scripting_lsp.h"
@@ -47,7 +50,8 @@ namespace {
                      "yr_scripting --project <project.yrproject> --unit <단위> --out <출력 폴더> --stamp <표지> [--depfile <d>] [--stub <x.yrstub>]...\n"
                      "yr_scripting --root <원본 폴더> --out <출력 폴더> --stamp <표지> [--depfile <d>] [--project <p>] [--stub <x>]... <원본>...\n"
                      "yr_scripting --stub --clang <clang-cl> --name <단위·모듈> --out <x.yrstub> [--depfile <d>] [--spell-root <폴더>] [-I <폴더>]... [-D <정의>]... --headers <헤더>...\n"
-                     "yr_scripting --lsp [--stub-dir <폴더>] [--engine-src <폴더>]\n");
+                     "yr_scripting --lsp [--stub-dir <폴더>] [--engine-src <폴더>]\n"
+                     "yr_scripting --api --clang <clang-cl> --src <엔진 src> --out <src/script/gen> [--work <폴더>] [-D <정의>]...\n");
         return 2;
     }
 
@@ -152,6 +156,28 @@ int main(int argc, char** argv) {
         return yrs::makeStub(s) ? 0 : 1;
     }
     if (argc >= 2 && StringView(argv[1]) == "--lsp") { return yrs::runLsp(argc, argv); }
+    if (argc >= 2 && StringView(argv[1]) == "--api") {
+        yrs::ApiArgs api;
+        for (int i = 2; i < argc; ++i) {
+            const StringView s = argv[i];
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "yr_scripting --api: %s 뒤에 값이 없습니다\n", argv[i]);
+                return usage();
+            }
+            const char* v = argv[++i];
+            if (s == "--clang") { api.clang = v; }
+            else if (s == "--src") { api.src = v; }
+            else if (s == "--out") { api.out = v; }
+            else if (s == "--work") { api.work = v; }
+            else if (s == "-D") { api.defines.pushBack(String(v)); }
+            else {
+                std::fprintf(stderr, "yr_scripting --api: 모르는 옵션 %s\n", argv[i - 1]);
+                return usage();
+            }
+        }
+        if (api.clang.empty() || api.src.empty() || api.out.empty()) { return usage(); }
+        return yrs::makeApi(api) ? 0 : 1;
+    }
     Args a;
     if (!parseArgs(argc, argv, &a)) { return usage(); }
 

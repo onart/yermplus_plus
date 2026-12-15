@@ -309,8 +309,8 @@ node SCRIPT_FRONT
   work  JI JR
 
 node SCRIPT_COMPILER
-  what  해석 단위 컴파일러(spec-51 JR3): ScriptCompiler — Yrs 원본 → ScriptModule, 해석 부분집합 검사(C++·Entity·핸들·애셋은 JR4 전 오류), C++ 와 같은 struct 배치, 값 의미(옮김·clone·임시 파괴·조기 탈출 파괴 표), 람다 클로저, 원본 해시
-  needs CONTAINERS SCRIPT_FRONT SCRIPT_VM
+  what  해석 단위 컴파일러(spec-51 JR3·JR4): ScriptCompiler — Yrs 원본 → ScriptModule, 해석 부분집합 검사, C++ 와 같은 struct 배치, 값 의미(옮김·clone·임시 파괴·조기 탈출 파괴 표), 람다 클로저, 원본 해시, setApi(엔진 표·권한 → 스텁, C++ 값·엔진 부르기·칸·Entity·빌트인 부품 핸들)
+  needs CONTAINERS SCRIPT_FRONT SCRIPT_VM SCRIPT_API
   file  src/script/yr_script_compiler.h src/script/yr_script_compiler.cpp
   test  unit/scriptc
   work  JR
@@ -320,6 +320,13 @@ node SCRIPT_VM
   needs CONTAINERS LOG MATH TIME SCRIPT_RUNTIME
   file  src/script/yr_script_vm.h src/script/yr_script_vm.cpp
   test  unit/scriptvm
+  work  JR
+
+node SCRIPT_API
+  what  해석 단위의 엔진 API(spec-51 JR4): 구운 표(타입·칸·함수·연결 함수 — tools/yr_scripting --api 가 src/script/gen 에 씀, 저장소에 넣음)·손으로 쓴 core 모듈(Entity)·ScriptApi(찾기·부품 찾기)·ScriptPermissions(배달·모드 기본 표)·연결 함수 칸 꼴 템플릿, YR_SCRIPT_OUTSIDE 꼬리표
+  needs CONTAINERS SCRIPT_VM STAGE GENERIC_UPDATE
+  file  src/script/yr_script_api.h src/script/yr_script_api.cpp src/script/yr_script_api_core.cpp src/script/gen/** src/core/yr_script_tag.h
+  test  unit/scriptvm unit/scriptc
   work  JR
 
 node TRANSFORM

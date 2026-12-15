@@ -6,9 +6,12 @@
 //   ⑤ 중단 훅: 끼우면 그 pc 로 불리고 결과 같음, 빼면 안 불림.
 //   ⑥ 검사 거부: 칸 범위·점프·끝 RET 없음·타입·부름·RET 겹침·파괴 표·나쁜 부름.
 //   ⑦ (JR3) quat 곱·회전·vec/float 를 yr_math 와 비트까지, save → load 같은 결과·머리·자르기·비트 뒤집기 거부.
+//   ⑧ (JR4) 엔진 연결: NCALL(값·const&·T&·StringView 인자, 값·String·T& 반환, 연결 함수가 부순 인자·반환값 메모리 셈), NFIELD·포인터 칸·
+//      PCHECK·PGET·PHAS(null·떨어진 부품 → NULL_ACCESS, 산 값 정리), 검사 거부(홀수 칸·없는 표), save → load 이름 다시 묶기(성공·없음·크기 다름).
 // 돌연변이 시험은 YR_MUT 갈래를 src 사본에 넣어 같은 시험으로 돌립니다(build.bat mut).
 
 #include "../../../src/script/yr_script_vm.h"
+#include "../../../src/script/yr_script_api.h"
 #include "../../../src/core/yr_log.h"
 #include "../../../src/core/yr_time.h"
 #include "../../../src/math/yr_math.h"
@@ -1308,6 +1311,318 @@ static void testSaveLoad() {
     CHECK(flipAccepted == 0);
 }
 
+// ---------------------------------------------------------------- ⑧ 엔진 연결(JR4)
+
+namespace vmnat {
+    struct Obj {
+        int32_t a = 5;
+        float f = 1.5f;
+        Obj* next = nullptr;
+        int32_t get() const { return a; }
+        void add(int32_t k) { a += k; }
+        int32_t& ref() { return a; }
+    };
+    int32_t addI(int32_t x, int32_t y) { return x + y; }
+    vec3 scale3(const vec3& v, float k) { return v * k; }
+    String cat(const String& a, StringView b) { return a.view() + b; }
+    void bump(int32_t& x) { x += 1; }
+    void* fieldA(void* o) { return &static_cast<Obj*>(o)->a; }
+    void* fieldNext(void* o) { return &static_cast<Obj*>(o)->next; }
+    /// 가짜 부품 찾기: context 가 돌려줄 객체(nullptr 이면 떨어진 부품).
+    void* partGet(void* context, const Entity&) { return context; }
+
+    const ScriptApiType TYPES[] = {
+        { "vmnat::Obj", "struct", "", uint32_t(sizeof(Obj)), uint32_t(alignof(Obj)), nullptr, nullptr, ScriptApiType::VALUE | ScriptApiType::DEFAULT },
+    };
+    const ScriptApiField FIELDS[] = {
+        { "vmnat::Obj", "a", "int32_t", &fieldA },
+        { "vmnat::Obj", "next", "Obj *", &fieldNext },
+    };
+    const ScriptApiFunction FUNCTIONS[] = {
+        { "", "vmnat::addI", "int32_t (int32_t, int32_t)", scriptapi::Thunk<&addI>::get(), 0 },
+        { "", "vmnat::scale3", "vec3 (const vec3 &, float)", scriptapi::Thunk<&scale3>::get(), 0 },
+        { "", "vmnat::cat", "String (const String &, StringView)", scriptapi::Thunk<&cat>::get(), 0 },
+        { "", "vmnat::bump", "void (int32_t &)", scriptapi::Thunk<&bump>::get(), 0 },
+        { "vmnat::Obj", "get", "int32_t () const", scriptapi::Thunk<&Obj::get>::get(), 0 },
+        { "vmnat::Obj", "add", "void (int32_t)", scriptapi::Thunk<&Obj::add>::get(), 0 },
+        { "vmnat::Obj", "ref", "int32_t &()", scriptapi::Thunk<&Obj::ref>::get(), 0 },
+    };
+    const ScriptApiModule MODULE = { "vmnat", TYPES, 1, FIELDS, 2, FUNCTIONS, 7 };
+    /// 크기가 다른 같은 이름 타입(엔진 판이 바뀐 꼴).
+    const ScriptApiType TYPES_RESIZED[] = {
+        { "vmnat::Obj", "struct", "", uint32_t(sizeof(Obj) + 8), uint32_t(alignof(Obj)), nullptr, nullptr, ScriptApiType::VALUE },
+    };
+    const ScriptApiModule MODULE_RESIZED = { "vmnat", TYPES_RESIZED, 1, FIELDS, 2, FUNCTIONS, 7 };
+    const ScriptApiModule MODULE_NO_FUNCTIONS = { "vmnat", TYPES, 1, FIELDS, 2, FUNCTIONS, 0 };
+}
+
+static void testNative() {
+    using namespace vmnat;
+    const StringView mod("vmnat");
+    B b;
+    const uint32_t file = b.file("native.yrs");
+    const uint16_t objType = b.apiType(mod, TYPES[0]);
+    CHECK(objType == B::BUILTIN_COUNT);
+    CHECK(b.apiType(mod, TYPES[0]) == objType);   // 같은 것은 한 번
+    const uint32_t nAdd = b.native(mod, FUNCTIONS[0], 2, B::I32, false, nullptr, 0);
+    const uint32_t nScale = b.native(mod, FUNCTIONS[1], 3, B::VEC3, false, nullptr, 0);
+    const uint16_t ss = uint16_t((sizeof(String) + 7) / 8);
+    ScriptField catArgs[2];
+    catArgs[0].offset = 0;
+    catArgs[0].type = B::STRING;
+    catArgs[1].offset = ss;
+    catArgs[1].type = B::STRING;
+    const uint32_t nCat = b.native(mod, FUNCTIONS[2], uint16_t(2 * ss), B::STRING, false, catArgs, 2);
+    const uint32_t nBump = b.native(mod, FUNCTIONS[3], 1, B::VOID, false, nullptr, 0);
+    const uint32_t nGet = b.native(mod, FUNCTIONS[4], 1, B::I32, false, nullptr, 0);
+    const uint32_t nAddM = b.native(mod, FUNCTIONS[5], 2, B::VOID, false, nullptr, 0);
+    const uint32_t nRef = b.native(mod, FUNCTIONS[6], 1, B::VOID, true, nullptr, 0);
+    const uint32_t fA = b.field(mod, FIELDS[0]);
+    const uint32_t fNext = b.field(mod, FIELDS[1]);
+    CHECK(b.field(mod, FIELDS[0]) == fA);
+
+    // add(x, y) → addI(x, y)
+    const uint32_t add = b.function("add", file, 2, 4, B::I32);
+    b.emit(add, Op::MOV, 2, 0, 0, 1);
+    b.emit(add, Op::MOV, 3, 1, 0, 1);
+    b.emit(add, Op::NCALL, 2, uint16_t(nAdd), 0, 1);
+    b.emit(add, Op::RET, 2, 0, 0, 1);
+    // scale(v(2칸), k) → scale3(v, k): v 는 칸 2..3, k 칸 4
+    // 칸 4..5 = v, 6 = k → 기저 4(짝수)
+    const uint32_t scale = b.function("scale", file, 3, 8, B::VEC3);
+    b.emit(scale, Op::MOVN, 4, 0, 2, 1);
+    b.emit(scale, Op::MOV, 6, 2, 0, 1);
+    b.emit(scale, Op::NCALL, 4, uint16_t(nScale), 0, 1);
+    b.emit(scale, Op::RET, 4, 0, 0, 1);
+    // catK() → String: 상수 둘을 인자 칸에 지어 cat(a, b) — 연결 함수가 둘을 부숨
+    const uint32_t kA = b.string("the first long string part");
+    const uint32_t kB = b.string("+ and the second long part");
+    const uint32_t catK = b.function("catK", file, 0, uint16_t(2 * ss + 4), B::STRING);
+    const uint16_t pa = uint16_t(2 * ss), pb = uint16_t(2 * ss + 1);
+    b.emit(catK, Op::ADDR, pa, 0, 0, 1);
+    b.emitImm(catK, Op::STR_K, pa, kA, 1);
+    b.emit(catK, Op::ADDR, pb, ss, 0, 1);
+    b.emitImm(catK, Op::STR_K, pb, kB, 2);
+    const uint32_t catPc = b.emit(catK, Op::NCALL, 0, uint16_t(nCat), 0, 3);
+    b.live(catK, 0, B::STRING, 1, catPc + 1);
+    b.live(catK, ss, B::STRING, 3, catPc + 1);
+    b.emit(catK, Op::RET, 0, 0, 0, 4);
+    // inc(x) → bump(&x), x
+    const uint32_t inc = b.function("inc", file, 1, 3, B::I32);
+    b.emit(inc, Op::ADDR, 2, 0, 0, 1);
+    b.emit(inc, Op::NCALL, 2, uint16_t(nBump), 0, 1);
+    b.emit(inc, Op::RET, 0, 0, 0, 1);
+    // method(obj*) → obj.add(10); obj.get() + obj.a(칸)
+    const uint32_t method = b.function("method", file, 1, 8, B::I32);
+    b.emit(method, Op::MOV, 2, 0, 0, 1);
+    b.emitImm(method, Op::LOADI, 3, 10, 1);
+    b.emit(method, Op::NCALL, 2, uint16_t(nAddM), 0, 1);
+    b.emit(method, Op::MOV, 2, 0, 0, 2);
+    b.emit(method, Op::NCALL, 2, uint16_t(nGet), 0, 2);
+    b.emit(method, Op::NFIELD, 4, 0, uint16_t(fA), 3);
+    b.emit(method, Op::LD_32, 5, 4, 0, 3);
+    b.emit(method, Op::ADD_I32, 2, 2, 5, 3);
+    b.emit(method, Op::RET, 2, 0, 0, 3);
+    // viaRef(obj*) → obj.ref() = 9 를 쓰고 읽음
+    const uint32_t viaRef = b.function("viaRef", file, 1, 6, B::I32);
+    b.emit(viaRef, Op::MOV, 2, 0, 0, 1);
+    b.emit(viaRef, Op::NCALL, 2, uint16_t(nRef), 0, 1);
+    b.emit(viaRef, Op::PCHECK, 2, 0, 0, 1);
+    b.emitImm(viaRef, Op::LOADI, 3, 9, 1);
+    b.emit(viaRef, Op::ST_32, 2, 3, 0, 1);
+    b.emit(viaRef, Op::LD_32, 4, 2, 0, 1);
+    b.emit(viaRef, Op::RET, 4, 0, 0, 1);
+    // nextA(obj*) → obj.next->a(포인터 칸 따라감, null 이면 중단 — 그 전에 지은 긴 String 은 파괴 표가 부숨)
+    const uint32_t nextA = b.function("nextA", file, 1, uint16_t(4 + ss), B::I32);
+    b.emit(nextA, Op::ADDR, 1, 4, 0, 1);
+    b.emitImm(nextA, Op::STR_K, 1, kA, 1);
+    b.emit(nextA, Op::NFIELD, 2, 0, uint16_t(fNext), 2);
+    b.emit(nextA, Op::LDB, 3, 2, uint16_t(sizeof(void*)), 2);
+    const uint32_t checkPc = b.emit(nextA, Op::PCHECK, 3, 0, 0, 3);
+    b.emit(nextA, Op::NFIELD, 2, 3, uint16_t(fA), 4);
+    b.emit(nextA, Op::LD_32, 3, 2, 0, 4);
+    const uint32_t destroyPc = b.emit(nextA, Op::VDESTROY, 1, 0, B::STRING, 5);
+    b.live(nextA, 4, B::STRING, 2, destroyPc + 1);
+    b.emit(nextA, Op::RET, 3, 0, 0, 5);
+    (void)checkPc;
+    // part(ent*, which) → which ? (PHAS live) : get live.a / dead.a
+    Obj partObj;
+    partObj.a = 77;
+    const uint32_t pLive = b.part(mod, "vmnat::Obj", &partGet, &partObj);
+    const uint32_t pDead = b.part(StringView("other"), "vmnat::Obj", &partGet, nullptr);
+    CHECK(b.part(mod, "vmnat::Obj", &partGet, &partObj) == pLive);
+    const uint32_t has = b.function("has", file, 1, 3, B::U32);
+    b.emit(has, Op::PHAS, 1, 0, uint16_t(pLive), 1);
+    b.emit(has, Op::PHAS, 2, 0, uint16_t(pDead), 1);
+    b.emit(has, Op::ADD_I32, 1, 1, 1, 1);
+    b.emit(has, Op::ADD_I32, 1, 1, 2, 1);
+    b.emit(has, Op::RET, 1, 0, 0, 1);
+    const uint32_t getLive = b.function("getLive", file, 1, 3, B::I32);
+    b.emit(getLive, Op::PGET, 1, 0, uint16_t(pLive), 1);
+    b.emit(getLive, Op::NFIELD, 2, 1, uint16_t(fA), 1);
+    b.emit(getLive, Op::LD_32, 1, 2, 0, 1);
+    b.emit(getLive, Op::RET, 1, 0, 0, 1);
+    const uint32_t getDead = b.function("getDead", file, 1, 3, B::I32);
+    b.emit(getDead, Op::PGET, 1, 0, uint16_t(pDead), 7);
+    b.emit(getDead, Op::RET, 1, 0, 0, 7);
+    ScriptModule m;
+    CHECK(build(b, &m));
+    ScriptVm vm(16 * 1024);
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+
+    CHECK(call2<int32_t>(vm, m, add, uint64_t(uint32_t(-7)), 30) == 23);
+    {
+        float args[6] = { 1, 2, 3, 0, 0, 0 };
+        const float k = 2.5f;
+        std::memcpy(&args[4], &k, 4);
+        alignas(16) float r[4] = {};
+        CHECK(vm.call(m, scale, args, 24, r, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        CHECK(r[0] == 2.5f && r[1] == 5.0f && r[2] == 7.5f);
+    }
+    {
+        ScriptBudget budget;
+        alignas(16) unsigned char raw[sizeof(String)];
+        CHECK(vm.call(m, catK, nullptr, 0, raw, ScriptLimits{}, &budget) == ScriptStatus::OK);
+        String* r = std::launder(reinterpret_cast<String*>(raw));
+        CHECK(r->view() == "the first long string part+ and the second long part");
+        // 인자 둘은 연결 함수가 부숨 — 셈에 남는 것은 돌려받은 값의 힙뿐
+        CHECK(budget.used == int64_t(r->capacity() > 15 ? r->capacity() : 0));
+        r->~String();
+    }
+    CHECK(call1<int32_t>(vm, m, inc, 41) == 42);
+    {
+        Obj o;
+        uint64_t arg = 0;
+        Obj* po = &o;
+        std::memcpy(&arg, &po, sizeof(po));
+        CHECK(call1<int32_t>(vm, m, method, arg) == 30);   // a = 15, get 15 + 칸 15
+        CHECK(o.a == 15);
+        CHECK(call1<int32_t>(vm, m, viaRef, arg) == 9);
+        CHECK(o.a == 9);
+        // 포인터 칸: 있으면 따라감
+        Obj n;
+        n.a = 123;
+        o.next = &n;
+        CHECK(call1<int32_t>(vm, m, nextA, arg) == 123);
+        // null: NULL_ACCESS, 지은 String 은 부서져 셈 0, 보고에 줄
+        o.next = nullptr;
+        ScriptBudget budget;
+        int32_t r = 0;
+        g_logLines = 0;
+        CHECK(vm.call(m, nextA, &arg, 8, &r, ScriptLimits{}, &budget) == ScriptStatus::NULL_ACCESS);
+        CHECK(budget.used == 0);
+        CHECK(g_logLines == 1);
+        CHECK(contains(vm.lastReport(), "null access"));
+        CHECK(contains(vm.lastReport(), "native.yrs:3"));
+        CHECK(call1<int32_t>(vm, m, add, 1) == 1);   // 중단 뒤 VM 다시 씀
+    }
+    {
+        uint64_t token = 0, arg = 0;
+        uint64_t* pt = &token;
+        std::memcpy(&arg, &pt, sizeof(pt));
+        CHECK(call1<uint32_t>(vm, m, has, arg) == 2);
+        CHECK(call1<int32_t>(vm, m, getLive, arg) == 77);
+        int32_t r = 0;
+        CHECK(vm.call(m, getDead, &arg, 8, &r, ScriptLimits{}, nullptr) == ScriptStatus::NULL_ACCESS);
+        CHECK(contains(vm.lastReport(), "native.yrs:7"));
+    }
+    setLogSink(prev, prevUser);
+
+    // 검사 거부: 홀수 기저·없는 표 번호·인자 칸이 프레임 밖·비싼 인자 자리가 인자 칸 밖
+    {
+        B c;
+        const uint32_t n = c.native(mod, FUNCTIONS[0], 2, B::I32, false, nullptr, 0);
+        const uint32_t f = c.function("odd", 0, 0, 4, B::VOID);
+        c.emit(f, Op::NCALL, 1, uint16_t(n), 0, 1);
+        c.emit(f, Op::RET, 0, 0, 0, 1);
+        ScriptModule x;
+        String err;
+        CHECK(!c.finish(&x, &err));
+    }
+    {
+        B c;
+        const uint32_t f = c.function("missing", 0, 0, 4, B::VOID);
+        c.emit(f, Op::NCALL, 0, 0, 0, 1);
+        c.emit(f, Op::NFIELD, 0, 1, 0, 1);
+        c.emit(f, Op::RET, 0, 0, 0, 1);
+        ScriptModule x;
+        String err;
+        CHECK(!c.finish(&x, &err));
+    }
+    {
+        B c;
+        const uint32_t n = c.native(mod, FUNCTIONS[0], 2, B::I32, false, nullptr, 0);
+        const uint32_t f = c.function("narrow", 0, 0, 2, B::VOID);
+        c.emit(f, Op::NCALL, 2, uint16_t(n), 0, 1);
+        c.emit(f, Op::RET, 0, 0, 0, 1);
+        ScriptModule x;
+        String err;
+        CHECK(!c.finish(&x, &err));
+    }
+    {
+        B c;
+        ScriptField bad;
+        bad.offset = 1;
+        bad.type = B::STRING;
+        const uint32_t n = c.native(mod, FUNCTIONS[2], 2, B::STRING, false, &bad, 1);
+        const uint32_t f = c.function("costlyOut", 0, 0, 8, B::VOID);
+        c.emit(f, Op::NCALL, 0, uint16_t(n), 0, 1);
+        c.emit(f, Op::RET, 0, 0, 0, 1);
+        ScriptModule x;
+        String err;
+        CHECK(!c.finish(&x, &err));
+    }
+
+    // save → load: 이름으로 다시 묶음(부품이 든 모듈은 등록표가 있어야 하므로 따로 — 여기서는 부품 없는 모듈)
+    {
+        B c;
+        const uint32_t cf = c.file("saved.yrs");
+        c.apiType(mod, TYPES[0]);
+        const uint32_t n = c.native(mod, FUNCTIONS[0], 2, B::I32, false, nullptr, 0);
+        const uint32_t fa = c.field(mod, FIELDS[0]);
+        const uint32_t f = c.function("addThenA", cf, 2, 6, B::I32);
+        c.emit(f, Op::MOV, 2, 0, 0, 1);
+        c.emit(f, Op::MOV, 3, 1, 0, 1);
+        c.emit(f, Op::NCALL, 2, uint16_t(n), 0, 1);
+        c.emit(f, Op::NFIELD, 4, 0, uint16_t(fa), 1);   // 칸 0 은 인자 x 를 포인터로 씀(호출자가 Obj* 를 넘김)
+        c.emit(f, Op::LD_32, 5, 4, 0, 1);
+        c.emit(f, Op::ADD_I32, 2, 2, 5, 1);
+        c.emit(f, Op::RET, 2, 0, 0, 1);
+        ScriptModule sm;
+        CHECK(build(c, &sm));
+        Array<uint8_t> bytes;
+        CHECK(sm.save(&bytes));
+        const ScriptApiModule* good[] = { &MODULE };
+        const ScriptApiModule* resized[] = { &MODULE_RESIZED };
+        const ScriptApiModule* noFunctions[] = { &MODULE_NO_FUNCTIONS };
+        const ScriptApi api(good, 1, nullptr), apiResized(resized, 1, nullptr), apiNoFunctions(noFunctions, 1, nullptr);
+        ScriptModule back;
+        CHECK(back.load(bytes.data(), bytes.size(), &api));
+        Obj o;
+        Obj* po = &o;
+        uint64_t args[2] = { 0, 4 };
+        std::memcpy(&args[0], &po, sizeof(po));
+        int32_t r1 = 0, r2 = 0;
+        CHECK(vm.call(sm, f, args, 16, &r1, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        CHECK(vm.call(back, back.findFunction("addThenA"), args, 16, &r2, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        CHECK(r1 == r2);
+        CHECK(!back.load(bytes.data(), bytes.size(), nullptr));
+        CHECK(!back.valid());
+        CHECK(!back.load(bytes.data(), bytes.size(), &apiResized));
+        CHECK(!back.load(bytes.data(), bytes.size(), &apiNoFunctions));
+        // 손으로 만든 네이티브 타입(이름으로 못 묶음)은 save 거부
+        B h;
+        h.nativeType("hand", sizeof(Tracked), alignof(Tracked), &TRACKED_OPS, nullptr);
+        const uint32_t hf = h.function("h", 0, 0, 1, B::VOID);
+        h.emit(hf, Op::RET, 0, 0, 0, 1);
+        ScriptModule hm;
+        CHECK(build(h, &hm));
+        Array<uint8_t> hb;
+        CHECK(!hm.save(&hb));
+    }
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -1321,6 +1636,7 @@ int main() {
     testValidation();
     testQuatDivs();
     testSaveLoad();
+    testNative();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

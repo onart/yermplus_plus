@@ -40,6 +40,8 @@ get_filename_component(YRSC_ENGINE_SCRIPT ${YRSC_ENGINE_CORE}/../script ABSOLUTE
 
 add_executable(yr_scripting
     yr_scripting.cpp
+    yr_scripting_api.cpp
+    yr_scripting_api.h
     ${YRSC_ENGINE_SCRIPT}/yr_script_front.cpp
     ${YRSC_ENGINE_SCRIPT}/yr_script_front.h
     ${YRSC_ENGINE_SCRIPT}/yr_script_body.h

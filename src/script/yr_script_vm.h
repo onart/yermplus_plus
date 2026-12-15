@@ -133,6 +133,17 @@ namespace yr {
         /// 정상 길의 지역 파괴는 컴파일러가 RET 앞에 VDESTROY 로 씁니다.
         RET,
 
+        // 엔진(spec-51 JR4). 포인터가 null 이면 그 부름 중단(NULL_ACCESS).
+        /// 엔진 부름 b(모듈의 연결 함수 표): 인자는 s[a..)(a 짝수 — yr_script_api.h 의 칸 꼴), 돌아오면 반환값이 s[a..). 단계 하나로 셈.
+        NCALL,
+        /// s[a] = 칸 주소 표 c(p[b] 객체의 칸).
+        NFIELD,
+        /// p[a] 가 null 이면 중단(포인터 칸·쓰기 참조 반환을 쓰기 전).
+        PCHECK,
+        /// s[a] = 부품 표 c 의 객체 주소(Entity *p[b] 에 붙은 것, 없으면 중단) / s[a] = 붙어 있는지(bool).
+        /// Entity 자체(값·isAlive·destroy·==)는 엔진 API core 모듈의 타입·연결 함수(VM 은 엔진 ECS 를 모름).
+        PGET, PHAS,
+
         COUNT_,
     };
 
@@ -157,6 +168,18 @@ namespace yr {
         size_t (*heapBytes)(void* user, const void* at) = nullptr;
     };
 
+    /// 엔진 연결 함수(yr_script_api.h): base 의 인자 칸 → 엔진 C++ → base 에 반환값.
+    using ScriptThunk = void (*)(uint64_t* base);
+    /// 칸 주소: 객체 주소 → 그 칸의 주소.
+    using ScriptFieldAddress = void* (*)(void* object);
+    class Entity;
+    /// 부품 찾기(StageRegistry::Part::get 과 같은 꼴): 붙어 있으면 객체 주소, 아니면 nullptr.
+    using ScriptPartGet = void* (*)(void* context, const Entity& e);
+    class ScriptApi;
+    struct ScriptApiType;
+    struct ScriptApiField;
+    struct ScriptApiFunction;
+
     /// struct 의 칸 하나(오프셋·타입).
     struct ScriptField {
         uint32_t offset = 0;
@@ -173,6 +196,8 @@ namespace yr {
         TIME_LIMIT,
         /// 검사 안 된 모듈·없는 함수·인자 크기 어긋남·VM 안에서 다시 부름.
         BAD_CALL,
+        /// null 포인터 칸·떨어진 부품(getComponent 핸들이 가리키던 부품이 없음, spec-51 JR4).
+        NULL_ACCESS,
     };
 
     /// 부름당 상한. 0 은 끔.
@@ -211,12 +236,13 @@ namespace yr {
         uint64_t sourceHash() const { return sourceHash_; }
 
         /// 기기 캐시용 바이트(spec-51 JR3 — 내부 꼴, 판 호환 없음). 끼운 중단은 원래 명령으로 씁니다.
-        /// 내장 말고 네이티브 타입이 든 모듈은 아직 못 씀(false — 엔진 타입 이름 묶기는 JR4).
+        /// 엔진 타입·연결 함수·칸 주소·부품은 이름으로 씀(JR4). apiType 아닌 네이티브 타입(손으로 만든 것)이 든 모듈은 못 씀(false).
         bool save(Array<uint8_t>* out) const;
         /// save 한 바이트를 읽어 다시 검사(finish 와 같은 검사)까지 마칩니다. 머리(형식 판·명령 수·포인터 폭)가 다르거나
         /// 본문 체크섬이 어긋나거나(깨짐) 검사에 걸리면 false 이고 이 모듈은 빈 채(valid() false)가 됩니다.
         /// 체크섬은 우연한 깨짐을 막을 뿐 일부러 고친 바이트를 막지는 못함 — 캐시는 기기 안 원본에서 지은 것만 믿음.
-        bool load(const uint8_t* bytes, size_t size);
+        /// 엔진 이름은 api 로 다시 묶음(없거나 찾을 수 없으면·크기가 다르면 false — 엔진 판이 바뀌면 원본에서 다시 컴파일).
+        bool load(const uint8_t* bytes, size_t size, const ScriptApi* api = nullptr);
 
     private:
         friend class ScriptVm;
@@ -232,6 +258,8 @@ namespace yr {
             /// struct: 비싼 칸만(오프셋 순). 비면 싼 타입(memcpy).
             Array<ScriptField> fields;
             String name;
+            /// 엔진 API 타입이면 그 모듈 이름(save·load 가 이름으로 다시 묶음).
+            String apiModule;
             bool struct_ = false;
             /// ops 가 있거나 비싼 칸이 있음.
             bool costly = false;
@@ -264,7 +292,35 @@ namespace yr {
             ScriptOp original;
         };
 
+        /// 엔진 부름(NCALL b).
+        struct Native {
+            String module, owner, name, type;
+            ScriptThunk thunk = nullptr;
+            /// 인자 칸 수(a 부터).
+            uint16_t argSlots = 0;
+            /// 반환 타입(VOID 0xFFFF) — retPointer 면 무시하고 포인터 칸 하나.
+            uint16_t retType = 0xFFFF;
+            bool retPointer = false;
+            /// 연결 함수가 파괴하는 비싼 값 인자(칸 자리·타입) — 메모리 셈에서 뺌.
+            Array<ScriptField> costlyArgs;
+        };
+        /// 칸 주소(NFIELD c).
+        struct FieldRef {
+            String module, owner, name;
+            ScriptFieldAddress address = nullptr;
+        };
+        /// 부품(PGET·PHAS c).
+        struct PartRef {
+            /// 엔진 API 타입(모듈·온 이름 "yr::StageTransform") — load 가 그 typeId 로 등록표에서 다시 찾음.
+            String module, name;
+            ScriptPartGet get = nullptr;
+            void* context = nullptr;
+        };
+
         Array<Type> types_;
+        Array<Native> natives_;
+        Array<FieldRef> fieldRefs_;
+        Array<PartRef> parts_;
         Array<Function> functions_;
         Array<uint64_t> constants_;
         Array<String> strings_;
@@ -285,6 +341,15 @@ namespace yr {
         uint32_t file(StringView path);
         /// 비싼 네이티브 타입(ops 는 모듈보다 오래 살아야 함).
         uint16_t nativeType(StringView name, uint32_t size, uint32_t align, const ScriptTypeOps* ops, void* user);
+        /// 엔진 API 타입(yr_script_api.h — 모듈 module 의 t). 싼 타입(ops 없음)도 이름을 남겨 save·load 가 다시 묶음. 같은 것은 한 번.
+        uint16_t apiType(StringView module, const ScriptApiType& t);
+        /// 엔진 부름 표 한 줄(NCALL b). costlyArgs 는 연결 함수가 파괴하는 비싼 값 인자의 칸 자리·타입.
+        uint32_t native(StringView module, const ScriptApiFunction& f, uint16_t argSlots, uint16_t retType, bool retPointer, const ScriptField* costlyArgs,
+                        uint32_t costlyCount);
+        /// 칸 주소 표 한 줄(NFIELD c). 같은 것은 한 번.
+        uint32_t field(StringView module, const ScriptApiField& f);
+        /// 부품 표 한 줄(PGET·PHAS c — 엔진 API 타입 module·name 의 부품). 같은 것은 한 번.
+        uint32_t part(StringView module, StringView name, ScriptPartGet get, void* context);
         /// struct(C++ 와 같은 배치). 칸은 모두 적어도 되고 싼 칸은 버립니다(기본 생성은 0 채움 + 비싼 칸 생성 — 기본값은 컴파일러가 씀).
         uint16_t structType(StringView name, uint32_t size, uint32_t align, const ScriptField* fields, uint32_t count);
         /// 상수 칸 하나 / n 개(이어서) — 첫 번호.

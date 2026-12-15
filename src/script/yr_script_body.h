@@ -95,6 +95,13 @@ namespace yrs {
         bool deref = false;
         /// NUMBER: float 로 굽기.
         bool asFloat = false;
+        /// CALL: 고른 엔진 함수(stubs[nativeStub].functions[nativeItem]) — MEMBER: 고른 칸(…fields[nativeItem]). 모르면 NONE(spec-51 JR4).
+        uint32_t nativeStub = NONE, nativeItem = NONE;
+        /// MEMBER: 칸이 포인터(T *) — 따라가 그 값(null 이면 해석 단위는 중단).
+        bool fieldPointer = false;
+        /// CALL(고른 엔진 함수): 인자마다 쓰기 참조(T&)인지·반환이 쓰기 참조인지.
+        bool nativeRetRef = false;
+        Array<uint8_t> nativeRefs;
     };
 
     struct Stmt {

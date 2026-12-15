@@ -4,6 +4,9 @@
 //   ② 값 의미: 비싼 값을 쓰는 함수가 메모리 셈 0 으로 돌아오고, 단계 상한으로 모든 자리에서 끊어도 산 값이 한 번씩만 부서짐(ASan).
 //   ③ 거부: 해석 부분집합 밖(Entity·C++ 함수·부품 꺼내기)·문법 오류의 진단(파일:줄).
 //   ④ save → load 한 모듈이 같은 결과, 원본 해시가 compile 과 sourceHash() 에서 같음.
+//   ⑤ (JR4) 엔진 표: 손으로 만든 시험 모듈(tnat)을 setApi 로 주고 C++ 값(싼·비싼)·칸·포인터 칸·메서드·static·T& 반환·String·StringView
+//      인자를 C++ 로 직접 부른 값과 맞댐, 포인터 칸 null 은 NULL_ACCESS, 메모리 셈 0. 거부: 표에 없는 타입, 포인터 칸 대입, 쓰기 참조 받는 쪽 +
+//      인자 부름, 닫힌 모듈·뺀 심볼·뺀 타입·바깥 꼬리표(modded), 표 없이 use. save → load 를 같은 표로 다시 묶음.
 // 돌연변이 시험은 YR_MUT 갈래를 src 사본에 넣어 같은 시험으로 돌립니다(build.bat mut — COMPILER_SRC).
 
 #include "../../../src/script/yr_script_compiler.h"
@@ -394,6 +397,269 @@ static void testReject() {
     CHECK(compileText("namespace t;\npart P { float x; void onReady(Entity self) { x = 1; } float twice() const { return x * 2; } }\nint32_t f(int32_t a) { return a * 2; }\n", &d));
 }
 
+// ---------------------------------------------------------------- ⑤ 엔진 표(JR4)
+
+static void quietSink(LogLevel, const char*, size_t, void*) {}
+
+namespace tnat {
+    struct Counter {
+        int32_t n;
+        float scale;
+        Counter* peer;
+        void add(int32_t k) { n += k; }
+        int32_t get() const { return n; }
+        int32_t& ref() { return n; }
+        Counter& self() { return *this; }
+        static Counter make(int32_t v) {
+            Counter c{};
+            c.n = v;
+            c.scale = 1.5f;
+            return c;
+        }
+    };
+    struct Named {
+        String label;
+        int32_t id = 0;
+        Named() = default;
+        Named(const Named& o) : label(o.label.clone()), id(o.id) {}
+        Named(Named&& o) noexcept : label(static_cast<String&&>(o.label)), id(o.id) {}
+        Named& operator=(const Named& o) {
+            label = o.label.clone();
+            id = o.id;
+            return *this;
+        }
+        Named& operator=(Named&& o) noexcept {
+            label = static_cast<String&&>(o.label);
+            id = o.id;
+            return *this;
+        }
+        void rename(StringView s) { label = String(s); }
+        String describe() const {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "#%d", int(id));
+            return label + StringView(buf, std::strlen(buf));
+        }
+    };
+    int32_t twice(int32_t v) { return v * 2; }
+    vec3 scaled(const vec3& v, float k) { return v * k; }
+    String greet(StringView who) { return String("hi, ") + who; }
+    void bump(int32_t& x) { x += 1; }
+    int32_t secret() { return 7; }
+    int32_t outsideFn() { return 9; }
+    int32_t opaque() { return 0; }
+
+    void* fN(void* o) { return &static_cast<Counter*>(o)->n; }
+    void* fScale(void* o) { return &static_cast<Counter*>(o)->scale; }
+    void* fPeer(void* o) { return &static_cast<Counter*>(o)->peer; }
+    void* fId(void* o) { return &static_cast<Named*>(o)->id; }
+    size_t noId() { return 0; }
+
+    const ScriptApiType TYPES[] = {
+        { "tnat::Counter", "struct", "", uint32_t(sizeof(Counter)), uint32_t(alignof(Counter)), scriptapi::TypeOf<Counter>::ops(), &noId, scriptapi::TypeOf<Counter>::flags(false) },
+        { "tnat::Named", "struct", "", uint32_t(sizeof(Named)), uint32_t(alignof(Named)), scriptapi::TypeOf<Named>::ops(), &noId, scriptapi::TypeOf<Named>::flags(false) },
+    };
+    const ScriptApiField FIELDS[] = {
+        { "tnat::Counter", "n", "int32_t", &fN },
+        { "tnat::Counter", "scale", "float", &fScale },
+        { "tnat::Counter", "peer", "Counter *", &fPeer },
+        { "tnat::Named", "id", "int32_t", &fId },
+    };
+    const ScriptApiFunction FUNCTIONS[] = {
+        { "tnat::Counter", "add", "void (int32_t)", scriptapi::Thunk<&Counter::add>::get(), 0 },
+        { "tnat::Counter", "get", "int32_t () const", scriptapi::Thunk<&Counter::get>::get(), 0 },
+        { "tnat::Counter", "ref", "int32_t &()", scriptapi::Thunk<&Counter::ref>::get(), 0 },
+        { "tnat::Counter", "self", "Counter &()", scriptapi::Thunk<&Counter::self>::get(), 0 },
+        { "tnat::Counter", "make", "Counter (int32_t)", scriptapi::Thunk<&Counter::make>::get(), ScriptApiFunction::STATIC },
+        { "tnat::Named", "rename", "void (StringView)", scriptapi::Thunk<&Named::rename>::get(), 0 },
+        { "tnat::Named", "describe", "String () const", scriptapi::Thunk<&Named::describe>::get(), 0 },
+        { "", "tnat::twice", "int32_t (int32_t)", scriptapi::Thunk<&twice>::get(), 0 },
+        { "", "tnat::scaled", "vec3 (const vec3 &, float)", scriptapi::Thunk<&scaled>::get(), 0 },
+        { "", "tnat::greet", "String (StringView)", scriptapi::Thunk<&greet>::get(), 0 },
+        { "", "tnat::bump", "void (int32_t &)", scriptapi::Thunk<&bump>::get(), 0 },
+        { "", "tnat::secret", "int32_t ()", scriptapi::Thunk<&secret>::get(), 0 },
+        { "", "tnat::outsideFn", "int32_t ()", scriptapi::Thunk<&outsideFn>::get(), ScriptApiFunction::OUTSIDE },
+        { "", "tnat::opaque", "Opaque ()", scriptapi::Thunk<&opaque>::get(), 0 },
+    };
+    const ScriptApiModule MODULE = { "tnat", TYPES, 2, FIELDS, 4, FUNCTIONS, 14 };
+    const ScriptApiModule* const MODULES[] = { &MODULE };
+
+    const char* const SOURCE =
+        "namespace t;\n"
+        "use tnat;\n"
+        "int32_t counter(int32_t a) {\n"
+        "    tnat::Counter c = tnat::Counter::make(a);\n"
+        "    c.add(3);\n"
+        "    c.n += 1;\n"
+        "    c.ref() = c.ref() + 10;\n"
+        "    c.self().add(2);\n"
+        "    tnat::Counter d = clone(c);\n"
+        "    d.add(100);\n"
+        "    return c.get() + tnat::twice(c.n) + d.n;\n"
+        "}\n"
+        "float scaleOf(int32_t a) { tnat::Counter c = tnat::Counter::make(a); return c.scale; }\n"
+        "vec3 scale(vec3 v, float k) { return tnat::scaled(v, k); }\n"
+        "String hello(String who) { return tnat::greet(who); }\n"
+        "int32_t bumped(int32_t a) { int32_t x = a; tnat::bump(x); tnat::bump(x); return x; }\n"
+        "int32_t peerN(tnat::Counter& c) { return c.peer.n; }\n"
+        "String named(int32_t id) {\n"
+        "    tnat::Named x;\n"
+        "    x.rename(\"a label long enough to leave the small buffer\");\n"
+        "    x.id = id;\n"
+        "    tnat::Named y = clone(x);\n"
+        "    y.id = id + 1;\n"
+        "    return x.describe() + \"/\" + y.describe();\n"
+        "}\n"
+        "int32_t sec() { return tnat::secret(); }\n";
+}
+
+static bool compileApi(const char* text, const ScriptApi* api, const ScriptPermissions& perm, ScriptModule* m, String* firstDiag) {
+    ScriptCompiler sc;
+    if (api) { sc.setApi(api, perm); }
+    sc.addSource("api.yrs", StringView(text, std::strlen(text)));
+    const bool ok = sc.compile(m);
+    if (!ok && sc.diagnostics().size() > 0) { *firstDiag = sc.diagnostics()[0].clone(); }
+    return ok;
+}
+
+static void testApi() {
+    std::printf("  engine api\n");
+    using namespace tnat;
+    const ScriptApi api(MODULES, 1, nullptr);
+    Ctx c;
+    String d;
+    const bool ok = compileApi(SOURCE, &api, ScriptPermissions::delivered(), &c.m, &d);
+    if (!ok) { std::printf("  %s\n", d.cStr()); }
+    CHECK(ok);
+    if (!ok) { return; }
+    const uint32_t fCounter = c.fn("counter"), fScaleOf = c.fn("scaleOf"), fScale = c.fn("scale"), fHello = c.fn("hello"), fBumped = c.fn("bumped"),
+                   fPeer = c.fn("peerN"), fNamed = c.fn("named"), fSec = c.fn("sec");
+    auto refCounter = [](int32_t a) {
+        Counter x = Counter::make(a);
+        x.add(3);
+        x.n += 1;
+        x.ref() = x.ref() + 10;
+        x.self().add(2);
+        Counter y = x;
+        y.add(100);
+        return x.get() + twice(x.n) + y.n;
+    };
+    uint64_t r = 0xA91ull;
+    for (int k = 0; k < 200; ++k) {
+        const int32_t a = int32_t(nextRand(&r) % 20001) - 10000;
+        int32_t ri = 0;
+        CHECK(c.run(fCounter, Args().i32(a), &ri) && ri == refCounter(a));
+        CHECK(c.run(fBumped, Args().i32(a), &ri) && ri == a + 2);
+        float rf = 0;
+        CHECK(c.run(fScaleOf, Args().i32(a), &rf) && rf == 1.5f);
+        const vec3 v(randF(&r), randF(&r), randF(&r));
+        const float kf = randF(&r);
+        alignas(16) float rv[4] = {};
+        CHECK(c.run(fScale, Args().raw(&v, 12).f32(kf), rv));
+        const vec3 want = scaled(v, kf);
+        CHECK(sameFloats(rv, &want, 3));
+    }
+    {
+        int32_t ri = 0;
+        CHECK(c.run(fSec, Args(), &ri) && ri == 7);
+    }
+    c.budget.used = 0;
+    const char* names[] = { "", "bob", "a name long enough to leave the small string buffer" };
+    for (const char* nm : names) {
+        const String name(StringView(nm, std::strlen(nm)));
+        alignas(String) unsigned char raw[sizeof(String)];
+        if (c.run(fHello, Args().ptr(&name), raw)) {
+            String* s = reinterpret_cast<String*>(raw);
+            CHECK(*s == greet(name.view()).view());
+            // 셈에 남는 것은 돌려받은 값의 힙뿐(인자 String 은 연결 함수가 부숨)
+            CHECK(c.budget.used == int64_t(s->capacity() > 15 ? s->capacity() : 0));
+            c.budget.used = 0;
+            s->~String();
+        }
+        else { CHECK(false); }
+    }
+    for (int32_t id = -2; id < 3; ++id) {
+        alignas(String) unsigned char raw[sizeof(String)];
+        if (c.run(fNamed, Args().i32(id), raw)) {
+            String* s = reinterpret_cast<String*>(raw);
+            Named x;
+            x.rename("a label long enough to leave the small buffer");
+            x.id = id;
+            Named y = x;
+            y.id = id + 1;
+            CHECK(*s == (x.describe() + "/" + y.describe()).view());
+            // Named 지역 둘·describe 임시는 모두 부서짐 — 돌려받은 값의 힙만 남음
+            CHECK(c.budget.used == int64_t(s->capacity() > 15 ? s->capacity() : 0));
+            c.budget.used = 0;
+            s->~String();
+        }
+        else { CHECK(false); }
+    }
+    {
+        Counter o = Counter::make(1), p = Counter::make(55);
+        o.peer = &p;
+        int32_t ri = 0;
+        CHECK(c.run(fPeer, Args().ptr(&o), &ri) && ri == 55);
+        o.peer = nullptr;
+        void* prevUser = nullptr;
+        const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+        CHECK(c.vm.call(c.m, fPeer, Args().ptr(&o).s, 8, &ri, ScriptLimits{}, nullptr) == ScriptStatus::NULL_ACCESS);
+        setLogSink(prev, prevUser);
+        CHECK(contains(c.vm.lastReport(), "api.yrs:17"));
+    }
+    // save → load: 같은 표로 다시 묶어 같은 결과
+    {
+        Array<uint8_t> bytes;
+        CHECK(c.m.save(&bytes));
+        Ctx e;
+        CHECK(e.m.load(bytes.data(), bytes.size(), &api));
+        CHECK(!Ctx().m.load(bytes.data(), bytes.size(), nullptr));
+        int32_t r1 = 0;
+        CHECK(e.run(e.fn("counter"), Args().i32(41), &r1) && r1 == refCounter(41));
+    }
+
+    // 거부
+    auto rejects = [&](const char* body, const ScriptPermissions& perm, const char* where) {
+        String text = String("namespace t;\nuse tnat;\n") + StringView(body, std::strlen(body));
+        ScriptModule m;
+        String diag;
+        const bool built = compileApi(text.cStr(), &api, perm, &m, &diag);
+        CHECK(!built);
+        CHECK(!m.valid());
+        if (!contains(diag, where)) { std::printf("    diag: %s\n", diag.cStr()); }
+        CHECK(contains(diag, where));
+    };
+    const ScriptPermissions all = ScriptPermissions::delivered();
+    rejects("int32_t f() { return tnat::opaque(); }\n", all, "api.yrs(3");
+    rejects("void f(tnat::Counter& c) {\n    c.peer = c.peer;\n}\n", all, "api.yrs(4");
+    rejects("void f(tnat::Counter& c) {\n    c.self().add(tnat::twice(1));\n}\n", all, "api.yrs(4");
+    ScriptPermissions closed = ScriptPermissions::delivered();
+    closed.allModules = false;
+    closed.modules.pushBack(String("other"));
+    rejects("int32_t f() { return tnat::twice(1); }\n", closed, "api.yrs(");
+    ScriptPermissions noSecret = ScriptPermissions::delivered();
+    noSecret.removed.pushBack(String("tnat::secret"));
+    rejects("int32_t f() { return tnat::secret(); }\n", noSecret, "api.yrs(3");
+    ScriptPermissions noNamed = ScriptPermissions::delivered();
+    noNamed.removed.pushBack(String("tnat::Named"));
+    rejects("int32_t f() {\n    tnat::Named x;\n    return x.id;\n}\n", noNamed, "api.yrs(4");
+    ScriptPermissions noAdd = ScriptPermissions::delivered();
+    noAdd.removed.pushBack(String("tnat::Counter::add"));
+    rejects("void f(tnat::Counter& c) {\n    c.add(1);\n}\n", noAdd, "api.yrs(4");
+    rejects("int32_t f() { return tnat::outsideFn(); }\n", ScriptPermissions::modded(), "api.yrs(3");
+    {
+        ScriptModule m;
+        String diag;
+        CHECK(compileApi("namespace t;\nuse tnat;\nint32_t f() { return tnat::outsideFn(); }\n", &api, all, &m, &diag));
+        CHECK(!compileApi("namespace t;\nuse tnat;\nint32_t f() { return tnat::twice(2); }\n", nullptr, all, &m, &diag));
+    }
+    // 같은 쓰기 참조 받는 쪽이라도 인자에 부름이 없으면 됨
+    {
+        ScriptModule m;
+        String diag;
+        CHECK(compileApi("namespace t;\nuse tnat;\nvoid f(tnat::Counter& c) { c.self().add(1); }\n", &api, all, &m, &diag));
+    }
+}
+
 // ---------------------------------------------------------------- ④ save/load
 
 static uint64_t hashOf(const char* p1, const char* t1, const char* p2 = nullptr, const char* t2 = nullptr) {
@@ -435,8 +701,6 @@ static void testSaveLoad(Ctx& c, const ScriptCompiler& compiler) {
     else { CHECK(false); }
 }
 
-static void quietSink(LogLevel, const char*, size_t, void*) {}
-
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // 터져도 어디까지 왔는지 보이게
     std::printf("unit/scriptc\n");
@@ -466,6 +730,7 @@ int main(int argc, char** argv) {
         testSaveLoad(c, compiler);
     }
     testReject();
+    testApi();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

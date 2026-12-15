@@ -470,6 +470,7 @@ namespace yrs {
                     return writable(x.a);
                 }
                 if (x.type.kind == Ty::Kind::UNKNOWN) { return true; }
+                if (x.kind == Expr::Kind::CALL && x.nativeRetRef) { return true; }   // C++ 쓰기 참조 반환(T&)
                 error(x, "대입할 수 있는 자리가 아닙니다");
                 return false;
             }
@@ -699,8 +700,28 @@ namespace yrs {
                     error(x, String("'") + tyName(base) + "' 에는 멤버가 없습니다");
                     return kindTy(Ty::Kind::UNKNOWN);
                 }
-                // C++ 값·String·애셋·빌트인 부품 핸들·모르는 값: 그대로 넘김(데이터 멤버는 스텁에 없음 — C++ 가 봄)
+                // C++ 값·String·애셋·빌트인 부품 핸들·모르는 값: 그대로 넘김. 엔진 모듈 스텁의 공개 칸이면 그 타입(spec-51 JR4)
                 x.deref = true;
+                if (base.kind == Ty::Kind::CPP || (base.kind == Ty::Kind::HANDLE && base.ref == NONE)) {
+                    for (uint32_t si = 0; si < u_->stubs.size(); ++si) {
+                        const Stub& s = u_->stubs[si];
+                        bool module = false;
+                        if (!stubVisible(x.file, s, &module) || !module) { continue; }
+                        for (uint32_t fi = 0; fi < s.fields.size(); ++fi) {
+                            const StubField& f = s.fields[fi];
+                            if (f.owner != base.cpp.view() || f.name != name) { continue; }
+                            Ty t;
+                            bool mref = false, pointer = false;
+                            if (!parseCppType(f.type.view(), x.file, f.owner.view(), &t, &mref, &pointer) || t.kind == Ty::Kind::VOID) {
+                                return kindTy(Ty::Kind::UNKNOWN);
+                            }
+                            x.nativeStub = si;
+                            x.nativeItem = fi;
+                            x.fieldPointer = pointer;
+                            return t;
+                        }
+                    }
+                }
                 return kindTy(Ty::Kind::UNKNOWN);
             }
 
@@ -720,8 +741,9 @@ namespace yrs {
                         }
                         return scriptCall(e, m.ref);
                     }
-                    // C++ 값의 메서드: 엔진 모듈 스텁이면 시그니처를 맞대고, 아니면 그대로
-                    return cppCall(e, base.kind == Ty::Kind::CPP ? base.cpp.view() : StringView(), name.view());
+                    // C++ 값(빌트인 부품 핸들 포함)의 메서드: 엔진 모듈 스텁이면 시그니처를 맞대고, 아니면 그대로
+                    const bool cppOwner = base.kind == Ty::Kind::CPP || (base.kind == Ty::Kind::HANDLE && base.ref == NONE);
+                    return cppCall(e, cppOwner ? base.cpp.view() : StringView(), name.view());
                 }
                 const Ty c = check(calleeIndex, nullptr);
                 Expr& x = u_->exprs[e];
@@ -889,8 +911,72 @@ namespace yrs {
             }
 
             // ---------------------------------------------------------------- C++ 호출(엔진 모듈 스텁 시그니처)
-            /// qualType 의 타입 한 조각 → Ty(못 읽으면 false). const·& 는 벗김(쓰기 빌림 여부는 mutableRef).
-            bool parseCppType(StringView s, uint32_t file, Ty* out, bool* mutableRef) const {
+            /// 범위 구분자 "::" 의 마지막 자리(템플릿 인자 <…> 안은 건너뜀). 없으면 NPOS.
+            static size_t lastScopeSep(StringView n) {
+                int depth = 0;
+                size_t at = StringView::NPOS;
+                for (size_t i = 0; i + 1 < n.size(); ++i) {
+                    if (n[i] == '<') { ++depth; }
+                    else if (n[i] == '>') { --depth; }
+                    else if (depth == 0 && n[i] == ':' && n[i + 1] == ':') {
+                        at = i;
+                        ++i;
+                    }
+                }
+                return at;
+            }
+
+            /// 적힌 C++ 타입 이름(const·&·* 벗긴 것)을 범위 scope(record 온 이름이나 네임스페이스)에서 풂(spec-51 JR4).
+            /// 안쪽 범위부터 바깥으로 보이는 스텁 타입을 찾고, 별칭은 대상까지 풂. 기본 타입이면 BUILTIN, 스텁 타입이면 CPP(온 이름).
+            bool resolveCppName(StringView name, StringView scope, uint32_t file, Ty* out, uint32_t depth) const {
+                if (depth > 8) { return false; }
+                if (name.startsWith("::")) {
+                    name = name.substr(2);
+                    scope = StringView();
+                }
+                struct Map { const char* cpp; Builtin b; };
+                static const Map MAP[] = { { "bool", Builtin::BOOL }, { "int", Builtin::INT32 }, { "int32_t", Builtin::INT32 }, { "unsigned int", Builtin::UINT32 },
+                                           { "uint32_t", Builtin::UINT32 }, { "float", Builtin::FLOAT }, { "yr::vec2", Builtin::VEC2 }, { "vec2", Builtin::VEC2 },
+                                           { "yr::vec3", Builtin::VEC3 }, { "vec3", Builtin::VEC3 }, { "yr::vec4", Builtin::VEC4 }, { "vec4", Builtin::VEC4 },
+                                           { "yr::quat", Builtin::QUAT }, { "quat", Builtin::QUAT }, { "yr::String", Builtin::STRING }, { "String", Builtin::STRING },
+                                           { "yr::Entity", Builtin::ENTITY }, { "Entity", Builtin::ENTITY },
+                                           // StringView 인자·반환은 String 값으로 넘김(yr_script_api.h 의 칸 꼴 — C++ 는 String 에서 바로 바뀜)
+                                           { "yr::StringView", Builtin::STRING }, { "StringView", Builtin::STRING } };
+                for (const Map& m : MAP) {
+                    if (name == StringView(m.cpp)) {
+                        *out = builtinTy(m.b);
+                        return true;
+                    }
+                }
+                StringView at = scope;
+                for (;;) {
+                    const String cand = at.empty() ? String(name) : String(at) + "::" + name;
+                    for (const Stub& st : u_->stubs) {
+                        bool module = false;
+                        if (!stubVisible(file, st, &module)) { continue; }
+                        for (const StubType& ty : st.types) {
+                            if (ty.name != cand.view() || ty.isTemplate) { continue; }
+                            if (ty.kind == StringView("alias") && !ty.target.empty()) {
+                                const size_t sep = lastScopeSep(cand.view());
+                                return resolveCppName(ty.target.view(), sep == StringView::NPOS ? StringView() : cand.view().substr(0, sep), file, out, depth + 1);
+                            }
+                            Ty r = kindTy(Ty::Kind::CPP);
+                            r.cpp = cand.clone();
+                            *out = std::move(r);
+                            return true;
+                        }
+                    }
+                    if (at.empty()) { break; }
+                    const size_t sep = lastScopeSep(at);
+                    at = sep == StringView::NPOS ? StringView() : at.substr(0, sep);
+                }
+                // 기본 타입 이름이 범위 이름을 단 꼴("yr::Entity" 는 위 표, "yr::detail::X" 같은 건 못 풂)
+                return false;
+            }
+
+            /// qualType 의 타입 한 조각 → Ty(못 읽으면 false). const·& 는 벗김(쓰기 빌림 여부는 mutableRef). 이름은 scope 에서 풂.
+            /// pointer 가 있으면 끝의 " *" 하나를 받아 *pointer 에 적음(칸 — 메서드 인자·반환의 포인터는 표에 없음).
+            bool parseCppType(StringView s, uint32_t file, StringView scope, Ty* out, bool* mutableRef, bool* pointer = nullptr) const {
                 String t(s);
                 // 앞뒤 공백
                 while (!t.empty() && t[0] == ' ') { t = String(t.view().substr(1)); }
@@ -901,52 +987,36 @@ namespace yrs {
                     t = String(t.view().substr(6));
                 }
                 *mutableRef = false;
+                if (pointer) {
+                    *pointer = false;
+                    if (t.view().endsWith(" *")) {
+                        *pointer = true;
+                        t = String(t.view().substr(0, t.size() - 2));
+                        if (t.view().endsWith(" const")) { t = String(t.view().substr(0, t.size() - 6)); }
+                    }
+                }
                 if (t.view().endsWith(" &&")) { return false; }
                 if (t.view().endsWith(" &")) {
                     *mutableRef = !isConst;
                     t = String(t.view().substr(0, t.size() - 2));
                 }
-                if (t.view().contains("*") || t.view().contains("<") || t.view().contains("(")) { return false; }
-                struct Map { const char* cpp; Builtin b; };
-                static const Map MAP[] = { { "bool", Builtin::BOOL }, { "int", Builtin::INT32 }, { "int32_t", Builtin::INT32 }, { "unsigned int", Builtin::UINT32 },
-                                           { "uint32_t", Builtin::UINT32 }, { "float", Builtin::FLOAT }, { "yr::vec2", Builtin::VEC2 }, { "vec2", Builtin::VEC2 },
-                                           { "yr::vec3", Builtin::VEC3 }, { "vec3", Builtin::VEC3 }, { "yr::vec4", Builtin::VEC4 }, { "vec4", Builtin::VEC4 },
-                                           { "yr::quat", Builtin::QUAT }, { "quat", Builtin::QUAT }, { "yr::String", Builtin::STRING }, { "String", Builtin::STRING },
-                                           { "yr::Entity", Builtin::ENTITY }, { "Entity", Builtin::ENTITY } };
+                if (t.view().contains("*") || t.view().contains("(")) { return false; }
                 if (t == StringView("void")) {
+                    if (pointer && *pointer) { return false; }
                     *out = kindTy(Ty::Kind::VOID);
                     return true;
                 }
-                for (const Map& m : MAP) {
-                    if (t == StringView(m.cpp)) {
-                        *out = builtinTy(m.b);
-                        return true;
-                    }
-                }
-                // 보이는 스텁 타입(불투명)
-                for (const Stub& st : u_->stubs) {
-                    bool module = false;
-                    if (!stubVisible(file, st, &module)) { continue; }
-                    for (const StubType& ty : st.types) {
-                        if (ty.name == t.view() && !ty.isTemplate) {
-                            Ty r = kindTy(Ty::Kind::CPP);
-                            r.cpp = t.clone();
-                            *out = std::move(r);
-                            return true;
-                        }
-                    }
-                }
-                return false;
+                return resolveCppName(t.view(), scope, file, out, 0);
             }
 
             /// "R (A, B) const" → 반환·인자(못 읽으면 false).
-            bool parseSignature(StringView q, uint32_t file, Ty* ret, Array<Ty>* params, Array<uint8_t>* refs) const {
+            bool parseSignature(StringView q, uint32_t file, StringView scope, Ty* ret, Array<Ty>* params, Array<uint8_t>* refs, bool* retRef = nullptr) const {
                 const size_t open = q.find('(');
                 if (open == StringView::NPOS) { return false; }
                 size_t close = q.rfind(')');
                 if (close == StringView::NPOS || close < open) { return false; }
                 bool unused = false;
-                if (!parseCppType(q.substr(0, open), file, ret, &unused)) { return false; }
+                if (!parseCppType(q.substr(0, open), file, scope, ret, retRef ? retRef : &unused)) { return false; }
                 const StringView inner = q.substr(open + 1, close - open - 1);
                 if (inner.contains("...")) { return false; }
                 size_t at = 0;
@@ -957,7 +1027,7 @@ namespace yrs {
                     if (!(part == "void" && at == 0 && comma == inner.size())) {
                         Ty p;
                         bool mref = false;
-                        if (!parseCppType(part, file, &p, &mref)) { return false; }
+                        if (!parseCppType(part, file, scope, &p, &mref)) { return false; }
                         params->pushBack(std::move(p));
                         refs->pushBack(mref ? 1 : 0);
                     }
@@ -980,10 +1050,12 @@ namespace yrs {
                 if (owner.empty() && !free) { return kindTy(Ty::Kind::UNKNOWN); }   // 모르는 값의 메서드
                 bool anyModule = false, unreadable = false;
                 Ty result = kindTy(Ty::Kind::UNKNOWN);
-                for (const Stub& s : u_->stubs) {
+                for (uint32_t si = 0; si < u_->stubs.size(); ++si) {
+                    const Stub& s = u_->stubs[si];
                     bool module = false;
                     if (!stubVisible(file, s, &module)) { continue; }
-                    for (const StubFunction& f : s.functions) {
+                    for (uint32_t fi = 0; fi < s.functions.size(); ++fi) {
+                        const StubFunction& f = s.functions[fi];
                         const bool same = free ? (owner.empty() ? (f.owner.empty() && f.name == name) : (f.owner == owner && f.name == name) ||
                                                                                                         (f.owner.empty() && f.name == (String(owner) + "::" + name).view()))
                                                : (f.owner == owner && f.name == name);
@@ -993,7 +1065,11 @@ namespace yrs {
                         Ty ret;
                         Array<Ty> params;
                         Array<uint8_t> refs;
-                        if (!parseSignature(f.type.view(), file, &ret, &params, &refs)) {
+                        // 시그니처 안 이름은 선언 자리 범위에서 풂(메서드는 record, 함수는 네임스페이스)
+                        const size_t nameSep = lastScopeSep(f.name.view());
+                        const StringView scope = !f.owner.empty() ? f.owner.view() : nameSep == StringView::NPOS ? StringView() : f.name.view().substr(0, nameSep);
+                        bool retRef = false;
+                        if (!parseSignature(f.type.view(), file, scope, &ret, &params, &refs, &retRef)) {
                             unreadable = true;
                             continue;
                         }
@@ -1007,6 +1083,10 @@ namespace yrs {
                             coerce(u_->exprs[e].args[i], params[i]);
                             if (refs[i]) { writable(u_->exprs[e].args[i]); }
                         }
+                        u_->exprs[e].nativeStub = si;
+                        u_->exprs[e].nativeItem = fi;
+                        u_->exprs[e].nativeRetRef = retRef;
+                        u_->exprs[e].nativeRefs = static_cast<Array<uint8_t>&&>(refs);
                         return ret.kind == Ty::Kind::VOID ? std::move(ret) : (ret.kind == Ty::Kind::CPP || ret.kind == Ty::Kind::BUILTIN ? std::move(ret) : std::move(result));
                     }
                 }
