@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/stage	tree=d1ae56efdfb8ad17e69ef9a7033ac4a42fa43fd9	commit=e66ae2eac9a6fc63d859d4fe6fa1437f69a518db
+# testrec_cov=1	test=unit/stage	tree=f1d77e25d3f4586b9ebf7131b758e05b1d34366f	commit=5e4f15319c9468eaea353bc353ea9f7a245e9b23
 # files=101
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -88,17 +88,17 @@ src/scene/yr_sprite_sheet.cpp	whole	18b57b11bdde03e2480be44281ca5b46ebe5fb86	-	-
 src/scene/yr_sprite_sheet.h	whole	ff13a4dde8bcd8c9cb4dde3f7444a6fc35a74b18	-	-
 src/scene/yr_stage_scene.cpp	whole	70eaafef7d4c470fb40832a28390b78d671a29bc	-	-
 src/scene/yr_stage_scene.h	whole	f446a54efbfb8b704c001e82816e1c704c255abb	-	-
-src/scene/yr_stage_scene2d.cpp	whole	f12aaaa6fcb533aa82a8cdd3a32cb3920e7fc0b5	-	-
-src/scene/yr_stage_scene2d.h	whole	b602c11149cf67a820aaca1953eb3b72709387ef	-	-
+src/scene/yr_stage_scene2d.cpp	whole	f33c8a1b98b422c066c8294a257b1074aa1311af	-	-
+src/scene/yr_stage_scene2d.h	whole	01dec47fe5d37c82364519504279cb56bb28bf89	-	-
 src/scene/yr_tile_map.h	whole	5c7dfc40a959ab3b97b114d988e711db63c2635a	-	-
 src/scene/yr_tile_map_data.cpp	whole	4e85769be03e327a92381f1a4c4b24037662bc10	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/stage/build.bat	whole	6e8d2563a87e72ea2e2321c5b7f9a76eb3e8f167	-	-
-tests/unit/stage/fake_draw2d.cpp	whole	052c8a01f07f39101352a4e242fe8630a958de86	-	-
-tests/unit/stage/fake_draw2d.h	whole	87e22e47f8e4faec7a25a6e23dbe1a6ce3398c97	-	-
+tests/unit/stage/fake_draw2d.cpp	whole	aaf8fb1f954c91972df7aab10e39b29add9cf573	-	-
+tests/unit/stage/fake_draw2d.h	whole	8ee45aafe041730964b345e39491a81404c2697a	-	-
 tests/unit/stage/fake_gfx.cpp	whole	7d734bfe9fc75475166ab7aca3a3619f374852a7	-	-
 tests/unit/stage/fake_sprite.cpp	whole	c23f59f56bc634b2fb25765616da55df66d9152d	-	-
 tests/unit/stage/test_stage.cpp	whole	95fe9afd358fb987168550780a4785ee593cad43	-	-
 tests/unit/stage/test_stage_edit.cpp	whole	d2a24a732eb3be3d3a757a7d95dcd5754deccc0a	-	-
 tests/unit/stage/test_stage_scene.cpp	whole	5e7980305aed13a4be0a326612d6675566638477	-	-
-tests/unit/stage/test_stage_scene2d.cpp	whole	9cce6b8fe0740cbc7ae575a14e4045fe369be7b6	-	-
+tests/unit/stage/test_stage_scene2d.cpp	whole	7188e6ba96487f2c96fd4eac4836ed86b072b0db	-	-
