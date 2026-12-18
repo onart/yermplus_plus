@@ -76,3 +76,19 @@ def tilemap_atlas(x, y):
 
 
 png("tilemap_atlas.png", 52, 40, tilemap_atlas)
+
+
+# J2D-6(spec-53): 블록 장면을 장 파일로 옮기며 코드가 만들던 텍스처를 애셋으로(블록 코드의 것과 같은 바이트).
+# scissor2d: 칸 하나짜리 타일셋의 흰 텍스처(코드판은 텍스처 없는 타일셋 — 기본 흰 텍스처).
+png("j2d_white16.png", 16, 16, lambda x, y: (255, 255, 255, 255))
+# sprite: 8x8 텍스처(block_sprite.cpp 의 texels).
+png("j2d_sprite8.png", 8, 8, lambda x, y: ((x * 32 + 16) & 255, (y * 32 + 16) & 255, ((x * 5 + y * 3) * 9) & 255, 255))
+# nineslice: 24x24 텍셀(block_nineslice.cpp 의 texel).
+png("j2d_nineslice24.png", 24, 24, lambda x, y: ((x * 10 + 5) & 255, (y * 10 + 5) & 255, ((x * 7 + y * 13) * 5) & 255, 255))
+# hl_lit: 알베도 4x4 회색 204, 기운 법선 4x4 (191, 128, 238), 높이 띠 32x4(R = round(255 x / 31)), 타일 아틀라스 32x16(왼 칸 빨강 · 오른 칸 초록).
+png("j2d_lit_albedo.png", 4, 4, lambda x, y: (204, 204, 204, 255))
+png("j2d_lit_tilt.png", 4, 4, lambda x, y: (191, 128, 238, 255))
+png("j2d_lit_ramp.png", 32, 4, lambda x, y: (int(255 * x / 31 + 0.5), 0, 0, 255))
+png("j2d_lit_atlas.png", 32, 16, lambda x, y: (200, 60, 60, 255) if x < 16 else (60, 200, 60, 255))
+# mask2d: 마스크 32x32 — R = 4 텍셀 바둑판(255/0), A = 왼쪽 절반 255 · 오른쪽 절반 96.
+png("j2d_mask32.png", 32, 32, lambda x, y: (255 if ((x >> 2) + (y >> 2)) & 1 else 0, 0, 0, 255 if x < 16 else 96))

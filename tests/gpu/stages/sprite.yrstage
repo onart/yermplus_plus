@@ -1,0 +1,26 @@
+{
+  "stage": 1,
+  "nodes": [
+    { "key": "d", "id": "0000000000000300",
+      "parts": [ { "type": "Transform2D", "position": [6, 6] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_red_solid.yrmat2d", "sortPriority": -1, "size": [80, 80] } ] },
+    { "key": "a0", "id": "0000000000000301",
+      "parts": [ { "type": "Transform2D", "position": [10, 10] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_solid_nearest.yrmat2d", "sortPriority": 0, "texture": "textures/j2d_sprite8", "size": [64, 64] } ] },
+    { "key": "a1", "id": "0000000000000302",
+      "parts": [ { "type": "Transform2D", "position": [200, 10] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_solid_nearest.yrmat2d", "sortPriority": 0, "texture": "textures/j2d_sprite8", "size": [32, 32], "angle": 1.5707963 } ] },
+    { "key": "a2", "id": "0000000000000303",
+      "parts": [ { "type": "Transform2D", "position": [260, 40] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_solid_nearest.yrmat2d", "sortPriority": 0, "texture": "textures/j2d_sprite8", "size": [48, 32], "pivot": [0.5, 0.5], "uv": [0.25, 0.25, 0.75, 0.75], "color": [0.75294117647058822, 0.50196078431372548, 0.25098039215686274, 0.50196078431372548] } ] },
+    { "key": "a3", "id": "0000000000000304",
+      "parts": [ { "type": "Transform2D", "position": [340, 10] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_solid_nearest.yrmat2d", "sortPriority": 0, "texture": "textures/j2d_sprite8", "size": [32, 32], "flipX": true } ] },
+    { "key": "b", "id": "0000000000000305",
+      "parts": [ { "type": "Transform2D", "position": [40, 40] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_blended_nearest.yrmat2d", "sortPriority": 1, "texture": "textures/j2d_sprite8", "size": [64, 64], "color": [1, 1, 1, 0.50196078431372548] } ] },
+    { "key": "c", "id": "0000000000000306",
+      "parts": [ { "type": "Transform2D", "position": [420.25, 60.75], "rotation": 0.5235988 },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_green_blended.yrmat2d", "sortPriority": 2, "size": [100, 50], "pivot": [0.5, 0.5] } ] }
+  ]
+}

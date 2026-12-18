@@ -260,11 +260,14 @@ namespace yr {
         vec2 pivot{ 0, 0 };
         MaskChannel channel = MaskChannel::ALPHA;
         bool invert = false;
+        /// 마스크를 읽는 필터(J2D-6). LINEAR 는 텍스처 기본 샘플러, NEAREST 는 맥락의 NEAREST 샘플러.
+        Filter filter = Filter::LINEAR;
         /// 이 노드의 Transform2D(마무리 훅이 잡음, 없으면 nullptr).
         Transform2D<>* self = nullptr;
 
-        /// 지금 전역 행렬로 마스크를 만듭니다. 텍스처가 없거나 크기가 0 이거나 행렬을 뒤집을 수 없으면 false.
-        bool build(Mask2D* out) const;
+        /// 지금 전역 행렬로 마스크를 만듭니다(filter 가 NEAREST 면 샘플러 nearest). 텍스처가 없거나 크기가 0 이거나 행렬을 뒤집을 수
+        /// 없으면 false.
+        bool build(Mask2D* out, const Sampler* nearest = nullptr) const;
     };
 
     /// Light2D 부품(J2D-4): 풀의 SceneLight2D<> 하나를 노드의 Transform2D 에 붙여 씬에 등록합니다(없으면 원점에서 +X).
@@ -326,6 +329,8 @@ namespace yr {
         vec4 uv{ 0, 0, 1, 1 };
         vec2 size{ 0, 0 };
         vec2 pivot{ 0, 0 };
+        /// 회전(라디안, 인스펙터는 도 — J2D-6). 스프라이트 자체의 각(Sprite::angle)이라 Transform2D 회전과 따로입니다.
+        float angle = 0.0f;
         bool flipX = false;
         bool flipY = false;
         detail::StageSpriteSlot* slot = nullptr;
@@ -364,6 +369,8 @@ namespace yr {
         vec2 size{ 0, 0 };
         vec2 pivot{ 0, 0 };
         float borderScale = 1.0f;
+        /// 회전(라디안, 인스펙터는 도 — J2D-6, NineSlice::angle).
+        float angle = 0.0f;
         NineSliceRenderer* renderer = nullptr;
         SharedPtr<detail::StageScene2DPools> pools;
         UniqueTicket ticket;
@@ -377,6 +384,10 @@ namespace yr {
         SdfShapeKind shape = SdfShapeKind::ROUND_RECT;
         vec2 size{ 1, 1 };
         vec2 pivot{ 0.5f, 0.5f };
+        /// 도형 가운데를 더 옮김(지역 단위 — J2D-6): SdfShape::center = (0.5 − pivot) × size + center.
+        vec2 center{ 0, 0 };
+        /// 회전(라디안, 인스펙터는 도 — J2D-6, SdfShape::angle). 도형 가운데를 중심으로 돌고, 그라디언트 좌표는 돌지 않습니다.
+        float angle = 0.0f;
         float cornerRadius = 0.0f;
         float strokeWidth = 0.0f;
         vec4 strokeColor{ 0, 0, 0, 1 };
@@ -439,12 +450,14 @@ namespace yr {
         StageMaterial2D material;
         StageDraw2D draw;
         AssetRef<TileMap> map;
+        /// 애니 타일을 매 프레임 진행할지(J2D-6). false 면 시간 0 의 컷에 멈춥니다.
+        bool animate = true;
         TileMapRenderer* renderer = nullptr;
         bool live = false;
         SharedPtr<detail::StageScene2DPools> pools;
         UniqueTicket ticket;
 
-        void update(size_t dtNs, const Entity&) { if (live) { renderer->tick(uint64_t(dtNs)); } }
+        void update(size_t dtNs, const Entity&) { if (live && animate) { renderer->tick(uint64_t(dtNs)); } }
     };
 
     /// Camera2D 부품(매 프레임 리그 진행).
@@ -511,6 +524,8 @@ namespace yr {
         const SpritePipeline* pipeline() const noexcept { return pipeline_; }
         /// registerParts 때 등록표가 편집 표식(툴)이었는지.
         bool editing() const noexcept { return editing_; }
+        /// 머티리얼 filter NEAREST·Mask2D filter NEAREST 가 쓰는 샘플러(없으면 nullptr).
+        const Sampler* nearestSampler() const noexcept { return nearest_ ? &nearest_ : nullptr; }
 
         /// 진단용 수치(풀에 산 칸, 짝 캐시 수·그중 실제 머티리얼이 있는 것, 생성 실패 수). 내린 장의 칸은 수거 패스 뒤에 빠집니다.
         struct Stats {

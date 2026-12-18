@@ -1,5 +1,5 @@
 // mask2d 블록(spec-31 OS3c): 2D 빌트인 일곱 머티리얼의 알파 마스크 변형(setMask)을 그리고 CPU 기준과 모든 픽셀을 비교합니다.
-// 마스크 텍스처 32×32(메모리): R = 4 텍셀 바둑판(255/0), A = 왼쪽 절반 255·오른쪽 절반 96. 월드 (32, 32)–(288, 288) 에 깔림
+// 마스크 텍스처 32×32(애셋 j2d_mask32.png): R = 4 텍셀 바둑판(255/0), A = 왼쪽 절반 255·오른쪽 절반 96. 월드 (32, 32)–(288, 288) 에 깔림
 // (Mask2D::fromRect, 텍셀 하나 = 8 픽셀 — 픽셀 중심이 텍셀 경계에 닿지 않음), 샘플러 NEAREST(스프라이트 계열은 색 쪽 샘플러를 NEAREST 로 —
 // 마스크도 그것으로 읽음, 글자는 LINEAR 지만 글자 자리의 A 는 고른 96 이라 같음).
 // 장면(지움 (32, 64, 96, 255)/255, 항목 Transform 항등, 우선순위 = 차례):
@@ -8,6 +8,9 @@
 //   E SDF 사각 + 그라디언트(빨강 → 하늘) (40, 210)–(200, 270), RED — 그라디언트 + 마스크 판   F 다각형 노랑 (210, 210)–(280, 270), ALPHA 뒤집기
 //   G 폴리라인 하늘 (40, 280)–(200, 280) 폭 10 BUTT, RED                              H 글자 'A'(손으로 지은 비트맵 글꼴, 12×12 꽉 찬 글리프) ALPHA
 //   I 스프라이트 흰색 (300, 40)–(340, 80): 마스크를 줬다가 끔(보통 판으로 돌아감)       J 스프라이트 흰색 (300, 100)–(340, 140): 마스크 사각 밖 → 0(안 보임)
+// I 를 뺀 장면은 장 파일 stages/mask2d.yrstage(spec-53 J2D-6 — 마스크마다 Mask2D 노드(filter NEAREST), 그리는 부품의 mask 칸,
+// 글꼴은 애셋 tests/gpu/fonts/j2d_bitmap_a.yrfont, 스프라이트 계열 머티리얼은 filter NEAREST)가 놓고, I(만들기 전에 마스크를 줬다가 끔)와
+// 거절 검사는 머티리얼 API 를 보므로 블록 코드에 남습니다.
 // 검사: 모든 픽셀(도형 셋은 가장자리 2 픽셀 안을 뺌), 성분 차 TOLERANCE(그라디언트·SDF 덮임 부동소수).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
@@ -16,11 +19,17 @@
 #include "../../src/scene/yr_nine_slice.h"
 #include "../../src/scene/yr_shape2d.h"
 #include "../../src/scene/yr_tile_map.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_texture_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -43,29 +52,51 @@ namespace yr {
 
             ~Mask2DBlock() override {
                 if (target) { view.removeTarget(target); }
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { std::printf("[mask2d] pipeline\n"); return false; }
-                uint8_t pixels[MASK * MASK * 4];
-                for (uint32_t y = 0; y < MASK; ++y) {
-                    for (uint32_t x = 0; x < MASK; ++x) {
-                        uint8_t* p = pixels + (y * MASK + x) * 4;
-                        p[0] = maskR(x, y); p[1] = 0; p[2] = 0; p[3] = maskA(x, y);
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[mask2d] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
                     }
+                    attached = true;
                 }
-                TextureCreationOptions to;
-                to.format = TextureFormat::RGBA8_UNORM;
-                to.width = MASK;
-                to.height = MASK;
-                to.data = pixels;
-                maskTex = Graphics::createTexture(to);
-                SamplerCreationOptions so;
-                so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
-                nearest = Graphics::createSampler(so);
-                if (!maskTex || !nearest) { std::printf("[mask2d] mask texture\n"); return false; }
-                const Mask2D alpha = Mask2D::fromRect(&maskTex, &nearest, AABB2D(vec2(32, 32), vec2(288, 288)));
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<Texture>();
+                assets->addLoader<TileSet>();
+                assets->addLoader<TileMap>();
+                assets->addLoader<Font>();
+                if (!context.registerParts(registry)) { YR_LOG("[mask2d] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/mask2d.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[mask2d] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto alphaNode = stage.find(StageKey("alpha")).getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>();
+                const auto spriteA = stage.find(StageKey("a")).getComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>();
+                const auto tileC = stage.find(StageKey("c")).getComponent<StageTileMap2D>();
+                const auto shapeD = stage.find(StageKey("d")).getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>();
+                const auto shapeE = stage.find(StageKey("e")).getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>();
+                const auto textH = stage.find(StageKey("h")).getComponent<StageText2D, NEVER, 0, Reap::MarkCompact>();
+                if (!alphaNode || !alphaNode->texture || !spriteA || !spriteA->material.get() || !tileC || !tileC->live || !shapeD || !shapeD->material.get() ||
+                    !shapeE || !shapeE->material.get() || !textH || !textH->font) {
+                    std::printf("[mask2d] stage parts\n");
+                    return false;
+                }
+                // CPU 기준의 마스크(장의 Mask2D 노드와 같은 값: 월드 (32, 32)–(288, 288)).
+                const Mask2D alpha = Mask2D::fromRect(alphaNode->texture.get(), nullptr, AABB2D(vec2(32, 32), vec2(288, 288)));
                 Mask2D red = alpha;
                 red.channel = MaskChannel::RED;
                 Mask2D redInv = red;
@@ -73,83 +104,41 @@ namespace yr {
                 Mask2D alphaInv = alpha;
                 alphaInv.invert = true;
                 masks[0] = alpha; masks[1] = red; masks[2] = redInv; masks[3] = alpha; masks[4] = red; masks[5] = alphaInv; masks[6] = red; masks[7] = alpha;
-
-                // A·I·J 스프라이트, B 9-slice.
-                // 스프라이트 계열 마스크 판은 색 쪽 샘플러로 마스크도 읽음(yr_mask2d.h "샘플러") — 흰 텍스처에 NEAREST 를 줌.
-                bool ok = matA.create(pipe, SpriteMode::BLENDED) && matA.setTexture(nullptr, &nearest) && matA.setMask(&alpha) && matI.setMask(&alpha) &&
-                          matI.create(pipe, SpriteMode::BLENDED) && matI.setMask(nullptr) && matJ.create(pipe, SpriteMode::BLENDED) &&
-                          matJ.setTexture(nullptr, &nearest) && matJ.setMask(&alpha) && matB.create(pipe, SpriteMode::BLENDED) && matB.setTexture(nullptr, &nearest) &&
-                          matB.setMask(&red);
-                const vec2 spritePos[3] = { vec2(120, 40), vec2(300, 40), vec2(300, 100) };
-                const vec2 spriteSize[3] = { vec2(80, 80), vec2(40, 40), vec2(40, 40) };
-                const uint32_t spriteColor[3] = { 0xFF2020E0u, 0xFFFFFFFFu, 0xFFFFFFFFu };
-                SpriteMaterial* sm[3] = { &matA, &matI, &matJ };
-                for (uint32_t i = 0; i < 3 && ok; ++i) {
-                    Sprite s;
-                    s.position = spritePos[i];
-                    s.size = spriteSize[i];
-                    s.color = spriteColor[i];
-                    ok = spriteBatch[i].update(&s, 1);
-                    spriteBatch[i].apply(&spriteItem[i]);
-                    spriteItem[i].setMaterial(sm[i]);
-                }
-                NineSlice n;
-                n.position = vec2(40, 140);
-                n.size = vec2(160, 60);
-                n.color = 0xFF20E020u;
-                ok = ok && nineR.setSlices(&n, 1);
-                nineR.item.setMaterial(&matB);
-                // C 타일맵.
-                ok = ok && tileSet.setGrid(16, 16, 16, 16, 0, 0, 1) && tiles.map.setCellSize(vec2(16, 16)) && tiles.map.setOrigin(vec2(210, 40)) &&
-                     tiles.map.addLayer(4, 4, &tileSet) == 0;
-                TileCell c;
-                c.tile = 1;
-                for (uint32_t y = 0; y < 4 && ok; ++y) { for (uint32_t x = 0; x < 4; ++x) { tiles.map.layer(0).setTile(x, y, c); } }
-                ok = ok && tiles.build(pipe, SpriteMode::BLENDED) && tiles.material(0)->setColor(vec4(0x20 / 255.0f, 0x40 / 255.0f, 0xE0 / 255.0f, 1.0f)) &&
-                     tiles.material(0)->setTexture(nullptr, &nearest) && tiles.material(0)->setMask(&redInv);
-                // D·E SDF, F 다각형, G 폴리라인.
                 grad.a = vec2(40, 0); grad.b = vec2(200, 0);
                 grad.colors[0] = 0xFF2020F0u; grad.colors[1] = 0xFFF0C020u;
-                ok = ok && matD.create(pipe) && matD.setMask(&alpha) && matE.create(pipe) && matE.setGradient(&grad) && matE.setMask(&red) &&
-                     matF.create(pipe) && matF.setMask(&alphaInv) && matG.create(pipe) && matG.setMask(&red);
-                const SdfShape d = SdfShape::rect(vec2(245, 170), vec2(35, 30), 0xFFE020E0u);
-                const SdfShape e = SdfShape::rect(vec2(120, 240), vec2(80, 30), 0xFFFFFFFFu);
-                const vec2 quad[4] = { vec2(210, 210), vec2(280, 210), vec2(280, 270), vec2(210, 270) };
-                Polygon pg;
-                pg.points = quad; pg.count = 4; pg.color = 0xFF20E0F0u;
-                const vec2 line[2] = { vec2(40, 280), vec2(200, 280) };
-                Polyline pl;
-                pl.points = line; pl.count = 2; pl.width = 10.0f; pl.color = 0xFFE0E020u; pl.cap = LineCap::BUTT;
-                ok = ok && rD.setShapes(&d, 1) && rE.setShapes(&e, 1) && rF.setPolygons(&pg, 1) && rG.setLines(&pl, 1);
-                rD.item.setMaterial(&matD); rE.item.setMaterial(&matE); rF.item.setMaterial(&matF); rG.item.setMaterial(&matG);
-                // H 글자.
-                ok = ok && makeFont() && matH.create(pipe, font, 0) && matH.setColor(vec4(1.0f, 0.9f, 0.3f, 1.0f)) && matH.setMask(&alpha);
+
+                // I: 만들기 전에 마스크를 줬다가 끔(보통 판).
+                bool ok = matI.setMask(&alpha) && matI.create(pipe, SpriteMode::BLENDED) && matI.setMask(nullptr);
                 if (ok) {
-                    const Font* chain[1] = { &font };
-                    TextLayoutOptions o;
-                    o.fonts = chain; o.fontCount = 1; o.mode = FontStrikeMode::BITMAP; o.size = 16.0f;
-                    ok = layout.layout("A", 1, o) == TextLayout::Result::OK && layout.quads().size() == 1 && run.update(layout, 0, 0);
-                    run.apply(&glyphItem);
-                    glyphItem.setMaterial(&matH);
-                    glyphAt.setLocalPosition(vec2(230, 268));
-                    glyphItem.source.attachTo(&glyphAt);
+                    Sprite s;
+                    s.position = vec2(300, 40);
+                    s.size = vec2(40, 40);
+                    ok = spriteBatchI.update(&s, 1);
+                    spriteBatchI.apply(&spriteItemI);
+                    spriteItemI.setMaterial(&matI);
+                    spriteItemI.setSortPriority(8);
+                    ok = ok && scene.add(&spriteItemI);
                 }
                 if (!ok) { std::printf("[mask2d] objects\n"); return false; }
-
-                RenderItem2DBase* order[11] = { &spriteItem[0], &nineR.item, &tiles.items()[0], &rD.item, &rE.item, &rF.item, &rG.item, &glyphItem,
-                                                &spriteItem[1], &spriteItem[2], nullptr };
-                for (uint32_t i = 0; order[i]; ++i) {
-                    order[i]->setSortPriority(int16_t(i));
-                    if (!scene.add(static_cast<RenderItem2D<>*>(order[i]))) { std::printf("[mask2d] scene add %u\n", i); return false; }
-                }
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[mask2d] view\n"); return false; }
+
+                // 글자 자리: 장의 Text 와 같은 배치(크기 16, BITMAP, 상자 없음)를 다시 해 사각을 얻음.
+                const Font* chain[1] = { textH->font.get() };
+                TextLayoutOptions o;
+                o.fonts = chain; o.fontCount = 1; o.mode = FontStrikeMode::BITMAP; o.size = 16.0f;
+                TextLayout layout;
+                if (layout.layout("A", 1, o) != TextLayout::Result::OK || layout.quads().size() != 1) { std::printf("[mask2d] layout\n"); return false; }
                 const GlyphQuad& q = layout.quads()[0];
                 glyphRect[0] = std::floor(230.0f + q.x + 0.5f); glyphRect[1] = std::floor(268.0f + q.y + 0.5f);
                 glyphRect[2] = glyphRect[0] + q.width; glyphRect[3] = glyphRect[1] + q.height;
-                const bool api = matA.getMask() && matA.getMask()->texture != &maskTex && !matI.getMask() && matE.getMask() && matE.getGradient() &&
-                                 tiles.material(0)->getMask()->invert;
+                const SpriteMaterial* matA = static_cast<const SpriteMaterial*>(spriteA->material.get());
+                ShapeMaterial* matD = static_cast<ShapeMaterial*>(shapeD->material.get());
+                const ShapeMaterial* matE = static_cast<const ShapeMaterial*>(shapeE->material.get());
+                const TileMaterial* matC = tileC->renderer->material(0);
+                const bool api = matA->getMask() && matA->getMask()->channel == MaskChannel::ALPHA && !matI.getMask() && matE->getMask() && matE->getGradient() &&
+                                 matC && matC->getMask() && matC->getMask()->invert;
                 Mask2D bad;
-                const bool rejects = !matD.setMask(&bad) && matD.getMask() != nullptr;
+                const bool rejects = !matD->setMask(&bad) && matD->getMask() != nullptr;
                 std::printf("[mask2d] api %d, rejects %d, glyph (%.1f, %.1f)–(%.1f, %.1f)\n", int(api), int(rejects), glyphRect[0], glyphRect[1], glyphRect[2], glyphRect[3]);
                 return api && rejects;
             }
@@ -227,67 +216,21 @@ namespace yr {
             }
 
         private:
-            /// 손으로 지은 비트맵 글꼴: 'A' 하나, 16px 굽기, 12×12 꽉 찬 글리프(페이지 16×16 전부 255).
-            bool makeFont() {
-                FontFileHeader h{};
-                h.magic = FONT_FILE_MAGIC; h.version = FONT_FILE_VERSION;
-                h.unitsPerEm = 1000; h.ascent = 800; h.descent = -200;
-                const FontGlyph glyphs[2] = { { 750, 0, 0, 0 }, { 750, 0, 0, 0 } };
-                const FontStrike strike = { FontStrikeMode::BITMAP, 16.0f, 0, 0, 1, 0, 1, 0 };
-                const FontGlyphRect rects[2] = { { 0, 2, 2, 12, 12, 0, -12, 0 }, { 0, 2, 2, 12, 12, 0, -12, 0 } };
-                const FontCodepoint cp = { 'A', 1 };
-                h.glyphCount = 2; h.strikeCount = 1; h.pageCount = 1; h.codepointCount = 1;
-                Array<uint8_t> o(sizeof(h));
-                const auto put = [&](const void* p, size_t n) { o.insert(o.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
-                put(&strike, sizeof(strike));
-                put(glyphs, sizeof(glyphs));
-                put(rects, sizeof(rects));
-                put(&cp, sizeof(cp));
-                const uint32_t dataOffset = uint32_t(o.size() + sizeof(FontPage) + 3) & ~3u;
-                const FontPage pg{ FontPageEncoding::RAW, uint32_t(TextureFormat::R8_UNORM), 16, 16, 1, dataOffset, 16 * 16 };
-                put(&pg, sizeof(pg));
-                o.resize(dataOffset, 0);
-                uint8_t page[16 * 16];
-                std::memset(page, 255, sizeof(page));
-                put(page, sizeof(page));
-                h.fileSize = uint32_t(o.size());
-                std::memcpy(o.data(), &h, sizeof(h));
-                FontCreationOptions fo;
-                fo.data = o.data();
-                fo.size = o.size();
-                const Font::Result r = Font::create(fo, &font);
-                if (r != Font::Result::OK) { std::printf("[mask2d] Font::create -> %d\n", int(r)); return false; }
-                return true;
-            }
-
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            Texture maskTex;
-            Sampler nearest;
             Mask2D masks[8];
             Gradient2D grad;
-            SpriteMaterial matA, matI, matJ;
-            NineSliceMaterial matB;
-            ShapeMaterial matD, matE;
-            PolygonMaterial matF;
-            PolylineMaterial matG;
-            GlyphMaterial matH;
-            SpriteBatch spriteBatch[3];
-            RenderItem2D<> spriteItem[3];
-            NineSliceRenderer nineR;
-            TileSet tileSet;
-            TileMapRenderer tiles;
-            ShapeRenderer rD, rE;
-            PolygonRenderer rF;
-            PolylineRenderer rG;
-            Font font;
-            TextLayout layout;
-            GlyphRun run;
-            RenderItem2D<> glyphItem;
-            Transform2D<> glyphAt;
+            SpriteMaterial matI;
+            SpriteBatch spriteBatchI;
+            RenderItem2D<> spriteItemI;
             float glyphRect[4] = {};
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
         };
     }
 

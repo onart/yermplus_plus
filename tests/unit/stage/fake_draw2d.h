@@ -33,6 +33,8 @@ namespace yr {
         uint32_t maskSets = 0;
         /// 머티리얼이 받은 빛 텍스처(법선·높이·정반사).
         const Texture* light[3] = { nullptr, nullptr, nullptr };
+        /// 타일맵 렌더러가 진행(tick)한 횟수(J2D-6 animate).
+        uint32_t ticks = 0;
         /// 타일맵 렌더러의 가위(x, y, w, h).
         bool scissorOn = false;
         int32_t scissor[4] = { 0, 0, 0, 0 };

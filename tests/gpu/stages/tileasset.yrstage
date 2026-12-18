@@ -1,0 +1,8 @@
+{
+  "stage": 1,
+  "nodes": [
+    { "key": "map", "id": "00000000000002f0",
+      "parts": [ { "type": "Transform2D", "position": [40, 30] },
+                 { "type": "TileMap", "map": "m/level.tilemap", "material": "stages/mats2d/tile_nearest.yrmat2d", "animate": false } ] }
+  ]
+}

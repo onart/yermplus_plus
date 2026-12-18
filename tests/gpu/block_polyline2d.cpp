@@ -6,6 +6,8 @@
 //   B  우선순위 1, 윗단 PolylineRenderer: 항목 Transform 이 (470, 170) 에 0.3 라디안 돌리고 2 배(지역 폭 4 → 8 픽셀), 그리고 픽셀 폭 3 선.
 //   C  우선순위 2, 아래층 PolygonBatch: 반투명 별(오목), 불투명 L 자.
 //   D  우선순위 3, 윗단 PolygonRenderer: (450, 290) 에 −0.2 라디안·1.5 배 오목 화살표.
+// 장면은 장 파일 stages/polyline2d.yrstage(spec-53 J2D-6 — 묶음 A·C 는 선·다각형마다 노드 하나, B 는 Transform2D 부모 밑 자식 둘, 빌트인 yr:
+// 머티리얼)가 놓고, 블록은 같은 값의 CPU 기준(아래 배열)과 수 검사를 듭니다.
 // 검사: 모든 픽셀을 CPU 로 칠한 값과 비교합니다.
 //   폴리라인: 셰이더와 같은 식(카메라 공간 거리, 끝 종류·BEVEL 평면)에, 픽셀의 주인 구간은 이음 이등분선 반평면으로 가립니다(래스터와 같은 뜻).
 //             이등분선에서 0.02 픽셀 안은 뺍니다(래스터의 가르기와 부동소수 차).
@@ -15,6 +17,12 @@
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_generic_update.h"
 #include "../../src/scene/yr_shape2d.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
@@ -23,9 +31,6 @@
 
 namespace yr {
     namespace {
-        using PolylineRenderers = Manager<PolylineRenderer, NEVER, 0, Reap::MarkOnly>;
-        using PolygonRenderers = Manager<PolygonRenderer, NEVER, 0, Reap::MarkOnly>;
-
         /// 지역 → 카메라 아핀(2×2 열 우선 + 이동).
         struct Affine2 {
             float m00 = 1, m10 = 0, m01 = 0, m11 = 1, tx = 0, ty = 0;
@@ -63,16 +68,14 @@ namespace yr {
 
             ~Polyline2DBlock() override {
                 if (target) { view.removeTarget(target); }
-                entityB.destroy();
-                entityD.destroy();
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { std::printf("[polyline2d] pipeline\n"); return false; }
-                if (!lineMat.create(pipe) || !polyMat.create(pipe)) { std::printf("[polyline2d] materials\n"); return false; }
 
-                // A: 폴리라인 묶음.
+                // CPU 기준(장 파일과 같은 값). A: 폴리라인 다섯.
                 const vec2 zig[4] = { vec2(20, 30), vec2(80, 90), vec2(140, 30), vec2(200, 90) };
                 const vec2 rnd[4] = { vec2(240, 30), vec2(300, 80), vec2(360, 40), vec2(420, 90) };
                 const vec2 bev[3] = { vec2(460, 30), vec2(520, 90), vec2(580, 30) };
@@ -95,12 +98,8 @@ namespace yr {
                 l.width = 6; l.color = 0x80FF00FFu; l.join = LineJoin::MITER; l.closed = true;
                 linesA[4] = l;
                 for (uint32_t i = 0; i < 5; ++i) { linesA[i].points = ptsA[i].data(); linesA[i].count = uint32_t(ptsA[i].size()); }
-                if (!batchA.update(linesA, 5)) { std::printf("[polyline2d] batch A\n"); return false; }
-                batchA.apply(&itemA); itemA.setMaterial(&lineMat); itemA.setSortPriority(0);
 
-                // B: 폴리라인 컴포넌트(지역 폭 + 픽셀 폭).
-                PolylineRenderer* b = entityB.addComponent<PolylineRenderers>().operator->();
-                if (!b) { std::printf("[polyline2d] component B\n"); return false; }
+                // B: (470, 170) 에 0.3 라디안·2 배 — 지역 폭 선과 픽셀 폭 선.
                 const vec2 vb[3] = { vec2(-30, -10), vec2(0, 10), vec2(30, -10) };
                 const vec2 pb[2] = { vec2(-30, 20), vec2(30, 20) };
                 for (const vec2& p : vb) { ptsB[0].pushBack(p); }
@@ -112,14 +111,9 @@ namespace yr {
                 l.width = 3; l.color = 0xFFFFFFFFu; l.pixelWidth = true;
                 linesB[1] = l;
                 for (uint32_t i = 0; i < 2; ++i) { linesB[i].points = ptsB[i].data(); linesB[i].count = uint32_t(ptsB[i].size()); }
-                if (!b->setLines(linesB, 2)) { std::printf("[polyline2d] lines B\n"); return false; }
                 xfB = Affine2::make(vec2(470, 170), 0.3f, 2.0f);
-                bT.setLocalPosition(vec2(470, 170));
-                bT.setLocalRotation(complex(std::cos(0.3f), std::sin(0.3f)));
-                bT.setLocalScale(vec2(2, 2));
-                b->item.source.attachTo(&bT); b->item.setMaterial(&lineMat); b->item.setSortPriority(1);
 
-                // C: 다각형 묶음.
+                // C: 별(오목)·L 자. 장 파일의 별 꼭짓점은 아래 식을 %.9g 로 쓴 것.
                 for (uint32_t i = 0; i < 10; ++i) {
                     const float a = 6.2831853f * float(i) / 10.0f - 1.5707963f, r = (i & 1) ? 22.0f : 55.0f;
                     ptsC[0].pushBack(vec2(100 + r * std::cos(a), 285 + r * std::sin(a)));
@@ -128,35 +122,65 @@ namespace yr {
                 for (const vec2& p : lsh) { ptsC[1].pushBack(p); }
                 polysC[0].points = ptsC[0].data(); polysC[0].count = uint32_t(ptsC[0].size()); polysC[0].color = 0x9900FFFFu;
                 polysC[1].points = ptsC[1].data(); polysC[1].count = uint32_t(ptsC[1].size()); polysC[1].color = 0xFF8040C0u;
-                if (!batchC.update(polysC, 2)) { std::printf("[polyline2d] batch C\n"); return false; }
-                batchC.apply(&itemC); itemC.setMaterial(&polyMat); itemC.setSortPriority(2);
 
-                // D: 다각형 컴포넌트(오목 화살표).
-                PolygonRenderer* d = entityD.addComponent<PolygonRenderers>().operator->();
-                if (!d) { std::printf("[polyline2d] component D\n"); return false; }
+                // D: (450, 290) 에 −0.2 라디안·1.5 배 오목 화살표.
                 const vec2 arrow[7] = { vec2(-50, -10), vec2(10, -10), vec2(10, -30), vec2(50, 0), vec2(10, 30), vec2(10, 10), vec2(-50, 10) };
                 for (const vec2& p : arrow) { ptsD.pushBack(p); }
                 polyD.points = ptsD.data(); polyD.count = uint32_t(ptsD.size()); polyD.color = 0xFF20A0FFu;
-                if (!d->setPolygons(&polyD, 1)) { std::printf("[polyline2d] polygons D\n"); return false; }
                 xfD = Affine2::make(vec2(450, 290), -0.2f, 1.5f);
-                dT.setLocalPosition(vec2(450, 290));
-                dT.setLocalRotation(complex(std::cos(-0.2f), std::sin(-0.2f)));
-                dT.setLocalScale(vec2(1.5f, 1.5f));
-                d->item.source.attachTo(&dT); d->item.setMaterial(&polyMat); d->item.setSortPriority(3);
 
-                for (RenderItem2D<>* it : { &itemA, &b->item, &itemC, &d->item }) {
-                    if (!scene.add(it)) { std::printf("[polyline2d] scene add\n"); return false; }
+                // 장
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[polyline2d] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                if (!context.registerParts(registry)) { YR_LOG("[polyline2d] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/polyline2d.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[polyline2d] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
                 }
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[polyline2d] view\n"); return false; }
-                std::printf("[polyline2d] segments A %u B %u, polygon C vertices %u indices %u, D %u %u\n", batchA.count(), b->batch().count(),
-                            batchC.vertexCount(), batchC.indexCount(), d->batch().vertexCount(), d->batch().indexCount());
+
+                // 장 부품의 구간·정점·인덱스 수
+                uint32_t segA = 0, segB = 0, vertC = 0, idxC = 0, vertD = 0, idxD = 0;
+                bool found = true;
+                auto line = [&](const char* key, uint32_t* seg) {
+                    const auto x = stage.find(StageKey(key)).getComponent<StagePolyline2D, NEVER, 0, Reap::MarkCompact>();
+                    if (!x || !x->renderer) { found = false; return; }
+                    *seg += x->renderer->batch().count();
+                };
+                auto poly = [&](const char* key, uint32_t* vert, uint32_t* idx) {
+                    const auto x = stage.find(StageKey(key)).getComponent<StagePolygon2D, NEVER, 0, Reap::MarkCompact>();
+                    if (!x || !x->renderer) { found = false; return; }
+                    *vert += x->renderer->batch().vertexCount();
+                    *idx += x->renderer->batch().indexCount();
+                };
+                for (const char* k : { "a0", "a1", "a2", "a3", "a4" }) { line(k, &segA); }
+                line("b0", &segB);
+                line("b1", &segB);
+                poly("c0", &vertC, &idxC);
+                poly("c1", &vertC, &idxC);
+                poly("d", &vertD, &idxD);
+                std::printf("[polyline2d] segments A %u B %u, polygon C vertices %u indices %u, D %u %u\n", segA, segB, vertC, idxC, vertD, idxD);
 
                 // CPU 기준 구간.
                 for (uint32_t i = 0; i < 5; ++i) { addRef(linesA[i], Affine2(), 1.0f); }
                 for (uint32_t i = 0; i < 2; ++i) { addRef(linesB[i], xfB, 2.0f); }
-                return checkBatches(batchA.count() == 3 + 3 + 2 + 2 + 4 && b->batch().count() == 3
-                                    && batchC.vertexCount() == 32 && batchC.indexCount() == 3 * 8 + 6 * 10 + 3 * 4 + 6 * 6
-                                    && d->batch().vertexCount() == 14 && d->batch().indexCount() == 3 * 5 + 6 * 7);
+                return checkBatches(found && segA == 3 + 3 + 2 + 2 + 4 && segB == 3 && vertC == 32 && idxC == 3 * 8 + 6 * 10 + 3 * 4 + 6 * 6
+                                    && vertD == 14 && idxD == 3 * 5 + 6 * 7);
             }
 
             bool check(uint32_t, const ReadbackResult& img) override {
@@ -199,20 +223,18 @@ namespace yr {
         private:
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            PolylineMaterial lineMat;
-            PolygonMaterial polyMat;
             Array<vec2> ptsA[5], ptsB[2], ptsC[2], ptsD;
             Polyline linesA[5], linesB[2];
             Polygon polysC[2], polyD;
-            PolylineBatch batchA;
-            PolygonBatch batchC;
             Affine2 xfB, xfD;
             Array<RefSegment> refs;
-            Transform2D<> bT, dT;
-            RenderItem2D<> itemA, itemC;
-            Entity entityB, entityD;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
 
             static vec2 norm(const vec2& v) {
                 const float l = std::sqrt(v.x * v.x + v.y * v.y);

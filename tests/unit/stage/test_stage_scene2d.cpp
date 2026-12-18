@@ -4,6 +4,8 @@
 //   공유·풀림·파이프라인 없음·생성 실패, Material2DRef 이동.
 //   J2D-2: 그리기 부품 여덟과 Camera2D — 칸 값이 엔진 값(스프라이트·9-slice·도형·선·다각형·글자 페이지·타일 층·리그)으로 옮겨지는지,
 //   머티리얼 짝 나눔(띠는 노드마다), 읽기 → 쓰기 → 다시 놓기 왕복, 칸 오류, 편집 표식의 빈 부품, 카메라 따라가기.
+//   J2D-6: 블록 장면을 장 파일로 옮기며 더한 칸 — Sprite·NineSlice angle, Shape center·angle, TileMap animate, Mask2D filter,
+//          Transform2D direction(단위 복소수 그대로, 쓴 글의 rotation 과 함께 다시 읽어도 기억한 각 그대로)
 //   J2D-4: .yrmat2d 빛 텍스처·custom 키, 공통 칸 scissor(항목·타일맵 렌더러)·mask(그 부품만의 머티리얼에 사상), Mask2D·Light2D·Lighting2D
 //   칸 값과 오류, 커스텀 형식(registerParts<M> — 받는 부품·거절 부품, 형식 없으면 오류).
 // GPU 가 없으므로 그래픽스 앞면은 fake_gfx.cpp, 2D 머티리얼 멤버 함수는 fake_sprite.cpp, 묶음·렌더러·텍스처·글꼴은 fake_draw2d.cpp 의
@@ -317,7 +319,7 @@ static void testTransformRoundtrip(const StageRegistry& reg, StageScene2DContext
     // rotation 칸은 각도 힌트(J2D-3 — 인스펙터가 도로 보임), 나머지는 기본
     {
         const StageRegistry::Part* p = reg.find("Transform2D");
-        CHECK(p && p->fields.size() == 3);
+        CHECK(p && p->fields.size() == 4);
         for (size_t i = 0; p && i < p->fields.size(); ++i) {
             CHECK((p->fields[i].name == "rotation") == (p->fields[i].hint.kind == UiHintKind::ANGLE));
         }
@@ -1077,6 +1079,125 @@ static void testPassParts(AssetManager& assets, const StageRegistry& reg, StageS
     CHECK(ctx.stats().materials == 0);
 }
 
+// ---------------------------------------------------------------- 블록을 장으로 옮기며 더한 칸(J2D-6)
+
+static const char* const J2D6_STAGE = R"({ "stage": 1, "nodes": [
+    { "key": "up", "parts": [ { "type": "Transform2D", "position": [3, 4], "direction": [0, -1] } ] },
+    { "key": "tilt", "parts": [ { "type": "Transform2D", "rotation": 7, "direction": [0.6, 0.8] } ] },
+    { "key": "turn", "parts": [ { "type": "Transform2D", "rotation": 7 } ] },
+    { "key": "sp", "parts": [ { "type": "Sprite", "texture": "t/a.tex", "size": [4, 4], "angle": 0.5, "flipX": true } ] },
+    { "key": "ns", "parts": [ { "type": "NineSlice", "texture": "t/a.tex", "size": [10, 10], "angle": 0.25 } ] },
+    { "key": "sh", "parts": [ { "type": "Shape", "size": [10, 20], "pivot": [0, 0], "center": [1, 2], "angle": 0.3 } ] },
+    { "key": "sh0", "parts": [ { "type": "Shape", "size": [10, 20] } ] },
+    { "key": "still", "parts": [ { "type": "TileMap", "map": "m/level.tilemap", "animate": false } ] },
+    { "key": "moving", "parts": [ { "type": "TileMap", "map": "m/level.tilemap" } ] },
+    { "key": "mn", "parts": [ { "type": "Mask2D", "texture": "t/a.tex", "filter": "NEAREST" } ] },
+    { "key": "ml", "parts": [ { "type": "Mask2D", "texture": "t/a.tex" } ] }
+] })";
+
+static const char* const J2D6_BAD = R"({ "stage": 1, "nodes": [
+    { "key": "b1", "parts": [ { "type": "Transform2D", "direction": [1, 1] } ] },
+    { "key": "b2", "parts": [ { "type": "Transform2D", "direction": [0.999, 0] } ] },
+    { "key": "b3", "parts": [ { "type": "Transform2D", "direction": [1e39, 0] } ] },
+    { "key": "b4", "parts": [ { "type": "Mask2D", "texture": "t/a.tex", "filter": "CUBIC" } ] },
+    { "key": "b5", "parts": [ { "type": "TileMap", "map": "m/level.tilemap", "animate": 1 } ] },
+    { "key": "ok", "parts": [ { "type": "Transform2D", "direction": [0.9995, 0] } ] }
+] })";
+
+static void checkJ2D6(const Stage& s, bool withPipeline) {
+    // direction: 단위 복소수 그대로(각에서 셈하지 않음), 각은 atan2
+    Transform2D<>* up = t2(s, "up");
+    CHECK(up && up->getLocalRotation().re == 0.0f && up->getLocalRotation().im == -1.0f && up->getLocalPosition().x == 3.0f);
+    Transform2D<>* tilt = t2(s, "tilt");   // 뒤에 온 direction 이 rotation 을 덮음
+    CHECK(tilt && tilt->getLocalRotation().re == 0.6f && tilt->getLocalRotation().im == 0.8f);
+    const StageTransform2D* tiltPart = part2<StageTransform2D>(s, "tilt");
+    CHECK(tiltPart && tiltPart->angle == std::atan2(0.8f, 0.6f));
+    // Sprite angle(flipX 와 함께), NineSlice angle
+    const StageSprite2D* sp = part2<StageSprite2D>(s, "sp");
+    const FakeDraw2DRecord* rs = sp ? fakeDraw2D(&sp->slot->batch) : nullptr;
+    CHECK(rs && rs->sprite.angle == 0.5f && rs->sprite.size.x == -4.0f);
+    const StageNineSlice2D* ns = part2<StageNineSlice2D>(s, "ns");
+    const FakeDraw2DRecord* rn = ns ? fakeDraw2D(ns->renderer) : nullptr;
+    CHECK(rn && rn->slice.angle == 0.25f && rn->slice.size.x == 10.0f);
+    // Shape: 가운데 = (0.5 − pivot) × size + center, angle
+    const StageShape2D* sh = part2<StageShape2D>(s, "sh");
+    const FakeDraw2DRecord* rh = sh ? fakeDraw2D(sh->renderer) : nullptr;
+    CHECK(rh && rh->shape.center.x == 6.0f && rh->shape.center.y == 12.0f && rh->shape.angle == 0.3f && rh->shape.halfSize.y == 10.0f);
+    const StageShape2D* sh0 = part2<StageShape2D>(s, "sh0");
+    const FakeDraw2DRecord* rh0 = sh0 ? fakeDraw2D(sh0->renderer) : nullptr;
+    CHECK(rh0 && rh0->shape.center.x == 0.0f && rh0->shape.center.y == 0.0f && rh0->shape.angle == 0.0f);
+    // TileMap animate
+    StageTileMap2D* still = partLive<StageTileMap2D>(s, "still");
+    StageTileMap2D* moving = partLive<StageTileMap2D>(s, "moving");
+    CHECK(still && moving && !still->animate && moving->animate);
+    if (withPipeline && still && moving) {
+        const FakeDraw2DRecord* t0 = fakeDraw2D(still->renderer);
+        const uint32_t before = t0 ? t0->ticks : 0;
+        Updator::update(Duration::ms(16));
+        const FakeDraw2DRecord* t1 = fakeDraw2D(still->renderer);
+        const FakeDraw2DRecord* m1 = fakeDraw2D(moving->renderer);
+        CHECK((t1 ? t1->ticks : 0) == before && m1 && m1->ticks > 0);
+    }
+    // Mask2D filter: NEAREST 면 받은 샘플러, LINEAR(기본)면 없음(텍스처 기본)
+    const StageMask2D* mn = part2<StageMask2D>(s, "mn");
+    const StageMask2D* ml = part2<StageMask2D>(s, "ml");
+    CHECK(mn && ml && mn->filter == Filter::NEAREST && ml->filter == Filter::LINEAR);
+    if (mn && ml) {
+        const Sampler nearest;
+        Mask2D a, b, c;
+        CHECK(mn->build(&a, &nearest) && a.sampler == &nearest);
+        CHECK(ml->build(&b, &nearest) && b.sampler == nullptr);
+        CHECK(mn->build(&c) && c.sampler == nullptr);
+    }
+}
+
+static void testJ2D6Fields(AssetManager& assets, const StageRegistry& reg, bool withPipeline) {
+    String a;
+    {
+        fakeDraw2DReset();
+        Stage s;
+        CHECK(s.loadSync(assets, "j2d6.yrstage", reg) && s.failures() == 0);
+        if (s.failures()) { std::printf("  j2d6 failures %u\n", s.failures()); }
+        checkJ2D6(s, withPipeline);
+        // 코드가 바꾼 회전은 direction 으로도 그대로
+        Transform2D<>* turn = t2(s, "turn");
+        a = s.write(reg);
+        CHECK(a.find("\"direction\": [") != String::NPOS && a.find("\"animate\": false") != String::NPOS);   // 배열 값은 다시 읽어 checkJ2D6 이 봄
+        CHECK(a.find("\"filter\": \"NEAREST\"") != String::NPOS && a.find("\"filter\": \"LINEAR\"") != String::NPOS);
+        CHECK(a.find("\"rotation\": 7") != String::NPOS);   // turn: 쓴 글에 direction 이 함께 있어도 7
+        if (turn) {
+            const complex r7 = complex::rotation(7.0f);
+            CHECK(turn->getLocalRotation().re == r7.re && turn->getLocalRotation().im == r7.im);
+        }
+    }
+    reap();
+    {
+        // 다시 읽어 놓아도 같은 값·같은 글(rotation 7 과 그 direction 을 함께 읽어도 각은 7)
+        fakeDraw2DReset();
+        Stage s;
+        CHECK(s.insert(Stage::NONE, 0, parseOk(a.cStr()), reg, &assets) != Stage::NONE && s.failures() == 0);
+        checkJ2D6(s, withPipeline);
+        const StageTransform2D* turn = part2<StageTransform2D>(s, "turn");
+        CHECK(turn && turn->angle == 7.0f);
+        const String b = s.write(reg);
+        CHECK(b == a);
+        if (b != a) { std::printf("--- a\n%s--- b\n%s", a.cStr(), b.cStr()); }
+    }
+    reap();
+    {
+        // 칸 오류: 길이가 1 에서 1e-3 넘게(둘)·유한하지 않음·모르는 필터 이름·불 아닌 animate. 0.9995 는 받음
+        Stage s;
+        CHECK(s.loadSync(assets, "j2d6bad.yrstage", reg));
+        CHECK(s.failures() == 5);
+        if (s.failures() != 5) { std::printf("  j2d6bad failures %u\n", s.failures()); }
+        Transform2D<>* ok = t2(s, "ok");
+        CHECK(ok && ok->getLocalRotation().re == 0.9995f);
+        Transform2D<>* b1 = t2(s, "b1");
+        CHECK(b1 && b1->getLocalRotation().re == 1.0f && b1->getLocalRotation().im == 0.0f);   // 거절: 기본 그대로
+    }
+    reap();
+}
+
 static void testCustomFormat(AssetManager& assets, bool withPipeline) {
     SpritePipeline pipe;
     StageScene2DContext ctx(nullptr, withPipeline ? &pipe : nullptr);
@@ -1159,6 +1280,8 @@ int main() {
     pack.add(AssetType::STAGE, "fx.yrstage", FX_STAGE);
     pack.add(AssetType::STAGE, "fxbad.yrstage", FX_BAD);
     pack.add(AssetType::STAGE, "fxcustom.yrstage", FX_CUSTOM);
+    pack.add(AssetType::STAGE, "j2d6.yrstage", J2D6_STAGE);
+    pack.add(AssetType::STAGE, "j2d6bad.yrstage", J2D6_BAD);
     pack.add(AssetType::MATERIAL_2D, "m/litn.yrmat2d", R"({ "kind": "sprite", "mode": "LIT", "normalTexture": "t/a.tex", "specularTexture": "t/a.tex" })");
     pack.add(AssetType::MATERIAL_2D, "m/littile.yrmat2d", R"({ "kind": "tile", "mode": "LIT" })");
     pack.add(AssetType::MATERIAL_2D, "m/custom.yrmat2d", R"({ "kind": "sprite", "custom": "m/c.mat" })");
@@ -1200,6 +1323,7 @@ int main() {
             testRefMoves(ctx2);
             testDrawParts(assets, reg, ctx2, withPipeline);
             testPassParts(assets, reg, ctx2, withPipeline);
+            testJ2D6Fields(assets, reg, withPipeline);
             testCustomFormat(assets, withPipeline);
             if (!withPipeline) { testDrawEditing(assets); }
         }

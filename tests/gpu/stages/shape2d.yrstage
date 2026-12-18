@@ -1,0 +1,39 @@
+{
+  "stage": 1,
+  "nodes": [
+    { "key": "p", "id": "0000000000000329",
+      "parts": [ { "type": "Transform2D", "position": [30, 10] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_red_solid.yrmat2d", "size": [150, 60], "sortPriority": -1 } ] },
+    { "key": "a0", "id": "0000000000000320",
+      "parts": [ { "type": "Shape", "center": [60, 40], "size": [80, 30], "color": [0, 0.75294117647058822, 0, 1] } ] },
+    { "key": "a1", "id": "0000000000000321",
+      "parts": [ { "type": "Shape", "center": [160, 40], "size": [80, 50], "cornerRadius": 10, "strokeWidth": 4, "strokeColor": [1, 1, 1, 1], "color": [0, 0.25098039215686274, 0.75294117647058822, 1] } ] },
+    { "key": "a2", "id": "0000000000000322",
+      "parts": [ { "type": "Shape", "center": [260, 40], "size": [48, 48], "cornerRadius": 24, "strokeWidth": 3, "strokeColor": [0, 0, 0, 1], "color": [1, 1, 0, 0.50196078431372548] } ] },
+    { "key": "a3", "id": "0000000000000323",
+      "parts": [ { "type": "Shape", "shape": "ELLIPSE", "center": [360, 40], "size": [80, 36], "color": [1, 0, 1, 1] } ] },
+    { "key": "a4", "id": "0000000000000324",
+      "parts": [ { "type": "Shape", "center": [460, 45], "size": [110.339813, 16], "angle": 0.558599293, "cornerRadius": 8, "color": [0, 1, 1, 1] } ] },
+    { "key": "a5", "id": "0000000000000325",
+      "parts": [ { "type": "Shape", "center": [570, 45], "size": [60, 60], "cornerRadius": 30, "strokeWidth": 2, "strokeColor": [1, 1, 1, 1], "color": [0, 0, 0, 0] } ] },
+    { "key": "a6", "id": "0000000000000326",
+      "parts": [ { "type": "Shape", "shape": "ELLIPSE", "center": [100, 140], "size": [120, 56], "strokeWidth": 6, "strokeColor": [0.062745098039215685, 0.12549019607843137, 0.25098039215686274, 1], "color": [1, 0.50196078431372548, 0.12549019607843137, 1] } ] },
+    { "key": "a7", "id": "0000000000000327",
+      "parts": [ { "type": "Shape", "center": [240, 140], "size": [110, 44], "angle": 0.4, "cornerRadius": 6, "color": [1, 0.50196078431372548, 0.25098039215686274, 0.62745098039215685] } ] },
+    { "key": "a8", "id": "0000000000000328",
+      "parts": [ { "type": "Shape", "center": [275, 150], "size": [36, 36], "cornerRadius": 18, "color": [0.8784313725490196, 0, 0, 1] } ] },
+    { "key": "b", "id": "000000000000032c",
+      "parts": [ { "type": "Transform2D", "position": [470, 250], "rotation": 0.3, "scale": [2, 2] } ],
+      "children": [
+      { "key": "b0", "id": "000000000000032a",
+        "parts": [ { "type": "Transform2D" },
+                   { "type": "Shape", "material": "stages/mats2d/shape_pink.yrmat2d", "center": [0, 0], "size": [60, 30], "cornerRadius": 5, "strokeWidth": 2, "strokeColor": [1, 1, 1, 1], "color": [0.25098039215686274, 1, 0.50196078431372548, 1], "sortPriority": 1 } ] },
+      { "key": "b1", "id": "000000000000032b",
+        "parts": [ { "type": "Transform2D" },
+                   { "type": "Shape", "material": "stages/mats2d/shape_pink.yrmat2d", "center": [0, 30], "size": [68, 8], "cornerRadius": 4, "color": [1, 1, 1, 1], "sortPriority": 1 } ] }
+      ] },
+    { "key": "q", "id": "000000000000032d",
+      "parts": [ { "type": "Transform2D", "position": [150, 30] },
+                 { "type": "Sprite", "material": "stages/mats2d/sprite_veil.yrmat2d", "size": [40, 50], "sortPriority": 2 } ] }
+  ]
+}

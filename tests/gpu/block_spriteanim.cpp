@@ -9,6 +9,8 @@
 //   R6 엔티티 컴포넌트(Manager<SpriteAnimRenderer, 0, 0, Reap::MarkOnly>) walk 를 멈춘 채 → a0(프레임 update 가 와도 그대로).
 //   G1~G3 묶음 SpriteAnimGroup<UNIFORM_SCALE_AFFINE>(시트 A, walk.anim — 시트 A 하나만 씀): walk tick 0·150·250 → a0·a1·a2, Transform 마다 자리·회전·균일 확대가 달라도
 //         항목 하나·인스턴스 셋(그리기 한 번). hero.anim(시트 둘)을 쓰는 R4 는 join 거절, 넣은 렌더러의 자기 항목은 그리지 않음.
+// 장면은 코드에 둡니다(spec-53 J2D-6): 렌더러를 손으로 tick 해 시각을 정하고(장의 SpriteAnim 은 프레임 시간으로 감), SpriteAnimGroup·join
+// 거절·멈춘 컴포넌트처럼 장 부품에 없는 API 를 봅니다.
 // 검사: 질의 칸(들어간 컷·태그·접은 바퀴·끝남·시트)과 모든 픽셀(텍셀 식 × NEAREST, 사각형·텍셀 경계 0.02 안은 뺌, 성분 차 0).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"

@@ -7,11 +7,20 @@
 //   S5 (500, 40)–(540, 80) 자주, 가위 (100, 50, 200, 120) — 겹치지 않아 건너뜀으로 셈
 //   T  타일맵 8×8 칸 × 16 픽셀 (380, 10)–(508, 138) 하늘색, 가위 (400, 30, 40, 40)
 // 프레임 1 은 카메라 (0, 0), 프레임 3 은 (30, 20) — 그림은 옮겨 가도 가위 사각은 화면에 그대로.
+// 장면은 장 파일 stages/scissor2d.yrstage(spec-53 J2D-6 — 스프라이트마다 노드, 타일맵은 흰 16x16 텍스처 한 칸 타일셋 애셋, 가위는 공통 칸
+// scissor)가 놓고, 카메라 이동·수 검사는 블록이 합니다.
 // 검사: 모든 픽셀 차 0, 가위로 건너뛴 항목 수(View2D::scissorCulledCount)는 기록한 프레임마다 2(기록 없는 tick 은 0, 2 를 한 번은 봐야 함).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_sprite.h"
 #include "../../src/scene/yr_tile_map.h"
+#include "../../src/core/yr_texture_asset.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cstdio>
@@ -31,45 +40,47 @@ namespace yr {
 
             ~Scissor2DBlock() override {
                 if (target) { view.removeTarget(target); }
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 target = &node;
-                if (!pipe.create() || !mat.create(pipe, SpriteMode::SOLID)) { std::printf("[scissor2d] pipeline\n"); return false; }
+                if (!pipe.create()) { std::printf("[scissor2d] pipeline\n"); return false; }
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[scissor2d] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<Texture>();
+                assets->addLoader<TileSet>();
+                assets->addLoader<TileMap>();
+                if (!context.registerParts(registry)) { YR_LOG("[scissor2d] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/scissor2d.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[scissor2d] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const RenderItem2DBase* items[SPRITES] = {};
                 for (uint32_t i = 0; i < SPRITES; ++i) {
-                    Sprite s;
-                    s.position = i == 5 ? vec2(500, 40) : vec2(20, 20);
-                    s.size = i == 5 ? vec2(40, 40) : vec2(600, 320);
-                    s.color = COLORS[i];
-                    if (!batches[i].update(&s, 1)) { std::printf("[scissor2d] batch %u\n", i); return false; }
-                    batches[i].apply(&items[i]);
-                    items[i].setMaterial(&mat);
-                    items[i].setSortPriority(int16_t(i));
-                    if (RECTS[i].on) { items[i].setScissorRect(RECTS[i].x, RECTS[i].y, RECTS[i].w, RECTS[i].h); }
-                    if (!scene.add(&items[i])) { std::printf("[scissor2d] scene add %u\n", i); return false; }
+                    const char key[3] = { 's', char('0' + i), 0 };
+                    const auto x = stage.find(StageKey(key)).getComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>();
+                    if (!x || !x->slot) { std::printf("[scissor2d] sprite %u\n", i); return false; }
+                    items[i] = &x->slot->item;
                 }
-                const bool api = items[1].hasScissorRect() && !items[0].hasScissorRect() && items[3].getScissorRect().x == -30 && items[0].getScissorRect().width == 0;
-
-                // 타일맵: 칸 하나짜리 타일셋(흰 텍스처 × 색), 가위는 build 전에 줘서 새 항목에 이어지는지도 봄.
-                if (!tileSet.setGrid(16, 16, 16, 16, 0, 0, 1) || !tiles.map.setCellSize(vec2(16, 16)) || !tiles.map.setOrigin(vec2(380, 10)) ||
-                    tiles.map.addLayer(8, 8, &tileSet) != 0) {
-                    std::printf("[scissor2d] tile map\n");
-                    return false;
-                }
-                TileCell c;
-                c.tile = 1;
-                for (uint32_t y = 0; y < 8; ++y) { for (uint32_t x = 0; x < 8; ++x) { tiles.map.layer(0).setTile(x, y, c); } }
-                tiles.setScissorRect(0, 0, 1, 1);   // build 전(이어지는지)
-                tiles.setScissorRect(400, 30, 40, 40);
-                if (!tiles.build(pipe, SpriteMode::SOLID) || !tiles.material(0)->setColor(vec4(0x40 / 255.0f, 0xC0 / 255.0f, 0xF0 / 255.0f, 1.0f))) {
-                    std::printf("[scissor2d] tile build\n");
-                    return false;
-                }
-                const bool tileApi = tiles.items()[0].hasScissorRect() && tiles.items()[0].getScissorRect().x == 400;
-                for (uint32_t i = 0; i < tiles.itemCount(); ++i) {
-                    tiles.items()[i].setSortPriority(6);
-                    if (!scene.add(&tiles.items()[i])) { std::printf("[scissor2d] scene add tile\n"); return false; }
-                }
+                const bool api = items[1]->hasScissorRect() && !items[0]->hasScissorRect() && items[3]->getScissorRect().x == -30 && items[0]->getScissorRect().width == 0;
+                const auto t = stage.find(StageKey("t")).getComponent<StageTileMap2D>();
+                const bool tileApi = t && t->live && t->renderer->itemCount() > 0 && t->renderer->items()[0].hasScissorRect() && t->renderer->items()[0].getScissorRect().x == 400;
                 view.camera.attachTo(&camera);
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[scissor2d] view\n"); return false; }
                 std::printf("[scissor2d] api %d, tile api %d\n", int(api), int(tileApi));
@@ -133,14 +144,14 @@ namespace yr {
                                                       { true, 10, 10, 0, 50 }, { true, 100, 50, 200, 120 } };
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            SpriteMaterial mat;
-            SpriteBatch batches[SPRITES];
-            RenderItem2D<> items[SPRITES];
-            TileSet tileSet;
-            TileMapRenderer tiles;
             Transform2D<> camera;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
             uint32_t lastFrame = 0;
             bool badCull = false;
             bool sawCull = false;

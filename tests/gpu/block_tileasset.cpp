@@ -3,13 +3,19 @@
 //   타일셋 A: 타일 8×8, 간격 2, 여백 1, 열은 텍스처 너비에서(5), 애니 4 → 4·11(60 ms), 충돌 2 → 1·5 → 3.  B: 타일 10×10, 열 5.
 //   타일맵: 칸 16×24, 원점 (4, 6), 층 ground(A, 6×4, 청크 4)·deco(B, 우선순위 3)·top(A, 3×2, 빈 층) — 칸은 base64.
 // 장면(카메라 (0, 0), 지움 (32, 64, 96, 255)/255, SOLID·NEAREST, 맵 Transform (40, 30), 애니 시간 0).
+// 장면은 장 파일 stages/tileasset.yrstage(spec-53 J2D-6 — TileMap 부품, 머티리얼 SOLID·NEAREST .yrmat2d, animate false 로 시간 0)가 놓습니다.
 // 검사: 읽은 값(층 이름·우선순위·타일셋 공유·열·충돌·애니·빈 층·항목 수), 모든 픽셀(칸 변·텍셀 경계 0.02 안은 뺌, 성분 차 0), 텍셀 경계 걸림 0.
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_texture_asset.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_tile_map.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
 #include "yr_gputest_tilemap_yrpack.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
@@ -37,6 +43,7 @@ namespace yr {
 
             ~TileAssetBlock() override {
                 if (target) { view.removeTarget(target); }
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
@@ -44,40 +51,33 @@ namespace yr {
                 if (!pipe.create()) { std::printf("[tileasset] pipeline\n"); return false; }
                 static bool attached = false;   // 팩은 떼지 않으므로 한 번만
                 if (!attached) {
-                    if (!attachAssetPack(yr_gputest_tilemap_yrpack, yr_gputest_tilemap_yrpack_size)) {
+                    if (!attachAssetPack(yr_gputest_tilemap_yrpack, yr_gputest_tilemap_yrpack_size) ||
+                        !attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
                         std::printf("[tileasset] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
                         return false;
                     }
                     attached = true;
                 }
-                {
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
-                    AssetManager assets(0);   // 스레드 없는 웹 빌드: 주문 자리에서 바로(K2)
+                assets = makeUnique<AssetManager>(0u);   // 스레드 없는 웹 빌드: 주문 자리에서 바로(K2)
 #else
-                    AssetManager assets(1);
+                assets = makeUnique<AssetManager>(1u);
 #endif
-                    assets.addLoader<Texture>();
-                    assets.addLoader<TileSet>();
-                    assets.addLoader<TileMap>();
-                    AssetReceipt<TileMap> slot;
-                    assets.order<TileMap>("m/level.tilemap", &slot);
-                    assets.wait(slot.order());
-                    if (slot.status() != AssetReceipt<TileMap>::Status::RECEIVED) {
-                        std::printf("[tileasset] load: result %u detail %u\n", unsigned(slot.result()), slot.detail());
-                        return false;
-                    }
-                    asset = slot.ref();
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<Texture>();
+                assets->addLoader<TileSet>();
+                assets->addLoader<TileMap>();
+                if (!context.registerParts(registry)) { YR_LOG("[tileasset] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/tileasset.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[tileasset] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
                 }
-                SamplerCreationOptions so;
-                so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
-                nearest = Graphics::createSampler(so);
-                if (!nearest) { std::printf("[tileasset] sampler\n"); return false; }
-                if (!r.setMap(asset, pipe, SpriteMode::SOLID, &nearest)) { std::printf("[tileasset] setMap\n"); return false; }
-                tf.setLocalPosition(vec2(40, 30));
-                for (uint32_t i = 0; i < r.itemCount(); ++i) {
-                    r.items()[i].source.attachTo(&tf);
-                    if (!scene.add(&r.items()[i])) { std::printf("[tileasset] scene add %u\n", i); return false; }
-                }
+                const auto part = stage.find(StageKey("map")).getComponent<StageTileMap2D>();
+                if (!part || !part->live || !part->map) { std::printf("[tileasset] stage tile map\n"); return false; }
+                rp = part->renderer;
+                const TileMapRenderer& r = *rp;
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[tileasset] view\n"); return false; }
 
                 // 읽은 값.
@@ -92,14 +92,14 @@ namespace yr {
                 const bool layers = m.layer(0).getSortPriority() == 0 && m.layer(1).getSortPriority() == 3 && m.layer(2).getSortPriority() == 2 &&
                                     m.getCellSize().x == 16 && m.getCellSize().y == 24 && m.getOrigin().x == 4 && m.getOrigin().y == 6 &&
                                     m.layer(0).getTile(1, 0).tile == 8 && m.layer(0).getTile(1, 0).flags == 5 && m.layer(0).getTile(4, 0).tile == 0;
-                const bool items = r.itemCount() == 2 + 1 + 2 && r.batch(3)->count() == 0 && r.batch(4)->count() == 0 && r.source() == asset.get();   // ground 2×1 + deco 1 + top 2×1(빈 층)
+                const bool items = r.itemCount() == 2 + 1 + 2 && r.batch(3)->count() == 0 && r.batch(4)->count() == 0 && r.source() == part->map.get();   // ground 2×1 + deco 1 + top 2×1(빈 층)
                 std::printf("[tileasset] sets %d, layers %d, items %u %d\n", int(sets), int(layers), r.itemCount(), int(items));
                 return sets && layers && items;
             }
 
             bool check(uint32_t frame, const ReadbackResult& img) override {
                 if (img.format != TextureFormat::RGBA8_UNORM) { std::printf("[tileasset] unexpected format %u\n", unsigned(img.format)); return false; }
-                const TileMap& m = r.map;
+                const TileMap& m = rp->map;
                 const uint32_t W = img.width, H = img.height;
                 const uint8_t* pix = static_cast<const uint8_t*>(img.data);
                 int checked = 0, skipped = 0, over = 0, maxDiff = 0, wx = -1, wy = -1, covered = 0, ties = 0;
@@ -156,12 +156,14 @@ namespace yr {
         private:
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            Sampler nearest;
-            AssetRef<TileMap> asset;
-            TileMapRenderer r;
-            Transform2D<> tf;
+            const TileMapRenderer* rp = nullptr;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
         };
     }
 

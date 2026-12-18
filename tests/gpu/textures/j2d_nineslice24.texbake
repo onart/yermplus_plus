@@ -1,0 +1,6 @@
+# nineslice 블록(J2D-6): 24x24 텍셀(압축 안 함, 밉 없음)
+inputs = j2d_nineslice24.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

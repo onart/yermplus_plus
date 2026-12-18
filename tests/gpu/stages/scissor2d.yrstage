@@ -1,0 +1,25 @@
+{
+  "stage": 1,
+  "nodes": [
+    { "key": "s0", "id": "00000000000002e0",
+      "parts": [ { "type": "Transform2D", "position": [20, 20] },
+                 { "type": "Sprite", "material": "yr:sprite-solid", "size": [600, 320], "color": [0.50196078431372548, 0.50196078431372548, 0.50196078431372548, 1], "sortPriority": 0 } ] },
+    { "key": "s1", "id": "00000000000002e1",
+      "parts": [ { "type": "Transform2D", "position": [20, 20] },
+                 { "type": "Sprite", "material": "yr:sprite-solid", "size": [600, 320], "color": [0.8784313725490196, 0.12549019607843137, 0.12549019607843137, 1], "sortPriority": 1, "scissor": [100, 50, 200, 120] } ] },
+    { "key": "s2", "id": "00000000000002e2",
+      "parts": [ { "type": "Transform2D", "position": [20, 20] },
+                 { "type": "Sprite", "material": "yr:sprite-solid", "size": [600, 320], "color": [0.12549019607843137, 0.8784313725490196, 0.12549019607843137, 1], "sortPriority": 2, "scissor": [350, 200, 150, 100] } ] },
+    { "key": "s3", "id": "00000000000002e3",
+      "parts": [ { "type": "Transform2D", "position": [20, 20] },
+                 { "type": "Sprite", "material": "yr:sprite-solid", "size": [600, 320], "color": [0.12549019607843137, 0.12549019607843137, 0.8784313725490196, 1], "sortPriority": 3, "scissor": [-30, 300, 100, 100] } ] },
+    { "key": "s4", "id": "00000000000002e4",
+      "parts": [ { "type": "Transform2D", "position": [20, 20] },
+                 { "type": "Sprite", "material": "yr:sprite-solid", "size": [600, 320], "color": [0.8784313725490196, 0.8784313725490196, 0.12549019607843137, 1], "sortPriority": 4, "scissor": [10, 10, 0, 50] } ] },
+    { "key": "s5", "id": "00000000000002e5",
+      "parts": [ { "type": "Transform2D", "position": [500, 40] },
+                 { "type": "Sprite", "material": "yr:sprite-solid", "size": [40, 40], "color": [0.8784313725490196, 0.12549019607843137, 0.8784313725490196, 1], "sortPriority": 5, "scissor": [100, 50, 200, 120] } ] },
+    { "key": "t", "id": "00000000000002e6",
+      "parts": [ { "type": "TileMap", "map": "tilemaps/j2d_scissor.tilemap", "material": "yr:tile-solid", "color": [0.25098039215686274, 0.75294117647058822, 0.94117647058823528, 1], "sortPriority": 6, "scissor": [400, 30, 40, 40] } ] }
+  ]
+}

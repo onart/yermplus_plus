@@ -10,6 +10,8 @@
 //   E   SDF 사각형 (40,160)–(140,220) 높이 25, F 다각형 (180,160)–(260,220) 높이 5, G 폴리라인 (300,190)–(420,190) 폭 20 높이 15
 // 빛: 방향광(+x 로 나아감, 고도각 45°, 0.4), 점광 (360,120) 높이 50 범위 260, 스폿 (100,330) 높이 40 범위 320 위(−y)로 반각 0.35·0.7,
 // 환경광 0.1. 배경은 G 버퍼 알베도 지움 값 (0.2,0.3,0.4,0) 그대로 나와야 합니다.
+// 객체·빛은 장 파일 stages/hl_lit.yrstage(spec-53 J2D-6 — LIT .yrmat2d 의 normalTexture·heightTexture·height, 텍스처·타일맵은 애셋,
+// 스폿 방향은 Transform2D direction (0, −1))가 놓고, G 버퍼·Lighting2D 배선과 거절 길은 블록 코드에 남습니다.
 // 검사: 객체 상자 가장자리 2 px 안은 빼고 성분 차 TOLERANCE 까지. setup 에서 거절 길(LIT + 마스크, setLit ↔ 그라디언트, 잘못된 띠·고도각,
 // 겹친 광원 등록)과 빛 수(lightCount 3)를 봅니다.
 #include "yr_gputest.h"
@@ -21,6 +23,12 @@
 #include "../../src/scene/yr_nine_slice.h"
 #include "../../src/scene/yr_tile_map.h"
 #include "../../src/scene/yr_light2d.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_texture_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
@@ -111,12 +119,12 @@ namespace yr {
             ~HlLitBlock() override {
                 if (gbufferNode) { view.removeTarget(gbufferNode.get()); }
                 lighting.clearTarget();
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 if (node.getPass().width() != W || node.getPass().height() != H) { std::printf("[hl_lit] size must be 640x360\n"); return false; }
                 if (!pipe.create()) { std::printf("[hl_lit] pipeline\n"); return false; }
-                if (!makeTextures()) { std::printf("[hl_lit] textures\n"); return false; }
 
                 // G 버퍼 노드: 화면 + 사방 round(화면 × 0.125).
                 gw = W + 2 * uint32_t(std::lround(W * 0.125)); gh = H + 2 * uint32_t(std::lround(H * 0.125));
@@ -134,76 +142,43 @@ namespace yr {
                 if (!gp) { std::printf("[hl_lit] gbuffer pass (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 gbufferNode = makeUnique<PassGraph>(gp);
 
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[hl_lit] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<Texture>();
+                assets->addLoader<TileSet>();
+                assets->addLoader<TileMap>();
+                if (!context.registerParts(registry)) { YR_LOG("[hl_lit] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/hl_lit.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[hl_lit] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const auto spriteA = stage.find(StageKey("a")).getComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>();
+                const auto shapeE = stage.find(StageKey("e")).getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>();
+                const auto sun = stage.find(StageKey("sun")).getComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>();
+                const auto lamp = stage.find(StageKey("lamp")).getComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>();
+                if (!spriteA || !spriteA->texture || !shapeE || !shapeE->material.get() || !sun || !sun->light || !lamp || !lamp->light) {
+                    std::printf("[hl_lit] stage parts\n");
+                    return false;
+                }
+                const Texture* albedoTex = spriteA->texture.get();
+                ShapeMaterial& matE = *static_cast<ShapeMaterial*>(shapeE->material.get());
+
                 bool ok = true;
-                // A·A2·A3: 기운 법선, 알베도 단색.
-                const vec2 aPos[3] = { vec2(40, 40), vec2(200, 72), vec2(296, 72) };
-                const vec2 aSize[3] = { vec2(64, 64), vec2(64, 64), vec2(-64, 64) };
-                const vec2 aPivot[3] = { vec2(0, 0), vec2(0.5f, 0.5f), vec2(0.5f, 0.5f) };
-                const float aAngle[3] = { 0.0f, PI * 0.5f, 0.0f };
-                ok = ok && matA.create(pipe, SpriteMode::LIT) && matA.setTexture(&albedoTex, &nearest) && matA.setLightTextures(&tiltTex, nullptr, nullptr);
-                for (uint32_t i = 0; i < 3 && ok; ++i) {
-                    Sprite s;
-                    s.position = aPos[i]; s.size = aSize[i]; s.pivot = aPivot[i]; s.angle = aAngle[i];
-                    ok = spriteBatch[i].update(&s, 1);
-                    spriteBatch[i].apply(&spriteItem[i]);
-                    spriteItem[i].setMaterial(&matA);
-                }
-                // B: 높이 텍스처만.
-                ok = ok && matB.create(pipe, SpriteMode::LIT) && matB.setTexture(&albedoTex, &nearest) && matB.setLightTextures(nullptr, &rampTex, nullptr) &&
-                     matB.setHeight(0.0f, 40.0f);
-                if (ok) {
-                    Sprite s;
-                    s.position = vec2(360, 40); s.size = vec2(32, 32);
-                    ok = spriteBatch[3].update(&s, 1);
-                    spriteBatch[3].apply(&spriteItem[3]);
-                    spriteItem[3].setMaterial(&matB);
-                }
-                // C: 9-slice.
-                ok = ok && matC.create(pipe, SpriteMode::LIT) && matC.setTexture(&albedoTex, &nearest) && matC.setHeight(10.0f);
-                NineSlice ns;
-                ns.position = vec2(420, 40); ns.size = vec2(80, 60); ns.border = vec4(8, 8, 8, 8); ns.innerUv = vec4(0.25f, 0.25f, 0.75f, 0.75f);
-                ok = ok && nineR.setSlices(&ns, 1);
-                nineR.item.setMaterial(&matC);
-                // D: 타일맵.
-                ok = ok && tileSet.setGrid(32, 16, 16, 16, 0, 0, 2) && tiles.map.setCellSize(vec2(16, 16)) && tiles.map.setOrigin(vec2(520, 40)) &&
-                     tiles.map.addLayer(4, 1, &tileSet) == 0;
-                for (uint32_t x = 0; x < 4 && ok; ++x) {
-                    TileCell c;
-                    c.tile = uint16_t(1 + (x & 1));
-                    c.flags = TILE_FLAGS[x];
-                    ok = tiles.map.layer(0).setTile(x, 0, c);
-                }
-                ok = ok && tiles.build(pipe, SpriteMode::LIT) && tiles.material(0)->setTexture(&atlasTex, &nearest) &&
-                     tiles.material(0)->setLightTextures(&tiltAtlasTex, nullptr, nullptr);
-                // E·F·G: 도형(높이만).
-                ok = ok && matE.create(pipe) && matE.setLit(true) && matE.setHeight(25.0f) && matF.create(pipe) && matF.setLit(true) && matF.setHeight(5.0f) &&
-                     matG.create(pipe) && matG.setLit(true) && matG.setHeight(15.0f);
-                const SdfShape e = SdfShape::rect(vec2(90, 190), vec2(50, 30), E_COLOR);
-                const vec2 quad[4] = { vec2(180, 160), vec2(260, 160), vec2(260, 220), vec2(180, 220) };
-                Polygon pg;
-                pg.points = quad; pg.count = 4; pg.color = F_COLOR;
-                const vec2 line[2] = { vec2(300, 190), vec2(420, 190) };
-                Polyline pl;
-                pl.points = line; pl.count = 2; pl.width = 20.0f; pl.color = G_COLOR; pl.cap = LineCap::BUTT;
-                ok = ok && rE.setShapes(&e, 1) && rF.setPolygons(&pg, 1) && rG.setLines(&pl, 1);
-                rE.item.setMaterial(&matE); rF.item.setMaterial(&matF); rG.item.setMaterial(&matG);
-                if (!ok) { std::printf("[hl_lit] objects\n"); return false; }
-
-                // 빛.
-                ok = dirL.setType(LightType::DIRECTIONAL) && dirL.setColor(vec3(0.4f, 0.4f, 0.4f)) && dirL.setElevation(PI * 0.25f) &&
-                     pointL.setType(LightType::POINT) && pointL.setColor(vec3(1.0f, 0.9f, 0.7f)) && pointL.setHeight(50.0f) && pointL.setRange(260.0f) &&
-                     spotL.setType(LightType::SPOT) && spotL.setColor(vec3(0.6f, 0.7f, 1.0f)) && spotL.setHeight(40.0f) && spotL.setRange(320.0f) &&
-                     spotL.setSpotAngles(0.35f, 0.7f);
-                pointTf.setLocalPosition(vec2(360, 120));
-                pointL.source.attachTo(&pointTf);
-                spotTf.setLocalPosition(vec2(100, 330));
-                spotTf.setLocalRotation(complex(0.0f, -1.0f));   // +x → −y(화면 위)
-                spotL.source.attachTo(&spotTf);
-                if (!ok) { std::printf("[hl_lit] lights\n"); return false; }
-
-                RenderItem2DBase* items[9] = { &spriteItem[0], &spriteItem[1], &spriteItem[2], &spriteItem[3], &nineR.item, &tiles.items()[0], &rE.item, &rF.item, &rG.item };
-                for (RenderItem2DBase* it : items) { ok = ok && scene.add(static_cast<RenderItem2D<>*>(it)); }
-                ok = ok && scene.addLight(&dirL) && scene.addLight(&pointL) && scene.addLight(&spotL);
                 const ScenePass gk = pipe.gbuffer();
                 ok = ok && view.addScene(&scene) && view.addTarget(gbufferNode.get(), 0, &gk, 1);
                 ok = ok && lighting.create() && lighting.setAmbient(vec3(0.1f, 0.1f, 0.1f)) &&
@@ -213,9 +188,9 @@ namespace yr {
                 if (!ok) { std::printf("[hl_lit] wiring\n"); return false; }
 
                 // 거절 길.
-                bool rejects = !scene.addLight(&pointL) && !view.setHeightMargin(-1.0f) && view.getHeightMargin() == 0.125f && !dirL.setElevation(0.0f) &&
+                bool rejects = !scene.addLight(lamp->light) && !view.setHeightMargin(-1.0f) && view.getHeightMargin() == 0.125f && !sun->light->setElevation(0.0f) &&
                                !lighting.setAmbient(vec3(-1, 0, 0));
-                Mask2D mk = Mask2D::fromRect(&albedoTex, nullptr, AABB2D(vec2(0, 0), vec2(10, 10)));
+                Mask2D mk = Mask2D::fromRect(albedoTex, nullptr, AABB2D(vec2(0, 0), vec2(10, 10)));
                 SpriteMaterial litMask;
                 rejects = rejects && litMask.create(pipe, SpriteMode::LIT) && !litMask.setMask(&mk) && litMask.getMask() == nullptr;
                 SpriteMaterial maskLit;
@@ -341,66 +316,17 @@ namespace yr {
                 }
             }
 
-            bool makeTextures() {
-                SamplerCreationOptions so;
-                so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
-                nearest = Graphics::createSampler(so);
-                uint8_t solid[4 * 4 * 4], tilt[4 * 4 * 4], ramp[32 * 4 * 4], atlas[32 * 16 * 4], tiltAtlas[32 * 16 * 4];
-                for (uint32_t i = 0; i < 16; ++i) {
-                    for (uint32_t c = 0; c < 3; ++c) { solid[i * 4 + c] = ALBEDO[c]; tilt[i * 4 + c] = TILT[c]; }
-                    solid[i * 4 + 3] = tilt[i * 4 + 3] = 255;
-                }
-                for (uint32_t y = 0; y < 4; ++y) {
-                    for (uint32_t x = 0; x < 32; ++x) {
-                        uint8_t* q = ramp + (y * 32 + x) * 4;
-                        q[0] = uint8_t(std::lround(255.0f * float(x) / 31.0f)); q[1] = q[2] = 0; q[3] = 255;
-                    }
-                }
-                for (uint32_t y = 0; y < 16; ++y) {
-                    for (uint32_t x = 0; x < 32; ++x) {
-                        uint8_t* a = atlas + (y * 32 + x) * 4;
-                        uint8_t* t = tiltAtlas + (y * 32 + x) * 4;
-                        for (uint32_t c = 0; c < 3; ++c) { a[c] = TILE_RGB[x / 16][c]; t[c] = TILT[c]; }
-                        a[3] = t[3] = 255;
-                    }
-                }
-                TextureCreationOptions to;
-                to.format = TextureFormat::RGBA8_UNORM;
-                to.width = 4; to.height = 4;
-                to.data = solid; albedoTex = Graphics::createTexture(to);
-                to.data = tilt; tiltTex = Graphics::createTexture(to);
-                to.width = 32; to.height = 4;
-                to.data = ramp; rampTex = Graphics::createTexture(to);
-                to.width = 32; to.height = 16;
-                to.data = atlas; atlasTex = Graphics::createTexture(to);
-                to.data = tiltAtlas; tiltAtlasTex = Graphics::createTexture(to);
-                return nearest && albedoTex && tiltTex && rampTex && atlasTex && tiltAtlasTex;
-            }
-
             UniquePtr<PassGraph> gbufferNode;
             uint32_t gw = 0, gh = 0;
             SpritePipeline pipe;
-            Sampler nearest;
-            Texture albedoTex, tiltTex, rampTex, atlasTex, tiltAtlasTex;
-            SpriteMaterial matA, matB;
-            NineSliceMaterial matC;
-            ShapeMaterial matE;
-            PolygonMaterial matF;
-            PolylineMaterial matG;
-            SpriteBatch spriteBatch[4];
-            RenderItem2D<> spriteItem[4];
-            NineSliceRenderer nineR;
-            TileSet tileSet;
-            TileMapRenderer tiles;
-            ShapeRenderer rE;
-            PolygonRenderer rF;
-            PolylineRenderer rG;
-            Transform2D<Affine::TRANSLATE> pointTf;
-            Transform2D<Affine::TRANSLATE_ROTATE> spotTf;
-            SceneLight2D<> dirL, pointL, spotL;
             Scene2D<> scene;
             View2D view;
             Lighting2D lighting;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
         };
     }
 

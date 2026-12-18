@@ -904,10 +904,10 @@ node STAGE_SCENE
   work  J J4
 
 node STAGE_SCENE_2D
-  what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)·패스·효과(J2D-4 — 공통 칸 scissor·mask, Mask2D·Light2D·Lighting2D, 커스텀 머티리얼 형식 registerParts<M>)
+  what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)·패스·효과(J2D-4 — 공통 칸 scissor·mask, Mask2D·Light2D·Lighting2D, 커스텀 머티리얼 형식 registerParts<M>)·블록 장면을 장으로(J2D-6 — Sprite·NineSlice·Shape angle, Shape center, TileMap animate, Mask2D filter, Transform2D direction; 2D 블록 아홉이 tests/gpu/stages 의 장을 읽음)
   needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH FONT_ASSET TEXTURE_ASSET MATERIAL_2D LIGHT2D CONTAINERS
   file  src/scene/yr_stage_scene2d.h src/scene/yr_stage_scene2d.cpp
-  test  unit/stage gpu/stage2d gpu/stage2dfx tool/stage2d
+  test  unit/stage gpu/stage2d gpu/stage2dfx tool/stage2d gpu/tileasset gpu/sprite gpu/nineslice gpu/shape2d gpu/polyline2d gpu/gradient2d gpu/hl_lit gpu/scissor2d gpu/mask2d
   work  J2D
 
 node MATERIAL_2D

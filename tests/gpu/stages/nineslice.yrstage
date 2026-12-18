@@ -1,0 +1,23 @@
+{
+  "stage": 1,
+  "nodes": [
+    { "key": "n1", "id": "0000000000000310",
+      "parts": [ { "type": "Transform2D", "position": [20, 20], "scale": [2, 2] },
+                 { "type": "NineSlice", "material": "stages/mats2d/nineslice_nearest.yrmat2d", "sheet": "sprites/j2d_nineslice.sheet", "sprite": "panel", "size": [24, 24] } ] },
+    { "key": "n2", "id": "0000000000000311",
+      "parts": [ { "type": "Transform2D", "position": [100, 20] },
+                 { "type": "NineSlice", "material": "stages/mats2d/nineslice_nearest.yrmat2d", "sheet": "sprites/j2d_nineslice.sheet", "sprite": "panel", "size": [200, 30] } ] },
+    { "key": "n3", "id": "0000000000000312",
+      "parts": [ { "type": "Transform2D", "position": [430, 30], "rotation": 0.4, "scale": [2, 1.5] },
+                 { "type": "NineSlice", "material": "stages/mats2d/nineslice_nearest.yrmat2d", "sheet": "sprites/j2d_nineslice.sheet", "sprite": "panel", "size": [60, 40] } ] },
+    { "key": "n4", "id": "0000000000000313",
+      "parts": [ { "type": "Transform2D", "position": [30, 150], "scale": [4, 4] },
+                 { "type": "NineSlice", "material": "stages/mats2d/nineslice_nearest.yrmat2d", "sheet": "sprites/j2d_nineslice.sheet", "sprite": "panel", "size": [8, 6] } ] },
+    { "key": "n5", "id": "0000000000000314",
+      "parts": [ { "type": "Transform2D", "position": [100, 150], "scale": [1.55, 1.55] },
+                 { "type": "NineSlice", "material": "stages/mats2d/nineslice_nearest.yrmat2d", "sheet": "sprites/j2d_nineslice.sheet", "sprite": "flip", "size": [100, 50] } ] },
+    { "key": "c", "id": "0000000000000315",
+      "parts": [ { "type": "Transform2D", "position": [450, 280] },
+                 { "type": "NineSlice", "material": "stages/mats2d/nineslice_nearest.yrmat2d", "sheet": "sprites/j2d_nineslice.sheet", "sprite": "panel", "size": [120, 40] } ] }
+  ]
+}

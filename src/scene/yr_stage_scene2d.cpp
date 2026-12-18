@@ -68,6 +68,21 @@ namespace yr {
             if (r.re == a.re && r.im == a.im) { return t.angle; }
             return std::atan2(r.im, r.re);
         }
+        /// 방향(J2D-6): 회전을 단위 복소수 (x, y) 그대로(각에서 셈하지 않아 (0, −1) 같은 방향이 끝자리까지). 길이가 1 에서 1e-3 넘게
+        /// 벗어나거나 유한하지 않으면 거절. 지금 회전과 비트까지 같으면 기억한 각을 두어(쓴 글에는 rotation 과 direction 이 함께 있음 —
+        /// rotation 7 이 다시 읽어도 7) 아무것도 바꾸지 않습니다.
+        bool setDirection2(StageTransform2D& t, const vec2& v) {
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !(std::fabs(v.x * v.x + v.y * v.y - 1.0f) <= 1e-3f)) { return false; }
+            const complex r = t.transform->getLocalRotation();
+            if (r.re == v.x && r.im == v.y) { return true; }
+            t.angle = std::atan2(v.y, v.x);
+            t.transform->setLocalRotation(complex(v.x, v.y));
+            return true;
+        }
+        vec2 getDirection2(const StageTransform2D& t) {
+            const complex r = t.transform->getLocalRotation();
+            return vec2(r.re, r.im);
+        }
         bool setScale2(StageTransform2D& t, const vec2& v) {
             if (!std::isfinite(v.x) || !std::isfinite(v.y)) { return false; }
             t.transform->setLocalScale(v);
@@ -85,7 +100,7 @@ namespace yr {
             const auto m = target.getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>();
             if (!m) { YR_DEBUG_ALERT("2D 그리기 부품: mask 노드에 Mask2D 가 없음"); return false; }
             Mask2D mask;
-            if (!m->build(&mask)) {
+            if (!m->build(&mask, ctx->nearestSampler())) {
                 if (ctx->editing() && !m->texture) { return true; }   // 편집 중간 상태
                 YR_DEBUG_ALERT("2D 그리기 부품: Mask2D 를 만들 수 없음(texture·크기·행렬)");
                 return false;
@@ -195,7 +210,7 @@ namespace yr {
 
     // ---------------------------------------------------------------- Mask2D·Lighting2D
 
-    bool StageMask2D::build(Mask2D* out) const {
+    bool StageMask2D::build(Mask2D* out, const Sampler* nearest) const {
         const Texture* t = texture.get();
         if (!t) { return false; }
         const bool sized = size.x != 0.0f || size.y != 0.0f;
@@ -208,6 +223,7 @@ namespace yr {
         }
         Mask2D m;
         m.texture = t;
+        m.sampler = filter == Filter::NEAREST ? nearest : nullptr;
         m.channel = channel;
         m.invert = invert;
         m.worldToMask = cmat3::scale2D(1.0f / s.x, 1.0f / s.y) * cmat3::translate2D(pivot.x * s.x, pivot.y * s.y) * toLocal;
@@ -485,6 +501,7 @@ namespace yr {
             p.fields = {
                 StageRegistry::property<&setPosition2, &getPosition2>("position"),
                 StageRegistry::property<&setRotation2, &getRotation2, UiAngle>("rotation", {}),
+                StageRegistry::property<&setDirection2, &getDirection2>("direction"),
                 StageRegistry::property<&setScale2, &getScale2>("scale"),
             };
             p.add = +[](void* c, const Entity& e) -> void* {
@@ -548,6 +565,7 @@ namespace yr {
                 StageRegistry::field<&StageSprite2D::uv>("uv"),
                 StageRegistry::field<&StageSprite2D::size>("size"),
                 StageRegistry::field<&StageSprite2D::pivot>("pivot"),
+                StageRegistry::field<&StageSprite2D::angle, UiAngle>("angle", {}),
                 StageRegistry::field<&StageSprite2D::flipX>("flipX"),
                 StageRegistry::field<&StageSprite2D::flipY>("flipY"),
             };
@@ -593,6 +611,7 @@ namespace yr {
                     else if (texture) { s.size = vec2(std::fabs(x.uv.z - x.uv.x) * float(texture->width()), std::fabs(x.uv.w - x.uv.y) * float(texture->height())); }
                     else { s.size = vec2(1, 1); }
                 }
+                s.angle = x.angle;
                 if (x.flipX) { s.size.x = -s.size.x; }
                 if (x.flipY) { s.size.y = -s.size.y; }
                 s.color = rgba;
@@ -707,6 +726,7 @@ namespace yr {
                 StageRegistry::field<&StageNineSlice2D::size>("size"),
                 StageRegistry::field<&StageNineSlice2D::pivot>("pivot"),
                 StageRegistry::field<&StageNineSlice2D::borderScale>("borderScale"),
+                StageRegistry::field<&StageNineSlice2D::angle, UiAngle>("angle", {}),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
             p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
@@ -752,6 +772,7 @@ namespace yr {
                     else { n.size = vec2(1, 1); }
                 }
                 n.color = rgba;
+                n.angle = x.angle;
                 if (!x.renderer->setSlices(&n, 1)) { return false; }
                 Material2DTarget target;
                 target.texture = texture;
@@ -785,6 +806,8 @@ namespace yr {
                                                                            { "ELLIPSE", int64_t(SdfShapeKind::ELLIPSE) } }),
                 StageRegistry::field<&StageShape2D::size>("size"),
                 StageRegistry::field<&StageShape2D::pivot>("pivot"),
+                StageRegistry::field<&StageShape2D::center>("center"),
+                StageRegistry::field<&StageShape2D::angle, UiAngle>("angle", {}),
                 StageRegistry::field<&StageShape2D::cornerRadius>("cornerRadius"),
                 StageRegistry::field<&StageShape2D::strokeWidth>("strokeWidth"),
                 StageRegistry::field<&StageShape2D::strokeColor>("strokeColor"),
@@ -819,7 +842,8 @@ namespace yr {
                 SdfShape s;
                 s.kind = x.shape;
                 s.halfSize = x.size * 0.5f;
-                s.center = (vec2(0.5f, 0.5f) - x.pivot) * x.size;
+                s.center = (vec2(0.5f, 0.5f) - x.pivot) * x.size + x.center;
+                s.angle = x.angle;
                 s.cornerRadius = x.cornerRadius;
                 s.strokeWidth = x.strokeWidth;
                 s.fillColor = rgba;
@@ -1117,6 +1141,7 @@ namespace yr {
                 StageRegistry::nestedField<&StageTileMap2D::draw, &StageDraw2D::scissor>("scissor"),
                 maskField<StageTileMap2D>(),
                 StageRegistry::field<&StageTileMap2D::map>("map"),
+                StageRegistry::field<&StageTileMap2D::animate>("animate"),
             };
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
             p.fields[0].assetMore = custom.more;   // 머티리얼 칸: 커스텀 받기(registerParts<M>)
@@ -1255,6 +1280,7 @@ namespace yr {
                 StageRegistry::field<&StageMask2D::pivot>("pivot"),
                 StageRegistry::enumField<&StageMask2D::channel>("channel", { { "RED", int64_t(MaskChannel::RED) }, { "ALPHA", int64_t(MaskChannel::ALPHA) } }),
                 StageRegistry::field<&StageMask2D::invert>("invert"),
+                StageRegistry::enumField<&StageMask2D::filter>("filter", { { "NEAREST", int64_t(Filter::NEAREST) }, { "LINEAR", int64_t(Filter::LINEAR) } }),
             };
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
             p.get = +[](const Entity& e) -> void* { return e.getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };

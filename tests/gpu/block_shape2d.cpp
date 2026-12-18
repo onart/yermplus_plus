@@ -7,12 +7,20 @@
 //      0.3 라디안 돌리고 2 배 키움(테두리도 2 배), 머티리얼 색 (1, 0.5, 1, 1).
 //   Q  우선순위 2, 스프라이트 BLENDED 흰색 알파 0.5: A 의 둥근 사각형 위에 덮임.
 //   R  ShapeRenderer 를 붙였다가 removeComponent 로 뗌: 뗄 때 소멸해 씬에서 빠져야 함(그 자리는 지움 색).
+// 장면은 장 파일 stages/shape2d.yrstage(spec-53 J2D-6 — 도형·스프라이트마다 노드, A 의 "묶음 안 순서"는 같은 우선순위 항목의 y 정렬이
+// 맡음, B 는 부모 Transform 아래 두 자식)가 놓고, R(컴포넌트 붙였다 떼기)과 묶음 API 검사는 블록 코드에 남습니다.
 // 검사: 모든 픽셀을 CPU 로 칠한 값(셰이더와 같은 식 — 픽셀 폭도 같은 해석식)과 비교합니다. 덮임이 0·1 로 정해진 픽셀(모든 도형 경계에서
 // 1.5 픽셀 밖)은 성분 차 TOLERANCE(1), AA 띠 안 픽셀은 AA_TOLERANCE(따로 세어 띠의 최대 차를 보임). 스프라이트 가장자리 0.02 안은 뺍니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_generic_update.h"
 #include "../../src/scene/yr_shape2d.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
@@ -39,19 +47,15 @@ namespace yr {
 
             ~Shape2DBlock() override {
                 if (target) { view.removeTarget(target); }
-                entityB.destroy();
                 entityR.destroy();
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { std::printf("[shape2d] pipeline\n"); return false; }
-                bool ok = matA.create(pipe) && matB.create(pipe) && matB.setColor(vec4(1, 0.5f, 1, 1));
-                ok = ok && matRed.create(pipe, SpriteMode::SOLID) && matRed.setColor(vec4(1, 0, 0, 1));
-                ok = ok && matVeil.create(pipe, SpriteMode::BLENDED) && matVeil.setColor(vec4(1, 1, 1, 0.5f));
-                if (!ok) { std::printf("[shape2d] materials\n"); return false; }
-
-                // A: 아래층 묶음 하나에 종류를 섞음.
+                // CPU 기준(장 파일과 같은 값).
+                // A: 아래층(장에서는 노드마다 항목 — 같은 우선순위라 y 정렬, 겹치는 돌린 둥근 사각형·원은 원이 아래라 나중).
                 shapesA.pushBack(SdfShape::rect(vec2(60, 40), vec2(40, 15), 0xFF00C000u));
                 SdfShape s = SdfShape::roundRect(vec2(160, 40), vec2(40, 25), 10, 0xFFC04000u);
                 s.strokeWidth = 4; s.strokeColor = 0xFFFFFFFFu;
@@ -71,54 +75,58 @@ namespace yr {
                 s.angle = 0.4f;
                 shapesA.pushBack(s);
                 shapesA.pushBack(SdfShape::circle(vec2(275, 150), 18, 0xFF0000E0u));
-                ok = batchA.update(shapesA.data(), uint32_t(shapesA.size()));
-                if (!ok) { std::printf("[shape2d] batch A\n"); return false; }
-                batchA.apply(&itemA);
-                itemA.setMaterial(&matA);
-                itemA.setSortPriority(0);
-
                 // P·Q: 스프라이트.
-                Sprite sp;
-                sp.position = vec2(30, 10); sp.size = vec2(150, 60);
-                ok = batchP.update(&sp, 1);
-                sp.position = vec2(150, 30); sp.size = vec2(40, 50);
-                ok = ok && batchQ.update(&sp, 1);
-                if (!ok) { std::printf("[shape2d] sprites\n"); return false; }
                 spriteP = Rect{ vec2(30, 10), vec2(150, 60) };
                 spriteQ = Rect{ vec2(150, 30), vec2(40, 50) };
-                batchP.apply(&itemP); itemP.setMaterial(&matRed); itemP.setSortPriority(-1);
-                batchQ.apply(&itemQ); itemQ.setMaterial(&matVeil); itemQ.setSortPriority(2);
-
-                // B: 윗단 컴포넌트.
-                ShapeRenderer* b = entityB.addComponent<ShapeRenderers>().operator->();
-                if (!b) { std::printf("[shape2d] component B\n"); return false; }
+                // B: 부모 Transform (470, 250)·0.3·2 아래 둘.
                 s = SdfShape::roundRect(vec2(0, 0), vec2(30, 15), 5, 0xFF80FF40u);
                 s.strokeWidth = 2; s.strokeColor = 0xFFFFFFFFu;
                 shapesB.pushBack(s);
                 shapesB.pushBack(SdfShape::capsule(vec2(-30, 30), vec2(30, 30), 4, 0xFFFFFFFFu));
-                if (!b->setShapes(shapesB.data(), uint32_t(shapesB.size()))) { std::printf("[shape2d] shapes B\n"); return false; }
-                bT.setLocalPosition(vec2(470, 250));
-                bT.setLocalRotation(complex(std::cos(B_ANGLE), std::sin(B_ANGLE)));
-                bT.setLocalScale(vec2(B_SCALE, B_SCALE));
-                b->item.source.attachTo(&bT);
-                b->item.setMaterial(&matB);
-                b->item.setSortPriority(1);
+
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[shape2d] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                if (!context.registerParts(registry)) { YR_LOG("[shape2d] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/shape2d.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[shape2d] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                // 장의 도형 노드는 저마다 한 개짜리 묶음.
+                bool same = true;
+                for (uint32_t i = 0; i < shapesA.size(); ++i) {
+                    const char key[3] = { 'a', char('0' + i), 0 };
+                    const auto x = stage.find(StageKey(key)).getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>();
+                    if (!x || !x->renderer || x->renderer->batch().count() != 1) { std::printf("[shape2d] stage shape a%u\n", i); same = false; }
+                }
+                if (!matR.create(pipe)) { std::printf("[shape2d] material R\n"); return false; }
 
                 // R: 붙였다가 뗌.
                 ShapeRenderer* r = entityR.addComponent<ShapeRenderers>().operator->();
                 const SdfShape gone = SdfShape::rect(vec2(100, 300), vec2(40, 30), 0xFFFFFFFFu);
-                ok = r && r->setShapes(&gone, 1);
-                if (ok) { r->item.setMaterial(&matA); ok = scene.add(&r->item); }
+                bool ok = r && r->setShapes(&gone, 1);
+                if (ok) { r->item.setMaterial(&matR); ok = scene.add(&r->item); }
                 if (!ok) { std::printf("[shape2d] component R\n"); return false; }
 
-                for (RenderItem2D<>* it : { &itemP, &itemA, &b->item, &itemQ }) {
-                    if (!scene.add(it)) { std::printf("[shape2d] scene add\n"); return false; }
-                }
                 entityR.removeComponent<ShapeRenderers>();
                 const bool removed = !entityR.getComponent<ShapeRenderers>();
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[shape2d] view\n"); return false; }
-                std::printf("[shape2d] counts A %u B %u, component R removed %d\n", batchA.count(), b->batch().count(), int(removed));
-                return removed && checkBatch();
+                std::printf("[shape2d] stage shapes same %d, component R removed %d\n", int(same), int(removed));
+                return same && removed && checkBatch();
             }
 
             bool check(uint32_t, const ReadbackResult& img) override {
@@ -139,7 +147,7 @@ namespace yr {
                         // B(이동·회전·확대의 역).
                         const float dx = x - 470.0f, dy = y - 250.0f;
                         const float lx = (bc * dx + bs * dy) / B_SCALE, ly = (-bs * dx + bc * dy) / B_SCALE;
-                        for (const SdfShape& s : shapesB) { any |= shade(s, lx, ly, B_SCALE * bc, B_SCALE * bs, -B_SCALE * bs, B_SCALE * bc, matB.getColor(), c, band); }
+                        for (const SdfShape& s : shapesB) { any |= shade(s, lx, ly, B_SCALE * bc, B_SCALE * bs, -B_SCALE * bs, B_SCALE * bc, vec4(1, 0.5f, 1, 1), c, band); }
                         // Q(스프라이트 BLENDED 흰색 알파 0.5).
                         if (sprite(spriteQ, x, y, skip)) {
                             for (int k = 0; k < 3; ++k) { c[k] = 0.5f + c[k] * 0.5f; }
@@ -171,17 +179,17 @@ namespace yr {
 
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            ShapeMaterial matA, matB;
-            SpriteMaterial matRed, matVeil;
+            ShapeMaterial matR;
             Array<SdfShape> shapesA, shapesB;
-            ShapeBatch batchA;
-            SpriteBatch batchP, batchQ;
             Rect spriteP, spriteQ;
-            Transform2D<> bT;
-            RenderItem2D<> itemP, itemA, itemQ;
-            Entity entityB, entityR;
+            Entity entityR;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
 
             /// 스프라이트 안인가(가장자리 0.02 안이면 skip).
             static bool sprite(const Rect& r, float x, float y, bool& skip) {

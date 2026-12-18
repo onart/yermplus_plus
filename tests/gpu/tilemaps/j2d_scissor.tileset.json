@@ -1,0 +1,5 @@
+// scissor2d 블록(spec-53 J2D-6)의 타일셋: 흰 16x16 텍스처 한 칸.
+{
+  "texture": "textures/j2d_white16",
+  "tile": [16, 16]
+}

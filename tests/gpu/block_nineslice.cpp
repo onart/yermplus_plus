@@ -1,5 +1,7 @@
 // nineslice 블록(spec-31 OS1d): 시트 스프라이트의 "slice" 여백으로 NineSlice 를 만들어 그리고 CPU 기준과 비교합니다.
-// 텍스처 24×24 는 식으로 정해지는 텍셀(메모리에서 만듦), 시트는 안에 적은 JSON 을 parse + attachTexture(팩 없음).
+// 텍스처 24×24 는 식으로 정해지는 텍셀(애셋 j2d_nineslice24.png — make_textures.py), 시트는 tests/gpu/sprites/j2d_nineslice.sheet.json.
+// 장면은 장 파일 stages/nineslice.yrstage(spec-53 J2D-6 — N1~N5·C 를 노드마다 NineSlice 부품)가 놓고, 묶음 B(항목 하나·인스턴스 둘)는
+// NineSliceBatch API 를 보므로 코드에 남겨 장 부품의 머티리얼·시트를 빌려 씁니다.
 //   panel  rect (0, 0)–(24, 24), slice 왼 5 위 4 오른 7 아래 6(비대칭 — 거울을 가려냄)
 //   flip   rect (24, 24)–(0, 0)(좌우·위아래 뒤집힘), 같은 slice → 그린 쪽 여백은 왼 7 위 6 오른 5 아래 4
 //   center rect (2, 2)–(22, 22), slice 3 3 3 3, 원점 (10, 10)(pivot 0.5)
@@ -7,32 +9,26 @@
 //   N1 panel 1:1(24×24) × 2 배          N2 panel 200×30(가로로 늘림)        N3 panel 60×40, 회전 0.4, 크기 (2, 1.5)
 //   N4 panel 8×6(여백 합보다 작음 — 줄임) × 4 배                            N5 flip 100×50 × 1.55 배
 //   B  묶음 하나에 둘(center 80×60·borderScale 2·각 0.2, panel 72.3×37.7 — 정수 크기면 가운데 조각 한가운데가 픽셀 중심에 걸림) — 항목 하나·인스턴스 둘
-//   C  Manager<NineSliceRenderer, NEVER, 0, Reap::MarkOnly> 컴포넌트 panel 120×40
+//   C  panel 120×40(장 부품 — 부품의 NineSliceRenderer)
 // 검사: 모든 픽셀(격자 사상 → 텍셀 식 × NEAREST, 조각·사각형·텍셀 경계 0.02 안은 뺌, 성분 차 0).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
-#include "../../src/core/yr_generic_update.h"
 #include "../../src/scene/yr_nine_slice.h"
 #include "../../src/scene/yr_sprite_sheet.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_texture_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 
 namespace yr {
     namespace {
-        using NineSliceRenderers = Manager<NineSliceRenderer, NEVER, 0, Reap::MarkOnly>;
-
-        const char SHEET[] = R"({
-            "texture": "t",
-            "sprites": {
-                "panel":  { "rect": [0, 0, 24, 24], "slice": [5, 4, 7, 6] },
-                "flip":   { "rect": [24, 24, 0, 0], "slice": [5, 4, 7, 6] },
-                "center": { "rect": [2, 2, 22, 22], "slice": [3, 3, 3, 3], "origin": [10, 10] }
-            }
-        })";
-
         void texel(uint32_t x, uint32_t y, uint32_t rgb[3]) {
             rgb[0] = (x * 10 + 5) & 255;
             rgb[1] = (y * 10 + 5) & 255;
@@ -43,9 +39,7 @@ namespace yr {
         public:
             static constexpr int TOLERANCE = 0;
             static constexpr uint32_t TEX = 24;
-            static constexpr uint32_t OWN = 5;      // N1~N5
-            static constexpr uint32_t ITEMS = 7;    // + B 둘
-            static constexpr uint32_t ALL = 8;      // + C
+            static constexpr uint32_t ALL = 8;      // N1~N5, B 둘, C
 
             RenderPassCreationOptions passOptions() const override {
                 RenderPassCreationOptions po;
@@ -56,38 +50,41 @@ namespace yr {
 
             ~NineSliceBlock() override {
                 if (target) { view.removeTarget(target); }
-                entity.destroy();
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { std::printf("[nineslice] pipeline\n"); return false; }
-                uint8_t pixels[TEX * TEX * 4];
-                for (uint32_t y = 0; y < TEX; ++y) {
-                    for (uint32_t x = 0; x < TEX; ++x) {
-                        uint32_t rgb[3];
-                        texel(x, y, rgb);
-                        uint8_t* p = pixels + (y * TEX + x) * 4;
-                        p[0] = uint8_t(rgb[0]); p[1] = uint8_t(rgb[1]); p[2] = uint8_t(rgb[2]); p[3] = 255;
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[nineslice] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
                     }
+                    attached = true;
                 }
-                TextureCreationOptions to;
-                to.format = TextureFormat::RGBA8_UNORM;
-                to.width = TEX;
-                to.height = TEX;
-                to.data = pixels;
-                tex = Graphics::createTexture(to);
-                SamplerCreationOptions so;
-                so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
-                nearest = Graphics::createSampler(so);
-                if (!tex || !nearest) { std::printf("[nineslice] texture\n"); return false; }
-                uint32_t line = 0;
-                if (SpriteSheet::parse(SHEET, std::strlen(SHEET), &sheet, &line) != SpriteSheet::Result::OK ||
-                    sheet.attachTexture(&tex, TEX, TEX) != SpriteSheet::Result::OK) {
-                    std::printf("[nineslice] sheet (line %u)\n", line);
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<Texture>();
+                assets->addLoader<SpriteSheet>();
+                if (!context.registerParts(registry)) { YR_LOG("[nineslice] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/nineslice.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[nineslice] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
                     return false;
                 }
-                if (!mat.create(pipe, SpriteMode::SOLID) || !mat.setTexture(&tex, &nearest)) { std::printf("[nineslice] material\n"); return false; }
+                const auto n1 = stage.find(StageKey("n1")).getComponent<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>();
+                if (!n1 || !n1->sheet || !n1->renderer) { std::printf("[nineslice] stage n1\n"); return false; }
+                const SpriteSheet& sheet = *n1->sheet;
+                const StageScene2DContext::Stats stats = context.stats();
+                if (stats.materials != 1 || !sheet.texture() || sheet.texture()->width() != TEX) { std::printf("[nineslice] stage materials %u\n", stats.materials); return false; }
                 const uint32_t panel = sheet.find("panel"), flip = sheet.find("flip"), center = sheet.find("center");
 
                 // 항목 Transform: 자리·회전·크기.
@@ -112,27 +109,12 @@ namespace yr {
                 slices[6] = sheet.nineSlice(panel, vec2(72.3f, 37.7f));
                 slices[6].position = vec2(220, 260);
                 slices[7] = sheet.nineSlice(panel, vec2(120, 40));
-                for (uint32_t i = 0; i < ALL; ++i) {
-                    place[i] = places[i];
-                    transforms[i].setLocalPosition(places[i].at);
-                    transforms[i].setLocalRotation(complex(std::cos(places[i].angle), std::sin(places[i].angle)));
-                    transforms[i].setLocalScale(places[i].scale);
-                }
-                for (uint32_t i = 0; i < OWN; ++i) {
-                    if (!own[i].setSlices(&slices[i], 1)) { std::printf("[nineslice] N%u\n", i + 1); return false; }
-                    own[i].item.setMaterial(&mat);
-                    own[i].item.source.attachTo(&transforms[i]);
-                    if (!scene.add(&own[i].item)) { std::printf("[nineslice] scene add N%u\n", i + 1); return false; }
-                }
+                for (uint32_t i = 0; i < ALL; ++i) { place[i] = places[i]; }
                 if (!batch.update(&slices[5], 2)) { std::printf("[nineslice] batch\n"); return false; }
                 batch.apply(&batchItem);
-                batchItem.setMaterial(&mat);
-                batchItem.source.attachTo(&transforms[5]);
-                NineSliceRenderer* c = entity.addComponent<NineSliceRenderers>().operator->();
-                if (!c || !c->setSlices(&slices[7], 1)) { std::printf("[nineslice] component\n"); return false; }
-                c->item.setMaterial(&mat);
-                c->item.source.attachTo(&transforms[7]);
-                if (!scene.add(&batchItem) || !scene.add(&c->item)) { std::printf("[nineslice] scene add\n"); return false; }
+                batchItem.setMaterial(n1->renderer->item.getMaterial());
+                batchItem.source.attachTo(&batchT);   // 자리 (0, 0)
+                if (!scene.add(&batchItem)) { std::printf("[nineslice] scene add\n"); return false; }
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[nineslice] view\n"); return false; }
 
                 // 그린 쪽 여백: flip 은 왼 7 위 6 오른 5 아래 4, center 는 3 × 2.
@@ -222,19 +204,18 @@ namespace yr {
             struct Place { vec2 at; float angle; vec2 scale; };
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            Texture tex;
-            Sampler nearest;
-            SpriteSheet sheet;
-            NineSliceMaterial mat;
             NineSlice slices[ALL];
             Place place[ALL];
-            Transform2D<> transforms[ALL];
-            NineSliceRenderer own[OWN];
+            Transform2D<> batchT;
             NineSliceBatch batch;
             RenderItem2D<> batchItem;
-            Entity entity;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
         };
     }
 

@@ -1,0 +1,7 @@
+// hl_lit 블록(spec-53 J2D-6)의 타일맵: 칸 16, 원점 (520, 40), 층 하나 4x1 — 타일 1·2·1·2, 뒤집기 0·X·Y|D·D.
+{
+  "cell": [16, 16], "origin": [520, 40],
+  "layers": [
+    { "name": "lit", "tileset": "tilemaps/j2d_lit.tileset", "size": [4, 1], "chunk": 32, "cells": "AQAAAAIAAQABAAYAAgAEAA==" }
+  ]
+}

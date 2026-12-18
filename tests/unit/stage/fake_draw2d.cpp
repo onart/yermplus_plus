@@ -174,7 +174,10 @@ namespace yr {
         return true;
     }
 
-    bool TileMapRenderer::tick(uint64_t) { return refresh(); }
+    bool TileMapRenderer::tick(uint64_t) {
+        ++recordOf(this).ticks;
+        return refresh();
+    }
 
     TileMaterial* TileMapRenderer::material(uint32_t layer) noexcept { return layer < states.size() ? &materials[layer] : nullptr; }
 

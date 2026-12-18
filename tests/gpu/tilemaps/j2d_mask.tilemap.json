@@ -1,0 +1,7 @@
+// mask2d 블록(spec-53 J2D-6)의 타일맵: 칸 16, 원점 (210, 40), 층 하나 4x4 모두 번호 1(타일셋은 scissor2d 의 흰 16x16).
+{
+  "cell": [16, 16], "origin": [210, 40],
+  "layers": [
+    { "name": "fill", "tileset": "tilemaps/j2d_scissor.tileset", "size": [4, 4], "cells": "AQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAA==" }
+  ]
+}

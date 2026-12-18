@@ -5,10 +5,18 @@
 //   C  다각형 사각 (60, 160)–(300, 330), ANGULAR 가운데 (180, 245)·시작 0.3, 멈춤 넷(빨강 0·빨강 0.5 | 파랑 0.5·투명 파랑 1 — 뚝 끊김·투명)
 //   D  폴리라인 (340, 250)–(600, 250) 폭 30·BUTT, LINEAR (360, 0)→(400, 0) REPEAT(40 픽셀 주기), 노랑 → 하늘
 //   E  만들기 전에 띠를 주고 만든 뒤 끈 ShapeMaterial(변형을 오가기) — 사각형 (560, 300)–(620, 340) 단색 주황
+// A~D 는 장 파일 stages/gradient2d.yrstage(spec-53 J2D-6 — Shape·Polygon·Polyline 부품의 gradient 칸, 노드마다 제 머티리얼)가 놓고,
+// E(머티리얼 띠를 만들기 전에 주고 끄기)와 거절 검사는 머티리얼 API 를 보므로 블록 코드에 남습니다.
 // 검사: 모양 가장자리에서 2 픽셀 안·띠가 가파른 자리(이웃 반 픽셀 색이 4/255 넘게 다름 — 뚝 끊김·각도 이음·가운데)는 빼고, 성분 차 TOLERANCE.
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_shape2d.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
@@ -29,6 +37,7 @@ namespace yr {
 
             ~Gradient2DBlock() override {
                 if (target) { view.removeTarget(target); }
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
@@ -55,44 +64,46 @@ namespace yr {
                 gd.colors[0] = 0xFF00F0F0u; gd.colors[1] = 0xFFF0C000u;
 
                 if (!matE.setGradient(&ga)) { std::printf("[gradient2d] E remember\n"); return false; }   // 만들기 전: 기억
-                if (!matA.create(pipe) || !matA.setGradient(&ga) || !matB.create(pipe) || !matB.setGradient(&gb) || !matC.create(pipe) || !matC.setGradient(&gc) ||
-                    !matD.create(pipe) || !matD.setGradient(&gd) || !matE.create(pipe) || !matE.setGradient(nullptr)) {
-                    std::printf("[gradient2d] materials\n");
-                    return false;
-                }
-                const bool flags = matA.getGradient() && matE.getGradient() == nullptr && matC.getGradient()->stopCount == 4;
+                if (!matE.create(pipe) || !matE.setGradient(nullptr)) { std::printf("[gradient2d] material E\n"); return false; }
+                ShapeMaterial matCheck;   // 거절 검사(그리지 않음)
+                if (!matCheck.create(pipe) || !matCheck.setGradient(&ga)) { std::printf("[gradient2d] material check\n"); return false; }
                 Gradient2D bad = ga;
                 bad.stopCount = 0;
-                const bool rejects = !matA.setGradient(&bad) && matA.getGradient() && matA.getGradient()->stopCount == 3;
+                const bool rejects = !matCheck.setGradient(&bad) && matCheck.getGradient() && matCheck.getGradient()->stopCount == 3;
 
-                SdfShape a = SdfShape::rect(vec2(140, 70), vec2(110, 30), 0xFFFFFFFFu);
-                SdfShape b = SdfShape::rect(vec2(440, 75), vec2(150, 55), 0xFFFFFFFFu);
-                b.strokeWidth = 4.0f;
-                b.strokeColor = 0xFF000000u;
-                SdfShape e = SdfShape::rect(vec2(590, 320), vec2(30, 20), 0xFF2080F0u);
-                const vec2 quad[4] = { vec2(60, 160), vec2(300, 160), vec2(300, 330), vec2(60, 330) };
-                Polygon pg;
-                pg.points = quad;
-                pg.count = 4;
-                pg.color = 0xFFFFFFFFu;
-                const vec2 line[2] = { vec2(340, 250), vec2(600, 250) };
-                Polyline pl;
-                pl.points = line;
-                pl.count = 2;
-                pl.width = 30.0f;
-                pl.color = 0xFFFFFFFFu;
-                pl.cap = LineCap::BUTT;
-                if (!ra.setShapes(&a, 1) || !rb.setShapes(&b, 1) || !re.setShapes(&e, 1) || !rc.setPolygons(&pg, 1) || !rd.setLines(&pl, 1)) {
-                    std::printf("[gradient2d] shapes\n");
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[gradient2d] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                if (!context.registerParts(registry)) { YR_LOG("[gradient2d] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/gradient2d.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[gradient2d] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
                     return false;
                 }
-                ra.item.setMaterial(&matA);
-                rb.item.setMaterial(&matB);
-                rc.item.setMaterial(&matC);
-                rd.item.setMaterial(&matD);
+                // 장 부품의 머티리얼이 띠를 들었는가(C 는 멈춤 넷).
+                const auto sa = stage.find(StageKey("a")).getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>();
+                const auto sc = stage.find(StageKey("c")).getComponent<StagePolygon2D, NEVER, 0, Reap::MarkCompact>();
+                const ShapeMaterial* ma = sa ? static_cast<const ShapeMaterial*>(sa->material.get()) : nullptr;
+                const PolygonMaterial* mc = sc ? static_cast<const PolygonMaterial*>(sc->material.get()) : nullptr;
+                const bool flags = ma && ma->getGradient() && mc && mc->getGradient() && mc->getGradient()->stopCount == 4 && matE.getGradient() == nullptr;
+
+                SdfShape e = SdfShape::rect(vec2(590, 320), vec2(30, 20), 0xFF2080F0u);
+                if (!re.setShapes(&e, 1)) { std::printf("[gradient2d] shapes\n"); return false; }
                 re.item.setMaterial(&matE);
-                if (!scene.add(&ra.item) || !scene.add(&rb.item) || !scene.add(&rc.item) || !scene.add(&rd.item) || !scene.add(&re.item) ||
-                    !view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) {
+                if (!scene.add(&re.item) || !view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) {
                     std::printf("[gradient2d] scene\n");
                     return false;
                 }
@@ -173,14 +184,15 @@ namespace yr {
             PassGraph* target = nullptr;
             SpritePipeline pipe;
             Gradient2D ga, gb, gc, gd;
-            ShapeMaterial matA, matB, matE;
-            PolygonMaterial matC;
-            PolylineMaterial matD;
-            ShapeRenderer ra, rb, re;
-            PolygonRenderer rc;
-            PolylineRenderer rd;
+            ShapeMaterial matE;
+            ShapeRenderer re;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
         };
     }
 

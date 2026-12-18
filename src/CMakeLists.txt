@@ -265,6 +265,9 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         ROOT    ${_gputest_dir}/textures
         SOURCES k_uastc.texbake k_etc1s.texbake k_raw.texbake k_srgb.texbake k_array.texbake k_cube.texbake ui_atlas.texbake
                 spriteanim_a.texbake spriteanim_b.texbake tilemap_atlas.texbake
+                j2d_white16.texbake j2d_sprite8.texbake j2d_nineslice24.texbake
+                j2d_lit_albedo.texbake j2d_lit_tilt.texbake j2d_lit_ramp.texbake j2d_lit_atlas.texbake
+                j2d_mask32.texbake
     )
     yr_add_pack(yr_gputest_ktx2 OUTPUT gputest_ktx2.yrpack EMBED
         ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
@@ -331,7 +334,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
     )
     # 장 블록(spec-12 J3): lighting·deferred·shadow 의 장면 배치(장 파일)와 시험 머티리얼 글, mesh_flat·mesh_expand 의 모델 장. J4: motionvec·ssr·ssao·probe 장면. android 는 파일 팩이 APK 에 없어 EMBED.
     yr_add_pack(yr_gputest_stages OUTPUT gputest_stages.yrpack EMBED
-        ROOT ${_gputest_dir}/stages
+        ROOT ${_gputest_dir}/stages DEPENDS yr_gputest_textures
         ENTRIES
             "stages none STAGE stages/lighting.yrstage lighting.yrstage"
             "stages none STAGE stages/deferred.yrstage deferred.yrstage"
@@ -356,6 +359,48 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none STAGE stages/rtmask.yrstage rtmask.yrstage"
             "stages none STAGE stages/rtmaskpath.yrstage rtmaskpath.yrstage"
             "stages none STAGE stages/rtmaskgi.yrstage rtmaskgi.yrstage"
+            "stages none STAGE stages/polyline2d.yrstage polyline2d.yrstage"
+            "stages none STAGE stages/scissor2d.yrstage scissor2d.yrstage"
+            "stages none STAGE stages/tileasset.yrstage tileasset.yrstage"
+            "stages none MATERIAL_2D stages/mats2d/tile_nearest.yrmat2d mats2d/tile_nearest.yrmat2d"
+            "stages none STAGE stages/sprite.yrstage sprite.yrstage"
+            "stages none TEXTURE textures/j2d_sprite8 ${yr_gputest_textures_OUTPUT_DIR}/j2d_sprite8.ktx2"
+            "stages none MATERIAL_2D stages/mats2d/sprite_solid_nearest.yrmat2d mats2d/sprite_solid_nearest.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/sprite_blended_nearest.yrmat2d mats2d/sprite_blended_nearest.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/sprite_red_solid.yrmat2d mats2d/sprite_red_solid.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/sprite_green_blended.yrmat2d mats2d/sprite_green_blended.yrmat2d"
+            "stages none STAGE stages/nineslice.yrstage nineslice.yrstage"
+            "stages none TEXTURE textures/j2d_nineslice24 ${yr_gputest_textures_OUTPUT_DIR}/j2d_nineslice24.ktx2"
+            "stages none SPRITE_SHEET sprites/j2d_nineslice.sheet ${_gputest_dir}/sprites/j2d_nineslice.sheet.json"
+            "stages none MATERIAL_2D stages/mats2d/nineslice_nearest.yrmat2d mats2d/nineslice_nearest.yrmat2d"
+            "stages none STAGE stages/shape2d.yrstage shape2d.yrstage"
+            "stages none STAGE stages/gradient2d.yrstage gradient2d.yrstage"
+            "stages none STAGE stages/hl_lit.yrstage hl_lit.yrstage"
+            "stages none STAGE stages/mask2d.yrstage mask2d.yrstage"
+            "stages none TEXTURE textures/j2d_mask32 ${yr_gputest_textures_OUTPUT_DIR}/j2d_mask32.ktx2"
+            "stages none TILE_MAP tilemaps/j2d_mask.tilemap ${_gputest_dir}/tilemaps/j2d_mask.tilemap.json"
+            "stages none FONT fonts/j2d_bitmap_a ${_gputest_dir}/fonts/j2d_bitmap_a.yrfont"
+            "stages none MATERIAL_2D stages/mats2d/nineslice_blended_nearest.yrmat2d mats2d/nineslice_blended_nearest.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/tile_blended_nearest.yrmat2d mats2d/tile_blended_nearest.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/text_gold.yrmat2d mats2d/text_gold.yrmat2d"
+            "stages none TEXTURE textures/j2d_lit_albedo ${yr_gputest_textures_OUTPUT_DIR}/j2d_lit_albedo.ktx2"
+            "stages none TEXTURE textures/j2d_lit_tilt ${yr_gputest_textures_OUTPUT_DIR}/j2d_lit_tilt.ktx2"
+            "stages none TEXTURE textures/j2d_lit_ramp ${yr_gputest_textures_OUTPUT_DIR}/j2d_lit_ramp.ktx2"
+            "stages none TEXTURE textures/j2d_lit_atlas ${yr_gputest_textures_OUTPUT_DIR}/j2d_lit_atlas.ktx2"
+            "stages none TILE_SET tilemaps/j2d_lit.tileset ${_gputest_dir}/tilemaps/j2d_lit.tileset.json"
+            "stages none TILE_MAP tilemaps/j2d_lit.tilemap ${_gputest_dir}/tilemaps/j2d_lit.tilemap.json"
+            "stages none MATERIAL_2D stages/mats2d/lit_sprite_tilt.yrmat2d mats2d/lit_sprite_tilt.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/lit_sprite_ramp.yrmat2d mats2d/lit_sprite_ramp.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/lit_nineslice.yrmat2d mats2d/lit_nineslice.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/lit_tile.yrmat2d mats2d/lit_tile.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/lit_shape.yrmat2d mats2d/lit_shape.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/lit_polygon.yrmat2d mats2d/lit_polygon.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/lit_polyline.yrmat2d mats2d/lit_polyline.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/shape_pink.yrmat2d mats2d/shape_pink.yrmat2d"
+            "stages none MATERIAL_2D stages/mats2d/sprite_veil.yrmat2d mats2d/sprite_veil.yrmat2d"
+            "stages none TEXTURE textures/j2d_white16 ${yr_gputest_textures_OUTPUT_DIR}/j2d_white16.ktx2"
+            "stages none TILE_SET tilemaps/j2d_scissor.tileset ${_gputest_dir}/tilemaps/j2d_scissor.tileset.json"
+            "stages none TILE_MAP tilemaps/j2d_scissor.tilemap ${_gputest_dir}/tilemaps/j2d_scissor.tilemap.json"
             "stages none MATERIAL stages/mats/floor mats/floor.txt"
             "stages none MATERIAL stages/mats/red mats/red.txt"
             "stages none MATERIAL stages/mats/gold mats/gold.txt"

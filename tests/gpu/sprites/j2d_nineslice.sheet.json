@@ -1,0 +1,10 @@
+// nineslice 블록(spec-53 J2D-6)의 시트(텍스처 tests/gpu/textures/j2d_nineslice24.png 24x24).
+//   panel  slice 왼 5 위 4 오른 7 아래 6(비대칭 — 거울을 가려냄), flip 은 rect 가 뒤집힘, center 는 원점 (10, 10).
+{
+  "texture": "textures/j2d_nineslice24",
+  "sprites": {
+    "panel":  { "rect": [0, 0, 24, 24], "slice": [5, 4, 7, 6] },
+    "flip":   { "rect": [24, 24, 0, 0], "slice": [5, 4, 7, 6] },
+    "center": { "rect": [2, 2, 22, 22], "slice": [3, 3, 3, 3], "origin": [10, 10] }
+  }
+}

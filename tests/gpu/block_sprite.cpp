@@ -5,10 +5,19 @@
 //   B  우선순위 1, BLENDED, 같은 텍스처, 알파 128 스프라이트가 A 와 배경에 겹침.
 //   C  우선순위 2, BLENDED, 흰 텍스처 × (0.2, 0.8, 0.4, 0.75): 항목 Transform 이 (420.25, 60.75) 에 30° 돌림.
 //   E  우선순위 3, 빈 묶음(그리지 않음, 알림 없음).
+// 장면은 장 파일 stages/sprite.yrstage(spec-53 J2D-6 — 스프라이트마다 노드, 8×8 텍스처는 애셋 j2d_sprite8.png, 머티리얼은 .yrmat2d, 뒤집기는
+// flipX, 돌림은 Sprite angle, 빈 묶음 E 는 장에 없음 — 빈 묶음은 checkCapacity 가 봄)가 놓고, 카메라·CPU 기준은 블록이 듭니다.
 // 검사: 모든 픽셀을 CPU 로 칠한 값과 성분 차 TOLERANCE(1) 이하. 사각형 가장자리·텍셀 경계에서 0.02 안인 픽셀은 뺍니다(돌린 것의 부동소수 차).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_sprite.h"
+#include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/scene/yr_material2d_asset.h"
+#include "../../src/core/yr_texture_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stages_yrpack.h"
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
@@ -31,31 +40,19 @@ namespace yr {
 
             ~SpriteBlock() override {
                 if (target) { view.removeTarget(target); }
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { std::printf("[sprite] pipeline\n"); return false; }
+                // CPU 기준(장 파일과 같은 값): 텍셀(tests/gpu/textures/make_textures.py 의 j2d_sprite8)·스프라이트.
                 for (uint32_t y = 0; y < TEX; ++y) {
                     for (uint32_t x = 0; x < TEX; ++x) {
                         uint8_t* t = texels + (y * TEX + x) * 4;
                         t[0] = uint8_t(x * 32 + 16); t[1] = uint8_t(y * 32 + 16); t[2] = uint8_t((x * 5 + y * 3) * 9 & 255); t[3] = 255;
                     }
                 }
-                TextureCreationOptions to;
-                to.format = TextureFormat::RGBA8_UNORM; to.width = TEX; to.height = TEX; to.data = texels;
-                tex = Graphics::createTexture(to);
-                SamplerCreationOptions so;
-                so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
-                nearest = Graphics::createSampler(so);
-                if (!tex || !nearest) { std::printf("[sprite] texture\n"); return false; }
-
-                bool ok = matSolid.create(pipe, SpriteMode::SOLID) && matSolid.setTexture(&tex, &nearest);
-                ok = ok && matBlend.create(pipe, SpriteMode::BLENDED) && matBlend.setTexture(&tex, &nearest);
-                ok = ok && matRed.create(pipe, SpriteMode::SOLID) && matRed.setColor(vec4(1, 0, 0, 1));
-                ok = ok && matWhite.create(pipe, SpriteMode::BLENDED) && matWhite.setColor(vec4(0.2f, 0.8f, 0.4f, 0.75f));
-                if (!ok) { std::printf("[sprite] materials\n"); return false; }
-
                 // D
                 spritesD.pushBack(make(vec2(6, 6), vec2(80, 80), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
                 // A
@@ -67,27 +64,35 @@ namespace yr {
                 spritesB.pushBack(make(vec2(40, 40), vec2(64, 64), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0x80FFFFFFu));
                 // C
                 spritesC.pushBack(make(vec2(0, 0), vec2(100, 50), vec2(0.5f, 0.5f), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
-                cT.setLocalPosition(vec2(420.25f, 60.75f));
-                cT.setLocalRotation(complex(std::cos(0.5235988f), std::sin(0.5235988f)));
 
-                ok = batchD.update(spritesD.data(), uint32_t(spritesD.size())) && batchA.update(spritesA.data(), uint32_t(spritesA.size()))
-                    && batchB.update(spritesB.data(), uint32_t(spritesB.size())) && batchC.update(spritesC.data(), uint32_t(spritesC.size()))
-                    && batchE.update(nullptr, 0);
-                if (!ok) { std::printf("[sprite] batches\n"); return false; }
-                place(itemD, batchD, matRed, -1);
-                place(itemA, batchA, matSolid, 0);
-                place(itemB, batchB, matBlend, 1);
-                place(itemC, batchC, matWhite, 2);
-                itemC.source.attachTo(&cT);
-                itemE.setLocalAABB(AABB2D(vec2(0, 0), vec2(1, 1)));   // 빈 묶음은 경계를 주지 않음
-                place(itemE, batchE, matWhite, 3);
-                for (RenderItem2D<>* it : { &itemD, &itemA, &itemB, &itemC, &itemE }) {
-                    if (!scene.add(it)) { std::printf("[sprite] scene add\n"); return false; }
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[sprite] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
                 }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = makeUnique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                assets->addLoader<Material2DAsset>();
+                assets->addLoader<Texture>();
+                if (!context.registerParts(registry)) { YR_LOG("[sprite] registerParts\n"); return false; }
+                if (!stage.loadSync(*assets, "stages/sprite.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[sprite] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                const StageScene2DContext::Stats stats = context.stats();
+                if (stats.materials != 4 || stats.materialsCreated != 4) { YR_LOG("[sprite] stage materials %u/%u (want 4)\n", stats.materialsCreated, stats.materials); return false; }
                 camT.setLocalPosition(vec2(4, 2));
                 view.camera.attachTo(&camT);
                 if (!view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { std::printf("[sprite] view\n"); return false; }
-                std::printf("[sprite] batch counts %u %u %u %u %u, capacity E %u\n", batchD.count(), batchA.count(), batchB.count(), batchC.count(), batchE.count(), batchE.capacity());
                 return checkCapacity();
             }
 
@@ -95,9 +100,9 @@ namespace yr {
                 if (img.format != TextureFormat::RGBA8_UNORM) { std::printf("[sprite] unexpected format %u\n", unsigned(img.format)); return false; }
                 const uint32_t W = img.width, H = img.height;
                 const uint8_t* pix = static_cast<const uint8_t*>(img.data);
-                struct Layer { const Array<Sprite>* sprites; const SpriteMaterial* mat; bool textured; const Transform2D<>* t; };
-                const Layer layers[4] = { { &spritesD, &matRed, false, nullptr }, { &spritesA, &matSolid, true, nullptr },
-                                          { &spritesB, &matBlend, true, nullptr }, { &spritesC, &matWhite, false, &cT } };
+                struct Layer { const Array<Sprite>* sprites; vec4 color; bool solid; bool textured; bool turned; };
+                const Layer layers[4] = { { &spritesD, vec4(1, 0, 0, 1), true, false, false }, { &spritesA, vec4(1, 1, 1, 1), true, true, false },
+                                          { &spritesB, vec4(1, 1, 1, 1), false, true, false }, { &spritesC, vec4(0.2f, 0.8f, 0.4f, 0.75f), false, false, true } };
                 int checked = 0, skipped = 0, over = 0, maxDiff = 0, wx = -1, wy = -1, covered = 0;
                 for (uint32_t py = 0; py < H; ++py) {
                     for (uint32_t px = 0; px < W; ++px) {
@@ -106,7 +111,7 @@ namespace yr {
                         const float wxp = float(px) + 0.5f + 4.0f, wyp = float(py) + 0.5f + 2.0f;   // 카메라 (4, 2)
                         for (const Layer& L : layers) {
                             float lx = wxp, ly = wyp;
-                            if (L.t) {   // 항목 Transform 의 역(이동 + 회전)
+                            if (L.turned) {   // 항목 Transform 의 역(이동 + 회전)
                                 const float dx = wxp - 420.25f, dy = wyp - 60.75f, ca = std::cos(0.5235988f), sa = std::sin(0.5235988f);
                                 lx = ca * dx + sa * dy; ly = -sa * dx + ca * dy;
                             }
@@ -129,11 +134,11 @@ namespace yr {
                                     const uint32_t tx = yr::min(uint32_t(u), TEX - 1), ty = yr::min(uint32_t(v), TEX - 1);
                                     for (int k = 0; k < 4; ++k) { t[k] = texels[(ty * TEX + tx) * 4 + k] / 255.0f; }
                                 }
-                                const vec4& m = L.mat->getColor();
+                                const vec4& m = L.color;
                                 const float mc[4] = { m.x, m.y, m.z, m.w };
                                 float src[4];
                                 for (int k = 0; k < 4; ++k) { src[k] = t[k] * mc[k] * float((s.color >> (8 * k)) & 255u) / 255.0f; }
-                                if (L.mat->getMode() == SpriteMode::SOLID) { for (int k = 0; k < 4; ++k) { c[k] = src[k]; } }
+                                if (L.solid) { for (int k = 0; k < 4; ++k) { c[k] = src[k]; } }
                                 else {
                                     for (int k = 0; k < 3; ++k) { c[k] = src[k] * src[3] + c[k] * (1 - src[3]); }
                                     c[3] = src[3] + c[3] * (1 - src[3]);
@@ -160,16 +165,16 @@ namespace yr {
         private:
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            SpriteMaterial matSolid, matBlend, matRed, matWhite;
-            Texture tex;
-            Sampler nearest;
             uint8_t texels[TEX * TEX * 4];
             Array<Sprite> spritesD, spritesA, spritesB, spritesC;
-            SpriteBatch batchD, batchA, batchB, batchC, batchE;
-            Transform2D<> cT, camT;
-            RenderItem2D<> itemD, itemA, itemB, itemC, itemE;
+            Transform2D<> camT;
             Scene2D<> scene;
             View2D view;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자)
+            UniquePtr<AssetManager> assets;
+            StageRegistry registry;
+            StageScene2DContext context{ &scene, &pipe };
+            Stage stage;
 
             /// 용량(3 → 2 같음 → 4 = max(4, 6) 이라 6 → 0 비움·용량 그대로 → 15 = max(15, 12) → reserve 20)과 지역 경계.
             static bool checkCapacity() {
@@ -201,11 +206,6 @@ namespace yr {
                 Sprite s;
                 s.position = p; s.size = size; s.pivot = pivot; s.angle = angle; s.uv = uv; s.color = color;
                 return s;
-            }
-            static void place(RenderItem2D<>& item, const SpriteBatch& batch, SpriteMaterial& mat, int16_t priority) {
-                batch.apply(&item);
-                item.setMaterial(&mat);
-                item.setSortPriority(priority);
             }
         };
     }
