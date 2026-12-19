@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/storage	tree=ef814efcb149ac64a851d53aaf861098ba54683b	commit=df1948419870db3be92a91285aecfffabc249f54
+# testrec_cov=1	test=unit/storage	tree=aa524a7d72b9d91be997c0201f519fca4c5c564a	commit=b1f4d4291c81a09e916c66078dd1173b00acc49d
 # files=22
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -19,7 +19,7 @@ src/core/yr_text_convert.h	whole	4a617e95092f8fc546986ae6b19c91c6d8f9c864	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
-src/platform/yr_storage.cpp	whole	5af4f3596ecf53edf9589d1a3cf765635e459217	-	-
-src/platform/yr_storage.h	whole	ab7cb885d8db5fa945467e399df2ccdceb9a1004	-	-
+src/platform/yr_storage.cpp	whole	7dd3acd2b8c58efe878435d9f7629945a86386b1	-	-
+src/platform/yr_storage.h	whole	d23f13a261302b6b06619a7a8e804d6439885af6	-	-
 tests/unit/storage/build.bat	whole	400d754d6cfd2bdcd35a4dec81f29dced4d48814	-	-
 tests/unit/storage/test_storage.cpp	whole	977594b5d0d2fea3799575d92592c4f84fd918a3	-	-

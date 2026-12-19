@@ -105,6 +105,7 @@ namespace yr {
     GpuTestBlock* createScreenPerfBlock();
     GpuTestBlock* createChainMsaaBlock();
     GpuTestBlock* createFrameStatsBlock();
+    GpuTestBlock* createStorageBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -200,6 +201,7 @@ namespace yr {
         { "reproject", "RT4g-a temporal reprojection and resize: depth/surface/motion prepass of the ssr scene under a translating perspective camera feeding AmbientOcclusion, ScreenSpaceReflection (Hi-Z NEAREST, pixel-number history) and TemporalAA; frames 1-8 with a resize 256x144 -> 192x108 at frame 7; AO checked every frame against a CPU chain whose temporal stage reprojects with the read-back motion, SSR hits checked against the CPU reflection projected with the previous camera (frames 6, 8), historyUsed of all three false at frames 1 and 7; size 256x144, frames 6,8", createReprojectBlock },
         { "screenmsaa", "RT4g-a screen-space nodes on MSAA inputs (spec-09c Q13): two views of the ssr scene with one directional light - a 4-sample depth/surface/motion prepass (color and depth resolve SAMPLE_ZERO, a depth-only shareFrom pass resolving FARTHEST for the Hi-Z source) and a 1-sample prepass, each feeding DepthPyramid, ScreenSpaceReflection, AmbientOcclusion and ContactShadow; frame 4 results compared on inner pixels (AO, SSR hit position/confidence, contact mask); skipped without DEPTH_RESOLVE_MODES/COLOR_RESOLVE_SAMPLE_ZERO; size 256x144, frames 5", createScreenMsaaBlock },
         { "screenperf", "RT4g-b measurement (no pass criteria): GPU time per node (spec-29 GT names ao.*, ssr.*, hiz*, contact_shadow; prepass, main, taa named here) and memorySize for 9 cumulative configs (base, +Hi-Z, +SSAO 4/8 steps, +SSR 32/64, +contact 16/32, +TAA) at 1280x720 and 1920x1080 inside the block, 120 frames each (20 warm), averaged from per-frame last values; frames 2160", createScreenPerfBlock },
+        { "storage", "ST3 app write folders and Settings on this platform (spec-55): ready at start, three folders in the platform place (android files/cache, web /yr_data /yr_cache, win YR_STORAGE_ROOT or gputest_storage next to the exe), probe write/read/remove, second launch sees the first launch's values incl. the engine-end autosave (web: logged only); image not checked", createStorageBlock },
         { "framestats", "frame stats (Context::frameStats): screen node on the main window, 1.5 s vsync on then 1.5 s vsync off; values non-zero, frame + wait = 1/fps, wait measured with vsync on, vsync off faster or less wait (run with --show; capture not checked)", createFrameStatsBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },

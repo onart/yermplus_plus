@@ -304,14 +304,14 @@ node STORAGE
   what  앱 쓰기 폴더 셋(StorageKind SETTINGS·DATA·CACHE, storageFolder)·원자 파일 쓰기(writeFileAtomic)·readFile·removeFile·web IDBFS 와 시작 순서의 저장소 준비(spec-55 ST1)·수명 이벤트 자동 저장 목록(ST2)
   needs LOG MUTEX TEXT_CONVERT CONTAINERS
   file  src/platform/yr_storage.h src/platform/yr_storage.cpp
-  test  unit/storage
+  test  unit/storage gpu/storage
   work  ST
 
 node SETTINGS_STORE
   what  앱 설정 키-값 저장소(Settings: 정수·실수·참거짓·글·글 목록, 키 정렬 JSON·바뀜 표시·save·수명 이벤트 자동 저장·깨진 파일 .bad, spec-55 ST2)
   needs STORAGE JSON MUTEX ALGORITHM LOG CONTAINERS
   file  src/platform/yr_settings.h src/platform/yr_settings.cpp
-  test  unit/settings
+  test  unit/settings gpu/storage
   work  ST
 
 node FILE_ANDROID
@@ -1264,10 +1264,10 @@ node LINEWARP_APP
 
 node WAITCLOCK_APP
   what  대기 루프 견본 시계(spec-49 EL4 — samples/waitclock: 7 획 숫자 시계, 1 초 주기·누르면 색 바꿈). 같은 소스를 대기 꼴 yerm_waitclock_<b> 와
-  what  늘 도는 꼴 yerm_waitclock_busy_<b> 로 지어 놀 때 tick·CPU 를 견줌(--seconds N 요약 줄). PC·웹만
-  needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D OWNERSHIP CONTAINERS LOG TIME WAIT_LOOP
+  what  늘 도는 꼴 yerm_waitclock_busy_<b> 로 지어 놀 때 tick·CPU 를 견줌(--seconds N 요약 줄). PC·웹만. 고른 색은 앱 설정(Settings, spec-55 ST3 견본)
+  needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D OWNERSHIP CONTAINERS LOG TIME WAIT_LOOP SETTINGS_STORE
   file  samples/waitclock/*.h samples/waitclock/*.cpp
-  work  EL
+  work  EL ST
 
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)

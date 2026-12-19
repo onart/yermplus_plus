@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=ef814efcb149ac64a851d53aaf861098ba54683b	commit=df1948419870db3be92a91285aecfffabc249f54
-# dirty=1	date=2026-12-19T14:26:13
+# testrec_trust=1	platform=win	tree=aa524a7d72b9d91be997c0201f519fca4c5c564a	commit=b1f4d4291c81a09e916c66078dd1173b00acc49d
+# dirty=1	date=2026-12-19T14:35:20
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 14
@@ -113,8 +113,9 @@ gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
 gpu/mesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
-gpu/gltfimport	stale	e95fe9861ff9	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 3
-gpu/mesh_gltf	stale	4b79b809d378	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 3
+gpu/gltfimport	stale	e95fe9861ff9	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 4
+gpu/mesh_gltf	stale	4b79b809d378	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 4
+gpu/storage	ran	aa524a7d72b9	b1f4d4291c81+	2026-12-19	-	이 트리에서 돎
 gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
 gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 9
@@ -129,8 +130,8 @@ gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/
 gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
 gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-unit/storage	ran	ef814efcb149	df1948419870+	2026-12-19	-	이 트리에서 돎
-unit/settings	ran	ef814efcb149	df1948419870+	2026-12-19	-	이 트리에서 돎
+unit/storage	ran	aa524a7d72b9	b1f4d4291c81+	2026-12-19	-	이 트리에서 돎
+unit/settings	stale	ef814efcb149	df1948419870+	2026-12-19	-	노드 STORAGE ← src/platform/yr_storage.cpp 외 1
 unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 1

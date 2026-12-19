@@ -5,6 +5,7 @@
 #include "../../src/core/yr_update.h"
 #include "../../src/core/yr_update_priority.h"
 #include "../../src/platform/yr_gui.h"
+#include "../../src/platform/yr_settings.h"
 #include "../../src/scene/yr_shape2d.h"
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
@@ -84,6 +85,10 @@ namespace yr::wc {
             }
 
             bool create() {
+                // 고른 색을 기억(spec-55 ST3 견본): 앱 설정 저장소에서 읽고, 바꿀 때 set 만 — 파일 쓰기는 엔진이 수명 이벤트(android onPause·
+                // web 탭 숨김·창 닫기)에 자동으로.
+                const int64_t saved = prefs.getInt("clock.color", 0);
+                color = saved >= 0 && saved < 3 ? uint32_t(saved) : 0;
                 Window& w = Window::getMainWindow();
                 screen = makeUnique<PresentGraph>(w);
                 RenderPassCreationOptions so;
@@ -134,6 +139,7 @@ namespace yr::wc {
                 Window& w = Window::getMainWindow();
                 if(w.isKeyDownNow(MouseButton::LEFT) || !w.touches().empty()) {
                     color = (color + 1) % 3;
+                    prefs.setInt("clock.color", color);
                     redraw();
                 }
             }
@@ -201,6 +207,7 @@ namespace yr::wc {
             uint64_t byReason[7] = {};   // INPUT WINDOW TIMER WAKE ENGINE HOLD, 마지막은 원인 없음(늘 도는 꼴)
             Duration idle{};
             uint32_t color = 0;
+            Settings prefs{ "waitclock" };   // storageFolder(SETTINGS)/waitclock.json
             UniquePtr<PresentGraph> screen;
             bool targetAdded = false;
             SpritePipeline pipe;

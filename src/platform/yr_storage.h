@@ -61,6 +61,8 @@ namespace yr {
         void removeStorageSaver(void* who);
         /// 수명 이벤트(android onPause·SAVE_STATE, web 탭 숨김·pagehide, 엔진 끝): 든 것을 모두 save 한 뒤 flushStorage.
         void storageLifecycleSave();
+        /// web: flushStorage 로 주문한 IndexedDB 내리기가 아직 도는가(시험이 끝나기 전 기다림, gpu 블록 storage). 다른 플랫폼은 false.
+        bool storageFlushBusy();
     }
 }
 

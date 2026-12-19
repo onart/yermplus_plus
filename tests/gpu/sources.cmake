@@ -47,6 +47,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_screenmsaa.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_screenperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_framestats.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_storage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferred.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferredperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_fontperf.cpp

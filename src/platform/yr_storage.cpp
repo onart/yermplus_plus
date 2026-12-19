@@ -435,6 +435,21 @@ namespace yr {
 
     void detail::setStorageAndroidApp(void* app) { androidAppHandle.store(app, std::memory_order_release); }
 
+#if defined(YR_PLATFORM_WEB)
+    EM_JS(int, yr_storage_flush_busy_js, (), {
+        var s = Module.yrStorageSync;
+        return s && s.busy ? 1 : 0;
+    });
+#endif
+
+    bool detail::storageFlushBusy() {
+#if defined(YR_PLATFORM_WEB)
+        return yr_storage_flush_busy_js() != 0;
+#else
+        return false;
+#endif
+    }
+
     void detail::prepareStorage(void (*ready)()) {
 #if defined(YR_PLATFORM_WEB)
         webReadyCallback = ready;
