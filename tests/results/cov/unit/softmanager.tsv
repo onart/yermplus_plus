@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/softmanager	tree=735f3799a13defb71eb5d4b34f004245ccdfacf9	commit=d3cb6bdaf913d93c7bd10193a8a4d5fd3857b065
+# testrec_cov=1	test=unit/softmanager	tree=f83bf818e40e79aeb74a0f7abd6e644b74898406	commit=55a4f79718948b4a145eb5ba8cebb6705bba83af
 # files=22
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
