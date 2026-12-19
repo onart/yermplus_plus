@@ -61,6 +61,52 @@ namespace yr {
         return true;
     }
 
+    bool StageRegistry::replacePart(Part&& part) {
+        const auto it = byName.locate(part.name.view());
+        if (it == byName.end()) {
+            YR_DEBUG_ALERT("stage registry: replacing an unknown part", part.name);
+            return false;
+        }
+        Part& at = *parts[it->second];
+        if (!part.add || !part.get || !part.expand != !part.expandBuild) {
+            YR_DEBUG_ALERT("stage registry: part without add/get or with half an expand pair", part.name);
+            return false;
+        }
+        const Part* same = findType(part.typeId);
+        if (same && same != &at) {
+            YR_DEBUG_ALERT("stage registry: part type already registered as", same->name);
+            return false;
+        }
+        // 칸 검사 — registerPart 와 같음
+        Array<const String*> names;
+        for (const StageFieldDesc& f : part.fields) {
+            const bool access = f.direct() ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
+            if (!access || (f.type == StageFieldType::ASSET && !f.assetLoad) || !f.assetMore != !f.assetJoin) {
+                YR_DEBUG_ALERT("stage registry: field without accessors", part.name, f.name);
+                return false;
+            }
+            names.pushBack(&f.name);
+            for (const String& o : f.oldNames) { names.pushBack(&o); }
+        }
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (names[i]->empty() || *names[i] == "type" || *names[i] == "node") {
+                YR_DEBUG_ALERT("stage registry: reserved or empty field name in", part.name);
+                return false;
+            }
+            for (size_t j = i + 1; j < names.size(); ++j) {
+                if (*names[i] == *names[j]) {
+                    YR_DEBUG_ALERT("stage registry: duplicate field name", *names[i]);
+                    return false;
+                }
+            }
+        }
+#if YR_UPDATE_PROFILE
+        detail::nameUpdateProfile(part.typeId, part.name.cStr());
+#endif
+        at = std::move(part);
+        return true;
+    }
+
     const StageRegistry::Part* StageRegistry::find(StringView name) const {
         const auto it = byName.locate(name);
         return it == byName.end() ? nullptr : parts[it->second].get();

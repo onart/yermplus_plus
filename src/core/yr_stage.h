@@ -291,6 +291,10 @@ namespace yr {
         bool registerPart(const char* name, std::initializer_list<StageFieldDesc> fields, uint64_t layoutHash = 0);
         /// 다 채운 기술로 등록합니다(빌트인·맥락이 있는 부품). 검사는 위와 같습니다. add·get 이 있어야 합니다.
         bool registerPart(Part&& part);
+        /// 등록한 이름 part.name 의 기술을 그 자리에서 바꿉니다(해석 단위 리로드, spec-51 JR5b). Part 객체 주소가 그대로라 놓인 장이 든
+        /// 기술 포인터가 새 기술을 봄. 검사는 registerPart 와 같고(typeId 는 자기 것만 겹쳐도 됨), 없는 이름이면 알리고 false.
+        /// 장을 놓거나 편집하는 중에 부르지 마십시오(칸 기술 포인터가 바뀜).
+        bool replacePart(Part&& part);
 
         /// 편집 표식(spec-17 축 6-3). 툴이 게임 등록 함수를 부르기 전에 켭니다. 켜진 동안 등록하는 템플릿 registerPart<T, …> 는
         /// 주기를 NEVER 로 붙이고(add·get 이 같이 바뀌어 툴 안에서는 어긋나지 않음 — update 가 돌지 않음) onReady 를 부르지 않습니다.

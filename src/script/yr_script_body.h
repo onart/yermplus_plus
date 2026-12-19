@@ -163,8 +163,8 @@ namespace yrs {
         uint32_t body = NONE;
         /// 메서드면 decls 번호, 자유 함수면 NONE.
         uint32_t owner = NONE;
-        /// 부품의 수명 훅(update·onReady·onDestroy).
-        enum class Hook : uint8_t { NONE, UPDATE, ON_READY, ON_DESTROY };
+        /// 부품의 수명 훅(update·onReady·onDestroy, 해석 리로드 전용 onReload — spec-51 JR5b).
+        enum class Hook : uint8_t { NONE, UPDATE, ON_READY, ON_DESTROY, ON_RELOAD };
         Hook hook = Hook::NONE;
         bool isPrivate = false;
         uint32_t line = 0, column = 0, file = 0;

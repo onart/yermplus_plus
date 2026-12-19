@@ -1489,6 +1489,7 @@ namespace yrs {
                     if (fn.name == StringView("update")) { fn.hook = Function::Hook::UPDATE; }
                     else if (fn.name == StringView("onReady")) { fn.hook = Function::Hook::ON_READY; }
                     else if (fn.name == StringView("onDestroy")) { fn.hook = Function::Hook::ON_DESTROY; }
+                    else if (fn.name == StringView("onReload")) { fn.hook = Function::Hook::ON_RELOAD; }
                 }
             }
             unit->decls.pushBack(std::move(d));

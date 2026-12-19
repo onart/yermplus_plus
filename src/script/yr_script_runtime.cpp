@@ -5,14 +5,20 @@
 #include "../core/yr_stage.h"
 #include "yr_script_compiler.h"
 
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace yr {
 
     /// 부품 하나의 저장소. SoftManager::Ops::user 와 StageRegistry::Part::context 가 이것을 가리킴(typeId 도 이 주소).
+    /// store 가 비면 죽은 부품의 줄(리로드에서 빠진 부품 — add·get 이 빈 것)이고 module·index 는 쓰지 않음.
     struct ScriptUnit::Store {
         ScriptUnit* unit = nullptr;
+        /// 이 저장소의 값을 지은 모듈(리로드 중에는 옛 저장소와 새 저장소가 서로 다른 모듈을 봄).
+        const ScriptModule* module = nullptr;
         uint32_t index = 0;
+        String name;
         UniquePtr<SoftManager> store;
     };
 
@@ -26,6 +32,7 @@ namespace yr {
 
     namespace {
         using Store = ScriptRuntimeAccess::Store;
+        using B = ScriptModuleBuilder;
 
         void logUnit(LogLevel level, const ScriptUnit& u, const char* what, StringView detail) {
             String line = String("script unit '") + u.name() + "': " + what;
@@ -35,7 +42,6 @@ namespace yr {
         }
 
         bool stageType(const ScriptPartField& f, StageFieldDesc* d) {
-            using B = ScriptModuleBuilder;
             switch (f.kind) {
                 case ScriptPartField::Kind::ENTITY: d->type = StageFieldType::NODE_REF; return true;
                 case ScriptPartField::Kind::ENUM:
@@ -66,7 +72,7 @@ namespace yr {
         void opConstruct(void* user, void* at) {
             Store* s = static_cast<Store*>(user);
             ScriptUnit& u = *s->unit;
-            const ScriptModule& m = u.module();
+            const ScriptModule& m = *s->module;
             const ScriptPartInfo& p = m.partInfo(s->index);
             std::memset(at, 0, p.size);
             uint64_t self = uint64_t(reinterpret_cast<uintptr_t>(at));
@@ -80,12 +86,11 @@ namespace yr {
         }
         void opMove(void* user, void* at, void* from) {
             const Store* s = static_cast<const Store*>(user);
-            const ScriptModule& m = s->unit->module();
-            m.moveConstructValue(m.partInfo(s->index).type, at, from);
+            s->module->moveConstructValue(s->module->partInfo(s->index).type, at, from);
         }
         void opDestroy(void* user, void* at) {
             Store* s = static_cast<Store*>(user);
-            const ScriptModule& m = s->unit->module();
+            const ScriptModule& m = *s->module;
             const uint16_t type = m.partInfo(s->index).type;
             ScriptRuntimeAccess::budget(*s->unit).used -= m.heapBytes(type, at);
             m.destroyValue(type, at);
@@ -99,38 +104,210 @@ namespace yr {
             args[n++] = uint64_t(reinterpret_cast<uintptr_t>(part));
             if (dt) { std::memcpy(&args[n++], dt, sizeof(float)); }
             args[n++] = uint64_t(reinterpret_cast<uintptr_t>(&e));
-            const ScriptStatus st = ScriptRuntimeAccess::vm(u).call(u.module(), func, args, n * 8u, nullptr, u.permissions().limits,
+            const ScriptStatus st = ScriptRuntimeAccess::vm(u).call(*s->module, func, args, n * 8u, nullptr, u.permissions().limits,
                                                                     &ScriptRuntimeAccess::budget(u));
             ScriptRuntimeAccess::settle(u, st);
         }
         void opUpdate(void* user, void* part, size_t dt, const Entity& e) {
             Store* s = static_cast<Store*>(user);
             const float seconds = float(double(dt) * 1e-9);
-            callHook(s, s->unit->module().partInfo(s->index).update, part, &seconds, e);
+            callHook(s, s->module->partInfo(s->index).update, part, &seconds, e);
         }
         void opOnDestroy(void* user, void* part, const Entity& e) {
             Store* s = static_cast<Store*>(user);
-            callHook(s, s->unit->module().partInfo(s->index).onDestroy, part, nullptr, e);
+            callHook(s, s->module->partInfo(s->index).onDestroy, part, nullptr, e);
         }
 
-        // ---- 등록표 Part(context = Store)
+        // ---- 등록표 Part(context = Store — 죽은 부품이면 store 가 비어 빈 것)
 
-        void* partAdd(void* context, const Entity& e) { return static_cast<Store*>(context)->store->add(e).get(); }
-        void* partGet(void* context, const Entity& e) { return static_cast<Store*>(context)->store->get(e).get(); }
-        void partRemove(void* context, const Entity& e) { static_cast<Store*>(context)->store->remove(e); }
+        void* partAdd(void* context, const Entity& e) {
+            Store* s = static_cast<Store*>(context);
+            return s->store ? s->store->add(e).get() : nullptr;
+        }
+        void* partGet(void* context, const Entity& e) {
+            Store* s = static_cast<Store*>(context);
+            return s->store ? s->store->get(e).get() : nullptr;
+        }
+        void partRemove(void* context, const Entity& e) {
+            Store* s = static_cast<Store*>(context);
+            if (s->store) { s->store->remove(e); }
+        }
         void partEach(void* context, void (*fn)(void* user, void* part, const Entity& e), void* user) {
-            static_cast<Store*>(context)->store->each(fn, user);
+            Store* s = static_cast<Store*>(context);
+            if (s->store) { s->store->each(fn, user); }
         }
         void partReady(void* context, void* part, const Entity& e) {
             Store* s = static_cast<Store*>(context);
-            callHook(s, s->unit->module().partInfo(s->index).onReady, part, nullptr, e);
+            callHook(s, s->module->partInfo(s->index).onReady, part, nullptr, e);
         }
+
+        /// 등록 줄 하나(store 가 비면 죽은 부품 — 칸 없음).
+        StageRegistry::Part describe(Store* store, bool editing) {
+            StageRegistry::Part d;
+            d.name = store->name.clone();
+            d.typeId = size_t(reinterpret_cast<uintptr_t>(store));
+            d.context = store;
+            d.add = &partAdd;
+            d.get = &partGet;
+            d.remove = &partRemove;
+            d.each = &partEach;
+            if (!store->store) { return d; }
+            const ScriptPartInfo& p = store->module->partInfo(store->index);
+            if (p.onReady != ~0u && !editing) { d.ready = &partReady; }
+            for (uint32_t k = 0; k < p.fields.size(); k++) {
+                const ScriptPartField& f = p.fields[k];
+                StageFieldDesc fd;
+                if (!stageType(f, &fd)) { continue; }
+                fd.name = DeepCopyString(f.name.view());
+                for (const String& o : f.oldNames) { fd.oldNames.pushBack(DeepCopyString(o.view())); }
+                fd.byOffset = true;
+                fd.offset = f.offset;
+                d.fields.pushBack(static_cast<StageFieldDesc&&>(fd));
+            }
+            return d;
+        }
+
+#if YR_SCRIPT_RELOAD
+        // ---- 리로드 칸 옮기기
+
+        uint32_t builtinSize(uint16_t t) {
+            switch (t) {
+                case B::BOOL: case B::I8: case B::U8: return 1;
+                case B::I16: case B::U16: return 2;
+                case B::I32: case B::U32: case B::F32: return 4;
+                case B::I64: case B::U64: case B::VEC2: return 8;
+                case B::VEC3: return 12;
+                case B::VEC4: case B::QUAT: return 16;
+                default: return 0;
+            }
+        }
+        bool numeric(uint16_t t) { return t == B::I32 || t == B::U32 || t == B::F32; }
+        /// float → 정수: 0 쪽 자름 + 포화, NaN → 0(VM 의 F32_I32·F32_U32 와 같은 뜻).
+        int32_t toI32(float v) {
+            if (std::isnan(v)) { return 0; }
+            if (v >= 2147483648.0f) { return INT32_MAX; }
+            if (v <= -2147483648.0f) { return INT32_MIN; }
+            return int32_t(v);
+        }
+        uint32_t toU32(float v) {
+            if (std::isnan(v) || v <= 0.0f) { return 0; }
+            if (v >= 4294967296.0f) { return UINT32_MAX; }
+            return uint32_t(v);
+        }
+        int64_t readInt(const void* at, uint16_t t) {
+            switch (t) {
+                case B::I8: { int8_t v; std::memcpy(&v, at, 1); return v; }
+                case B::U8: { uint8_t v; std::memcpy(&v, at, 1); return v; }
+                case B::I16: { int16_t v; std::memcpy(&v, at, 2); return v; }
+                case B::U16: { uint16_t v; std::memcpy(&v, at, 2); return v; }
+                case B::I32: { int32_t v; std::memcpy(&v, at, 4); return v; }
+                case B::U32: { uint32_t v; std::memcpy(&v, at, 4); return v; }
+                default: { int64_t v; std::memcpy(&v, at, 8); return v; }
+            }
+        }
+        void writeInt(void* at, uint16_t t, int64_t v) {
+            const uint64_t u = uint64_t(v);
+            std::memcpy(at, &u, builtinSize(t));   // 작은 끝
+        }
+
+        /// 새 칸 nf 에 옛 값(이름 또는 nf 의 @old 로 찾음)을 옮김. 못 옮기면 새 초깃값 그대로 두고 false(옛 칸이 없으면 true — 새 칸).
+        bool carry(const ScriptPartInfo& oldInfo, const void* oldPart, const ScriptPartField& nf, void* newPart) {
+            const ScriptPartField* of = nullptr;
+            for (const ScriptPartField& f : oldInfo.fields) {
+                if (f.name.view() == nf.name.view()) { of = &f; }
+            }
+            for (uint32_t k = 0; !of && k < nf.oldNames.size(); k++) {
+                for (const ScriptPartField& f : oldInfo.fields) {
+                    if (f.name.view() == nf.oldNames[k].view()) { of = &f; }
+                }
+            }
+            if (!of) { return true; }
+            const void* src = static_cast<const char*>(oldPart) + of->offset;
+            void* dst = static_cast<char*>(newPart) + nf.offset;
+            if (of->kind != nf.kind) { return false; }
+            switch (nf.kind) {
+                case ScriptPartField::Kind::ENTITY:
+                    *static_cast<Entity*>(dst) = *static_cast<const Entity*>(src);
+                    return true;
+                case ScriptPartField::Kind::ENUM: {
+                    // 이름으로(값·밑 타입이 바뀌어도)
+                    const int64_t v = readInt(src, of->type);
+                    for (uint32_t k = 0; k < of->enumNames.size(); k++) {
+                        if (of->enumValues[k] != v) { continue; }
+                        for (uint32_t j = 0; j < nf.enumNames.size(); j++) {
+                            if (nf.enumNames[j].view() == of->enumNames[k].view()) {
+                                writeInt(dst, nf.type, nf.enumValues[j]);
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }
+                case ScriptPartField::Kind::VALUE:
+                    if (of->type == nf.type) {
+                        if (nf.type == B::STRING) { static_cast<String*>(dst)->assign(static_cast<const String*>(src)->view()); }
+                        else { std::memcpy(dst, src, builtinSize(nf.type)); }
+                        return true;
+                    }
+                    if (numeric(of->type) && numeric(nf.type)) {
+                        if (of->type == B::F32) {
+                            float v;
+                            std::memcpy(&v, src, 4);
+                            if (nf.type == B::I32) {
+                                const int32_t x = toI32(v);
+                                std::memcpy(dst, &x, 4);
+                            }
+                            else {
+                                const uint32_t x = toU32(v);
+                                std::memcpy(dst, &x, 4);
+                            }
+                        }
+                        else {
+                            const int64_t v = readInt(src, of->type);
+                            if (nf.type == B::F32) {
+                                const float x = float(v);
+                                std::memcpy(dst, &x, 4);
+                            }
+                            else { writeInt(dst, nf.type, v); }   // i32 ↔ u32 는 감기(아래 32비트 그대로)
+                        }
+                        return true;
+                    }
+                    return false;
+            }
+            return false;
+        }
+
+        struct Moved {
+            Store* store;
+            Entity e;
+        };
+        struct CarryAll {
+            ScriptUnit* unit;
+            Store* from;
+            Store* to;
+            Array<Moved>* moved;
+            uint32_t dropped;
+        };
+        void carryOne(void* user, void* oldPart, const Entity& e) {
+            CarryAll& c = *static_cast<CarryAll*>(user);
+            void* np = c.to->store->add(e).get();
+            if (!np) { return; }
+            const ScriptPartInfo& oi = c.from->module->partInfo(c.from->index);
+            const ScriptPartInfo& ni = c.to->module->partInfo(c.to->index);
+            const int64_t before = c.to->module->heapBytes(ni.type, np);
+            for (const ScriptPartField& nf : ni.fields) {
+                if (!carry(oi, oldPart, nf, np)) { ++c.dropped; }
+            }
+            ScriptRuntimeAccess::budget(*c.unit).used += c.to->module->heapBytes(ni.type, np) - before;
+            c.moved->pushBack(Moved{ c.to, e });
+        }
+#endif
     }
 
     // ======================================================================== ScriptUnit
 
     ScriptUnit::ScriptUnit(ScriptRuntime* runtime, StringView name, const ScriptPermissions& permissions)
-        : runtime_(runtime), name_(name), permissions_(permissions.clone()) {
+        : runtime_(runtime), name_(name), permissions_(permissions.clone()), module_(makeUnique<ScriptModule>()) {
         budget_.limit = permissions_.memory;
     }
 
@@ -191,24 +368,41 @@ namespace yr {
 
     bool ScriptRuntime::load(ScriptUnit* unit) {
         if (!unit || unit->runtime_ != this || unit->loaded_) { return false; }
+        return install(unit, false);
+    }
+
+#if YR_SCRIPT_RELOAD
+    bool ScriptRuntime::reload(ScriptUnit* unit) {
+        if (!unit || unit->runtime_ != this || !unit->loaded_) { return false; }
+        return install(unit, true);
+    }
+#endif
+
+    bool ScriptRuntime::install(ScriptUnit* unit, bool reloading) {
         unit->diags_.clear();
         ScriptCompiler c;
         for (const ScriptUnit::Source& s : unit->sources_) { c.addSource(s.path.view(), s.text.view()); }
         c.setApi(&api_, unit->permissions_);
-        ScriptModule m;
-        if (!c.compile(&m)) {
+        UniquePtr<ScriptModule> m = makeUnique<ScriptModule>();
+        if (!c.compile(m.get())) {
             unit->diags_ = c.diagnostics().clone();
             return false;
         }
-        // 등록 전에 모두 검사(등록표에서 빼는 길이 없어 반쯤 등록하지 않게)
+        // 등록 전에 모두 검사(등록표에서 빼는 길이 없어 반쯤 바꾸지 않게)
+        const auto owned = [&](StringView name) {
+            for (const UniquePtr<Store>& s : unit->stores_) {
+                if (s->name.view() == name) { return s.get(); }
+            }
+            return static_cast<Store*>(nullptr);
+        };
         bool ok = true;
         const auto fail = [&](String why) {
             unit->diags_.pushBack(String(unit->name_.view()) + ": error YRS: " + why.view());
             ok = false;
         };
-        for (uint32_t i = 0; i < m.partCount(); i++) {
-            const ScriptPartInfo& p = m.partInfo(i);
-            if (registry_->find(p.name.view())) { fail(String("부품 이름 '") + p.name.view() + "' 이 이미 등록되어 있습니다"); }
+        for (uint32_t i = 0; i < m->partCount(); i++) {
+            const ScriptPartInfo& p = m->partInfo(i);
+            if (registry_->find(p.name.view()) && !owned(p.name.view())) { fail(String("부품 이름 '") + p.name.view() + "' 이 이미 등록되어 있습니다"); }
             for (uint32_t k = 0; k < p.fields.size(); k++) {
                 const ScriptPartField& f = p.fields[k];
                 if (f.name.view() == "type" || f.name.view() == "node") { fail(String("장 칸 이름 '") + f.name.view() + "' 은 쓸 수 없습니다(" + p.name.view() + ")"); }
@@ -216,15 +410,20 @@ namespace yr {
         }
         for (const ScriptUnit::Schedule& s : unit->schedules_) {
             bool found = false;
-            for (uint32_t i = 0; i < m.partCount(); i++) { found = found || m.partInfo(i).name.view() == s.part.view(); }
+            for (uint32_t i = 0; i < m->partCount(); i++) { found = found || m->partInfo(i).name.view() == s.part.view(); }
             if (!found) { fail(String("부품 표의 '") + s.part.view() + "' 가 원본에 없습니다"); }
         }
         if (!ok) { return false; }
-        unit->module_ = static_cast<ScriptModule&&>(m);
-        const ScriptModule& mod = unit->module_;
+
+        Array<UniquePtr<Store>> old = static_cast<Array<UniquePtr<Store>>&&>(unit->stores_);
+        unit->stores_ = Array<UniquePtr<Store>>();
         const bool editing = registry_->editing();
-        for (uint32_t i = 0; i < mod.partCount(); i++) {
-            const ScriptPartInfo& p = mod.partInfo(i);
+#if YR_SCRIPT_RELOAD
+        Array<Moved> moved;
+        uint32_t dropped = 0;
+#endif
+        for (uint32_t i = 0; i < m->partCount(); i++) {
+            const ScriptPartInfo& p = m->partInfo(i);
             uint32_t periodMS = 0;
             int priority = 0;
             Reap reap = Reap::MarkCompact;
@@ -239,7 +438,9 @@ namespace yr {
             if (editing || p.update == ~0u) { periodMS = NEVER; }
             UniquePtr<Store> store = makeUnique<Store>();
             store->unit = unit;
+            store->module = m.get();
             store->index = i;
+            store->name = p.name.clone();
             SoftManager::Ops ops;
             ops.size = p.size;
             ops.align = p.align;
@@ -251,32 +452,61 @@ namespace yr {
             ops.onDestroy = p.onDestroy != ~0u ? &opOnDestroy : nullptr;
             store->store = makeUnique<SoftManager>(ops, periodMS, priority, reap);
 
-            StageRegistry::Part d;
-            d.name = p.name.clone();
-            d.typeId = size_t(reinterpret_cast<uintptr_t>(store.get()));
-            d.context = store.get();
-            d.add = &partAdd;
-            d.get = &partGet;
-            d.remove = &partRemove;
-            d.each = &partEach;
-            if (p.onReady != ~0u && !editing) { d.ready = &partReady; }
-            for (uint32_t k = 0; k < p.fields.size(); k++) {
-                const ScriptPartField& f = p.fields[k];
-                StageFieldDesc fd;
-                if (!stageType(f, &fd)) { continue; }
-                fd.name = DeepCopyString(f.name.view());
-                for (const String& o : f.oldNames) { fd.oldNames.pushBack(DeepCopyString(o.view())); }
-                fd.byOffset = true;
-                fd.offset = f.offset;
-                d.fields.pushBack(static_cast<StageFieldDesc&&>(fd));
+            Store* before = nullptr;
+            for (const UniquePtr<Store>& s : old) {
+                if (s && s->name.view() == p.name.view()) { before = s.get(); }
             }
-            if (!registry_->registerPart(static_cast<StageRegistry::Part&&>(d))) {
+#if YR_SCRIPT_RELOAD
+            // 산 값 옮기기(새 저장소에 붙여 초깃값을 짓고 칸마다 옛 값)
+            if (before && before->store) {
+                CarryAll ca{ unit, before, store.get(), &moved, 0 };
+                before->store->each(&carryOne, &ca);
+                dropped += ca.dropped;
+            }
+#endif
+            StageRegistry::Part d = describe(store.get(), editing);
+            const bool placed = before ? registry_->replacePart(static_cast<StageRegistry::Part&&>(d))
+                                       : registry_->registerPart(static_cast<StageRegistry::Part&&>(d));
+            if (!placed) {
                 // 앞 검사를 지난 뒤라 여기 오면 등록표 규칙(칸 이름 겹침 등)이 걸림 — 그 부품만 빠짐
                 unit->diags_.pushBack(String(unit->name_.view()) + ": error YRS: 부품 '" + p.name.view() + "' 을 등록하지 못했습니다");
             }
             unit->stores_.pushBack(static_cast<UniquePtr<Store>&&>(store));
         }
+        // 옛 줄: 새 판에 있으면(옮김) 버리고, 없으면 죽은 부품 — 값은 onDestroy 없이 부수고 줄은 남김
+        for (UniquePtr<Store>& s : old) {
+            bool kept = false;
+            for (uint32_t i = 0; i < m->partCount(); i++) { kept = kept || m->partInfo(i).name.view() == s->name.view(); }
+            if (kept) {
+                s.reset();   // 저장소 소멸(옛 모듈로 값 소멸 — 셈도 뺌)
+                continue;
+            }
+            s->store.reset();
+            registry_->replacePart(describe(s.get(), editing));
+            unit->stores_.pushBack(static_cast<UniquePtr<Store>&&>(s));
+        }
+        old.clear();
+        unit->module_ = static_cast<UniquePtr<ScriptModule>&&>(m);   // 옛 모듈은 옛 저장소가 다 부서진 뒤에 놓임
         unit->loaded_ = true;
+#if YR_SCRIPT_RELOAD
+        if (reloading) {
+            unit->reinstate();
+            if (dropped) {
+                char num[16];
+                std::snprintf(num, sizeof(num), "%u", dropped);
+                logUnit(LogLevel::WARNING, *unit, "reload kept new initial values for fields whose type changed or enum name went away: ", StringView(num));
+            }
+            // 새 판의 onReload — 앞 부름이 같은 저장소에 붙여 dense 가 움직일 수 있어 부를 때마다 다시 찾음
+            for (const Moved& mv : moved) {
+                const ScriptPartInfo& p = mv.store->module->partInfo(mv.store->index);
+                if (p.onReload == ~0u || !mv.store->store) { continue; }
+                void* part = mv.store->store->get(mv.e).get();
+                if (part) { callHook(mv.store, p.onReload, part, nullptr, mv.e); }
+            }
+        }
+#else
+        (void)reloading;
+#endif
         return true;
     }
 }

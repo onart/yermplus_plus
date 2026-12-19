@@ -23,6 +23,16 @@
 // - 칸은 굽기 등록과 같은 이름("a.b"·@old)으로 StageRegistry 칸 기술(byOffset)이 됩니다. 장에 못 적는 칸(C++ 값)은 빠짐.
 //   UI 힌트 꼬리표는 아직 옮기지 않습니다.
 //
+// 핫 리로드(spec-51 JR5b — YR_SCRIPT_RELOAD 빌드만, 기본은 개발 빌드)
+//   u->clearSources(); u->addSource("hello.yrs", newText);
+//   if (!rt.reload(u)) { … }                                                 // 실패면 옛 판이 그대로 돎(까닭은 diagnostics)
+// - 살아 있는 부품 값은 새 저장소로 칸 이름대로 옮깁니다(새 칸의 @old 에 든 옛 이름도). 같은 타입은 값 그대로, int32_t·uint32_t·float
+//   사이는 바꿔 옮김(언어 정의 변환 — float → 정수는 0 쪽 자름 + 포화), enum 은 이름으로, 그 밖에 타입이 바뀐 칸·없어진 이름은 새 초깃값
+//   (경고 로그). 옮긴 뒤 새 판의 onReload(Entity self)를 부름 — onDestroy·onReady 는 부르지 않음. 위반 셈·내림은 0 으로.
+// - 새 원본에서 빠진 부품은 죽은 부품: 값은 onDestroy 없이 부수고, 등록 줄은 남되 add·get 이 빈 것(장의 그 부품은 붙이지 못함 오류).
+//   다음 리로드에 같은 이름이 돌아오면 그 줄을 다시 씀. 새로 생긴 부품은 등록.
+// - 장을 놓거나 편집하는 중, 훅 안(VM 부름 중)에서는 부르지 마십시오.
+//
 // 수명: ScriptRuntime 이 단위·저장소·등록한 부품 기술의 맥락을 소유합니다. 등록표에서 부품을 빼는 길이 없어 실은 단위는 rt 가 지워질
 // 때까지 남습니다 — rt 는 등록표·장보다 오래 살아야 합니다(SoftManager 와 같은 규칙).
 //
@@ -50,12 +60,14 @@ namespace yr {
         StringView name() const { return name_.view(); }
         /// 원본 하나(path 는 진단·보고 이름). load 전에만 — 뒤에 더한 것은 다음 다시 싣기(JR5b)부터.
         void addSource(StringView path, StringView text);
+        /// 원본을 모두 뺌(리로드 전에 새 판을 넣을 때).
+        void clearSources() { sources_.clear(); }
         /// 부품 part 의 주기(ms, NEVER 면 update 안 돎)·priority·수거 정책(spec-37 축 10 의 프로젝트 부품 표). load 전에.
         void setSchedule(StringView part, uint32_t periodMS, int priority, Reap reap);
 
         bool loaded() const { return loaded_; }
         const Array<String>& diagnostics() const { return diags_; }
-        const ScriptModule& module() const { return module_; }
+        const ScriptModule& module() const { return *module_; }
         const ScriptPermissions& permissions() const { return permissions_; }
 
         /// 단위 메모리(부품 값의 힙 + 부름 중 만든 값). limit 은 권한 표의 memory.
@@ -92,12 +104,12 @@ namespace yr {
         Array<Source> sources_;
         Array<Schedule> schedules_;
         Array<String> diags_;
-        ScriptModule module_;
+        UniquePtr<ScriptModule> module_;
         ScriptBudget budget_;
         uint32_t strikes_ = 0;
         bool demoted_ = false;
         bool loaded_ = false;
-        /// 끝에(먼저 지워짐 — 저장소 소멸이 모듈·셈을 씀).
+        /// 끝에(먼저 지워짐 — 저장소 소멸이 모듈·셈을 씀). 죽은 부품의 줄(저장소 없음)도 등록표 맥락이라 남음.
         Array<UniquePtr<Store>> stores_;
     };
 
@@ -115,6 +127,10 @@ namespace yr {
         /// 원본을 컴파일하고 부품을 등록합니다. 컴파일 오류·부품 이름 겹침(등록표에 이미 있음)이면 false 이고 아무것도 등록하지 않습니다
         /// (까닭은 unit->diagnostics()). 이미 실은 단위면 false.
         bool load(ScriptUnit* unit);
+#if YR_SCRIPT_RELOAD
+        /// 실은 단위를 지금 원본으로 다시 싣습니다(위 「핫 리로드」). 컴파일 오류·남의 부품 이름과 겹침이면 false 이고 옛 판이 그대로.
+        bool reload(ScriptUnit* unit);
+#endif
 
         const ScriptApi& api() const { return api_; }
         ScriptVm& vm() { return vm_; }
@@ -124,6 +140,8 @@ namespace yr {
     private:
         friend class ScriptUnit;
         friend struct ScriptRuntimeAccess;
+        /// 싣기·다시 싣기의 한 길.
+        bool install(ScriptUnit* unit, bool reloading);
         StageRegistry* registry_ = nullptr;
         ScriptApi api_;
         ScriptVm vm_;

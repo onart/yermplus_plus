@@ -4,7 +4,7 @@
 //            clone(x) 가 있어야 하고, 옮긴 지역을 다시 읽으면 오류(같은 블록의 직선 흐름만 — if·while 안에서 옮긴 것은 밖에서 따지지 않음).
 //   빌림: T x(읽기)·T& x(쓰기), const 메서드 안에서 칸 쓰기·const 아닌 메서드 부르기 금지, 람다가 잡은 값은 읽기 전용.
 //   C++: 엔진 모듈 스텁의 함수·메서드는 시그니처를 읽을 수 있으면 인자 수·타입을 맞대고, 못 읽거나 단위 C++·데이터 멤버는 그대로 넘김.
-//   수명 훅: update(float, Entity)·onReady(Entity)·onDestroy(Entity), void.
+//   수명 훅: update(float, Entity)·onReady(Entity)·onDestroy(Entity)·onReload(Entity — 해석 리로드 전용, 굽기는 버림), void.
 
 #include "yr_script_front.h"
 
@@ -251,6 +251,7 @@ namespace yrs {
                     if (!fits) {
                         error(f.file, f.line, f.column, update ? StringView("수명 훅 꼴: void update(float dt, Entity self)")
                                                                : f.hook == Function::Hook::ON_READY ? StringView("수명 훅 꼴: void onReady(Entity self)")
+                                                               : f.hook == Function::Hook::ON_RELOAD ? StringView("수명 훅 꼴: void onReload(Entity self)")
                                                                                                     : StringView("수명 훅 꼴: void onDestroy(Entity self)"));
                     }
                 }

@@ -387,6 +387,8 @@ static void testBodies() {
     CHECK(run("part A { void update(float dt, Entity self) { } void onReady(Entity e) { } void onDestroy(Entity e) { } }").ok);
     CHECK(run("part A { void update(float dt) { } }").says("void update(float dt, Entity self)"));
     CHECK(run("part A { void onReady(Entity& e) { } }").says("void onReady(Entity self)"));
+    CHECK(run("part A { void onReload(Entity e) { } }").ok);                                        // 해석 리로드 전용(JR5b)
+    CHECK(run("part A { int32_t onReload(Entity e) { return 1; } }").says("void onReload(Entity self)"));
     CHECK(run("struct S { void update(float dt) { } }").ok);   // struct 의 update 는 훅이 아님
     CHECK(run("part A { void update(float dt, Entity self) { } void f(Entity e) { update(1, e); } }").says("수명 훅은 엔진이 부릅니다"));
     // 부품 꺼내기
@@ -431,6 +433,14 @@ static void testBodies() {
     CHECK(body.view().contains("::yr::String u = std::move(t);") && body.view().contains("s = ::yr::detail::cloneOf(u);"));
     CHECK(body.view().contains("auto h = self.getComponent<::n::P>();") && body.view().contains("::yr::scripting::deref(h).k = g(dt);"));
     CHECK(body.view().contains("#include \"a.yrs.h\"") && body.view().contains("#include \"core/yr_scripting.h\""));
+    // onReload 는 해석 리로드 전용 — 굽기는 선언·몸 모두 버림(JR5b)
+    Run rl = run("namespace n; part Q { int32_t k = 1; void onReload(Entity self) { k = 2; } void onReady(Entity self) { k = 3; } }");
+    CHECK(rl.ok);
+    if (!rl.ok) { return; }
+    const String rh = yrs::emitFileHeader(rl.unit, 0, &meta);
+    const String rb = yrs::emitBody(rl.unit, 0);
+    CHECK(!rh.view().contains("onReload") && !rb.view().contains("onReload"));
+    CHECK(rh.view().contains("void onReady(const ::yr::Entity& self);") && rb.view().contains("void ::n::Q::onReady("));
 }
 
 /// 파서 복구(JId, LSP): 오류를 모두 적고 건너뛰어 읽어 낸 선언·몸체를 남김. 굽기(recover 끔)는 첫 오류 하나·선언 없음 그대로.

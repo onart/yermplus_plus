@@ -859,6 +859,7 @@ namespace yrs {
             // 메서드·수명 훅 선언(몸은 <원본>.yrs.cpp — 몸만 바뀌면 이 헤더는 그대로)
             for (uint32_t f : d.methods) {
                 const Function& fn = unit.functions[f];
+                if (fn.hook == Function::Hook::ON_RELOAD) { continue; }   // 해석 리로드 전용(spec-51 JR5b) — 굽기는 버림
                 if (fn.isPrivate != isPrivate) {
                     s += in;
                     s += fn.isPrivate ? "private:\n" : "public:\n";
@@ -1001,7 +1002,7 @@ namespace yrs {
         s += "\n#include <utility>\n\n";
         BodyEmitter body(unit, file);
         for (const Function& f : unit.functions) {
-            if (f.file == file) { body.function(f, &s); }
+            if (f.file == file && f.hook != Function::Hook::ON_RELOAD) { body.function(f, &s); }
         }
         return s;
     }

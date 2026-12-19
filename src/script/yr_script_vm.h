@@ -45,6 +45,16 @@
 #include <cstddef>
 #include <cstdint>
 
+/// 해석 단위 핫 리로드(spec-51 JR5b — ScriptRuntime::reload·수명 훅 onReload)를 짓는지. 기본은 NDEBUG 가 아닌 빌드만(개발 빌드),
+/// 빌드에서 0·1 로 따로 정할 수 있습니다. 꺼지면 컴파일러가 onReload 를 짓지 않고 reload 는 없습니다.
+#ifndef YR_SCRIPT_RELOAD
+#   ifdef NDEBUG
+#       define YR_SCRIPT_RELOAD 0
+#   else
+#       define YR_SCRIPT_RELOAD 1
+#   endif
+#endif
+
 namespace yr {
 
     /// 명령어. 피연산자 a·b·c(각 16비트)의 뜻은 이름 옆에. s = 프레임 칸, p = 포인터가 든 칸, imm = b | c << 16(32비트), k = 상수 번호.
@@ -244,10 +254,12 @@ namespace yr {
         Array<ScriptPartField> fields;
         /// 칸 초깃값을 짓는 숨은 함수 "Part::$init"(self 포인터 하나 — 0 으로 채운 빈 자리에 지음, 단계·부름 없음).
         uint32_t init = ~0u;
-        /// 수명 훅: update(self, float dt, Entity* e)·onReady(self, Entity* e)·onDestroy(self, Entity* e).
+        /// 수명 훅: update(self, float dt, Entity* e)·onReady(self, Entity* e)·onDestroy(self, Entity* e)·onReload(self, Entity* e — 리로드가 칸을
+        /// 옮긴 뒤, YR_SCRIPT_RELOAD 빌드만).
         uint32_t update = ~0u;
         uint32_t onReady = ~0u;
         uint32_t onDestroy = ~0u;
+        uint32_t onReload = ~0u;
     };
 
     class ScriptVm;

@@ -1667,6 +1667,7 @@ namespace vmpart {
         p.init = r.init;
         p.update = r.update;
         p.onReady = r.ready;
+        p.onReload = r.ready;   // 꼴(self, e)이 같아 같은 함수를 둠(JR5b)
         ScriptPartField a;
         a.name = "a";
         a.oldNames.pushBack(String("alpha"));
@@ -1753,7 +1754,7 @@ static void testParts() {
         const ScriptPartInfo& x = m.partInfo(0);
         const ScriptPartInfo& y = n.partInfo(0);
         CHECK(y.name.view() == "P" && y.type == x.type && y.size == x.size && y.align == x.align && y.init == x.init && y.update == x.update &&
-              y.onReady == x.onReady && y.onDestroy == ~0u && y.fields.size() == 3);
+              y.onReady == x.onReady && y.onDestroy == ~0u && y.onReload == x.onReload && y.onReload != ~0u && y.fields.size() == 3);
         if (y.fields.size() == 3) {
             CHECK(y.fields[0].name.view() == "a" && y.fields[0].oldNames.size() == 1 && y.fields[0].oldNames[0].view() == "alpha");
             CHECK(y.fields[1].type == B::STRING && y.fields[1].offset == 8 && y.fields[1].kind == ScriptPartField::Kind::VALUE);
@@ -1779,6 +1780,8 @@ static void testParts() {
     CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.update = r.ready; }));                   // update 꼴(인자 3)
     CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.onReady = r.other; }));                  // 값 반환
     CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.onDestroy = 77; }));                       // 없는 함수
+    CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.onReload = r.update; }));                // onReload 꼴(인자 2)
+    CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.onReload = r.other; }));                 // onReload 값 반환
     CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[1].offset = 9; }));                 // 칸이 부품 밖
     CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[0].type = B::I8; }));               // 장 칸 형식 아님
     CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[2].type = B::F32; }));              // enum 밑이 정수 아님

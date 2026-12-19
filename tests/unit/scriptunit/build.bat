@@ -5,6 +5,7 @@ rem   build.bat           NDEBUG build, then run
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat debug     /MTd /D_DEBUG (debug iterators); NDEBUG stays so alerts do not break
 rem ScriptRuntime compiles a source, registers its parts in a StageRegistry (SoftManager stores), places a JSON stage and runs the hooks.
+rem Built with YR_SCRIPT_RELOAD=1 (hot reload is on in every mode here).
 rem Engine dependency objs are built once into build\unit\scriptunit\MODE\deps; script sources and the test are rebuilt every time.
 
 set "ROOT=%~dp0..\..\.."
@@ -20,7 +21,7 @@ for /f "usebackq tokens=*" %%i in (`call "%VSWHERE%" -latest -property installat
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
-set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\externals"
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /D_CRT_SECURE_NO_WARNINGS /DYR_SCRIPT_RELOAD=1 /I%ROOT%\externals"
 set "CFLAGS=/nologo /W0 /DNDEBUG /DZSTD_DISABLE_ASM /DZSTD_LEGACY_SUPPORT=0 /I%ROOT%\externals"
 if "%MODE%"=="release" (
     set "FLAGS=%FLAGS% /O2 /MT"

@@ -269,6 +269,7 @@ namespace yr {
                     const Function& fn = u_->functions[f];
                     // 수명 훅(Entity 인자)은 엔진 표가 있을 때만 "Part::update" 로 짓기만 함 — 엔진이 부르는 길은 JR5
                     if (fn.hook != Function::Hook::NONE && !n_) { continue; }
+                    if (fn.hook == Function::Hook::ON_RELOAD && !YR_SCRIPT_RELOAD) { continue; }   // 리로드 없는 빌드는 짓지 않음(굽기처럼 버림)
                     if (fn.owner != NONE && !declInfo_[fn.owner].ok) { continue; }
                     String name = fn.owner == NONE ? fn.name.clone() : u_->decls[fn.owner].name + "::" + fn.name.view();
                     uint32_t params = fn.owner == NONE ? 0 : 1;
@@ -826,6 +827,7 @@ namespace yr {
                     if (fn.hook == Function::Hook::NONE || funcIndex_[m] == NONE) { continue; }
                     if (fn.hook == Function::Hook::UPDATE) { info.update = funcIndex_[m]; }
                     else if (fn.hook == Function::Hook::ON_READY) { info.onReady = funcIndex_[m]; }
+                    else if (fn.hook == Function::Hook::ON_RELOAD) { info.onReload = funcIndex_[m]; }
                     else { info.onDestroy = funcIndex_[m]; }
                 }
                 b_.partInfo(static_cast<ScriptPartInfo&&>(info));

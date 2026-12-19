@@ -6,6 +6,9 @@
 //   ③ 두 단계 상한: 무한 루프 훅이 부름마다 STEP_LIMIT — strikes 번까지는 계속 불리고 넘으면 내림(훅 안 부름), reinstate 로 다시.
 //   ④ 거부: 이름 겹침·컴파일 오류·부품 표의 없는 부품·두 번 싣기 — 아무것도 등록하지 않음.
 //   ⑤ 캐시: partInfo 가 save → load 로 그대로.
+//   ⑥ 핫 리로드(JR5b — 이 시험은 YR_SCRIPT_RELOAD=1 로 지음): 산 값이 칸 이름·@old 로 새 저장소에 옮겨짐(같은 타입 그대로, int↔float 바꿈,
+//      enum 은 이름, 타입이 바뀐 칸은 새 초깃값), onReload 만 불림(onReady·onDestroy 안 불림), 등록 줄 주소 그대로, 빠진 부품은 죽은 줄
+//      (붙이지 못함)이었다가 다음 리로드에 되살아남, 새 부품 등록, 컴파일 오류·이름 겹침이면 옛 판 그대로, 위반 셈 0, 메모리 셈 맞음.
 // 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
 
 #include "../../../src/script/yr_script_runtime.h"
@@ -37,12 +40,15 @@ namespace probe {
     Array<int32_t> destroys;
     void ready(int32_t v) { readies.pushBack(v); }
     void destroyed(int32_t v) { destroys.pushBack(v); }
+    Array<int32_t> reloads;
+    void reloaded(int32_t v) { reloads.pushBack(v); }
 
     const ScriptApiFunction FUNCTIONS[] = {
         { "", "probe::ready", "void (int32_t)", scriptapi::Thunk<&ready>::get(), 0 },
         { "", "probe::destroyed", "void (int32_t)", scriptapi::Thunk<&destroyed>::get(), 0 },
+        { "", "probe::reloaded", "void (int32_t)", scriptapi::Thunk<&reloaded>::get(), 0 },
     };
-    const ScriptApiModule MODULE = { "probe", nullptr, 0, nullptr, 0, FUNCTIONS, 2 };
+    const ScriptApiModule MODULE = { "probe", nullptr, 0, nullptr, 0, FUNCTIONS, 3 };
 }
 
 namespace yr {
@@ -103,6 +109,57 @@ static const char* const BOMB =
     "        while (true) { spins += 1; }\n"
     "    }\n"
     "}\n";
+
+/// 리로드 판 1·2·3(Keep 은 셋 다, Gone 은 1·3, Added 는 2).
+static const char* const LIVE1 =
+    "namespace r;\n"
+    "use probe;\n"
+    "enum Tone : uint8_t { Low, Mid, High }\n"
+    "part Keep {\n"
+    "    int32_t hp = 10;\n"
+    "    float speed = 1.5;\n"
+    "    int32_t level = 3;\n"
+    "    float frac = -2.75;\n"
+    "    uint32_t big = 4000000000;\n"
+    "    String name = \"k\";\n"
+    "    Tone tone = Mid;\n"
+    "    vec2 pos = { 1, 2 };\n"
+    "    int32_t gone = 5;\n"
+    "    Entity buddy;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        hp += 1;\n"
+    "        name = name + \"0123456789abcdef\";\n"
+    "    }\n"
+    "    void onReady(Entity self) { probe::ready(hp); }\n"
+    "    void onDestroy(Entity self) { probe::destroyed(hp); }\n"
+    "}\n"
+    "part Gone {\n"
+    "    int32_t a = 1;\n"
+    "    void onDestroy(Entity self) { probe::destroyed(-a); }\n"
+    "}\n";
+static const char* const LIVE2 =
+    "namespace r;\n"
+    "use probe;\n"
+    "enum Tone : int32_t { High = 10, Mid = 20, Low = 30 }\n"
+    "part Keep {\n"
+    "    @old(\"hp\") int32_t health = 0;\n"
+    "    float speed = 9;\n"
+    "    float level = 0;\n"
+    "    int32_t frac = 0;\n"
+    "    int32_t big = 0;\n"
+    "    String name = \"z\";\n"
+    "    Tone tone = Low;\n"
+    "    vec3 pos = { 7, 8, 9 };\n"
+    "    int32_t fresh = 42;\n"
+    "    Entity buddy;\n"
+    "    void update(float dt, Entity self) { health += 100; }\n"
+    "    void onReload(Entity self) { probe::reloaded(health); }\n"
+    "}\n"
+    "part Added { int32_t b = 2; }\n";
+static const char* const LIVE3 =
+    "namespace r;\n"
+    "part Keep { int32_t health = 0; }\n"
+    "part Gone { int32_t a = 3; }\n";
 
 static const StageFieldDesc* fieldOf(const StageRegistry::Part* p, const char* name) {
     if (!p) { return nullptr; }
@@ -294,8 +351,161 @@ static void testDemote(ScriptRuntime& rt, StageRegistry& reg) {
         CHECK(!u->demoted() && u->strikes() == 0);
         Updator::update(Duration::ms(16));
         CHECK(spins() > last && u->strikes() == 1);
+        // 리로드는 위반 셈을 0 으로, 값은 옮김
+        last = spins();
+        CHECK(rt.reload(u) && u->strikes() == 0 && !u->demoted() && spins() == last);
     }
     reap();
+    CHECK(u->budget().used == 0);
+}
+
+// ---------------------------------------------------------------- ⑥ 핫 리로드
+
+template <class T>
+static T at(const StageRegistry::Part* p, const Entity& e, const char* field) {
+    T v{};
+    const StageFieldDesc* f = fieldOf(p, field);
+    void* part = p ? p->get(p->context, e) : nullptr;
+    if (f && part) { std::memcpy(static_cast<void*>(&v), static_cast<const char*>(part) + f->offset, sizeof(T)); }
+    return v;
+}
+static const String* textAt(const StageRegistry::Part* p, const Entity& e, const char* field) {
+    const StageFieldDesc* f = fieldOf(p, field);
+    void* part = p ? p->get(p->context, e) : nullptr;
+    return f && part ? reinterpret_cast<const String*>(static_cast<const char*>(part) + f->offset) : nullptr;
+}
+static const Entity* entityAt(const StageRegistry::Part* p, const Entity& e, const char* field) {
+    const StageFieldDesc* f = fieldOf(p, field);
+    void* part = p ? p->get(p->context, e) : nullptr;
+    return f && part ? reinterpret_cast<const Entity*>(static_cast<const char*>(part) + f->offset) : nullptr;
+}
+static int64_t heapOf(const ScriptUnit* u, const StageRegistry::Part* p, const Entity* es, uint32_t n) {
+    const ScriptModule& m = u->module();
+    int64_t sum = 0;
+    for (uint32_t i = 0; i < m.partCount(); i++) {
+        if (m.partInfo(i).name.view() != p->name.view()) { continue; }
+        for (uint32_t k = 0; k < n; k++) {
+            void* part = p->get(p->context, es[k]);
+            if (part) { sum += m.heapBytes(m.partInfo(i).type, part); }
+        }
+    }
+    return sum;
+}
+
+static void testReload(ScriptRuntime& rt, StageRegistry& reg) {
+    std::printf("  reload\n");
+    ScriptUnit* u = rt.addUnit("live", ScriptPermissions::modded());
+    CHECK(!rt.reload(u));   // 싣기 전
+    CHECK(!rt.reload(nullptr));
+    u->addSource("live.yrs", LIVE1);
+    const bool ok = rt.load(u);
+    printDiags(u);
+    CHECK(ok);
+    if (!ok) { return; }
+    const StageRegistry::Part* keep = reg.find("Keep");
+    const StageRegistry::Part* gone = reg.find("Gone");
+    CHECK(keep && gone && !reg.find("Added"));
+    if (!keep || !gone) { return; }
+    const size_t lines = reg.partCount();
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [ { "type": "Keep", "hp": 50, "tone": "High", "buddy": "@b" } ] },
+        { "key": "b", "parts": [ { "type": "Keep" } ] },
+        { "key": "c", "parts": [ { "type": "Gone" } ] } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    probe::readies.clear();
+    probe::destroys.clear();
+    probe::reloads.clear();
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const Entity a = s.find(StageKey("a"));
+        const Entity b = s.find(StageKey("b"));
+        const Entity c = s.find(StageKey("c"));
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(keep, a, "hp") == 51 && at<int32_t>(keep, b, "hp") == 11);
+        CHECK(probe::readies.size() == 2);
+        const Entity ab[2] = { a, b };
+        CHECK(u->budget().used == heapOf(u, keep, ab, 2) && u->budget().used > 0);
+        const void* oldContext = keep->context;
+
+        // 판 2
+        u->clearSources();
+        u->addSource("live.yrs", LIVE2);
+        const bool re = rt.reload(u);
+        printDiags(u);
+        CHECK(re);
+        CHECK(reg.find("Keep") == keep && reg.find("Gone") == gone && keep->context != oldContext);
+        CHECK(reg.find("Added") != nullptr && reg.partCount() == lines + 1);
+        // 수명 훅: onReload 만(옮긴 값으로)
+        CHECK(probe::readies.size() == 2 && probe::destroys.empty());
+        CHECK(probe::reloads.size() == 2);
+        if (probe::reloads.size() == 2) {
+            CHECK((probe::reloads[0] == 51 && probe::reloads[1] == 11) || (probe::reloads[0] == 11 && probe::reloads[1] == 51));
+        }
+        // 칸 옮기기
+        CHECK(fieldOf(keep, "health") && hasOld(fieldOf(keep, "health"), "hp") && !fieldOf(keep, "gone") && fieldOf(keep, "fresh"));
+        CHECK(at<int32_t>(keep, a, "health") == 51 && at<int32_t>(keep, b, "health") == 11);   // @old
+        CHECK(at<float>(keep, a, "speed") == 1.5f);                                             // 같은 타입
+        CHECK(at<float>(keep, a, "level") == 3.0f);                                             // int → float
+        CHECK(at<int32_t>(keep, a, "frac") == -2);                                              // float → int: 0 쪽 자름
+        CHECK(at<uint32_t>(keep, a, "big") == 4000000000u);                                     // u32 → i32: 32비트 그대로
+        const String* name = textAt(keep, a, "name");
+        CHECK(name && name->view() == StringView("k0123456789abcdef"));
+        CHECK(at<int32_t>(keep, a, "tone") == 10 && at<int32_t>(keep, b, "tone") == 20);         // enum 이름(High·Mid), 값·밑 타입 바뀜
+        CHECK(at<vec3>(keep, a, "pos").x == 7.0f && at<vec3>(keep, a, "pos").z == 9.0f);        // vec2 → vec3: 새 초깃값
+        CHECK(at<int32_t>(keep, a, "fresh") == 42);
+        const Entity* ba = entityAt(keep, a, "buddy");
+        const Entity* bb = entityAt(keep, b, "buddy");
+        CHECK(ba && bb && *ba == b && !bb->isAlive());
+        CHECK(u->budget().used == heapOf(u, keep, ab, 2) && u->budget().used > 0);
+        if (u->budget().used != heapOf(u, keep, ab, 2)) {
+            std::printf("    budget %lld, heap %lld\n", (long long)u->budget().used, (long long)heapOf(u, keep, ab, 2));
+        }
+        // 새 판의 update
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(keep, a, "health") == 151);
+        // 죽은 부품: 값은 onDestroy 없이 부서짐, 줄은 남되 붙이지 못함
+        CHECK(gone->get(gone->context, c) == nullptr && gone->add(gone->context, c) == nullptr && gone->fields.empty());
+        {
+            StageRecord r2;
+            const char* t2 = R"({ "stage": 1, "nodes": [ { "key": "d", "parts": [ { "type": "Gone" } ] } ] })";
+            CHECK(StageRecord::parse(t2, std::strlen(t2), &r2, &line) == StageRecord::Result::OK);
+            Stage s2;
+            s2.place(r2, reg);
+            CHECK(s2.failures() == 1);
+        }
+
+        // 컴파일 오류: 옛 판(판 2) 그대로
+        const void* ctx2 = keep->context;
+        u->clearSources();
+        u->addSource("live.yrs", "namespace r;\npart Keep { int32_t health = ; }\n");
+        CHECK(!rt.reload(u) && !u->diagnostics().empty());
+        CHECK(keep->context == ctx2 && at<int32_t>(keep, a, "health") == 151);
+        // 남의 부품 이름(Spin): 옛 판 그대로
+        u->clearSources();
+        u->addSource("live.yrs", "namespace r;\npart Keep { int32_t health = 0; }\npart Spin { int32_t x = 0; }\n");
+        CHECK(!rt.reload(u) && keep->context == ctx2);
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(keep, a, "health") == 251);
+
+        // 판 3: Gone 되살아남(같은 줄), Added 는 죽음
+        const StageRegistry::Part* added = reg.find("Added");
+        u->clearSources();
+        u->addSource("live.yrs", LIVE3);
+        CHECK(rt.reload(u));
+        printDiags(u);
+        CHECK(reg.find("Gone") == gone && reg.find("Added") == added && reg.partCount() == lines + 1);
+        CHECK(gone->get(gone->context, c) == nullptr);   // 죽을 때 값은 사라짐
+        void* g = gone->add(gone->context, c);
+        CHECK(g && *static_cast<const int32_t*>(g) == 3);
+        CHECK(added && added->add(added->context, c) == nullptr);
+        CHECK(at<int32_t>(keep, a, "health") == 251 && probe::reloads.size() == 2);   // 판 3 은 onReload 없음
+        CHECK(probe::destroys.empty());
+    }
+    reap();
+    CHECK(probe::destroys.empty());   // 판 3 은 onDestroy 없음
     CHECK(u->budget().used == 0);
 }
 
@@ -342,6 +552,7 @@ int main() {
         testLoad(rt, reg);
         testDemote(rt, reg);
         testRejects(rt, reg);
+        testReload(rt, reg);
         reap();
     }
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);

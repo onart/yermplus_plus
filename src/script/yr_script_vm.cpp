@@ -426,6 +426,7 @@ namespace yr {
             w.u32(pi.update);
             w.u32(pi.onReady);
             w.u32(pi.onDestroy);
+            w.u32(pi.onReload);
             w.u32(uint32_t(pi.fields.size()));
             for (const ScriptPartField& f : pi.fields) {
                 w.str(f.name);
@@ -566,7 +567,7 @@ namespace yr {
                 b.live(func, slot, type, begin, end);
             }
         }
-        const uint32_t partInfos = r.count(30);
+        const uint32_t partInfos = r.count(34);
         for (uint32_t i = 0; i < partInfos && r.ok; i++) {
             ScriptPartInfo pi;
             pi.name = r.str();
@@ -577,6 +578,7 @@ namespace yr {
             pi.update = r.u32();
             pi.onReady = r.u32();
             pi.onDestroy = r.u32();
+            pi.onReload = r.u32();
             const uint32_t n = r.count(18);
             for (uint32_t k = 0; k < n && r.ok; k++) {
                 ScriptPartField f;
@@ -1008,7 +1010,7 @@ namespace yr {
                 return fn < funcCount && m_.functions_[fn].paramSlots == params && m_.functions_[fn].retType == VOID;
             };
             bool ok = p.type < typeCount && m_.types_[p.type].struct_ && m_.types_[p.type].size == p.size && m_.types_[p.type].align == p.align &&
-                      hook(p.init, 1, true) && hook(p.update, 3, false) && hook(p.onReady, 2, false) && hook(p.onDestroy, 2, false);
+                      hook(p.init, 1, true) && hook(p.update, 3, false) && hook(p.onReady, 2, false) && hook(p.onDestroy, 2, false) && hook(p.onReload, 2, false);
             for (uint32_t k = 0; ok && k < p.fields.size(); k++) {
                 const ScriptPartField& f = p.fields[k];
                 ok = f.type < typeCount && uint64_t(f.offset) + m_.types_[f.type].size <= p.size && f.enumNames.size() == f.enumValues.size();
