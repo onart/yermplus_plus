@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/scriptapi	tree=f83bf818e40e79aeb74a0f7abd6e644b74898406	commit=55a4f79718948b4a145eb5ba8cebb6705bba83af
-# files=92
+# testrec_cov=1	test=unit/scriptapi	tree=1c76649a1c6f16932ac1692d088aa91d17cdeb90	commit=754fdce80f4cf76f27cb4833ea6209d2a8a54d73
+# files=93
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
 src/core/yr_asset_manager.h	whole	38cd2fd415698a1bc0b5cb3cc4783aa0bc2c4c2c	-	-
@@ -75,10 +75,11 @@ src/script/gen/yr_script_api_log.cpp	whole	a26b956ce468cef7c1f3d7f8db5a08cc2d63f
 src/script/gen/yr_script_api_math.cpp	whole	91c488b4dbe7f0cd9ed23548120dc42ca634e80f	-	-
 src/script/gen/yr_script_api_scene.cpp	whole	d59b00e10d6430cad2b041edf46e31bd45ce7dfd	-	-
 src/script/gen/yr_script_api_time.cpp	whole	da98b7e386d37f981f733b595ef86871d96660b3	-	-
-src/script/yr_script_api.cpp	whole	1e7a134905e5846fca85260a194db45e90bd4436	-	-
-src/script/yr_script_api.h	whole	5143a47c7d22acdbf487386947fb7f7093caafdd	-	-
+src/script/yr_script_api.cpp	whole	71e98a7500b6fa7f8b12454a0e4cf695ee3a2d29	-	-
+src/script/yr_script_api.h	whole	dbcb91786e2e7f2b023d4dac06f4640eaf3371d6	-	-
 src/script/yr_script_api_core.cpp	whole	022a73d224da11176620783acc84e318d940e3df	-	-
 src/script/yr_script_body.h	whole	3cbaac731d88c22a202a269eb83ff7e0ad9dddf7	-	-
+src/script/yr_script_bundle.h	whole	5a64635f9928bf4a77b657fbf14c17b83b1c4253	-	-
 src/script/yr_script_check.cpp	whole	e23d480abac32d7f85dc5dfaf7e233c8e6aad987	-	-
 src/script/yr_script_compiler.cpp	whole	ea0bc7351725de1c7f1cb648f0ca96c3f8de8013	-	-
 src/script/yr_script_compiler.h	whole	9f1af2656e2b00c9d3dd1c38ade75d2191755e94	-	-

@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scripting	tree=f83bf818e40e79aeb74a0f7abd6e644b74898406	commit=55a4f79718948b4a145eb5ba8cebb6705bba83af
+# testrec_cov=1	test=unit/scripting	tree=1c76649a1c6f16932ac1692d088aa91d17cdeb90	commit=754fdce80f4cf76f27cb4833ea6209d2a8a54d73
 # files=79
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -52,7 +52,7 @@ src/script/yr_script_check.cpp	whole	e23d480abac32d7f85dc5dfaf7e233c8e6aad987	-	
 src/script/yr_script_front.cpp	whole	d9babb094c18c13ed03c1c47a9706aadb4d9f647	-	-
 src/script/yr_script_front.h	whole	af70a0afe5c9d1df97c104541c2526b1b965bf5d	-	-
 src/script/yr_script_stub.h	whole	07a8a2fa9d80ecef8cc8d01c21f460041bb2e543	-	-
-tests/unit/scripting/build.bat	whole	ebbd9def248f5f0ffc7a917f03c4765db7b784b1	-	-
+tests/unit/scripting/build.bat	whole	af397976362c2a1353defc2ab018219f4a7d523c	-	-
 tests/unit/scripting/test_scripting.cpp	whole	27b42da09d81f89e950ddb93c0d85220d7084f66	-	-
 tests/unit/scripting/test_scripting_front.cpp	whole	47aa15270517ec5ab768d5a684c4a3a3c55a0720	-	-
 tests/unit/scripting/test_scripting_units.cpp	whole	04c921d3560dce3b32cf6fab8b5232bd898da032	-	-
@@ -69,7 +69,7 @@ tests/unit/scripting/units/variant/core/shapes.yrs	whole	c6c55c40eae6a7a6c5a915e
 tests/unit/scripting/yrs/parts/probe.yrs	whole	5afda3c3727546725b0f7fe7e5610666da34e60f	-	-
 tests/unit/scripting/yrs/parts/shapes.yrs	whole	63c69b78bc3347bc81b122418d3b0d440c8fe163	-	-
 tests/unit/scripting/yrs/project.yrproject	whole	d1cbc4c67736036925276d65cbdb792a5b7a2ad8	-	-
-tools/yr_scripting/yr_scripting.cpp	whole	7ce0afa99762bfb761c43650201cec25ca6c1e6b	-	-
+tools/yr_scripting/yr_scripting.cpp	whole	307c745933fce2ace6a150e2da912747f5014271	-	-
 tools/yr_scripting/yr_scripting_api.cpp	whole	50b9f7f0efeb1976e6e33c2a201aea848fae0bd8	-	-
 tools/yr_scripting/yr_scripting_api.h	whole	3e9bcb2fa34fd6f0261e595ad2130afbc132efd8	-	-
 tools/yr_scripting/yr_scripting_emit.cpp	whole	bf7ea877d05ad5c3237ee3d880e05b4d0f815221	-	-
