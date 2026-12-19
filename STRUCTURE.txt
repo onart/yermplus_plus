@@ -935,6 +935,13 @@ node MATERIAL_FORMAT
   file  src/core/yr_material_format.h
   work  K6
 
+node GLTF_IMPORT
+  what  glTF 변환(bakeGltf: cgltf 읽기·좌표·정점 꼴·접선·양자화·머티리얼 → 구운 꼴 바이트, 굽기 도구와 런타임이 같이 씀 — spec-54)
+  needs MESH_FORMAT MODEL_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE CONTAINERS ALGORITHM
+  file  src/scene/yr_gltf_import.h src/scene/yr_gltf_import.cpp
+  test  gpu/mesh   # 도구를 거쳐 감(GL1) — 런타임 맞대기 시험은 GL2
+  work  GL
+
 node PACK_FORMAT
   what  팩 형식(목차·압축 종류)
   file  src/core/yr_pack_format.h
@@ -1197,11 +1204,11 @@ node FONTBAKE
   work  H VT
 
 node GLTF_TOOL
-  what  glTF 가져오기(yr_gltf: 메시 양자화·접선·모델·머티리얼)
-  needs MESH_FORMAT MODEL_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE KTX_TOOL
+  what  glTF 굽기 도구(yr_gltf: 인자·기술 읽기·KTX2 굽기·순서 최적화와 LOD — 변환은 GLTF_IMPORT)
+  needs GLTF_IMPORT MESH_FORMAT MESHOPTIMIZER KTX_TOOL CONTAINERS ALGORITHM
   file  tools/yr_gltf/**
   test  gpu/mesh
-  work  K6
+  work  K6 GL
 
 node KTX_TOOL
   what  KTX2 도구(KTX-Software 의 ktx 를 내려받아 지음)
@@ -1407,13 +1414,13 @@ node MAGIC_ENUM
 
 node CGLTF
   file  externals/cgltf/**
-  work  K6
+  work  K6 GL
 node MESHOPTIMIZER
   file  externals/meshoptimizer/**
-  work  K6
+  work  K6 GL
 node MIKKTSPACE
   file  externals/mikktspace/**
-  work  K6
+  work  K6 GL
 node GLSLANG
   file  externals/glslang/**
   work  G

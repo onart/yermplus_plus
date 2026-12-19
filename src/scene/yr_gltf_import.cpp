@@ -1,0 +1,927 @@
+#include "yr_gltf_import.h"
+
+// 바깥 소스(externals/, 원본 그대로): cgltf v1.15(구현은 여기서), meshoptimizer v1.3(양자화·정점 다시 잇기), mikktspace 3e895b4(접선).
+#define CGLTF_IMPLEMENTATION
+// 바깥 헤더는 원본 그대로 두고 이 include 에서만 경고를 끕니다(yr_ktx2.cpp 와 같음).
+#if defined(_MSC_VER) && !defined(__clang__)
+#   pragma warning(push, 0)
+#elif defined(__clang__) || defined(__GNUC__)
+#   pragma GCC diagnostic push
+#   pragma GCC diagnostic ignored "-Wall"
+#   pragma GCC diagnostic ignored "-Wextra"
+#endif
+#include "../../externals/cgltf/cgltf.h"
+#include "../../externals/meshoptimizer/meshoptimizer.h"
+#include "../../externals/mikktspace/mikktspace.h"
+#if defined(_MSC_VER) && !defined(__clang__)
+#   pragma warning(pop)
+#elif defined(__clang__) || defined(__GNUC__)
+#   pragma GCC diagnostic pop
+#endif
+
+#include "../core/yr_algorithm.h"
+#include "../core/yr_material_format.h"
+#include "../core/yr_mesh_format.h"
+#include "../core/yr_model_format.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <utility>
+
+namespace yr {
+
+    namespace {
+        // VertexType·MeshPositionFormat(yr_gfx_resource.h)의 값. gfx 헤더를 넣지 않으므로 값만 둡니다(yr_mesh_asset.cpp 가 대조).
+        enum : uint32_t { VT_F32 = 0, VT_I8 = 1, VT_I16 = 2, VT_I32 = 3, VT_U8 = 4, VT_U16 = 5, VT_U32 = 6 };
+        constexpr uint32_t POSITION_FLOAT3 = 0;
+
+        // ---------------------------------------------------------------- 바이트·글자 칸
+        class ByteWriter {
+        public:
+            Array<uint8_t> bytes;
+            void put(const void* p, size_t n) { bytes.insert(bytes.end(), (const uint8_t*)p, (const uint8_t*)p + n); }
+            void pad4() { while (bytes.size() % 4) { bytes.pushBack(0); } }
+        };
+        class StringPool {
+        public:
+            String chars;
+            void add(StringView s, uint32_t* offset, uint32_t* length) { *offset = uint32_t(chars.size()); *length = uint32_t(s.size()); chars += s; }
+        };
+
+        /// 경계: 점을 더하고 AABB + 구(AABB 중심, 가장 먼 점까지)를 냅니다. 구는 두 번째 걸음에서 셉니다.
+        class BoundsBuilder {
+        public:
+            float mn[3] = { 0, 0, 0 }, mx[3] = { 0, 0, 0 };
+            bool any = false;
+            void add(const float* p) {
+                if (!any) { for (int k = 0; k < 3; ++k) { mn[k] = mx[k] = p[k]; } any = true; return; }
+                for (int k = 0; k < 3; ++k) { mn[k] = yr::min(mn[k], p[k]); mx[k] = yr::max(mx[k], p[k]); }
+            }
+            /// add 를 다 한 뒤 같은 점들로 반지름을 셉니다.
+            void radius(const float* p, float* r2) const {
+                float d2 = 0;
+                for (int k = 0; k < 3; ++k) { const float c = (mn[k] + mx[k]) * 0.5f; d2 += (p[k] - c) * (p[k] - c); }
+                *r2 = yr::max(*r2, d2);
+            }
+            MeshBounds finish(float r2) const {
+                MeshBounds b{};
+                for (int k = 0; k < 3; ++k) { b.aabbMin[k] = mn[k]; b.aabbMax[k] = mx[k]; b.center[k] = (mn[k] + mx[k]) * 0.5f; }
+                b.radius = std::sqrt(r2);
+                return b;
+            }
+        };
+
+        /// MikkTSpace 가 모서리(면 × 3) 배열을 읽고 쓰는 자리.
+        struct MikkCorners {
+            Array<GltfBakeVertex>* corners;
+            int uvSet;
+        };
+
+        // ---------------------------------------------------------------- 머티리얼 JSON 걷기
+        struct TextureRef {
+            int image = -1;
+            uint32_t texCoord = 0;
+            uint32_t magFilter = 0, minFilter = 0, wrapS = MATERIAL_WRAP_REPEAT, wrapT = MATERIAL_WRAP_REPEAT;
+            bool transform = false;
+            float offset[2] = { 0, 0 }, rotation = 0, scale[2] = { 1, 1 };
+            int transformTexCoord = -1;
+        };
+        struct Property {
+            String key;
+            uint32_t type = 0;
+            float f[4] = { 0, 0, 0, 0 };
+            int32_t i = 0;
+            String s;
+            TextureRef tex;
+        };
+
+        /// glTF JSON(jsmn 토큰) 위에서 머티리얼 하나를 속성 목록으로 펼칩니다(키 규칙은 yr_material_format.h).
+        class MaterialWalker {
+        public:
+            const char* js = nullptr;
+            const jsmntok_t* tok = nullptr;
+            const cgltf_data* data = nullptr;
+            Array<Property>* out = nullptr;
+            Array<String>* warnings = nullptr;
+
+            /// 토큰 i 의 하위 나무 다음 토큰.
+            int skip(int i) const {
+                int pending = 1;
+                while (pending > 0) { pending += tok[i].size - 1; ++i; }
+                return i;
+            }
+            String raw(int i) const { return String(js + tok[i].start, size_t(tok[i].end - tok[i].start)); }
+            /// JSON 문자열 토큰의 내용(이스케이프 풀기).
+            String str(int i) const {
+                String r;
+                for (ptrdiff_t p = tok[i].start; p < tok[i].end; ++p) {
+                    const char c = js[p];
+                    if (c != '\\' || p + 1 >= tok[i].end) { r += c; continue; }
+                    const char e = js[++p];
+                    if (e == 'n') { r += '\n'; }
+                    else if (e == 't') { r += '\t'; }
+                    else if (e == 'r') { r += '\r'; }
+                    else if (e == 'b') { r += '\b'; }
+                    else if (e == 'f') { r += '\f'; }
+                    else if (e == 'u' && p + 4 < tok[i].end) {
+                        unsigned cp = unsigned(std::strtoul(String(js + p + 1, 4).cStr(), nullptr, 16));
+                        p += 4;
+                        if (cp >= 0xD800 && cp < 0xDC00 && p + 6 < tok[i].end && js[p + 1] == '\\' && js[p + 2] == 'u') {
+                            const unsigned lo = unsigned(std::strtoul(String(js + p + 3, 4).cStr(), nullptr, 16));
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                            p += 6;
+                        }
+                        if (cp < 0x80) { r += char(cp); }
+                        else if (cp < 0x800) { r += char(0xC0 | (cp >> 6)); r += char(0x80 | (cp & 0x3F)); }
+                        else if (cp < 0x10000) { r += char(0xE0 | (cp >> 12)); r += char(0x80 | ((cp >> 6) & 0x3F)); r += char(0x80 | (cp & 0x3F)); }
+                        else { r += char(0xF0 | (cp >> 18)); r += char(0x80 | ((cp >> 12) & 0x3F)); r += char(0x80 | ((cp >> 6) & 0x3F)); r += char(0x80 | (cp & 0x3F)); }
+                    }
+                    else { r += e; }
+                }
+                return r;
+            }
+            bool isNumber(int i) const {
+                if (tok[i].type != JSMN_PRIMITIVE) { return false; }
+                const char c = js[tok[i].start];
+                return c == '-' || (c >= '0' && c <= '9');
+            }
+            float num(int i) const { return std::strtof(raw(i).cStr(), nullptr); }
+            /// 객체 i 의 키 name 의 값 토큰(없으면 -1).
+            int find(int i, const char* name) const {
+                if (tok[i].type != JSMN_OBJECT) { return -1; }
+                int k = i + 1;
+                for (int n = 0; n < tok[i].size; ++n) {
+                    if (str(k) == name) { return k + 1; }
+                    k = skip(k + 1);
+                }
+                return -1;
+            }
+
+            /// 객체 i 를 prefix 아래로 펼칩니다.
+            void walk(int i, const String& prefix) {
+                int k = i + 1;
+                for (int n = 0; n < tok[i].size; ++n) {
+                    const String name = str(k);
+                    const int v = k + 1;
+                    k = skip(v);
+                    if (name == "pbrMetallicRoughness" && prefix.empty() && tok[v].type == JSMN_OBJECT) { walk(v, prefix); }
+                    else if (name == "extensions" && tok[v].type == JSMN_OBJECT) {
+                        int e = v + 1;
+                        for (int m = 0; m < tok[v].size; ++m) {
+                            const String ext = str(e);
+                            if (tok[e + 1].type == JSMN_OBJECT) { walk(e + 1, prefix + ext + "."); }
+                            e = skip(e + 1);
+                        }
+                    }
+                    else if (name == "extras") { Property p; p.key = prefix + "extras"; p.type = uint32_t(MaterialValueType::STRING); p.s = raw(v); out->pushBack(std::move(p)); }
+                    else if (tok[v].type == JSMN_OBJECT && find(v, "index") >= 0 && isNumber(find(v, "index"))) { textureInfo(v, prefix + name); }
+                    else if (tok[v].type == JSMN_OBJECT) { walk(v, prefix + name + "."); }
+                    else { value(v, prefix + name); }
+                }
+            }
+
+            /// 숫자·불·문자열·숫자 배열(1~4) 하나.
+            void value(int v, const String& key) {
+                Property p;
+                p.key = key.clone();
+                if (tok[v].type == JSMN_STRING) { p.type = uint32_t(MaterialValueType::STRING); p.s = str(v); out->pushBack(std::move(p)); return; }
+                if (tok[v].type == JSMN_PRIMITIVE) {
+                    const char c = js[tok[v].start];
+                    if (c == 't' || c == 'f') { p.type = uint32_t(MaterialValueType::BOOL); p.i = c == 't' ? 1 : 0; out->pushBack(std::move(p)); return; }
+                    if (c == 'n') { return; }
+                    p.type = uint32_t(MaterialValueType::FLOAT); p.f[0] = num(v); out->pushBack(std::move(p)); return;
+                }
+                if (tok[v].type == JSMN_ARRAY && tok[v].size >= 1 && tok[v].size <= 4) {
+                    bool numbers = true;
+                    for (int m = 0; m < tok[v].size; ++m) { numbers = numbers && isNumber(v + 1 + m); }
+                    if (numbers) {
+                        for (int m = 0; m < tok[v].size; ++m) { p.f[m] = num(v + 1 + m); }
+                        p.type = uint32_t(MaterialValueType::FLOAT) + uint32_t(tok[v].size - 1);
+                        out->pushBack(std::move(p));
+                        return;
+                    }
+                }
+                warnings->pushBack("담지 않은 값(숫자 1~4 개 배열이 아님): " + key);
+            }
+
+            /// 텍스처 정보 객체(index·texCoord·KHR_texture_transform + 그 밖 값은 <키>.<이름>).
+            void textureInfo(int v, const String& key) {
+                Property p;
+                p.key = key.clone();
+                p.type = uint32_t(MaterialValueType::TEXTURE);
+                const int index = int(num(find(v, "index")));
+                if (index < 0 || size_t(index) >= data->textures_count) { warnings->pushBack("텍스처 번호가 범위 밖: " + key); return; }
+                const cgltf_texture& t = data->textures[index];
+                const cgltf_image* img = t.image ? t.image : (t.has_basisu ? t.basisu_image : (t.has_webp ? t.webp_image : nullptr));
+                p.tex.image = img ? int(img - data->images) : -1;
+                if (t.sampler) {
+                    p.tex.magFilter = uint32_t(t.sampler->mag_filter);
+                    p.tex.minFilter = uint32_t(t.sampler->min_filter);
+                    p.tex.wrapS = uint32_t(t.sampler->wrap_s);
+                    p.tex.wrapT = uint32_t(t.sampler->wrap_t);
+                }
+                int k = v + 1;
+                for (int n = 0; n < tok[v].size; ++n) {
+                    const String name = str(k);
+                    const int w = k + 1;
+                    k = skip(w);
+                    if (name == "index") { continue; }
+                    if (name == "texCoord" && isNumber(w)) { p.tex.texCoord = uint32_t(num(w)); continue; }
+                    if (name == "extensions" && tok[w].type == JSMN_OBJECT) {
+                        int e = w + 1;
+                        for (int m = 0; m < tok[w].size; ++m) {
+                            const String ext = str(e);
+                            const int o = e + 1;
+                            if (ext == "KHR_texture_transform" && tok[o].type == JSMN_OBJECT) {
+                                p.tex.transform = true;
+                                const int off = find(o, "offset"), rot = find(o, "rotation"), sc = find(o, "scale"), tc = find(o, "texCoord");
+                                if (off >= 0 && tok[off].type == JSMN_ARRAY && tok[off].size == 2) { p.tex.offset[0] = num(off + 1); p.tex.offset[1] = num(off + 2); }
+                                if (rot >= 0 && isNumber(rot)) { p.tex.rotation = num(rot); }
+                                if (sc >= 0 && tok[sc].type == JSMN_ARRAY && tok[sc].size == 2) { p.tex.scale[0] = num(sc + 1); p.tex.scale[1] = num(sc + 2); }
+                                if (tc >= 0 && isNumber(tc)) { p.tex.transformTexCoord = int(num(tc)); }
+                            }
+                            else if (tok[o].type == JSMN_OBJECT) { walk(o, key + "." + ext + "."); }
+                            e = skip(o);
+                        }
+                        continue;
+                    }
+                    if (name == "extras") { Property x; x.key = key + ".extras"; x.type = uint32_t(MaterialValueType::STRING); x.s = raw(w); out->pushBack(std::move(x)); continue; }
+                    if (tok[w].type == JSMN_OBJECT) { walk(w, key + "." + name + "."); continue; }
+                    value(w, key + "." + name);
+                }
+                out->pushBack(std::move(p));
+            }
+        };
+
+        /// 이름 → 산출 이름(<번호>_<ASCII 소문자 접기>).
+        String outName(size_t index, const char* name) {
+            String r = String::number(index);
+            if (!name || !*name) { return r; }
+            String s;
+            for (const char* c = name; *c && s.size() < 48; ++c) {
+                char ch = *c;
+                if (ch >= 'A' && ch <= 'Z') { ch = char(ch - 'A' + 'a'); }
+                const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.';
+                s += ok ? ch : '_';
+            }
+            return r + "_" + s;
+        }
+
+        /// glTF 의 열·행렬(열 우선 16) → 이동·회전(쿼터니언)·크기. glTF 는 기울임 없는 TRS 만 허용합니다.
+        void decompose(const float* m, float* t, float* q, float* s) {
+            t[0] = m[12]; t[1] = m[13]; t[2] = m[14];
+            float c[3][3];
+            for (int j = 0; j < 3; ++j) {
+                s[j] = std::sqrt(m[j * 4 + 0] * m[j * 4 + 0] + m[j * 4 + 1] * m[j * 4 + 1] + m[j * 4 + 2] * m[j * 4 + 2]);
+            }
+            const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
+            if (det < 0) { s[0] = -s[0]; }
+            for (int j = 0; j < 3; ++j) { for (int r = 0; r < 3; ++r) { c[j][r] = s[j] != 0 ? m[j * 4 + r] / s[j] : (r == j ? 1.0f : 0.0f); } }
+            // 열 c[j] 가 회전 행렬의 열. R(r, j) = c[j][r].
+            const float tr = c[0][0] + c[1][1] + c[2][2];
+            if (tr > 0) {
+                const float k = std::sqrt(tr + 1.0f) * 2.0f;
+                q[3] = 0.25f * k; q[0] = (c[1][2] - c[2][1]) / k; q[1] = (c[2][0] - c[0][2]) / k; q[2] = (c[0][1] - c[1][0]) / k;
+            }
+            else if (c[0][0] > c[1][1] && c[0][0] > c[2][2]) {
+                const float k = std::sqrt(1.0f + c[0][0] - c[1][1] - c[2][2]) * 2.0f;
+                q[3] = (c[1][2] - c[2][1]) / k; q[0] = 0.25f * k; q[1] = (c[1][0] + c[0][1]) / k; q[2] = (c[2][0] + c[0][2]) / k;
+            }
+            else if (c[1][1] > c[2][2]) {
+                const float k = std::sqrt(1.0f + c[1][1] - c[0][0] - c[2][2]) * 2.0f;
+                q[3] = (c[2][0] - c[0][2]) / k; q[0] = (c[1][0] + c[0][1]) / k; q[1] = 0.25f * k; q[2] = (c[2][1] + c[1][2]) / k;
+            }
+            else {
+                const float k = std::sqrt(1.0f + c[2][2] - c[0][0] - c[1][1]) * 2.0f;
+                q[3] = (c[0][1] - c[1][0]) / k; q[0] = (c[2][0] + c[0][2]) / k; q[1] = (c[2][1] + c[1][2]) / k; q[2] = 0.25f * k;
+            }
+        }
+
+        /// 산출 메시 하나가 담을 primitive 하나(+ 평탄화면 그 노드의 세계 행렬).
+        struct Instance {
+            const cgltf_primitive* prim = nullptr;
+            bool hasMatrix = false;
+            float matrix[16];
+        };
+        struct OutMesh {
+            String name;
+            Array<Instance> instances;
+        };
+
+        /// cgltf 의 파일 걸이 → 앱 읽기 콜백. 바깥 버퍼(glTF 파일 기준 상대 경로, cgltf 가 퍼센트를 풂)만 이 길로 옵니다.
+        struct ReadContext {
+            GltfReadFile read;
+            void* user;
+        };
+        cgltf_result readBuffer(const cgltf_memory_options*, const cgltf_file_options* file, const char* path, cgltf_size* size, void** data) {
+            const ReadContext* c = (const ReadContext*)file->user_data;
+            Array<uint8_t> bytes;
+            if (!c->read || !c->read(c->user, StringView(path, std::strlen(path)), &bytes)) { return cgltf_result_file_not_found; }
+            // 버퍼 길이가 주어지면 그만큼만(cgltf 기본 읽기와 같음).
+            const size_t want = size && *size ? size_t(*size) : bytes.size();
+            if (bytes.size() < want) { return cgltf_result_io_error; }
+            void* p = std::malloc(want ? want : 1);
+            if (!p) { return cgltf_result_out_of_memory; }
+            if (want) { std::memcpy(p, bytes.data(), want); }
+            if (size) { *size = want; }
+            *data = p;
+            return cgltf_result_success;
+        }
+        void releaseBuffer(const cgltf_memory_options*, const cgltf_file_options*, void* data) { std::free(data); }
+    }
+
+    bool bakeGltf(const uint8_t* bytes, size_t size, const GltfBakeOptions& args, GltfBakeResult* out) {
+        out->textures.clear();
+        out->files.clear();
+        out->warnings.clear();
+        out->error.clear();
+        if (!args.profile) { out->error = "기술(profile)이 없습니다"; return false; }
+        const GltfBakeProfile& prof = *args.profile;
+        const Map<String, bool>& textureKeys = prof.textures;
+        const Set<String>& valueKeys = prof.values;
+        const Set<String>& alphaModes = prof.alpha;
+        const bool doubleSided = prof.doubleSided;
+        const Array<GltfVertexElement>& profile = prof.vertex;
+        bool needNormal = false, needTangent = false, hasPosition = false;
+        for (const GltfVertexElement& v : profile) {
+            if (v.semantic == uint32_t(VertexSemantic::NORMAL)) { needNormal = true; }
+            if (v.semantic == uint32_t(VertexSemantic::TANGENT)) { needTangent = true; needNormal = true; }
+            if (v.semantic == uint32_t(VertexSemantic::POSITION)) {
+                hasPosition = true;
+                if (!(v.type == VT_F32 && v.components == 3)) { out->error = "POSITION 은 F32x3 만 받습니다"; return false; }
+            }
+        }
+        if (!hasPosition) { out->error = "정점 꼴에 POSITION 이 없습니다"; return false; }
+        const String path = String(args.path.data(), args.path.size());
+        const String stem = String(args.name.data(), args.name.size());
+
+        // ---- glTF
+        cgltf_options options{};
+        ReadContext readContext{ args.read, args.readUser };
+        options.file.read = readBuffer;
+        options.file.release = releaseBuffer;
+        options.file.user_data = &readContext;
+        cgltf_data* data = nullptr;
+        if (cgltf_parse(&options, bytes, size, &data) != cgltf_result_success) { out->error = "glTF 를 읽을 수 없습니다"; return false; }
+        struct Free { cgltf_data* d; ~Free() { cgltf_free(d); } } freeData{ data };
+        // 기준 경로 "" → 바깥 버퍼 경로는 URI 그대로(읽기 콜백이 glTF 파일 기준으로 풂).
+        if (cgltf_load_buffers(&options, data, "") != cgltf_result_success) { out->error = "버퍼를 읽을 수 없습니다"; return false; }
+        if (cgltf_validate(data) != cgltf_result_success) { out->error = "glTF 검사 실패"; return false; }
+        for (size_t i = 0; i < data->extensions_required_count; ++i) {
+            const String e = data->extensions_required[i];
+            if (e != "KHR_texture_transform" && e != "KHR_materials_emissive_strength" && e != "KHR_mesh_quantization") {
+                out->error = "받지 않는 필수 확장: " + e;
+                return false;
+            }
+        }
+        Array<String>& warnings = out->warnings;
+
+        // ---- 머티리얼: JSON 을 걸어 속성 표로
+        Array<jsmntok_t> tokens;
+        {
+            jsmn_parser parser; jsmn_init(&parser);
+            const int count = jsmn_parse(&parser, data->json, data->json_size, nullptr, 0);
+            if (count <= 0) { out->error = "JSON 토큰을 셀 수 없습니다"; return false; }
+            tokens.resize(size_t(count));
+            jsmn_init(&parser);
+            if (jsmn_parse(&parser, data->json, data->json_size, tokens.data(), tokens.size()) != count) { out->error = "JSON 읽기 실패"; return false; }
+        }
+        MaterialWalker walker;
+        walker.js = data->json; walker.tok = tokens.data(); walker.data = data; walker.warnings = &warnings;
+        const int materialsTok = walker.find(0, "materials");
+        Array<String> materialPaths(data->materials_count);
+        Map<Pair<int, bool>, String> texturePaths;   // (이미지, sRGB) → 가상 경로
+        bool needDefaultMaterial = false;
+        for (size_t mi = 0; mi < data->meshes_count; ++mi) {
+            for (size_t pi = 0; pi < data->meshes[mi].primitives_count; ++pi) { if (!data->meshes[mi].primitives[pi].material) { needDefaultMaterial = true; } }
+        }
+        Array<Array<Property>> materialProps(data->materials_count);
+        if (materialsTok >= 0) {
+            if (tokens[size_t(materialsTok)].type != JSMN_ARRAY || size_t(tokens[size_t(materialsTok)].size) != data->materials_count) {
+                out->error = "materials 배열이 cgltf 와 다릅니다"; return false;
+            }
+            int k = materialsTok + 1;
+            for (size_t i = 0; i < data->materials_count; ++i) {
+                walker.out = &materialProps[i];
+                if (tokens[size_t(k)].type == JSMN_OBJECT) { walker.walk(k, ""); }
+                k = walker.skip(k);
+            }
+        }
+        for (size_t i = 0; i < data->materials_count; ++i) {
+            const String name = outName(i, data->materials[i].name);
+            materialPaths[i] = path + "/materials/" + name;
+            Array<Property>& props = materialProps[i];
+            yr::sort(props.begin(), props.end(), [](const Property& a, const Property& b) { return a.key < b.key; });
+            for (size_t j = 1; j < props.size(); ++j) {
+                if (props[j].key == props[j - 1].key) { out->error = "머티리얼 " + name + " 에 같은 키가 둘: " + props[j].key; return false; }
+            }
+            for (const Property& p : props) {
+                if (p.type == uint32_t(MaterialValueType::TEXTURE)) {
+                    const auto t = textureKeys.locate(p.key);
+                    if (t != textureKeys.end() && p.tex.image >= 0) { texturePaths.tryEmplace(Pair<int, bool>{ p.tex.image, t->second }); }
+                    else if (t == textureKeys.end()) { warnings.pushBack("머티리얼 " + name + ": 기술이 쓰지 않는 텍스처라 굽지 않음: " + p.key); }
+                    else { warnings.pushBack("머티리얼 " + name + ": 이미지가 없는 텍스처: " + p.key); }
+                }
+                else if (p.key == "alphaMode" && !alphaModes.contains(p.s)) { warnings.pushBack("머티리얼 " + name + ": 기술이 받지 않는 알파 꼴 " + p.s); }
+                else if (p.key == "doubleSided" && p.i && !doubleSided) { warnings.pushBack("머티리얼 " + name + ": 기술이 양면을 받지 않음"); }
+                else if (p.type != uint32_t(MaterialValueType::STRING) && !valueKeys.contains(p.key)) { warnings.pushBack("머티리얼 " + name + ": 기술이 쓰지 않는 값(표에는 담음): " + p.key); }
+            }
+        }
+
+        // ---- 텍스처 목록(원본 바이트 또는 바깥 URI — 굽기는 부른 쪽)
+        for (auto& t : texturePaths) {
+            const int ii = t.first.first;
+            const bool srgb = t.first.second;
+            const cgltf_image& img = data->images[ii];
+            GltfBakeTexture tex;
+            tex.image = ii;
+            tex.srgb = srgb;
+            tex.name = outName(size_t(ii), img.name) + (srgb ? "_srgb" : "_linear");
+            t.second = path + "/textures/" + tex.name;
+            tex.path = t.second.clone();
+            tex.extension = ".png";
+            if (img.mime_type && std::strcmp(img.mime_type, "image/jpeg") == 0) { tex.extension = ".jpg"; }
+            if (img.uri && std::strncmp(img.uri, "data:", 5) != 0) {
+                String u = img.uri; cgltf_decode_uri(&u[0]); u.resize(std::strlen(u.cStr()));
+                tex.uri = std::move(u);
+            }
+            else if (img.uri) {
+                const char* comma = std::strstr(img.uri, ";base64,");
+                if (!comma) { out->error = "base64 가 아닌 data URI 이미지 " + String::number(size_t(ii)); return false; }
+                if (std::strncmp(img.uri, "data:image/jpeg", 15) == 0) { tex.extension = ".jpg"; }
+                const char* b64 = comma + 8;
+                const size_t len = std::strlen(b64);
+                size_t bsize = len / 4 * 3;
+                if (len >= 1 && b64[len - 1] == '=') { --bsize; }
+                if (len >= 2 && b64[len - 2] == '=') { --bsize; }
+                void* decoded = nullptr;
+                if (cgltf_load_buffer_base64(&options, bsize, b64, &decoded) != cgltf_result_success) { out->error = "이미지 " + String::number(size_t(ii)) + " base64 풀기 실패"; return false; }
+                tex.bytes.assign((const uint8_t*)decoded, bsize);
+                std::free(decoded);
+            }
+            else if (img.buffer_view && img.buffer_view->buffer->data) {
+                const uint8_t* p = (const uint8_t*)img.buffer_view->buffer->data + img.buffer_view->offset;
+                tex.bytes.assign(p, img.buffer_view->size);
+            }
+            else { out->error = "이미지 " + String::number(size_t(ii)) + " 의 자료가 없습니다"; return false; }
+            out->textures.pushBack(std::move(tex));
+        }
+
+        // ---- 머티리얼 쓰기
+        auto writeMaterial = [&](const Array<Property>& props, const String& name, const String& vpath) {
+            ByteWriter w;
+            StringPool strings;
+            Array<MaterialFileProperty> fileProps;
+            Array<MaterialFileTexture> fileTex;
+            for (const Property& p : props) {
+                MaterialFileProperty fp{};
+                strings.add(p.key, &fp.keyOffset, &fp.keyLength);
+                fp.type = p.type;
+                if (p.type <= uint32_t(MaterialValueType::VEC4)) { std::memcpy(fp.value, p.f, sizeof(fp.value)); }
+                else if (p.type == uint32_t(MaterialValueType::INT) || p.type == uint32_t(MaterialValueType::BOOL)) { fp.value[0] = uint32_t(p.i); }
+                else if (p.type == uint32_t(MaterialValueType::STRING)) { strings.add(p.s, &fp.value[0], &fp.value[1]); }
+                else if (p.type == uint32_t(MaterialValueType::TEXTURE)) {
+                    MaterialFileTexture t{};
+                    const auto key = textureKeys.locate(p.key);
+                    if (key != textureKeys.end() && p.tex.image >= 0) {
+                        const String& vp = *texturePaths.find(Pair<int, bool>{ p.tex.image, key->second });
+                        strings.add(vp, &t.pathOffset, &t.pathLength);
+                        t.flags |= MATERIAL_TEXTURE_BAKED | (key->second ? MATERIAL_TEXTURE_SRGB : 0u);
+                    }
+                    else { t.pathOffset = uint32_t(strings.chars.size()); }
+                    String source = "image " + String::number(p.tex.image);
+                    if (p.tex.image >= 0) {
+                        const cgltf_image& img = data->images[p.tex.image];
+                        if (img.uri && std::strncmp(img.uri, "data:", 5) != 0) { source = img.uri; }
+                        else if (img.name && *img.name) { source = img.name; }
+                    }
+                    strings.add(source, &t.sourceOffset, &t.sourceLength);
+                    t.texCoord = p.tex.texCoord;
+                    t.magFilter = p.tex.magFilter; t.minFilter = p.tex.minFilter;
+                    t.wrapS = p.tex.wrapS ? p.tex.wrapS : uint32_t(MATERIAL_WRAP_REPEAT);
+                    t.wrapT = p.tex.wrapT ? p.tex.wrapT : uint32_t(MATERIAL_WRAP_REPEAT);
+                    if (p.tex.transform) { t.flags |= MATERIAL_TEXTURE_TRANSFORM; }
+                    t.offset[0] = p.tex.offset[0]; t.offset[1] = p.tex.offset[1];
+                    t.rotation = p.tex.rotation;
+                    t.scale[0] = p.tex.scale[0]; t.scale[1] = p.tex.scale[1];
+                    t.transformTexCoord = p.tex.transformTexCoord >= 0 ? uint32_t(p.tex.transformTexCoord) : p.tex.texCoord;
+                    fp.value[0] = uint32_t(fileTex.size());
+                    fileTex.pushBack(t);
+                }
+                fileProps.pushBack(fp);
+            }
+            MaterialFileHeader h{};
+            h.magic = MATERIAL_FILE_MAGIC; h.version = MATERIAL_FILE_VERSION;
+            h.propertyCount = uint32_t(fileProps.size()); h.textureCount = uint32_t(fileTex.size()); h.stringBytes = uint32_t(strings.chars.size());
+            w.put(&h, sizeof(h));
+            w.put(fileProps.data(), fileProps.size() * sizeof(MaterialFileProperty));
+            w.put(fileTex.data(), fileTex.size() * sizeof(MaterialFileTexture));
+            w.put(strings.chars.data(), strings.chars.size());
+            w.pad4();
+            GltfBakeFile f;
+            f.kind = GltfBakeKind::MATERIAL;
+            f.path = vpath.clone();
+            f.file = "materials/" + name + ".yrmat";
+            f.bytes = std::move(w.bytes);
+            out->files.pushBack(std::move(f));
+        };
+        for (size_t i = 0; i < data->materials_count; ++i) {
+            writeMaterial(materialProps[i], outName(i, data->materials[i].name), materialPaths[i]);
+        }
+        const String defaultMaterialPath = path + "/materials/default";
+        if (needDefaultMaterial) { writeMaterial({}, "default", defaultMaterialPath); }
+
+        // ---- 산출 메시 목록
+        Array<OutMesh> outMeshes;
+        Array<const cgltf_node*> sceneRoots;
+        {
+            const cgltf_scene* scene = data->scene ? data->scene : (data->scenes_count ? &data->scenes[0] : nullptr);
+            if (scene) { for (size_t i = 0; i < scene->nodes_count; ++i) { sceneRoots.pushBack(scene->nodes[i]); } }
+            else { for (size_t i = 0; i < data->nodes_count; ++i) { if (!data->nodes[i].parent) { sceneRoots.pushBack(&data->nodes[i]); } } }
+        }
+        if (args.flatten) {
+            OutMesh m;
+            m.name = stem.clone();
+            Array<const cgltf_node*> stack;
+            for (size_t i = sceneRoots.size(); i-- > 0;) { stack.pushBack(sceneRoots[i]); }
+            while (!stack.empty()) {
+                const cgltf_node* n = stack.back(); stack.popBack();
+                if (n->mesh) {
+                    for (size_t p = 0; p < n->mesh->primitives_count; ++p) {
+                        Instance inst;
+                        inst.prim = &n->mesh->primitives[p];
+                        inst.hasMatrix = true;
+                        cgltf_node_transform_world(n, inst.matrix);
+                        m.instances.pushBack(inst);
+                    }
+                }
+                for (size_t c = n->children_count; c-- > 0;) { stack.pushBack(n->children[c]); }
+            }
+            outMeshes.pushBack(std::move(m));
+        }
+        else {
+            for (size_t i = 0; i < data->meshes_count; ++i) {
+                OutMesh m;
+                m.name = outName(i, data->meshes[i].name);
+                for (size_t p = 0; p < data->meshes[i].primitives_count; ++p) { Instance inst; inst.prim = &data->meshes[i].primitives[p]; m.instances.pushBack(inst); }
+                outMeshes.pushBack(std::move(m));
+            }
+        }
+
+        // ---- 메시 굽기
+        Array<Array<String>> meshSlots(outMeshes.size());   // 메시마다 칸 → 머티리얼 경로
+        Array<String> meshPaths(outMeshes.size());
+        for (size_t om = 0; om < outMeshes.size(); ++om) {
+            const OutMesh& mesh = outMeshes[om];
+            Array<GltfBakeVertex> vtx;
+            Array<uint32_t> idx;
+            Array<GltfBakePart> parts;
+            Array<const cgltf_material*> slotMaterials;
+            for (const Instance& inst : mesh.instances) {
+                const cgltf_primitive& prim = *inst.prim;
+                if (prim.type != cgltf_primitive_type_triangles && prim.type != cgltf_primitive_type_triangle_strip && prim.type != cgltf_primitive_type_triangle_fan) {
+                    out->error = "메시 " + mesh.name + ": 삼각형이 아닌 primitive(점·선)는 받지 않습니다";
+                    return false;
+                }
+                if (prim.has_draco_mesh_compression) { out->error = "Draco 압축은 받지 않습니다"; return false; }
+                const cgltf_accessor* acc[8] = {};
+                for (size_t a = 0; a < prim.attributes_count; ++a) {
+                    const cgltf_attribute& at = prim.attributes[a];
+                    if (at.type == cgltf_attribute_type_position && at.index == 0) { acc[0] = at.data; }
+                    else if (at.type == cgltf_attribute_type_normal && at.index == 0) { acc[1] = at.data; }
+                    else if (at.type == cgltf_attribute_type_tangent && at.index == 0) { acc[2] = at.data; }
+                    else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) { acc[3] = at.data; }
+                    else if (at.type == cgltf_attribute_type_texcoord && at.index == 1) { acc[4] = at.data; }
+                    else if (at.type == cgltf_attribute_type_color && at.index == 0) { acc[5] = at.data; }
+                    else if (at.type == cgltf_attribute_type_joints && at.index == 0) { acc[6] = at.data; }
+                    else if (at.type == cgltf_attribute_type_weights && at.index == 0) { acc[7] = at.data; }
+                }
+                if (!acc[0]) { out->error = "메시 " + mesh.name + ": POSITION 이 없는 primitive"; return false; }
+                const size_t count = acc[0]->count;
+                Array<GltfBakeVertex> pv(count);
+                for (GltfBakeVertex& v : pv) {
+                    std::memset(&v, 0, sizeof(v));
+                    v.col[0] = v.col[1] = v.col[2] = v.col[3] = 1.0f;
+                }
+                const size_t comps[8] = { 3, 3, 4, 2, 2, 4, 4, 4 };
+                for (int a = 0; a < 8; ++a) {
+                    if (!acc[a]) { continue; }
+                    if (acc[a]->count != count) { out->error = "메시 " + mesh.name + ": 속성 개수가 POSITION 과 다릅니다"; return false; }
+                    const size_t n = cgltf_num_components(acc[a]->type);
+                    Array<float> f(count * n);
+                    if (cgltf_accessor_unpack_floats(acc[a], f.data(), f.size()) != f.size()) { out->error = "메시 " + mesh.name + ": 접근자 풀기 실패"; return false; }
+                    for (size_t i = 0; i < count; ++i) {
+                        float* dst = a == 0 ? pv[i].pos : a == 1 ? pv[i].nrm : a == 2 ? pv[i].tan : a == 3 ? pv[i].uv0 : a == 4 ? pv[i].uv1 : a == 5 ? pv[i].col : a == 6 ? pv[i].jnt : pv[i].wgt;
+                        for (size_t c = 0; c < yr::min(n, comps[a]); ++c) { dst[c] = f[i * n + c]; }
+                    }
+                }
+                // 인덱스(없으면 차례), strip·fan 은 목록으로
+                Array<uint32_t> src;
+                const size_t ic = prim.indices ? prim.indices->count : count;
+                src.resize(ic);
+                for (size_t i = 0; i < ic; ++i) { src[i] = prim.indices ? uint32_t(cgltf_accessor_read_index(prim.indices, i)) : uint32_t(i); }
+                Array<uint32_t> pi;
+                if (prim.type == cgltf_primitive_type_triangles) { pi = std::move(src); pi.resize(pi.size() / 3 * 3); }
+                else if (prim.type == cgltf_primitive_type_triangle_strip) {
+                    for (size_t i = 0; i + 2 < src.size(); ++i) {
+                        if (i % 2 == 0) { pi.pushBack(src[i]); pi.pushBack(src[i + 1]); pi.pushBack(src[i + 2]); }
+                        else { pi.pushBack(src[i + 1]); pi.pushBack(src[i]); pi.pushBack(src[i + 2]); }
+                    }
+                }
+                else {
+                    for (size_t i = 1; i + 1 < src.size(); ++i) { pi.pushBack(src[i]); pi.pushBack(src[i + 1]); pi.pushBack(src[0]); }
+                }
+                for (uint32_t i : pi) { if (i >= count) { out->error = "메시 " + mesh.name + ": 인덱스가 정점 밖"; return false; } }
+                // 없는 법선·접선: 모서리로 풀어 만들고 다시 잇기
+                const bool makeNormal = needNormal && !acc[1];
+                int tangentUv = 0;
+                if (prim.material && prim.material->normal_texture.texture) { tangentUv = prim.material->normal_texture.texcoord == 1 ? 1 : 0; }
+                const bool makeTangent = needTangent && !acc[2] && acc[tangentUv == 1 ? 4 : 3] != nullptr;
+                if (makeNormal || makeTangent) {
+                    Array<GltfBakeVertex> corners(pi.size());
+                    for (size_t i = 0; i < pi.size(); ++i) { corners[i] = pv[pi[i]]; }
+                    if (makeNormal) {
+                        for (size_t t = 0; t + 2 < corners.size(); t += 3) {
+                            const float* p0 = corners[t].pos; const float* p1 = corners[t + 1].pos; const float* p2 = corners[t + 2].pos;
+                            const float e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] }, e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+                            float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+                            const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                            if (l > 0) { n[0] /= l; n[1] /= l; n[2] /= l; }
+                            for (int c = 0; c < 3; ++c) { std::memcpy(corners[t + c].nrm, n, sizeof(n)); }
+                        }
+                    }
+                    if (makeTangent) {
+                        MikkCorners mc{ &corners, tangentUv };
+                        SMikkTSpaceInterface mi{};
+                        mi.m_getNumFaces = [](const SMikkTSpaceContext* c) { return int(((MikkCorners*)c->m_pUserData)->corners->size() / 3); };
+                        mi.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, const int) { return 3; };
+                        mi.m_getPosition = [](const SMikkTSpaceContext* c, float o[], const int f, const int v) {
+                            std::memcpy(o, (*((MikkCorners*)c->m_pUserData)->corners)[size_t(f) * 3 + size_t(v)].pos, 12);
+                        };
+                        mi.m_getNormal = [](const SMikkTSpaceContext* c, float o[], const int f, const int v) {
+                            std::memcpy(o, (*((MikkCorners*)c->m_pUserData)->corners)[size_t(f) * 3 + size_t(v)].nrm, 12);
+                        };
+                        mi.m_getTexCoord = [](const SMikkTSpaceContext* c, float o[], const int f, const int v) {
+                            const MikkCorners* m = (const MikkCorners*)c->m_pUserData;
+                            const GltfBakeVertex& x = (*m->corners)[size_t(f) * 3 + size_t(v)];
+                            // MikkTSpace 는 v 가 위(OpenGL), glTF 는 v 가 아래라 v 를 뒤집어 줍니다(그러지 않으면 종법선 부호가 반대).
+                            const float* uv = m->uvSet == 1 ? x.uv1 : x.uv0;
+                            o[0] = uv[0];
+                            o[1] = 1.0f - uv[1];
+                        };
+                        mi.m_setTSpaceBasic = [](const SMikkTSpaceContext* c, const float t[], const float sign, const int f, const int v) {
+                            GltfBakeVertex& x = (*((MikkCorners*)c->m_pUserData)->corners)[size_t(f) * 3 + size_t(v)];
+                            x.tan[0] = t[0]; x.tan[1] = t[1]; x.tan[2] = t[2]; x.tan[3] = sign;
+                        };
+                        SMikkTSpaceContext ctx{ &mi, &mc };
+                        if (!genTangSpaceDefault(&ctx)) { out->error = "메시 " + mesh.name + ": MikkTSpace 실패"; return false; }
+                    }
+                    Array<uint32_t> remap(corners.size());
+                    const size_t unique = meshopt_generateVertexRemap(remap.data(), nullptr, corners.size(), corners.data(), corners.size(), sizeof(GltfBakeVertex));
+                    pv.resize(unique);
+                    meshopt_remapVertexBuffer(pv.data(), corners.data(), corners.size(), sizeof(GltfBakeVertex), remap.data());
+                    pi.assign(remap.data(), remap.size());
+                }
+                // 평탄화: 세계 변환(glTF 좌표에서)
+                if (inst.hasMatrix) {
+                    const float* m = inst.matrix;
+                    const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
+                    // 법선 행렬 = 역전치 3×3 의 수반(크기는 정규화로 지움).
+                    const float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], k = m[10];
+                    const float nm[9] = { e * k - f * h, f * g - d * k, d * h - e * g, c * h - b * k, a * k - c * g, b * g - a * h, b * f - c * e, c * d - a * f, a * e - b * d };
+                    for (GltfBakeVertex& v : pv) {
+                        const float p[3] = { v.pos[0], v.pos[1], v.pos[2] };
+                        for (int r = 0; r < 3; ++r) { v.pos[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]; }
+                        const float n[3] = { v.nrm[0], v.nrm[1], v.nrm[2] };
+                        for (int r = 0; r < 3; ++r) { v.nrm[r] = nm[r * 3] * n[0] + nm[r * 3 + 1] * n[1] + nm[r * 3 + 2] * n[2]; }
+                        if (det < 0) { for (int r = 0; r < 3; ++r) { v.nrm[r] = -v.nrm[r]; } }
+                        const float t[3] = { v.tan[0], v.tan[1], v.tan[2] };
+                        for (int r = 0; r < 3; ++r) { v.tan[r] = m[r] * t[0] + m[4 + r] * t[1] + m[8 + r] * t[2]; }
+                        float ln = std::sqrt(v.nrm[0] * v.nrm[0] + v.nrm[1] * v.nrm[1] + v.nrm[2] * v.nrm[2]);
+                        if (ln > 0) { for (int r = 0; r < 3; ++r) { v.nrm[r] /= ln; } }
+                        float lt = std::sqrt(v.tan[0] * v.tan[0] + v.tan[1] * v.tan[1] + v.tan[2] * v.tan[2]);
+                        if (lt > 0) { for (int r = 0; r < 3; ++r) { v.tan[r] /= lt; } }
+                        if (det < 0) { v.tan[3] = -v.tan[3]; }
+                    }
+                    if (det < 0) { for (size_t t = 0; t + 2 < pi.size(); t += 3) { std::swap(pi[t + 1], pi[t + 2]); } }
+                }
+                // Z 뒤집기 + 배율. 거울 변환은 화면에서 본 감김을 바꾸지 않으므로(glTF 반시계 앞면이 그대로 반시계), 엔진 앞면(시계)이
+                // 되게 삼각형마다 두 꼭짓점을 맞바꿉니다(머리 주석 "좌표").
+                for (GltfBakeVertex& v : pv) {
+                    v.pos[2] = -v.pos[2];
+                    for (int r = 0; r < 3; ++r) { v.pos[r] *= args.scale; }
+                    v.nrm[2] = -v.nrm[2];
+                    v.tan[2] = -v.tan[2];
+                    v.tan[3] = -v.tan[3];
+                }
+                for (size_t t = 0; t + 2 < pi.size(); t += 3) { std::swap(pi[t + 1], pi[t + 2]); }
+                // 이어 붙이기
+                const uint32_t base = uint32_t(vtx.size());
+                vtx.insert(vtx.end(), pv.begin(), pv.end());
+                GltfBakePart part{ uint32_t(idx.size()), uint32_t(pi.size()), 0 };
+                for (uint32_t i : pi) { idx.pushBack(base + i); }
+                const auto found = yr::find(slotMaterials.begin(), slotMaterials.end(), prim.material);
+                part.slot = uint32_t(found - slotMaterials.begin());
+                if (found == slotMaterials.end()) { slotMaterials.pushBack(prim.material); }
+                parts.pushBack(part);
+            }
+            if (parts.empty()) { warnings.pushBack("메시 " + mesh.name + ": primitive 가 없어 내지 않음"); continue; }
+            if (vtx.empty() || idx.empty()) { out->error = "메시 " + mesh.name + ": 삼각형이 없습니다"; return false; }
+
+            // ---- 걸이(도구: 순서 최적화·LOD)
+            const uint32_t partCount = uint32_t(parts.size());
+            Array<GltfBakePart> lodParts(parts.clone());          // 단계 × 부분
+            Array<float> lodErrors(1, 0.0f);
+            if (args.meshHook && !args.meshHook(args.hookUser, mesh.name, &vtx, &idx, parts, &lodParts, &lodErrors, &out->error)) { return false; }
+            const uint32_t lods = uint32_t(lodErrors.size());
+            if (lodParts.size() != size_t(lods) * partCount) { out->error = "메시 " + mesh.name + ": 걸이가 낸 LOD 부분 수가 맞지 않습니다"; return false; }
+
+            // ---- 정점 꼴
+            Array<GltfVertexElement> layout = profile.clone();
+            Array<uint32_t> offsets(layout.size());
+            uint32_t stride = 0;
+            if (!args.cpuOnly) {
+                for (GltfVertexElement& e : layout) {
+                    // 부호 없는 정규화 칸에 [0, 1] 밖 값이 있으면 그 칸만 F32 로.
+                    if (e.normalized && (e.type == VT_U8 || e.type == VT_U16)) {
+                        bool inside = true;
+                        for (const GltfBakeVertex& v : vtx) {
+                            const float* s = e.semantic == 3 ? v.uv0 : e.semantic == 4 ? v.uv1 : e.semantic == 5 ? v.col : e.semantic == 7 ? v.wgt : nullptr;
+                            if (!s) { continue; }
+                            for (uint32_t c = 0; c < e.components; ++c) { inside = inside && s[c] >= 0.0f && s[c] <= 1.0f; }
+                        }
+                        if (!inside) {
+                            warnings.pushBack("메시 " + mesh.name + ": 정규화 칸이 [0, 1] 밖이라 F32 로 남김(의미 " + String::number(e.semantic) + ")");
+                            e.type = VT_F32; e.normalized = false;
+                        }
+                    }
+                }
+                for (size_t i = 0; i < layout.size(); ++i) {
+                    const uint32_t scalar = (layout[i].type == VT_F32 || layout[i].type == VT_I32 || layout[i].type == VT_U32) ? 4 : (layout[i].type == VT_I16 || layout[i].type == VT_U16) ? 2 : 1;
+                    offsets[i] = stride;
+                    stride += (scalar * layout[i].components + 3) / 4 * 4;
+                }
+            }
+            const uint32_t vcount = uint32_t(vtx.size());
+            const uint32_t indexSize = (args.cpuOnly || args.index32 || vcount >= 65536) ? 4 : 2;
+
+            // ---- 경계
+            auto partBounds = [&](uint32_t first, uint32_t count) {
+                BoundsBuilder b;
+                for (uint32_t i = first; i < first + count; ++i) { b.add(vtx[idx[i]].pos); }
+                float r2 = 0;
+                for (uint32_t i = first; i < first + count; ++i) { b.radius(vtx[idx[i]].pos, &r2); }
+                return b.finish(r2);
+            };
+            BoundsBuilder all;
+            for (const GltfBakePart& p : parts) { for (uint32_t i = p.first; i < p.first + p.count; ++i) { all.add(vtx[idx[i]].pos); } }
+            float allR2 = 0;
+            for (const GltfBakePart& p : parts) { for (uint32_t i = p.first; i < p.first + p.count; ++i) { all.radius(vtx[idx[i]].pos, &allR2); } }
+
+            // ---- 쓰기
+            MeshFileHeader h{};
+            h.magic = MESH_FILE_MAGIC; h.version = MESH_FILE_VERSION;
+            h.flags = (args.cpuOnly ? 0u : uint32_t(MESH_FILE_GPU)) | ((args.cpuOnly || args.cpuCopy) ? uint32_t(MESH_FILE_CPU_COPY) : 0u);
+            h.vertexCount = vcount;
+            h.vertexStride = stride;
+            h.attributeCount = args.cpuOnly ? 0 : uint32_t(layout.size());
+            h.positionOffset = 0;
+            h.positionFormat = POSITION_FLOAT3;
+            for (size_t i = 0; i < layout.size(); ++i) { if (layout[i].semantic == 0) { h.positionOffset = offsets[i]; } }
+            if (args.cpuOnly) { h.positionOffset = 0; }
+            h.indexCount = uint32_t(idx.size());
+            h.indexSize = indexSize;
+            h.partCount = partCount;
+            h.lodCount = lods;
+            h.materialSlotCount = uint32_t(slotMaterials.size());
+            h.bounds = all.finish(allR2);
+            ByteWriter w;
+            w.put(&h, sizeof(h));
+            if (!args.cpuOnly) {
+                for (size_t i = 0; i < layout.size(); ++i) {
+                    MeshFileAttribute a{ layout[i].semantic, layout[i].type, layout[i].components, layout[i].normalized ? 1u : 0u, offsets[i] };
+                    w.put(&a, sizeof(a));
+                }
+            }
+            for (uint32_t l = 0; l < lods; ++l) { MeshFileLod fl{ lodErrors[l], 0 }; w.put(&fl, sizeof(fl)); }
+            for (uint32_t l = 0; l < lods; ++l) {
+                for (uint32_t p = 0; p < partCount; ++p) {
+                    const GltfBakePart& lp = lodParts[size_t(l) * partCount + p];
+                    MeshFilePart fp{ lp.first, lp.count, lp.slot, 0, lp.count ? partBounds(lp.first, lp.count) : partBounds(parts[p].first, parts[p].count) };
+                    w.put(&fp, sizeof(fp));
+                }
+            }
+            if (!args.cpuOnly) {
+                Array<uint8_t> vb(size_t(vcount) * stride, 0);
+                for (uint32_t vi = 0; vi < vcount; ++vi) {
+                    const GltfBakeVertex& v = vtx[vi];
+                    for (size_t i = 0; i < layout.size(); ++i) {
+                        const GltfVertexElement& e = layout[i];
+                        const float* s = e.semantic == 0 ? v.pos : e.semantic == 1 ? v.nrm : e.semantic == 2 ? v.tan : e.semantic == 3 ? v.uv0 :
+                                         e.semantic == 4 ? v.uv1 : e.semantic == 5 ? v.col : e.semantic == 6 ? v.jnt : v.wgt;
+                        const uint32_t srcComps = e.semantic == 0 || e.semantic == 1 ? 3 : (e.semantic == 3 || e.semantic == 4) ? 2 : 4;
+                        uint8_t* dst = vb.data() + size_t(vi) * stride + offsets[i];
+                        for (uint32_t c = 0; c < e.components; ++c) {
+                            const float x = c < srcComps ? s[c] : 0.0f;
+                            if (e.type == VT_F32) { std::memcpy(dst + c * 4, &x, 4); }
+                            else if (e.type == VT_I16) { const int16_t q = int16_t(e.normalized ? meshopt_quantizeSnorm(x, 16) : int(std::lround(x))); std::memcpy(dst + c * 2, &q, 2); }
+                            else if (e.type == VT_U16) { const uint16_t q = uint16_t(e.normalized ? meshopt_quantizeUnorm(x, 16) : int(std::lround(x))); std::memcpy(dst + c * 2, &q, 2); }
+                            else if (e.type == VT_I8) { const int8_t q = int8_t(e.normalized ? meshopt_quantizeSnorm(x, 8) : int(std::lround(x))); std::memcpy(dst + c, &q, 1); }
+                            else if (e.type == VT_U8) { const uint8_t q = uint8_t(e.normalized ? meshopt_quantizeUnorm(x, 8) : int(std::lround(x))); std::memcpy(dst + c, &q, 1); }
+                            else if (e.type == VT_I32) { const int32_t q = int32_t(std::lround(x)); std::memcpy(dst + c * 4, &q, 4); }
+                            else if (e.type == VT_U32) { const uint32_t q = uint32_t(std::lround(x)); std::memcpy(dst + c * 4, &q, 4); }
+                        }
+                    }
+                }
+                w.put(vb.data(), vb.size());
+                if (indexSize == 2) { for (uint32_t i : idx) { const uint16_t s = uint16_t(i); w.put(&s, 2); } }
+                else { w.put(idx.data(), idx.size() * 4); }
+                w.pad4();
+            }
+            if (args.cpuOnly || args.cpuCopy) {
+                for (const GltfBakeVertex& v : vtx) { w.put(v.pos, 12); }
+                w.put(idx.data(), idx.size() * 4);
+            }
+            meshPaths[om] = path + "/meshes/" + mesh.name;
+            {
+                GltfBakeFile f;
+                f.kind = GltfBakeKind::MESH;
+                f.path = meshPaths[om].clone();
+                f.file = "meshes/" + mesh.name + ".yrmesh";
+                f.bytes = std::move(w.bytes);
+                out->files.pushBack(std::move(f));
+            }
+            for (const cgltf_material* m : slotMaterials) { meshSlots[om].pushBack(m ? materialPaths[size_t(m - data->materials)].clone() : defaultMaterialPath.clone()); }
+            if (args.noModel) {
+                String slots = "# 칸 → 머티리얼 경로(yr_gltf)\n";
+                for (size_t s = 0; s < meshSlots[om].size(); ++s) { slots += String::number(s) + " " + meshSlots[om][s] + "\n"; }
+                GltfBakeFile f;
+                f.kind = GltfBakeKind::SLOTS;
+                f.file = "meshes/" + mesh.name + ".slots";
+                f.bytes.assign((const uint8_t*)slots.data(), slots.size());
+                out->files.pushBack(std::move(f));
+            }
+        }
+
+        // ---- 모델
+        if (!args.noModel) {
+            StringPool strings;
+            Array<ModelFileMesh> fileMeshes;
+            Array<ModelFileSlot> fileSlots;
+            Array<ModelFileNode> fileNodes;
+            Array<uint32_t> meshEntry(outMeshes.size(), MODEL_FILE_NONE);
+            for (size_t m = 0; m < outMeshes.size(); ++m) {
+                if (meshPaths[m].empty()) { continue; }
+                ModelFileMesh fm{};
+                strings.add(meshPaths[m], &fm.pathOffset, &fm.pathLength);
+                fm.firstSlot = uint32_t(fileSlots.size());
+                fm.slotCount = uint32_t(meshSlots[m].size());
+                for (const String& s : meshSlots[m]) { ModelFileSlot fs{}; strings.add(s, &fs.pathOffset, &fs.pathLength); fileSlots.pushBack(fs); }
+                meshEntry[m] = uint32_t(fileMeshes.size());
+                fileMeshes.pushBack(fm);
+            }
+            struct Pending { const cgltf_node* node; uint32_t parent; };
+            Array<Pending> stack;
+            for (size_t i = sceneRoots.size(); i-- > 0;) { stack.pushBack(Pending{ sceneRoots[i], MODEL_FILE_NONE }); }
+            while (!stack.empty()) {
+                const Pending p = stack.back(); stack.popBack();
+                const cgltf_node* n = p.node;
+                ModelFileNode fn{};
+                strings.add(n->name ? n->name : "", &fn.nameOffset, &fn.nameLength);
+                fn.parent = p.parent;
+                fn.mesh = n->mesh ? meshEntry[size_t(n->mesh - data->meshes)] : MODEL_FILE_NONE;
+                if (n->has_matrix) { decompose(n->matrix, fn.translation, fn.rotation, fn.scale); }
+                else {
+                    for (int k = 0; k < 3; ++k) { fn.translation[k] = n->has_translation ? n->translation[k] : 0.0f; fn.scale[k] = n->has_scale ? n->scale[k] : 1.0f; }
+                    for (int k = 0; k < 4; ++k) { fn.rotation[k] = n->has_rotation ? n->rotation[k] : (k == 3 ? 1.0f : 0.0f); }
+                }
+                fn.translation[2] = -fn.translation[2];
+                for (int k = 0; k < 3; ++k) { fn.translation[k] *= args.scale; }
+                fn.rotation[0] = -fn.rotation[0];
+                fn.rotation[1] = -fn.rotation[1];
+                const uint32_t self = uint32_t(fileNodes.size());
+                fileNodes.pushBack(fn);
+                for (size_t c = n->children_count; c-- > 0;) { stack.pushBack(Pending{ n->children[c], self }); }
+            }
+            ModelFileHeader h{};
+            h.magic = MODEL_FILE_MAGIC; h.version = MODEL_FILE_VERSION;
+            h.meshCount = uint32_t(fileMeshes.size()); h.slotCount = uint32_t(fileSlots.size()); h.nodeCount = uint32_t(fileNodes.size());
+            h.stringBytes = uint32_t(strings.chars.size());
+            ByteWriter w;
+            w.put(&h, sizeof(h));
+            w.put(fileMeshes.data(), fileMeshes.size() * sizeof(ModelFileMesh));
+            w.put(fileSlots.data(), fileSlots.size() * sizeof(ModelFileSlot));
+            w.put(fileNodes.data(), fileNodes.size() * sizeof(ModelFileNode));
+            w.put(strings.chars.data(), strings.chars.size());
+            w.pad4();
+            GltfBakeFile f;
+            f.kind = GltfBakeKind::MODEL;
+            f.path = path.clone();
+            f.file = stem + ".yrmodel";
+            f.bytes = std::move(w.bytes);
+            out->files.pushBack(std::move(f));
+        }
+        return true;
+    }
+}

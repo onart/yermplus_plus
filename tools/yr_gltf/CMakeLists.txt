@@ -5,10 +5,10 @@ cmake_minimum_required(VERSION 3.21)
 #   cmake --build build/tools/yr_gltf --config Release
 # 산출물: build/tools/yr_gltf/bin/yr_gltf(.exe). 사용법은 yr_gltf.cpp 머리 주석.
 #
-# 외부 소스(externals/, 도구에만 링크하고 런타임에는 넣지 않음):
-#   cgltf          v1.15     glTF·glb 읽기(헤더 하나, 구현은 yr_gltf.cpp 에서).
-#   meshoptimizer  v1.3      순서 최적화·양자화·단순화(src/*.cpp).
-#   mikktspace     3e895b4   접선(릴리스가 없어 master 최신 커밋).
+# 변환은 엔진 모듈 src/scene/yr_gltf_import(spec-54 GL1)을 소스로 넣어 씁니다(런타임 가져오기와 같은 코드). 외부 소스(externals/):
+#   cgltf          v1.15     glTF·glb 읽기(헤더 하나, 구현은 yr_gltf_import.cpp 에서).
+#   meshoptimizer  v1.3      양자화·정점 다시 잇기(엔진 모듈) + 순서 최적화·단순화(이 도구의 메시 걸이)(src/*.cpp).
+#   mikktspace     3e895b4   접선(엔진 모듈, 릴리스가 없어 master 최신 커밋).
 # 텍스처는 KTX-Software 의 ktx(tools/ktx)를 부릅니다. 기본 경로는 저장소의 build/tools/ktx/bin 입니다(--ktx 로 바꿈).
 
 if(POLICY CMP0091)
@@ -62,6 +62,7 @@ endif()
 # ---------------------------------------------------------------- 도구
 add_executable(yr_gltf
     yr_gltf.cpp
+    ${YRGL_ROOT}/src/scene/yr_gltf_import.h ${YRGL_ROOT}/src/scene/yr_gltf_import.cpp
     ${YRGL_ROOT}/src/core/yr_mesh_format.h
     ${YRGL_ROOT}/src/core/yr_material_format.h
     ${YRGL_ROOT}/src/core/yr_model_format.h

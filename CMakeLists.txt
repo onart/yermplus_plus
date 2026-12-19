@@ -75,6 +75,9 @@ option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다."
 # DLL yerm_engine_<b>, 툴 ouroboros_<b>·호스트 yerm_host_<b>·게임 DLL(yr_add_game_dll)이 그것을 씁니다. GPU 시험 앱·게임마다 툴 exe 는
 # 정적 꼴에서만 만듭니다. Windows PC 개발만 — android·웹은 무시하고 늘 정적. 빌드 폴더는 프리셋 windows-dynamic-* 로 따로 둡니다.
 option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(동적 꼴, 저작도구가 게임 DLL 을 올림)." OFF)
+# glTF 가져오기 모듈(spec-54 GL, src/scene/yr_gltf_import). 엔진 소스는 앱마다 파일 단위로 들어가므로, 쓰지 않는 앱은 OFF 로 이 모듈과
+# cgltf·meshoptimizer·mikktspace 를 짓지도 링크하지도 않습니다.
+option(YERM_GLTF_IMPORT "glTF 가져오기 모듈(spec-54 GL)과 cgltf·meshoptimizer·mikktspace 를 짓습니다." ON)
 
 include(YrPlatform)
 include(YrExternals)

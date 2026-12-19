@@ -116,6 +116,32 @@ endif()
 set_target_properties(yr_lz4 PROPERTIES FOLDER "externals")
 add_library(yr::lz4 ALIAS yr_lz4)
 
+# ---------------------------------------------------------------- meshoptimizer·mikktspace (glTF 가져오기, YERM_GLTF_IMPORT)
+# meshoptimizer v1.3(Arseny Kapoulkine, MIT, src/*.cpp)·mikktspace 3e895b4(Morten S. Mikkelsen, zlib 꼴, master 최신 — 릴리스 없음).
+# 굽기 도구(tools/yr_gltf)와 같은 원본입니다. 엔진 모듈 src/scene/yr_gltf_import 가 양자화·정점 다시 잇기·접선에 씁니다
+# (cgltf 는 헤더 하나라 그 .cpp 에서 구현). 원본은 고치지 않고 경고는 끕니다.
+if(YERM_GLTF_IMPORT)
+    file(GLOB _meshopt_sources ${YR_EXTERNALS_DIR}/meshoptimizer/*.cpp)
+    add_library(yr_meshopt STATIC ${_meshopt_sources})
+    add_library(yr_mikk STATIC ${YR_EXTERNALS_DIR}/mikktspace/mikktspace.c)
+    foreach(t yr_meshopt yr_mikk)
+        if(MSVC)
+            target_compile_options(${t} PRIVATE /W0)
+        else()
+            target_compile_options(${t} PRIVATE -w)
+        endif()
+        set_target_properties(${t} PROPERTIES FOLDER "externals")
+    endforeach()
+    if(MSVC)
+        target_compile_options(yr_meshopt PRIVATE /EHs-c-)
+        target_compile_definitions(yr_meshopt PRIVATE _HAS_EXCEPTIONS=0)   # 엔진과 같게(예외 없음)
+    else()
+        target_compile_options(yr_meshopt PRIVATE -fno-exceptions)
+    endif()
+    add_library(yr::meshopt ALIAS yr_meshopt)
+    add_library(yr::mikk ALIAS yr_mikk)
+endif()
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")
