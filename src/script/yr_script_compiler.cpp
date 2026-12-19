@@ -312,6 +312,10 @@ namespace yr {
                 for (uint32_t l = 0; l < u_->lambdas.size(); l++) {
                     if (lambdaIndex_[l] != NONE) { compileLambda(l); }
                 }
+                // 해석 부품 기술(spec-51 JR5): 장 칸·초깃값 함수·수명 훅 번호
+                for (uint32_t d = 0; d < u_->decls.size(); d++) {
+                    if (u_->decls[d].kind == Decl::Kind::PART && declInfo_[d].ok) { partInfo(d); }
+                }
                 if (!ok_) { return false; }
                 String why;
                 if (!b_.finish(out, &why)) {
@@ -789,6 +793,86 @@ namespace yr {
                 }
                 bindParams(fn.params);
                 finishBody(fn.returnType, fn.body, fn.line);
+            }
+
+            /// 부품 d 의 기술 한 줄과 초깃값 함수 "Part::$init"(self 포인터 — 0 으로 채운 빈 자리에 칸 초깃값을 지음).
+            void partInfo(uint32_t d) {
+                const Decl& decl = u_->decls[d];
+                ScriptPartInfo info;
+                info.name = decl.name.clone();
+                info.type = declInfo_[d].vm;
+                info.size = declInfo_[d].size;
+                info.align = declInfo_[d].align;
+                Array<String> names;
+                names.pushBack(String());
+                partFields(d, 0, names, &info.fields);
+                info.init = b_.function((decl.name + "::$init").view(), decl.pos.file, 1, 0, B::VOID);
+                beginFunction(info.init, decl.pos.file);
+                selfDecl_ = NONE;
+                lambda_ = NONE;
+                const uint16_t self = alloc(1);
+                Place p;
+                p.frame = false;
+                p.slot = self;
+                p.whole = false;
+                Ty t;
+                t.kind = Ty::Kind::PART;
+                t.ref = d;
+                defaultConstruct(p, t, decl.pos.line);
+                b_.emit(func_, Op::RET, 0, 0, 0, decl.pos.line);
+                b_.setFrameSlots(func_, uint16_t(maxTop_ == 0 ? 1 : maxTop_));
+                for (uint32_t m : decl.methods) {
+                    const Function& fn = u_->functions[m];
+                    if (fn.hook == Function::Hook::NONE || funcIndex_[m] == NONE) { continue; }
+                    if (fn.hook == Function::Hook::UPDATE) { info.update = funcIndex_[m]; }
+                    else if (fn.hook == Function::Hook::ON_READY) { info.onReady = funcIndex_[m]; }
+                    else { info.onDestroy = funcIndex_[m]; }
+                }
+                b_.partInfo(static_cast<ScriptPartInfo&&>(info));
+            }
+            /// 장 칸(굽기 등록 fieldLines 와 같은 이름 — 중첩 struct 는 "a.b", 옛 이름은 앞 × 지금·옛). 장에 못 적는 칸(C++ 값)은 뺌.
+            void partFields(uint32_t d, uint32_t base, const Array<String>& names, Array<ScriptPartField>* out) {
+                const Decl& decl = u_->decls[d];
+                for (uint32_t i = 0; i < decl.members.size(); i++) {
+                    const Member& m = decl.members[i];
+                    if (m.transient) { continue; }
+                    Array<String> here;
+                    for (const String& p : names) {
+                        here.pushBack(p + m.name.view());
+                        for (const String& o : m.oldNames) { here.pushBack(p + o.view()); }
+                    }
+                    const uint32_t at = base + offsets_[d][i];
+                    const Ty t = memberTy(m.type);
+                    if (t.kind == Ty::Kind::STRUCT) {
+                        Array<String> prefixes;
+                        for (const String& h : here) { prefixes.pushBack(h + "."); }
+                        partFields(t.ref, at, prefixes, out);
+                        continue;
+                    }
+                    ScriptPartField f;
+                    f.offset = at;
+                    if (t.kind == Ty::Kind::ENUM) {
+                        f.kind = ScriptPartField::Kind::ENUM;
+                        f.type = enumInfo(t.ref).vm;
+                        for (const yrs::EnumValue& v : u_->decls[t.ref].values) {
+                            f.enumNames.pushBack(v.name.clone());
+                            f.enumValues.pushBack(v.value);
+                        }
+                    }
+                    else if (t.kind == Ty::Kind::BUILTIN && Builtin(t.builtin) == Builtin::ENTITY) {
+                        if (!n_) { continue; }
+                        f.kind = ScriptPartField::Kind::ENTITY;
+                        f.type = nativeInfo(StringView("yr::Entity"), m.pos.file, m.pos.line, m.pos.column).vm;
+                    }
+                    else if (t.kind == Ty::Kind::BUILTIN) {
+                        f.kind = ScriptPartField::Kind::VALUE;
+                        f.type = typeInfo(t, m.pos.file, m.pos.line, m.pos.column).vm;
+                    }
+                    else { continue; }
+                    f.name = static_cast<String&&>(here[0]);
+                    for (size_t k = 1; k < here.size(); k++) { f.oldNames.pushBack(static_cast<String&&>(here[k])); }
+                    out->pushBack(static_cast<ScriptPartField&&>(f));
+                }
             }
 
             void compileLambda(uint32_t l) {

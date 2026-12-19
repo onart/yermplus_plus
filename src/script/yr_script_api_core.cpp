@@ -4,12 +4,22 @@
 #include "../core/yr_generic_update.h"
 #include "../core/yr_type_id.h"
 
+#include <new>
+
 namespace yr {
     namespace {
         bool entitySame(const Entity& a, const Entity& b) { return a == b; }
 
+        /// Yrs 의 Entity 기본값은 빈 핸들(굽기 쪽 생성 코드도 `Entity x{ nullptr }`) — C++ 기본 생성자(새 엔티티를 만듦)가 아님.
+        ScriptTypeOps entityOps() {
+            ScriptTypeOps o = *scriptapi::TypeOf<Entity>::ops();
+            o.construct = +[](void*, void* at) { ::new (at) Entity(nullptr); };
+            return o;
+        }
+        const ScriptTypeOps ENTITY_OPS = entityOps();
+
         const ScriptApiType TYPES[] = {
-            { "yr::Entity", "class", "", sizeof(Entity), alignof(Entity), scriptapi::TypeOf<Entity>::ops(), &typeId<Entity>,
+            { "yr::Entity", "class", "", sizeof(Entity), alignof(Entity), &ENTITY_OPS, &typeId<Entity>,
               scriptapi::TypeOf<Entity>::flags(false) },
         };
         const ScriptApiFunction FUNCTIONS[] = {

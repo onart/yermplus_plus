@@ -8,6 +8,7 @@
 //   ⑦ (JR3) quat 곱·회전·vec/float 를 yr_math 와 비트까지, save → load 같은 결과·머리·자르기·비트 뒤집기 거부.
 //   ⑧ (JR4) 엔진 연결: NCALL(값·const&·T&·StringView 인자, 값·String·T& 반환, 연결 함수가 부순 인자·반환값 메모리 셈), NFIELD·포인터 칸·
 //      PCHECK·PGET·PHAS(null·떨어진 부품 → NULL_ACCESS, 산 값 정리), 검사 거부(홀수 칸·없는 표), save → load 이름 다시 묶기(성공·없음·크기 다름).
+//   ⑨ (JR5) 부품 기술: 초깃값·update 함수를 값 ops(생성·이동·파괴·힙 셈)와 함께, save → load 로 그대로, finish 의 기술 거부 열다섯.
 // 돌연변이 시험은 YR_MUT 갈래를 src 사본에 넣어 같은 시험으로 돌립니다(build.bat mut).
 
 #include "../../../src/script/yr_script_vm.h"
@@ -1623,6 +1624,169 @@ static void testNative() {
     }
 }
 
+// ---------------------------------------------------------------- ⑨ (JR5) 부품 기술
+
+namespace vmpart {
+    /// 부품 P { int32_t a = 5; String s; } 와 그 초깃값 함수·update(self, dt, e)·onReady(self, e). parts 를 고쳐 거부를 봄.
+    struct Built {
+        uint32_t init = 0, update = 0, ready = 0, other = 0;
+        uint16_t type = 0;
+    };
+    Built make(B& b) {
+        Built r;
+        const uint32_t file = b.file("part.yrs");
+        const ScriptField pf[] = { { 8, B::STRING } };
+        r.type = b.structType("P", 8 + uint32_t(sizeof(String)), 8, pf, 1);
+        // P::$init(self): self->a = 5, self->s 빈 글(String 생성)
+        r.init = b.function("P::$init", file, 1, 3, B::VOID);
+        b.emitImm(r.init, Op::LOADI, 1, 5, 1);
+        b.emit(r.init, Op::ST_32, 0, 1, 0, 1);
+        b.emit(r.init, Op::PADD, 2, 0, 8, 1);
+        b.emit(r.init, Op::VCONSTRUCT, 2, 0, B::STRING, 1);
+        b.emit(r.init, Op::RET, 0, 0, 0, 1);
+        // P::update(self, dt, e): a += 1
+        r.update = b.function("P::update", file, 3, 5, B::VOID);
+        b.emit(r.update, Op::LD_32, 3, 0, 0, 2);
+        b.emitImm(r.update, Op::LOADI, 4, 1, 2);
+        b.emit(r.update, Op::ADD_I32, 3, 3, 4, 2);
+        b.emit(r.update, Op::ST_32, 0, 3, 0, 2);
+        b.emit(r.update, Op::RET, 0, 0, 0, 2);
+        r.ready = b.function("P::onReady", file, 2, 2, B::VOID);
+        b.emit(r.ready, Op::RET, 0, 0, 0, 3);
+        // 꼴이 다른 함수(인자 하나·값 반환)
+        r.other = b.function("other", file, 1, 1, B::I32);
+        b.emit(r.other, Op::RET, 0, 0, 0, 4);
+        return r;
+    }
+    ScriptPartInfo info(const Built& r) {
+        ScriptPartInfo p;
+        p.name = "P";
+        p.type = r.type;
+        p.size = 8 + uint32_t(sizeof(String));
+        p.align = 8;
+        p.init = r.init;
+        p.update = r.update;
+        p.onReady = r.ready;
+        ScriptPartField a;
+        a.name = "a";
+        a.oldNames.pushBack(String("alpha"));
+        a.offset = 0;
+        a.type = B::I32;
+        p.fields.pushBack(static_cast<ScriptPartField&&>(a));
+        ScriptPartField s;
+        s.name = "s";
+        s.offset = 8;
+        s.type = B::STRING;
+        p.fields.pushBack(static_cast<ScriptPartField&&>(s));
+        ScriptPartField e;
+        e.name = "mode";
+        e.kind = ScriptPartField::Kind::ENUM;
+        e.offset = 4;
+        e.type = B::U8;
+        e.enumNames.pushBack(String("X"));
+        e.enumValues.pushBack(3);
+        p.fields.pushBack(static_cast<ScriptPartField&&>(e));
+        return p;
+    }
+    /// 고친 기술 하나로 지어 finish 가 거부하는지.
+    template<class F> bool rejects(F&& mutate) {
+        B b;
+        const Built r = make(b);
+        ScriptPartInfo p = info(r);
+        mutate(p, r);
+        b.partInfo(static_cast<ScriptPartInfo&&>(p));
+        ScriptModule m;
+        String err;
+        const bool ok = b.finish(&m, &err);
+        if (ok) { std::printf("    accepted a bad part info\n"); }
+        return !ok && !m.valid() && err.view().contains("bad part info");
+    }
+}
+
+static void testParts() {
+    std::printf("  parts\n");
+    using namespace vmpart;
+    B b;
+    const Built r = make(b);
+    b.partInfo(info(r));
+    ScriptModule m;
+    CHECK(build(b, &m));
+    CHECK(m.partCount() == 1);
+    if (m.partCount() != 1) { return; }
+    CHECK(m.partInfo(0).name.view() == "P" && m.partInfo(0).fields.size() == 3 && m.partInfo(0).onDestroy == ~0u);
+    // 값 ops: 0 채운 자리 + 초깃값 함수, update, 힙 셈, 이동, 파괴
+    struct alignas(8) Mem {
+        int32_t a;
+        uint8_t mode;
+        String s;
+    };
+    static_assert(sizeof(Mem) == 8 + sizeof(String), "P 배치");
+    alignas(8) unsigned char raw[sizeof(Mem)];
+    alignas(8) unsigned char raw2[sizeof(Mem)];
+    std::memset(raw, 0, sizeof(raw));
+    ScriptVm vm(4096);
+    uint64_t self = uint64_t(reinterpret_cast<uintptr_t>(raw));
+    CHECK(vm.call(m, r.init, &self, 8, nullptr, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+    Mem* p = reinterpret_cast<Mem*>(raw);
+    CHECK(p->a == 5 && p->s.empty());
+    uint64_t args[3] = { self, 0, 0 };
+    CHECK(vm.call(m, r.update, args, sizeof(args), nullptr, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+    CHECK(p->a == 6);
+    p->s = String("a string that is clearly longer than the small buffer");
+    CHECK(m.heapBytes(r.type, raw) == int64_t(p->s.capacity()));
+    m.moveConstructValue(r.type, raw2, raw);
+    Mem* q = reinterpret_cast<Mem*>(raw2);
+    CHECK(q->a == 6 && q->s.size() > 15 && m.heapBytes(r.type, raw) == 0);
+    m.destroyValue(r.type, raw);
+    m.destroyValue(r.type, raw2);
+    m.constructValue(r.type, raw);
+    CHECK(reinterpret_cast<Mem*>(raw)->a == 0 && reinterpret_cast<Mem*>(raw)->s.empty());
+    m.destroyValue(r.type, raw);
+
+    // 캐시: 기술이 그대로
+    Array<uint8_t> bytes;
+    CHECK(m.save(&bytes));
+    ScriptModule n;
+    CHECK(n.load(bytes.data(), bytes.size()));
+    CHECK(n.partCount() == 1);
+    if (n.partCount() == 1) {
+        const ScriptPartInfo& x = m.partInfo(0);
+        const ScriptPartInfo& y = n.partInfo(0);
+        CHECK(y.name.view() == "P" && y.type == x.type && y.size == x.size && y.align == x.align && y.init == x.init && y.update == x.update &&
+              y.onReady == x.onReady && y.onDestroy == ~0u && y.fields.size() == 3);
+        if (y.fields.size() == 3) {
+            CHECK(y.fields[0].name.view() == "a" && y.fields[0].oldNames.size() == 1 && y.fields[0].oldNames[0].view() == "alpha");
+            CHECK(y.fields[1].type == B::STRING && y.fields[1].offset == 8 && y.fields[1].kind == ScriptPartField::Kind::VALUE);
+            CHECK(y.fields[2].kind == ScriptPartField::Kind::ENUM && y.fields[2].enumNames.size() == 1 && y.fields[2].enumNames[0].view() == "X" &&
+                  y.fields[2].enumValues[0] == 3);
+        }
+    }
+    // 깨진 기술 바이트(체크섬 뒤 본문 끝 — 기술 칸)는 체크섬이 막음
+    if (bytes.size() > 40) {
+        Array<uint8_t> bad = bytes.clone();
+        bad[bad.size() - 5] ^= 0x10;
+        ScriptModule z;
+        CHECK(!z.load(bad.data(), bad.size()));
+    }
+
+    // 거부(finish)
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.type = B::I32; }));                        // struct 아님
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.type = 999; }));                           // 없는 타입
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.size += 8; }));                            // 크기 다름
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.align = 4; }));                            // 정렬 다름
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.init = ~0u; }));                           // 초깃값 함수 없음
+    CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.init = r.update; }));                    // 초깃값 꼴(인자 1)
+    CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.update = r.ready; }));                   // update 꼴(인자 3)
+    CHECK(rejects([](ScriptPartInfo& p, const Built& r) { p.onReady = r.other; }));                  // 값 반환
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.onDestroy = 77; }));                       // 없는 함수
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[1].offset = 9; }));                 // 칸이 부품 밖
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[0].type = B::I8; }));               // 장 칸 형식 아님
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[2].type = B::F32; }));              // enum 밑이 정수 아님
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[2].enumValues.pushBack(4); }));     // 이름·값 수 다름
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[0].kind = ScriptPartField::Kind::ENTITY; }));   // Entity 가 엔진 타입 아님
+    CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[0].kind = ScriptPartField::Kind(9); }));
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -1637,6 +1801,7 @@ int main() {
     testQuatDivs();
     testSaveLoad();
     testNative();
+    testParts();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

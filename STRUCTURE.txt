@@ -329,6 +329,13 @@ node SCRIPT_API
   test  unit/scriptapi unit/scripting
   work  JR
 
+node SCRIPT_UNIT
+  what  해석 단위 싣기(spec-51 JR5): ScriptRuntime(VM 하나·엔진 API·등록표)·ScriptUnit(원본·권한·컴파일한 모듈·부품마다 SoftManager·단위 메모리·위반 셈·단위 내림) — 해석 부품을 StageRegistry 에 등록(칸은 byOffset), 수명 훅(update·onReady·onDestroy)을 VM 으로 부름
+  needs CONTAINERS LOG SCRIPT_VM SCRIPT_COMPILER SOFT_MANAGER STAGE GENERIC_UPDATE
+  file  src/script/yr_script_runtime.h src/script/yr_script_runtime.cpp
+  test  unit/scriptunit
+  work  JR
+
 node TRANSFORM
   what  Transform(부모 사슬·월드 행렬)
   needs MATH LOG

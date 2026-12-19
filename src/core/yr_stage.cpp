@@ -33,7 +33,7 @@ namespace yr {
         Array<const String*> names;
         for (const StageFieldDesc& f : part.fields) {
             // 주소 칸이거나 접근자 짝이 있어야 하고, 애셋 칸은 주문 함수와 (주소 칸이면) 넣는 함수가 있어야 합니다.
-            const bool access = f.address ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
+            const bool access = f.direct() ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
             if (!access || (f.type == StageFieldType::ASSET && !f.assetLoad) || !f.assetMore != !f.assetJoin) {
                 YR_DEBUG_ALERT("stage registry: field without accessors", part.name, f.name);
                 return false;
@@ -530,7 +530,7 @@ namespace yr {
                         Array<vec4> v4a;
                     } scratch;
                     void* m = nullptr;
-                    if (fd.address) { m = fd.address(object); }
+                    if (fd.direct()) { m = fd.memberOf(object); }
                     else if (fd.type == StageFieldType::BOOL) { m = &scratch.b; }
                     else if (fd.type == StageFieldType::INT32) { m = &scratch.i; }
                     else if (fd.type == StageFieldType::UINT32) { m = &scratch.u; }
@@ -542,7 +542,7 @@ namespace yr {
                     else if (fd.type == StageFieldType::VEC4_ARRAY) { m = &scratch.v4a; }
                     else { m = floats; }   // FLOAT·VEC·QUAT(ENUM 은 아래에서 scratch.e)
                     bool ok = false;
-                    bool apply = !fd.address;   // 접근자 칸이면 끝에서 set
+                    bool apply = !fd.direct();   // 접근자 칸이면 끝에서 set
                     if (fd.type == StageFieldType::ASSET) {
                         ok = true;
                         apply = false;
@@ -553,7 +553,7 @@ namespace yr {
                                 if (s->parent < 0 && s->type == fd.assetType && s->path == v.text) { slot = s.get(); break; }
                             }
                             // 위에서 없는 것을 걸렀으므로 slot·hold 가 있음
-                            if (fd.address) { fd.assetAssign(m, slot->hold.get()); }
+                            if (fd.direct()) { fd.assetAssign(m, slot->hold.get()); }
                             else {
                                 scratch.hold = slot->hold.get();
                                 ok = fd.set(object, &scratch.hold);
@@ -598,7 +598,7 @@ namespace yr {
                         if (v.kind == StageValue::Kind::STRING) {
                             for (const StageEnumName& n : fd.enumNames) {
                                 if (v.text != n.name) { continue; }
-                                if (!fd.address) { scratch.e = n.value; m = &scratch.e; ok = true; }
+                                if (!fd.direct()) { scratch.e = n.value; m = &scratch.e; ok = true; }
                                 else if (fd.enumBytes == 1) { const uint8_t x = uint8_t(n.value); std::memcpy(m, &x, 1); ok = true; }
                                 else if (fd.enumBytes == 2) { const uint16_t x = uint16_t(n.value); std::memcpy(m, &x, 2); ok = true; }
                                 else if (fd.enumBytes == 4) { const uint32_t x = uint32_t(n.value); std::memcpy(m, &x, 4); ok = true; }
@@ -610,7 +610,7 @@ namespace yr {
                     }
                     else if (fd.type == StageFieldType::NODE_REF) {
                         Entity* em = static_cast<Entity*>(m);
-                        if (!fd.address && fd.get) { fd.get(object, em); }   // 겹침 판정은 지금 값으로
+                        if (!fd.direct() && fd.get) { fd.get(object, em); }   // 겹침 판정은 지금 값으로
                         if (v.kind == StageValue::Kind::ENTITY) {
                             *em = v.entity;
                             ok = true;
@@ -826,7 +826,7 @@ namespace yr {
                 void* object = p.part->get(p.part->context, owner);
                 if (!object) { continue; }
                 const Entity target = *nodes[it->second].owner.get();
-                if (p.field->address) { *static_cast<Entity*>(p.field->address(object)) = target; }
+                if (p.field->direct()) { *static_cast<Entity*>(p.field->memberOf(object)) = target; }
                 else if (!p.field->set(object, &target)) {
                     YR_STAGE_DATA_ALERT("stage: node ref rejected", p.part->name, p.field->name);
                     ++failures_;
@@ -846,7 +846,7 @@ namespace yr {
                 if (!desc->ready) { continue; }
                 void* object = desc->get(desc->context, e);
                 if (!object) { continue; }
-                desc->ready(object, e);
+                desc->ready(desc->context, object, e);
                 ++stats_.readyCalls;
             }
         }
@@ -980,7 +980,7 @@ namespace yr {
                             Array<vec4> v4a;
                         } scratch;
                         const void* m = nullptr;
-                        if (fd.address) { m = fd.address(object); }
+                        if (fd.direct()) { m = fd.memberOf(object); }
                         else if (fd.type == StageFieldType::FLOAT_ARRAY) { fd.get(object, &scratch.fa); m = &scratch.fa; }
                         else if (fd.type == StageFieldType::VEC2_ARRAY) { fd.get(object, &scratch.v2a); m = &scratch.v2a; }
                         else if (fd.type == StageFieldType::VEC4_ARRAY) { fd.get(object, &scratch.v4a); m = &scratch.v4a; }
@@ -1228,7 +1228,7 @@ namespace yr {
                     if (t == NONE) { continue; }
                     target = *nodes[t].owner.get();
                 }
-                if (fd->address) { *static_cast<Entity*>(fd->address(object)) = target; }
+                if (fd->direct()) { *static_cast<Entity*>(fd->memberOf(object)) = target; }
                 else if (!fd->set(object, &target)) {
                     ++failures_;
                     reason_ = Reason::BAD_VALUE;
@@ -1265,7 +1265,7 @@ namespace yr {
                 for (const StageFieldDesc& fd : desc->fields) {
                     if (fd.type != StageFieldType::NODE_REF) { continue; }
                     Entity target{ nullptr };
-                    if (fd.address) { target = *static_cast<const Entity*>(fd.address(object)); }
+                    if (fd.direct()) { target = *static_cast<const Entity*>(fd.memberOf(object)); }
                     else if (fd.get) { fd.get(object, &target); }
                     if (detail::EntityInternal::isEmpty(target)) { continue; }
                     uint32_t t = NONE;
@@ -1476,7 +1476,7 @@ namespace yr {
             Array<vec4> v4a;
         } scratch;
         void* m = nullptr;
-        if (fd.address) { m = fd.address(object); }
+        if (fd.direct()) { m = fd.memberOf(object); }
         else if (fd.type == StageFieldType::BOOL) { m = &scratch.b; }
         else if (fd.type == StageFieldType::INT32) { m = &scratch.i; }
         else if (fd.type == StageFieldType::UINT32) { m = &scratch.u; }
@@ -1523,7 +1523,7 @@ namespace yr {
             if (v.kind == StageValue::Kind::STRING) {
                 for (const StageEnumName& n : fd.enumNames) {
                     if (v.text != n.name) { continue; }
-                    if (!fd.address) { scratch.e = n.value; m = &scratch.e; ok = true; }
+                    if (!fd.direct()) { scratch.e = n.value; m = &scratch.e; ok = true; }
                     else if (fd.enumBytes == 1) { const uint8_t x = uint8_t(n.value); std::memcpy(m, &x, 1); ok = true; }
                     else if (fd.enumBytes == 2) { const uint16_t x = uint16_t(n.value); std::memcpy(m, &x, 2); ok = true; }
                     else if (fd.enumBytes == 4) { const uint32_t x = uint32_t(n.value); std::memcpy(m, &x, 4); ok = true; }
@@ -1583,7 +1583,7 @@ namespace yr {
                 }
             }
         }
-        if (ok && !fd.address) { ok = fd.set(object, m); }
+        if (ok && !fd.direct()) { ok = fd.set(object, m); }
         if (!ok) {
             reason_ = Reason::BAD_VALUE;
             ++failures_;
@@ -1626,7 +1626,7 @@ namespace yr {
         } scratch;
         const void* m = nullptr;
         void* object_ = const_cast<void*>(object);
-        if (fd.address) { m = fd.address(object_); }
+        if (fd.direct()) { m = fd.memberOf(object_); }
         else if (fd.type == StageFieldType::FLOAT_ARRAY) { fd.get(object, &scratch.fa); m = &scratch.fa; }
         else if (fd.type == StageFieldType::VEC2_ARRAY) { fd.get(object, &scratch.v2a); m = &scratch.v2a; }
         else if (fd.type == StageFieldType::VEC4_ARRAY) { fd.get(object, &scratch.v4a); m = &scratch.v4a; }
@@ -1660,7 +1660,7 @@ namespace yr {
         }
         else if (fd.type == StageFieldType::ENUM) {
             int64_t value = 0;
-            if (!fd.address) { value = scratch.e; }
+            if (!fd.direct()) { value = scratch.e; }
             else if (fd.enumBytes == 1) { uint8_t x; std::memcpy(&x, m, 1); value = fd.enumSigned ? int64_t(int8_t(x)) : int64_t(x); }
             else if (fd.enumBytes == 2) { uint16_t x; std::memcpy(&x, m, 2); value = fd.enumSigned ? int64_t(int16_t(x)) : int64_t(x); }
             else if (fd.enumBytes == 4) { uint32_t x; std::memcpy(&x, m, 4); value = fd.enumSigned ? int64_t(int32_t(x)) : int64_t(x); }

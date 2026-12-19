@@ -19,7 +19,8 @@
 //   권한 표(ScriptPermissions)가 연 모듈만 보이고, 뺀 심볼·바깥 꼬리표(YR_SCRIPT_OUTSIDE — outside 가 false 면)는 없는 것과 같음.
 // - 컴파일 오류: 모르는 C++ 값(표에 없는 타입·시그니처를 못 읽는 함수), 애셋, 스크립트 부품 핸들·addComponent·removeComponent(JR5),
 //   포인터 칸에 대입, 쓰기 참조를 돌려주는 엔진 부르기가 받는 쪽에 든 식에서 인자에 또 엔진 부르기(지역에 먼저 담으십시오).
-// - 부품 수명 훅(update·onReady·onDestroy)은 "Part::update" 이름의 함수로 짓기만 합니다(엔진이 부르는 길은 JR5).
+// - 부품 수명 훅(update·onReady·onDestroy)은 "Part::update" 이름의 함수로 짓고(엔진 표가 있을 때), 부품마다 장 칸·초깃값 함수
+//   ("Part::$init")·훅 번호를 ScriptModule::partInfo 에 적습니다(spec-51 JR5 — 엔진이 부르는 길은 yr_script_runtime.h).
 //
 // 인자 꼴(굽기 C++ 와 같음): 싼 타입은 값(칸 복사), 비싼 타입 읽기 빌림(T x)·쓰기 빌림(T& x)은 포인터 칸 하나.
 // 반환값은 칸 0 부터(ScriptVm::call 의 result). struct 는 C++ 와 같은 배치(자연 정렬)라 호스트가 같은 C++ struct 로 읽을 수 있습니다.

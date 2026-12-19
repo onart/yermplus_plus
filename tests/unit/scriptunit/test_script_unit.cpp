@@ -1,0 +1,349 @@
+// 해석 단위 싣기(spec-51 JR5a) 단위 시험. tests/unit/scriptunit/build.bat 이 MSVC 로 직접 빌드합니다.
+//   ① 싣기: ScriptRuntime 이 원본을 컴파일해 부품을 StageRegistry 에 등록 — 칸 이름("a.b"·@old·@transient 뺌)·타입·자리(byOffset)가
+//      C++ 거울 struct 와 맞음, 훅 번호.
+//   ② 장: JSON 장을 놓으면 초깃값 + 덮어쓴 값(옛 이름·enum 이름·노드 참조), onReady, Updator 로 update(주기 0), 단위 메모리가
+//      부품 값들의 힙 합과 같음, 장을 내리면 onDestroy 와 메모리 0.
+//   ③ 두 단계 상한: 무한 루프 훅이 부름마다 STEP_LIMIT — strikes 번까지는 계속 불리고 넘으면 내림(훅 안 부름), reinstate 로 다시.
+//   ④ 거부: 이름 겹침·컴파일 오류·부품 표의 없는 부품·두 번 싣기 — 아무것도 등록하지 않음.
+//   ⑤ 캐시: partInfo 가 save → load 로 그대로.
+// 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
+
+#include "../../../src/script/yr_script_runtime.h"
+#include "../../../src/core/yr_stage.h"
+#include "../../../src/core/yr_update.h"
+#include "../../../src/core/yr_log.h"
+
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+using namespace yr;
+
+static int g_checks = 0;
+static int g_failed = 0;
+static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
+#define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
+
+/// 지운 부품·엔티티를 걷음(MarkCompact 는 update 몇 번 뒤).
+static void reap() {
+    for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
+}
+
+// ---------------------------------------------------------------- 손 모듈 probe
+
+namespace probe {
+    Array<int32_t> readies;
+    Array<int32_t> destroys;
+    void ready(int32_t v) { readies.pushBack(v); }
+    void destroyed(int32_t v) { destroys.pushBack(v); }
+
+    const ScriptApiFunction FUNCTIONS[] = {
+        { "", "probe::ready", "void (int32_t)", scriptapi::Thunk<&ready>::get(), 0 },
+        { "", "probe::destroyed", "void (int32_t)", scriptapi::Thunk<&destroyed>::get(), 0 },
+    };
+    const ScriptApiModule MODULE = { "probe", nullptr, 0, nullptr, 0, FUNCTIONS, 2 };
+}
+
+namespace yr {
+    extern const ScriptApiModule YRS_API_core;
+}
+static const ScriptApiModule* const MODULES[] = { &YRS_API_core, &probe::MODULE };
+static constexpr uint32_t MODULE_COUNT = 2;
+
+// ---------------------------------------------------------------- 원본
+
+static const char* const SPIN =
+    "namespace t;\n"
+    "use probe;\n"
+    "enum Mode : uint8_t { A, B = 5, C }\n"
+    "struct Inner {\n"
+    "    float w = 0.5;\n"
+    "    @old(\"count\") int32_t n = 2;\n"
+    "}\n"
+    "part Spin {\n"
+    "    float speed = 2;\n"
+    "    String label = \"hi\";\n"
+    "    vec3 axis = { 0, 1, 0 };\n"
+    "    Mode mode = B;\n"
+    "    @old(\"core\") Inner inner;\n"
+    "    Entity target;\n"
+    "    @old(\"cnt\") int32_t ticks = 0;\n"
+    "    @transient int32_t hidden = 7;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        ticks += 1;\n"
+    "        label = label + \"0123456789abcdef\";\n"
+    "    }\n"
+    "    void onReady(Entity self) { probe::ready(ticks + 100); }\n"
+    "    void onDestroy(Entity self) { probe::destroyed(ticks); }\n"
+    "}\n";
+
+/// Spin 의 C++ 거울(선언 차례 — 컴파일러가 C++ 와 같은 배치로 둠).
+enum class Mode : uint8_t { A, B = 5, C };
+struct Inner {
+    float w;
+    int32_t n;
+};
+struct SpinMem {
+    float speed;
+    String label;
+    vec3 axis;
+    Mode mode;
+    Inner inner;
+    Entity target;
+    int32_t ticks;
+    int32_t hidden;
+};
+
+static const char* const BOMB =
+    "namespace t;\n"
+    "part Bomb {\n"
+    "    int32_t spins = 0;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        while (true) { spins += 1; }\n"
+    "    }\n"
+    "}\n";
+
+static const StageFieldDesc* fieldOf(const StageRegistry::Part* p, const char* name) {
+    if (!p) { return nullptr; }
+    for (const StageFieldDesc& f : p->fields) {
+        if (f.name.view() == StringView(name, std::strlen(name))) { return &f; }
+    }
+    return nullptr;
+}
+static bool hasOld(const StageFieldDesc* f, const char* name) {
+    if (!f) { return false; }
+    for (const String& o : f->oldNames) {
+        if (o.view() == StringView(name, std::strlen(name))) { return true; }
+    }
+    return false;
+}
+static void printDiags(const ScriptUnit* u) {
+    for (const String& d : u->diagnostics()) { std::printf("    %s\n", d.cStr()); }
+}
+
+// ---------------------------------------------------------------- ①② 싣기·장
+
+static void testLoad(ScriptRuntime& rt, StageRegistry& reg) {
+    std::printf("  load\n");
+    ScriptUnit* u = rt.addUnit("spin", ScriptPermissions::modded());
+    u->addSource("spin.yrs", SPIN);
+    u->setSchedule("Spin", 0, 0, Reap::MarkCompact);
+    const bool ok = rt.load(u);
+    printDiags(u);
+    CHECK(ok && u->loaded());
+    if (!ok) { return; }
+    const StageRegistry::Part* p = reg.find("Spin");
+    CHECK(p != nullptr);
+    if (!p) { return; }
+    CHECK(p->context != nullptr && p->typeId != 0 && p->ready != nullptr && p->remove && p->each);
+    // 칸: transient 은 빠지고 중첩은 "a.b", 옛 이름은 앞 × 지금·옛
+    CHECK(p->fields.size() == 8);
+    struct Want {
+        const char* name;
+        StageFieldType type;
+        size_t offset;
+    };
+    const Want want[] = {
+        { "speed", StageFieldType::FLOAT, offsetof(SpinMem, speed) },
+        { "label", StageFieldType::STRING, offsetof(SpinMem, label) },
+        { "axis", StageFieldType::VEC3, offsetof(SpinMem, axis) },
+        { "mode", StageFieldType::ENUM, offsetof(SpinMem, mode) },
+        { "inner.w", StageFieldType::FLOAT, offsetof(SpinMem, inner) + offsetof(Inner, w) },
+        { "inner.n", StageFieldType::INT32, offsetof(SpinMem, inner) + offsetof(Inner, n) },
+        { "target", StageFieldType::NODE_REF, offsetof(SpinMem, target) },
+        { "ticks", StageFieldType::INT32, offsetof(SpinMem, ticks) },
+    };
+    for (const Want& w : want) {
+        const StageFieldDesc* f = fieldOf(p, w.name);
+        if (!f) { std::printf("    no field %s\n", w.name); }
+        CHECK(f && f->type == w.type && f->byOffset && f->offset == w.offset && !f->address && f->direct());
+    }
+    CHECK(!fieldOf(p, "hidden"));
+    CHECK(hasOld(fieldOf(p, "ticks"), "cnt"));
+    CHECK(hasOld(fieldOf(p, "inner.w"), "core.w"));
+    CHECK(hasOld(fieldOf(p, "inner.n"), "inner.count") && hasOld(fieldOf(p, "inner.n"), "core.n") && hasOld(fieldOf(p, "inner.n"), "core.count"));
+    const StageFieldDesc* mode = fieldOf(p, "mode");
+    CHECK(mode && mode->enumBytes == 1 && !mode->enumSigned && mode->enumNames.size() == 3);
+    if (mode && mode->enumNames.size() == 3) {
+        CHECK(StringView(mode->enumNames[1].name) == "B" && mode->enumNames[1].value == 5 && mode->enumNames[2].value == 6);
+    }
+    const ScriptModule& m = u->module();
+    CHECK(m.partCount() == 1);
+    if (m.partCount() == 1) {
+        const ScriptPartInfo& pi = m.partInfo(0);
+        CHECK(pi.size == sizeof(SpinMem) && pi.align == alignof(SpinMem));
+        CHECK(pi.init != ~0u && pi.update != ~0u && pi.onReady != ~0u && pi.onDestroy != ~0u);
+        CHECK(pi.init == m.findFunction("Spin::$init") && pi.update == m.findFunction("Spin::update"));
+    }
+
+    // 장: a 는 칸을 덮어씀(옛 이름 cnt·core.n, enum 이름, 노드 참조), b 는 초깃값 그대로
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [ { "type": "Spin", "speed": 3, "label": "yo", "mode": "C", "core.n": 9, "cnt": 4, "target": "@b" } ] },
+        { "key": "b", "parts": [ { "type": "Spin" } ] } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    probe::readies.clear();
+    probe::destroys.clear();
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const Entity a = s.find(StageKey("a"));
+        const Entity b = s.find(StageKey("b"));
+        CHECK(a.isAlive() && b.isAlive());
+        SpinMem* pa = static_cast<SpinMem*>(p->get(p->context, a));
+        SpinMem* pb = static_cast<SpinMem*>(p->get(p->context, b));
+        CHECK(pa && pb);
+        if (!pa || !pb) { return; }
+        CHECK(pa->speed == 3.0f && pa->label.view() == "yo" && pa->mode == Mode::C && pa->inner.w == 0.5f && pa->inner.n == 9 && pa->ticks == 4);
+        CHECK(pa->axis.x == 0.0f && pa->axis.y == 1.0f && pa->axis.z == 0.0f && pa->hidden == 7);
+        CHECK(pa->target == b);
+        CHECK(pb->speed == 2.0f && pb->label.view() == "hi" && pb->mode == Mode::B && pb->inner.n == 2 && pb->ticks == 0 && pb->hidden == 7);
+        CHECK(!pb->target.isAlive());
+        // onReady: 노드 순(a 먼저)
+        CHECK(probe::readies.size() == 2);
+        if (probe::readies.size() == 2) { CHECK(probe::readies[0] == 104 && probe::readies[1] == 100); }
+        // update: 주기 0 이라 Updator 한 번마다
+        for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(16)); }
+        // 주소는 다음 dense 변경 전까지 — 다시 찾음
+        pa = static_cast<SpinMem*>(p->get(p->context, a));
+        pb = static_cast<SpinMem*>(p->get(p->context, b));
+        CHECK(pa && pb && pa->ticks == 7 && pb->ticks == 3);
+        if (pa) { CHECK(pa->label.size() == 2 + 16 * 3); }
+        CHECK(u->strikes() == 0 && !u->demoted());
+        // 단위 메모리 = 부품 값들의 힙
+        int64_t heap = 0;
+        if (pa && pb) { heap = m.heapBytes(m.partInfo(0).type, pa) + m.heapBytes(m.partInfo(0).type, pb); }
+        CHECK(heap > 0 && u->budget().used == heap);
+        if (u->budget().used != heap) { std::printf("    budget %lld, heap %lld\n", (long long)u->budget().used, (long long)heap); }
+    }
+    reap();
+    // 장을 내리면 onDestroy(값 소멸 앞)와 메모리 0
+    CHECK(probe::destroys.size() == 2);
+    // 죽은 엔티티의 부품도 수거 패스 전까지는 돎(Manager 와 같음) — reap 의 첫 update 가 한 번 더 셈: 7+1·3+1
+    if (probe::destroys.size() == 2) { CHECK((probe::destroys[0] == 8 && probe::destroys[1] == 4) || (probe::destroys[0] == 4 && probe::destroys[1] == 8)); }
+    CHECK(u->budget().used == 0);
+
+    // ⑤ 캐시: partInfo 가 그대로
+    Array<uint8_t> bytes;
+    CHECK(m.save(&bytes));
+    ScriptModule back;
+    CHECK(back.load(bytes.data(), bytes.size(), &rt.api()));
+    CHECK(back.partCount() == m.partCount());
+    if (back.partCount() == 1 && m.partCount() == 1) {
+        const ScriptPartInfo& x = m.partInfo(0);
+        const ScriptPartInfo& y = back.partInfo(0);
+        CHECK(x.name.view() == y.name.view() && x.type == y.type && x.size == y.size && x.align == y.align && x.init == y.init &&
+              x.update == y.update && x.onReady == y.onReady && x.onDestroy == y.onDestroy && x.fields.size() == y.fields.size());
+        for (uint32_t k = 0; k < x.fields.size() && k < y.fields.size(); k++) {
+            const ScriptPartField& f = x.fields[k];
+            const ScriptPartField& g = y.fields[k];
+            CHECK(f.name.view() == g.name.view() && f.offset == g.offset && f.type == g.type && f.kind == g.kind &&
+                  f.oldNames.size() == g.oldNames.size() && f.enumNames.size() == g.enumNames.size());
+            for (uint32_t e = 0; e < f.enumNames.size() && e < g.enumNames.size(); e++) {
+                CHECK(f.enumNames[e].view() == g.enumNames[e].view() && f.enumValues[e] == g.enumValues[e]);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- ③ 두 단계 상한
+
+static void testDemote(ScriptRuntime& rt, StageRegistry& reg) {
+    std::printf("  demote\n");
+    ScriptPermissions perm = ScriptPermissions::modded();
+    perm.limits.steps = 1000;
+    perm.strikes = 3;
+    ScriptUnit* u = rt.addUnit("bomb", perm);
+    u->addSource("bomb.yrs", BOMB);
+    const bool ok = rt.load(u);
+    printDiags(u);
+    CHECK(ok);
+    if (!ok) { return; }
+    const StageRegistry::Part* p = reg.find("Bomb");
+    CHECK(p && !p->ready);   // onReady 없음
+    if (!p) { return; }
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "Bomb" } ] } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const Entity x = s.find(StageKey("x"));
+        const auto spins = [&]() {
+            const int32_t* v = static_cast<const int32_t*>(p->get(p->context, x));
+            return v ? *v : -1;
+        };
+        CHECK(spins() == 0);
+        int32_t last = 0;
+        for (uint32_t i = 1; i <= 3; ++i) {
+            Updator::update(Duration::ms(16));
+            CHECK(spins() > last);   // 중단돼도 반쯤 바뀐 칸은 남음
+            last = spins();
+            CHECK(u->strikes() == i && !u->demoted());
+        }
+        Updator::update(Duration::ms(16));
+        CHECK(u->strikes() == 4 && u->demoted());
+        last = spins();
+        Updator::update(Duration::ms(16));
+        Updator::update(Duration::ms(16));
+        CHECK(spins() == last && u->strikes() == 4);   // 내림 — 훅 안 부름
+        u->reinstate();
+        CHECK(!u->demoted() && u->strikes() == 0);
+        Updator::update(Duration::ms(16));
+        CHECK(spins() > last && u->strikes() == 1);
+    }
+    reap();
+    CHECK(u->budget().used == 0);
+}
+
+// ---------------------------------------------------------------- ④ 거부
+
+static void testRejects(ScriptRuntime& rt, StageRegistry& reg) {
+    std::printf("  rejects\n");
+    const size_t parts = reg.partCount();
+    const auto contains = [](const ScriptUnit* u, const char* what) {
+        for (const String& d : u->diagnostics()) {
+            if (d.view().contains(StringView(what, std::strlen(what)))) { return true; }
+        }
+        return false;
+    };
+    // 이름 겹침(Spin 은 이미 실음) — 같은 원본에 든 새 부품도 등록되지 않음
+    ScriptUnit* dup = rt.addUnit("dup", ScriptPermissions::modded());
+    dup->addSource("dup.yrs", "namespace d;\npart Fresh { int32_t a = 1; }\npart Spin { int32_t b = 2; }\n");
+    CHECK(!rt.load(dup) && !dup->loaded() && contains(dup, "이미 등록"));
+    CHECK(!reg.find("Fresh"));
+    // 컴파일 오류
+    ScriptUnit* bad = rt.addUnit("bad", ScriptPermissions::modded());
+    bad->addSource("bad.yrs", "namespace b;\npart Broken { int32_t a = ; }\n");
+    CHECK(!rt.load(bad) && !bad->diagnostics().empty() && contains(bad, "bad.yrs"));
+    // 부품 표의 없는 부품
+    ScriptUnit* sched = rt.addUnit("sched", ScriptPermissions::modded());
+    sched->addSource("s.yrs", "namespace s;\npart Here { int32_t a = 1; }\n");
+    sched->setSchedule("Nowhere", 0, 0, Reap::MarkCompact);
+    CHECK(!rt.load(sched) && contains(sched, "Nowhere"));
+    CHECK(!reg.find("Here"));
+    // 두 번 싣기
+    ScriptUnit* twice = rt.addUnit("twice", ScriptPermissions::modded());
+    twice->addSource("w.yrs", "namespace w;\npart Once { int32_t a = 1; }\n");
+    CHECK(rt.load(twice) && !rt.load(twice));
+    CHECK(reg.partCount() == parts + 1 && reg.find("Once"));
+    CHECK(!rt.load(nullptr));
+}
+
+int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("unit/scriptunit\n");
+    {
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        testLoad(rt, reg);
+        testDemote(rt, reg);
+        testRejects(rt, reg);
+        reap();
+    }
+    std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

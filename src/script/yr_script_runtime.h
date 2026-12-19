@@ -1,0 +1,134 @@
+#ifndef YR_SCRIPT_RUNTIME_H_
+#define YR_SCRIPT_RUNTIME_H_
+
+// 해석 단위 싣기(spec-51 JR5). 원본 글 → 컴파일(ScriptCompiler) → 부품마다 타입 지운 저장소(SoftManager) → StageRegistry 등록.
+// 장 파일·인스펙터·편집 API 는 굽기 부품과 같은 길로 해석 부품을 붙이고, 수명 훅(update·onReady·onDestroy)은 저장소가 VM 으로 부릅니다.
+//
+//   ScriptRuntime rt(registry, scriptApiModules, scriptApiModuleCount);     // 등록표를 쓰는 동안 살아 있어야 함
+//   ScriptUnit* u = rt.addUnit("mods/hello", ScriptPermissions::modded());
+//   u->addSource("hello.yrs", text);                                         // 원본 배달(팩·서버에서 꺼내는 길은 앱 몫)
+//   u->setSchedule("Spin", 0, 10);                                           // 프로젝트 부품 표(없으면 주기 0·priority 0·MarkCompact)
+//   if (!rt.load(u)) { for (const String& d : u->diagnostics()) { … } }
+//   … 장을 불러 놓으면 Updator 가 부품 update 를 돌림
+//
+// 상한(spec-51 축 4 — 두 단계)
+// - 부름마다 권한 표의 limits(단계·깊이·시간)와 단위 메모리(memory — 단위의 모든 부름과 부품 값이 나눠 씀)를 겁니다.
+// - 넘으면 그 부름만 중단(VM 이 원본 파일·줄 + 콜 스택을 FAILURE 로그에)하고 위반을 하나 셉니다. 반쯤 바뀐 부품 칸은 되돌리지 않습니다.
+// - 위반이 권한 표의 strikes 보다 많아지면 단위 내림: 그 단위의 훅을 더는 부르지 않습니다(부품 값·칸은 남음 — 장 쓰기·편집은 그대로).
+//   reinstate 가 내림을 풀고 셈을 0 으로 돌립니다. strikes 0 은 내림 끔.
+//
+// 부품 값
+// - 붙일 때: 0 으로 채운 자리에 컴파일러가 지은 초깃값 함수("Part::$init")를 부름(상한 없음 — 단계·부름이 없는 곧은 코드).
+//   VM 이 부름 중이면(훅 안에서 붙임) 초깃값 없이 0·빈 값으로 짓고 알립니다.
+// - 칸은 굽기 등록과 같은 이름("a.b"·@old)으로 StageRegistry 칸 기술(byOffset)이 됩니다. 장에 못 적는 칸(C++ 값)은 빠짐.
+//   UI 힌트 꼬리표는 아직 옮기지 않습니다.
+//
+// 수명: ScriptRuntime 이 단위·저장소·등록한 부품 기술의 맥락을 소유합니다. 등록표에서 부품을 빼는 길이 없어 실은 단위는 rt 가 지워질
+// 때까지 남습니다 — rt 는 등록표·장보다 오래 살아야 합니다(SoftManager 와 같은 규칙).
+//
+// 스레드: 전부 tick 스레드 전용입니다.
+
+#include "../core/yr_array.h"
+#include "../core/yr_string.h"
+#include "../core/yr_unique_ptr.h"
+#include "yr_script_api.h"
+#include "yr_script_vm.h"
+
+#include <cstdint>
+
+namespace yr {
+
+    class StageRegistry;
+    class SoftManager;
+    class ScriptRuntime;
+    struct ScriptRuntimeAccess;
+    enum class Reap;
+
+    /// 해석 단위 하나: 원본·권한·컴파일한 모듈·부품 저장소·위반 셈.
+    class ScriptUnit {
+    public:
+        StringView name() const { return name_.view(); }
+        /// 원본 하나(path 는 진단·보고 이름). load 전에만 — 뒤에 더한 것은 다음 다시 싣기(JR5b)부터.
+        void addSource(StringView path, StringView text);
+        /// 부품 part 의 주기(ms, NEVER 면 update 안 돎)·priority·수거 정책(spec-37 축 10 의 프로젝트 부품 표). load 전에.
+        void setSchedule(StringView part, uint32_t periodMS, int priority, Reap reap);
+
+        bool loaded() const { return loaded_; }
+        const Array<String>& diagnostics() const { return diags_; }
+        const ScriptModule& module() const { return module_; }
+        const ScriptPermissions& permissions() const { return permissions_; }
+
+        /// 단위 메모리(부품 값의 힙 + 부름 중 만든 값). limit 은 권한 표의 memory.
+        const ScriptBudget& budget() const { return budget_; }
+        /// 지금까지 센 위반(상한 넘음·null 접근).
+        uint32_t strikes() const { return strikes_; }
+        /// 위반이 권한 표의 strikes 를 넘어 훅을 부르지 않는 중.
+        bool demoted() const { return demoted_; }
+        /// 내림을 풀고 셈을 0 으로.
+        void reinstate();
+
+    private:
+        friend class ScriptRuntime;
+        friend struct ScriptRuntimeAccess;
+        struct Source {
+            String path;
+            String text;
+        };
+        struct Schedule {
+            String part;
+            uint32_t periodMS = 0;
+            int priority = 0;
+            Reap reap;
+        };
+        struct Store;
+
+        ScriptUnit(ScriptRuntime* runtime, StringView name, const ScriptPermissions& permissions);
+        /// 부름 하나의 끝: 위반이면 셈, 넘으면 내림.
+        void settle(ScriptStatus status);
+
+        ScriptRuntime* runtime_ = nullptr;
+        String name_;
+        ScriptPermissions permissions_;
+        Array<Source> sources_;
+        Array<Schedule> schedules_;
+        Array<String> diags_;
+        ScriptModule module_;
+        ScriptBudget budget_;
+        uint32_t strikes_ = 0;
+        bool demoted_ = false;
+        bool loaded_ = false;
+        /// 끝에(먼저 지워짐 — 저장소 소멸이 모듈·셈을 씀).
+        Array<UniquePtr<Store>> stores_;
+    };
+
+    /// VM 하나와 단위들. 엔진 API(모듈 표)와 등록표를 묶습니다.
+    class ScriptRuntime {
+    public:
+        /// modules 는 엔진 API 모듈 표(보통 scriptApiModules), stackBytes 는 VM 스택(넘으면 그 부름 STACK_LIMIT).
+        ScriptRuntime(StageRegistry& registry, const ScriptApiModule* const* modules, uint32_t count, uint32_t stackBytes = 256u * 1024u);
+        ~ScriptRuntime();
+        ScriptRuntime(const ScriptRuntime&) = delete;
+        ScriptRuntime& operator=(const ScriptRuntime&) = delete;
+
+        /// 빈 단위(이름은 진단에만 — 겹쳐도 됨). 소유는 rt.
+        ScriptUnit* addUnit(StringView name, const ScriptPermissions& permissions);
+        /// 원본을 컴파일하고 부품을 등록합니다. 컴파일 오류·부품 이름 겹침(등록표에 이미 있음)이면 false 이고 아무것도 등록하지 않습니다
+        /// (까닭은 unit->diagnostics()). 이미 실은 단위면 false.
+        bool load(ScriptUnit* unit);
+
+        const ScriptApi& api() const { return api_; }
+        ScriptVm& vm() { return vm_; }
+        uint32_t unitCount() const { return uint32_t(units_.size()); }
+        ScriptUnit* unitAt(uint32_t i) const { return units_[i].get(); }
+
+    private:
+        friend class ScriptUnit;
+        friend struct ScriptRuntimeAccess;
+        StageRegistry* registry_ = nullptr;
+        ScriptApi api_;
+        ScriptVm vm_;
+        Array<UniquePtr<ScriptUnit>> units_;
+    };
+}
+
+#endif // YR_SCRIPT_RUNTIME_H_

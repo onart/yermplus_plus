@@ -222,12 +222,17 @@ namespace yr {
         return true;
     }
 
+    void ScriptModule::constructValue(uint16_t type, void* at) const { ScriptValues(*this).construct(type, at); }
+    void ScriptModule::moveConstructValue(uint16_t type, void* at, void* from) const { ScriptValues(*this).moveConstruct(type, at, from); }
+    void ScriptModule::destroyValue(uint16_t type, void* at) const { ScriptValues(*this).destroy(type, at); }
+    int64_t ScriptModule::heapBytes(uint16_t type, const void* at) const { return ScriptValues(*this).heap(type, at); }
+
     // ---- 기기 캐시 바이트(save·load). 작은 끝 고정, 머리: "YRSB"·형식 판·명령 수·포인터 폭·본문 체크섬, 본문: 원본 해시부터.
     // 칸에 태그가 없어 검사(finish)는 포인터 칸이 정말 포인터인지 못 봄 — 깨진 바이트는 체크섬이 막음(검사는 그 위의 둘째 울타리).
 
     namespace {
         constexpr uint32_t CACHE_MAGIC = 0x42535259u;   // "YRSB"
-        constexpr uint32_t CACHE_FORMAT = 2;
+        constexpr uint32_t CACHE_FORMAT = 3;
         /// 머리 4 낱말 뒤 체크섬 자리(바이트).
         constexpr size_t CACHE_SUM_AT = 16;
 
@@ -411,6 +416,31 @@ namespace yr {
                 w.u16(l.type);
             }
         }
+        w.u32(uint32_t(partInfos_.size()));
+        for (const ScriptPartInfo& pi : partInfos_) {
+            w.str(pi.name);
+            w.u16(pi.type);
+            w.u32(pi.size);
+            w.u32(pi.align);
+            w.u32(pi.init);
+            w.u32(pi.update);
+            w.u32(pi.onReady);
+            w.u32(pi.onDestroy);
+            w.u32(uint32_t(pi.fields.size()));
+            for (const ScriptPartField& f : pi.fields) {
+                w.str(f.name);
+                w.u32(f.offset);
+                w.u16(f.type);
+                w.u16(uint16_t(f.kind));
+                w.u32(uint32_t(f.oldNames.size()));
+                for (const String& o : f.oldNames) { w.str(o); }
+                w.u32(uint32_t(f.enumNames.size()));
+                for (uint32_t k = 0; k < f.enumNames.size(); k++) {
+                    w.str(f.enumNames[k]);
+                    w.u64(uint64_t(f.enumValues[k]));
+                }
+            }
+        }
         const uint64_t sum = checksum(out->data() + CACHE_SUM_AT + 8, out->size() - CACHE_SUM_AT - 8);
         for (uint32_t i = 0; i < 8; i++) { (*out)[CACHE_SUM_AT + i] = uint8_t(sum >> (i * 8)); }
         return true;
@@ -535,6 +565,35 @@ namespace yr {
                 const uint16_t slot = r.u16(), type = r.u16();
                 b.live(func, slot, type, begin, end);
             }
+        }
+        const uint32_t partInfos = r.count(30);
+        for (uint32_t i = 0; i < partInfos && r.ok; i++) {
+            ScriptPartInfo pi;
+            pi.name = r.str();
+            pi.type = r.u16();
+            pi.size = r.u32();
+            pi.align = r.u32();
+            pi.init = r.u32();
+            pi.update = r.u32();
+            pi.onReady = r.u32();
+            pi.onDestroy = r.u32();
+            const uint32_t n = r.count(18);
+            for (uint32_t k = 0; k < n && r.ok; k++) {
+                ScriptPartField f;
+                f.name = r.str();
+                f.offset = r.u32();
+                f.type = r.u16();
+                f.kind = ScriptPartField::Kind(r.u16());
+                const uint32_t olds = r.count(4);
+                for (uint32_t o = 0; o < olds && r.ok; o++) { f.oldNames.pushBack(r.str()); }
+                const uint32_t names = r.count(12);
+                for (uint32_t e = 0; e < names && r.ok; e++) {
+                    f.enumNames.pushBack(r.str());
+                    f.enumValues.pushBack(int64_t(r.u64()));
+                }
+                pi.fields.pushBack(static_cast<ScriptPartField&&>(f));
+            }
+            b.partInfo(static_cast<ScriptPartInfo&&>(pi));
         }
         if (!r.ok || r.left != 0) { return false; }
         String why;
@@ -802,6 +861,8 @@ namespace yr {
         return func < m_.functions_.size() ? uint32_t(m_.functions_[func].code.size()) : 0;
     }
 
+    void ScriptModuleBuilder::partInfo(ScriptPartInfo&& info) { m_.partInfos_.pushBack(static_cast<ScriptPartInfo&&>(info)); }
+
     void ScriptModuleBuilder::live(uint32_t func, uint16_t slot, uint16_t type, uint32_t begin, uint32_t end) {
         if (func >= m_.functions_.size()) {
             failed_ = true;
@@ -938,6 +999,30 @@ namespace yr {
                     why = String("bad live entry in ") + f.name.view();
                 }
             }
+        }
+        // 해석 부품 기술: 타입·칸 범위·훅 꼴(인자 칸 수·void)
+        for (uint32_t pi = 0; why.empty() && pi < m_.partInfos_.size(); pi++) {
+            const ScriptPartInfo& p = m_.partInfos_[pi];
+            const auto hook = [&](uint32_t fn, uint16_t params, bool need) {
+                if (fn == ~0u) { return !need; }
+                return fn < funcCount && m_.functions_[fn].paramSlots == params && m_.functions_[fn].retType == VOID;
+            };
+            bool ok = p.type < typeCount && m_.types_[p.type].struct_ && m_.types_[p.type].size == p.size && m_.types_[p.type].align == p.align &&
+                      hook(p.init, 1, true) && hook(p.update, 3, false) && hook(p.onReady, 2, false) && hook(p.onDestroy, 2, false);
+            for (uint32_t k = 0; ok && k < p.fields.size(); k++) {
+                const ScriptPartField& f = p.fields[k];
+                ok = f.type < typeCount && uint64_t(f.offset) + m_.types_[f.type].size <= p.size && f.enumNames.size() == f.enumValues.size();
+                if (!ok) { break; }
+                switch (f.kind) {
+                    case ScriptPartField::Kind::VALUE:
+                        ok = f.type == BOOL || f.type == I32 || f.type == U32 || f.type == F32 || (f.type >= VEC2 && f.type <= STRING);
+                        break;
+                    case ScriptPartField::Kind::ENUM: ok = f.type >= I8 && f.type <= U64; break;
+                    case ScriptPartField::Kind::ENTITY: ok = !m_.types_[f.type].apiModule.empty(); break;
+                    default: ok = false; break;
+                }
+            }
+            if (!ok) { why = String("bad part info ") + p.name.view(); }
         }
         if (!why.empty()) {
             if (error) { *error = static_cast<String&&>(why); }

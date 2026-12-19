@@ -214,6 +214,42 @@ namespace yr {
         int64_t limit = 0;
     };
 
+    /// 해석 부품의 장 칸 하나(spec-51 JR5 — 컴파일러가 적고 ScriptRuntime 이 StageRegistry 칸 기술로 옮김). 중첩 struct 칸은 "a.b" 로 펼침.
+    struct ScriptPartField {
+        enum class Kind : uint8_t {
+            /// 내장 값(bool·int32_t·uint32_t·float·vec2~4·quat·String) — type 이 내장 번호.
+            VALUE,
+            /// enum — type 은 밑 정수 내장 번호, 이름–값 표.
+            ENUM,
+            /// Entity(노드 참조) — type 은 엔진 core 의 Entity.
+            ENTITY,
+        };
+        String name;
+        /// 판이 오르며 바뀐 옛 이름(@old — 중첩이면 앞 이름과 곱).
+        Array<String> oldNames;
+        uint32_t offset = 0;
+        uint16_t type = 0;
+        Kind kind = Kind::VALUE;
+        Array<String> enumNames;
+        Array<int64_t> enumValues;
+    };
+
+    /// 해석 부품 하나(spec-51 JR5). 함수 번호는 없으면 ~0u.
+    struct ScriptPartInfo {
+        String name;
+        /// 부품 struct 의 모듈 타입 번호.
+        uint16_t type = 0;
+        uint32_t size = 0;
+        uint32_t align = 1;
+        Array<ScriptPartField> fields;
+        /// 칸 초깃값을 짓는 숨은 함수 "Part::$init"(self 포인터 하나 — 0 으로 채운 빈 자리에 지음, 단계·부름 없음).
+        uint32_t init = ~0u;
+        /// 수명 훅: update(self, float dt, Entity* e)·onReady(self, Entity* e)·onDestroy(self, Entity* e).
+        uint32_t update = ~0u;
+        uint32_t onReady = ~0u;
+        uint32_t onDestroy = ~0u;
+    };
+
     class ScriptVm;
     class ScriptModuleBuilder;
     /// 타입 ops 를 struct 칸까지 펼치는 cpp 안 꼴.
@@ -234,6 +270,16 @@ namespace yr {
         bool setBreak(uint32_t func, uint32_t pc, bool on);
         /// 원본 해시(컴파일러가 적음 — 기기 캐시가 원본이 그대로인지 맞대는 데 씀).
         uint64_t sourceHash() const { return sourceHash_; }
+
+        /// 해석 부품(spec-51 JR5).
+        uint32_t partCount() const { return uint32_t(partInfos_.size()); }
+        const ScriptPartInfo& partInfo(uint32_t i) const { return partInfos_[i]; }
+        /// 모듈 타입 type 의 값 ops(호스트가 부품 저장소에서 씀 — VM 의 V* 명령과 같은 뜻). construct 는 0 채움 + 비싼 칸 생성
+        /// (칸 초깃값은 init 함수가 씀). heapBytes 는 메모리 셈에 쓰는 힙 바이트.
+        void constructValue(uint16_t type, void* at) const;
+        void moveConstructValue(uint16_t type, void* at, void* from) const;
+        void destroyValue(uint16_t type, void* at) const;
+        int64_t heapBytes(uint16_t type, const void* at) const;
 
         /// 기기 캐시용 바이트(spec-51 JR3 — 내부 꼴, 판 호환 없음). 끼운 중단은 원래 명령으로 씁니다.
         /// 엔진 타입·연결 함수·칸 주소·부품은 이름으로 씀(JR4). apiType 아닌 네이티브 타입(손으로 만든 것)이 든 모듈은 못 씀(false).
@@ -326,6 +372,7 @@ namespace yr {
         Array<String> strings_;
         Array<String> files_;
         Array<Break> breaks_;
+        Array<ScriptPartInfo> partInfos_;
         uint64_t sourceHash_ = 0;
         bool valid_ = false;
     };
@@ -370,6 +417,8 @@ namespace yr {
         uint32_t here(uint32_t func) const;
         /// 파괴 표 한 줄: 칸 slot 의 비싼 값이 [begin, end) 에서 산다(begin = 지은 명령 + 1, end = 부순 명령 + 1).
         void live(uint32_t func, uint16_t slot, uint16_t type, uint32_t begin, uint32_t end);
+        /// 해석 부품 기술 한 줄(finish 가 타입·함수 번호·칸 범위를 검사).
+        void partInfo(ScriptPartInfo&& info);
         /// 원본 해시(ScriptModule::sourceHash).
         void setSourceHash(uint64_t hash) { m_.sourceHash_ = hash; }
         /// 검사하고 모듈로 옮깁니다(빌더는 비워짐). 실패하면 error 에 첫 까닭.

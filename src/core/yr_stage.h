@@ -141,8 +141,15 @@ namespace yr {
         uint8_t enumBytes = 0;
         bool enumSigned = false;
         DeepCopyArray<StageEnumName> enumNames;
-        /// 부품 객체 → 칸 주소. nullptr 이면 접근자 칸(set·get)입니다.
+        /// 부품 객체 → 칸 주소. nullptr 이면 byOffset 칸이거나 접근자 칸(set·get)입니다.
         void* (*address)(void* part) = nullptr;
+        /// 칸 자리가 런타임 값인 주소 칸(해석 부품, spec-51 JR5): 칸 주소 = 부품 객체 + offset. address 와 함께 쓰지 않습니다.
+        bool byOffset = false;
+        uint32_t offset = 0;
+        /// 칸이 부품 객체 안의 멤버인지(address 또는 byOffset — 아니면 접근자 칸).
+        bool direct() const { return address != nullptr || byOffset; }
+        /// direct() 인 칸의 주소.
+        void* memberOf(void* part) const { return address ? address(part) : static_cast<char*>(part) + offset; }
         /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:
         /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·String·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET)·
         /// Array<float>·Array<vec2>·Array<vec4>(배열 칸).
@@ -241,8 +248,8 @@ namespace yr {
             bool (*expand)(void* context, void* part, const Entity& e, Array<StageExpandNode>* out) = nullptr;
             /// part 는 부를 때마다 다시 찾은 펼친 노드의 부품입니다(앞 부름이 같은 컴포넌트를 아이에 붙여 dense 가 움직일 수 있음).
             bool (*expandBuild)(void* context, void* part, size_t index, const Entity& child, const Entity& parent) = nullptr;
-            /// onReady 가 있으면 그것을 부름. 없으면 nullptr.
-            void (*ready)(void* part, const Entity& e) = nullptr;
+            /// onReady 가 있으면 그것을 부름(context 는 위 context). 없으면 nullptr.
+            void (*ready)(void* context, void* part, const Entity& e) = nullptr;
         };
 
         /// 칸 기술. M 은 멤버 포인터(&T::x)입니다. 멤버 타입이 칸 형식을 정합니다(enum 은 enumField, AssetRef<T> 는 애셋 칸).
@@ -738,7 +745,7 @@ namespace yr {
         p.remove = +[](void*, const Entity& e) { e.removeComponent<T, periodMS, priority, reap>(); };
         p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<T, periodMS, priority, reap>::each(fn, user); };
         if constexpr (tmp::has_onReady_v<T, void(const Entity&)>) {
-            p.ready = +[](void* part, const Entity& e) { static_cast<T*>(part)->onReady(e); };
+            p.ready = +[](void*, void* part, const Entity& e) { static_cast<T*>(part)->onReady(e); };
         }
         return registerPart(std::move(p));
     }
