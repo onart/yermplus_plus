@@ -142,6 +142,19 @@ if(YERM_GLTF_IMPORT)
     add_library(yr::mikk ALIAS yr_mikk)
 endif()
 
+# ---------------------------------------------------------------- Monocypher (전 플랫폼)
+# Monocypher 4.0.3(Loup Vaillant, BSD-2 / CC0, monocypher.org 릴리스의 src/ 와 src/optional/ 의 ed25519). 해석 단위 원본 묶음의
+# Ed25519 서명(spec-51 JR5d) 만 부릅니다. 쓰는 곳은 <monocypher/monocypher-ed25519.h>.
+add_library(yr_monocypher STATIC ${YR_EXTERNALS_DIR}/monocypher/monocypher.c ${YR_EXTERNALS_DIR}/monocypher/monocypher-ed25519.c)
+target_include_directories(yr_monocypher PUBLIC ${YR_EXTERNALS_DIR})
+if(MSVC)
+    target_compile_options(yr_monocypher PRIVATE /W0)
+else()
+    target_compile_options(yr_monocypher PRIVATE -w)
+endif()
+set_target_properties(yr_monocypher PROPERTIES FOLDER "externals")
+add_library(yr::monocypher ALIAS yr_monocypher)
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")

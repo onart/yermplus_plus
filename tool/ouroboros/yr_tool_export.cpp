@@ -185,13 +185,28 @@ namespace yr::tool {
         }
     }
 
-    bool ExportChain::writeScriptPack(const String& project, const String& assets, Array<String>* log, String* error) {
+    bool ExportChain::writeScriptPack(const String& project, const String& assets, const String& scriptKey, Array<String>* log, String* error) {
         Project p;
         String detail;
         if (project.empty()) { return true; }
         if (Project::open(project, &p, &detail) != Project::Result::OK) {
             *error = "cannot open project for interpreted units: " + project + " (" + detail + ")";
             return false;
+        }
+        bool hasInterpreted = false;
+        for (const Project::Unit& u : p.units) { hasInterpreted = hasInterpreted || u.interpreted; }
+        if (!hasInterpreted) { return true; }
+        // 서명 씨앗(있을 때만 — 날 바이트 32)
+        uint8_t seed[ScriptBundle::SEED_SIZE] = {};
+        const bool signing = !scriptKey.empty();
+        if (signing) {
+            std::ifstream in(fs::u8path(scriptKey.cStr()), std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (!in.is_open() || bytes.size() != sizeof(seed)) {
+                *error = "script signing key must be a " + String::number(uint64_t(sizeof(seed))) + "-byte seed file (yr_scripting --keygen): " + scriptKey;
+                return false;
+            }
+            std::memcpy(seed, bytes.data(), sizeof(seed));
         }
         const fs::path root = fs::u8path(project.cStr()).parent_path();
         std::error_code ec;
@@ -248,8 +263,9 @@ namespace yr::tool {
                     return false;
                 }
             }
+            if (signing) { bundle.sign(seed); }
             bundle.write(&item.bytes);
-            if (log) { log->pushBack("[export] interpreted unit " + u.name + " (" + String::number(uint64_t(rels.size())) + " source(s)) -> " + item.path); }
+            if (log) { log->pushBack("[export] interpreted unit " + u.name + " (" + String::number(uint64_t(rels.size())) + " source(s)" + (signing ? ", signed" : "") + ") -> " + item.path); }
             items.pushBack(std::move(item));
         }
         if (items.empty()) { return true; }
@@ -507,7 +523,7 @@ namespace yr::tool {
             const String packTool = String((fs::u8path(plan.engineSource.cStr()) / "build" / "tools" / "yr_pack" / "bin" / "yr_pack.exe").u8string().c_str());
             const String outAssets((temp / "out" / "assets").u8string().c_str());
             bool ok = runPackSteps(plan.packSteps, plan.assets, outAssets, plan.backend, packTool, &log, &error);
-            ok = ok && writeScriptPack(plan.project, outAssets, &log, &error);
+            ok = ok && writeScriptPack(plan.project, outAssets, plan.scriptKey, &log, &error);
             for (String& l : log) { say(std::move(l)); }
             if (!ok) {
                 finish(Step::PACK_STEPS, Result::FAILED, std::move(error));

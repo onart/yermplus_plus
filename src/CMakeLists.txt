@@ -91,7 +91,7 @@ list(APPEND YR_PLATFORM_LINK yr::miniaudio)
 # 글꼴 페이지 변환기(basisu)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::basisu)
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
-list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
+list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4 yr::monocypher)
 # glTF 가져오기(spec-54 GL, YERM_GLTF_IMPORT)의 meshoptimizer·mikktspace.
 if(YERM_GLTF_IMPORT)
     list(APPEND YR_PLATFORM_LINK yr::meshopt yr::mikk)

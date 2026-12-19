@@ -15,7 +15,7 @@ if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
     set(CMAKE_BUILD_TYPE "Release" CACHE STRING "빌드 구성")
 endif()
 
-project(yr_scripting LANGUAGES CXX)
+project(yr_scripting LANGUAGES C CXX)
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/YrMsvcDeps.cmake)   # /showIncludes 접두어를 빌드(65001) 바이트로 — 백로그 ND
 
 get_property(_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -61,7 +61,12 @@ add_executable(yr_scripting
     ${YRSC_ENGINE_CORE}/yr_map.cpp
     ${YRSC_ENGINE_CORE}/yr_published.cpp
     ${YRSC_ENGINE_CORE}/yr_string.cpp
+    # --keygen(spec-51 JR5d): Ed25519 키 쌍
+    ${YRSC_ENGINE_CORE}/../../externals/monocypher/monocypher.c
+    ${YRSC_ENGINE_CORE}/../../externals/monocypher/monocypher-ed25519.c
 )
+set_source_files_properties(${YRSC_ENGINE_CORE}/../../externals/monocypher/monocypher.c ${YRSC_ENGINE_CORE}/../../externals/monocypher/monocypher-ed25519.c
+                            PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>")
 target_include_directories(yr_scripting PRIVATE ${YRSC_ENGINE_SCRIPT} ${YRSC_ENGINE_CORE})
 target_include_directories(yr_scripting SYSTEM PRIVATE ${YRSC_ENGINE_CORE}/../../externals)   # nlohmann_json/json.hpp(스텁의 SAX)
 if(MSVC)

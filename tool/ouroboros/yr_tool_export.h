@@ -16,7 +16,8 @@
 //     해석 단위(spec-51 JR5c) 팩 단계 뒤, 프로젝트 "units" 의 mode interpreted 단위마다 폴더 아래 .yrs(하위 폴더까지, 폴더 기준 '/' 상대
 //                  경로·글자 차례)를 원본 묶음(ScriptBundle)으로 묶어 assets/scripts.yrpack(압축 없음)의 SCRIPT "scripts/<단위 — 소문자>.yrscript" 로.
 //                  해석 단위가 없으면 아무것도 안 씀. assets/ 에 이미 scripts.yrpack 이 있거나 소문자로 겹치는 단위 이름이면 실패. 앱이
-//                  readAsset(AssetType::SCRIPT, …) → ScriptUnit::addBundle 로 실음.
+//                  readAsset(AssetType::SCRIPT, …) → ScriptUnit::addBundle 로 실음. 툴 설정 "scriptKey"(비밀 씨앗 파일 — yr_scripting --keygen)가
+//                  있으면 묶음마다 Ed25519 서명(JR5d, 씨앗 파일이 32 바이트가 아니면 실패), 없으면 서명 없이.
 //     오래됨(P5)  짝 ① source/a/b.* ↔ assets/a/b.*(확장자 뺀 같은 상대 경로) ② assets/x.yrpack ↔ x.yrpack.d(yr_pack --depfile)의 입력.
 //                  원본이 새로우면 경고 줄 "stale baked asset: <구운 것> older than <원본>"(내보내기는 계속). 굽기는 돌리지 않음.
 //   ExportTargets  자리 대상의 도구 감지(P6): android = SDK(ANDROID_HOME·ANDROID_SDK_ROOT·%LOCALAPPDATA%\Android\Sdk)·그 아래 NDK(ndk/<판>
@@ -56,6 +57,8 @@ namespace yr::tool {
             DeepCopyString packSteps;
             /// 프로젝트 파일(절대 경로 — 굽는 스크립트의 "parts" 표, GameBuild::Plan::project).
             DeepCopyString project;
+            /// 해석 단위 원본 묶음 서명 씨앗 파일(툴 설정 "scriptKey", 비면 서명 안 함).
+            DeepCopyString scriptKey;
         };
 
         ExportChain() = default;
@@ -88,8 +91,8 @@ namespace yr::tool {
         static bool runPackSteps(const String& steps, const String& from, const String& to, const String& backend, const String& packTool,
                                  Array<String>* log, String* error);
         /// 해석 단위 팩(위 「해석 단위」): project 의 해석 단위를 assets(산출 assets/ 자리) 아래 SCRIPT_PACK 으로. 쓴 단위 이름은 log 에.
-        /// 프로젝트를 못 열거나·폴더·원본을 못 읽거나·겹치면 false 와 error.
-        static bool writeScriptPack(const String& project, const String& assets, Array<String>* log, String* error);
+        /// scriptKey(비밀 씨앗 파일)가 있으면 묶음마다 서명. 프로젝트를 못 열거나·폴더·원본·씨앗을 못 읽거나·겹치면 false 와 error.
+        static bool writeScriptPack(const String& project, const String& assets, const String& scriptKey, Array<String>* log, String* error);
         /// 해석 단위 팩 이름(assets/ 기준).
         static constexpr const char* SCRIPT_PACK = "scripts.yrpack";
         /// 표지 파일 이름.

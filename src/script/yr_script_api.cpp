@@ -138,6 +138,7 @@ namespace yr {
         p.limits = limits;
         p.memory = memory;
         p.strikes = strikes;
+        for (const ScriptKey& k : signers) { p.signers.pushBack(k); }
         return p;
     }
 

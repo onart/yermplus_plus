@@ -44,6 +44,11 @@ if not exist "%OUT%\deps_tool\done.txt" (
     cl %FLAGS% /MP /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
     echo done> "%OUT%\deps_tool\done.txt"
 )
+rem --keygen (spec-51 JR5d): Ed25519 from Monocypher, C objects next to the tool's deps
+if not exist "%OUT%\deps_tool\monocypher-ed25519.obj" (
+    if not exist "%OUT%\deps_tool\" mkdir "%OUT%\deps_tool"
+    cl %CFLAGS% /c /Fo:"%OUT%\deps_tool\\" /Fd:"%OUT%\deps_tool\\" "%ROOT%\externals\monocypher\monocypher.c" "%ROOT%\externals\monocypher\monocypher-ed25519.c" || exit /b 1
+)
 if not exist "%OUT%\deps\done.txt" (
     if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
     cl %CFLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\externals\zstd\common\*.c" "%ROOT%\externals\zstd\decompress\*.c" "%ROOT%\externals\lz4\lz4.c" || exit /b 1
@@ -107,6 +112,39 @@ findstr /c:"core.refs mods" "%UOUT%\interp_ref.log" >nul || (
     set "FAILED=1"
 )
 if "%FAILED%"=="0" echo OK: interpreted unit is not baked
+rem 3c) signing keys (spec-51 JR5d): --keygen writes a 32-byte seed and a 32-byte public key and prints 64 hex digits, never overwrites
+set "KEYS=%OUT%\keys"
+if exist "%KEYS%\" rmdir /s /q "%KEYS%"
+mkdir "%KEYS%"
+"%TOOL%" --keygen "%KEYS%\seed.bin" "%KEYS%\public.bin" > "%KEYS%\keygen.out" 2> "%KEYS%\keygen.err"
+if errorlevel 1 (
+    echo FAIL keygen: failed
+    set "FAILED=1"
+)
+for %%F in ("%KEYS%\seed.bin" "%KEYS%\public.bin") do if not "%%~zF"=="32" (
+    echo FAIL keygen: %%~nxF is not 32 bytes
+    set "FAILED=1"
+)
+for %%F in ("%KEYS%\keygen.out") do if not "%%~zF"=="66" (
+    echo FAIL keygen: stdout is not 64 hex digits and a line end
+    set "FAILED=1"
+)
+copy /y "%KEYS%\seed.bin" "%KEYS%\seed.keep" >nul
+"%TOOL%" --keygen "%KEYS%\seed.bin" "%KEYS%\other.bin" > nul 2> "%KEYS%\again.err"
+if not errorlevel 1 (
+    echo FAIL keygen: an existing seed file was overwritten
+    set "FAILED=1"
+)
+fc /b "%KEYS%\seed.bin" "%KEYS%\seed.keep" >nul || (
+    echo FAIL keygen: the seed changed
+    set "FAILED=1"
+)
+"%TOOL%" --keygen "%KEYS%\seed2.bin" "%KEYS%\public2.bin" > nul 2>&1
+fc /b "%KEYS%\seed.bin" "%KEYS%\seed2.bin" >nul && (
+    echo FAIL keygen: two seeds are the same
+    set "FAILED=1"
+)
+if "%FAILED%"=="0" echo OK: keygen
 if not exist "%OUT%\units_bin\" mkdir "%OUT%\units_bin"
 cl %FLAGS% /MP /Fe:"%OUT%\units_bin\test_scripting_units.exe" /Fo:"%OUT%\units_bin\\" /Fd:"%OUT%\units_bin\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%UOUT%\core" /I"%UOUT%\play" "%~dp0test_scripting_units.cpp" "%UOUT%\core\core.yrs.reg.cpp" "%UOUT%\play\play.yrs.reg.cpp" "%UOUT%\core\shapes.yrs.cpp" "%UOUT%\play\player.yrs.cpp" "%UOUT%\play\mover.yrs.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
 rem line table (JIc): the body compiled with /Z7 (CodeView in the obj), read by llvm-readobj next to clang-cl

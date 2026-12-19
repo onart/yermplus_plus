@@ -227,6 +227,10 @@ namespace yr::tool {
                 if (v.isString()) { visualStudio = v.asString(); }
                 else { issues->pushBack("visualStudio"); }
             }
+            else if (key == "scriptKey") {
+                if (v.isString()) { scriptKey = v.asString(); }
+                else { issues->pushBack("scriptKey"); }
+            }
             else if (key == "download") {
                 // android·web(빈 글 아닌 글) 둘만, 빠진 것은 기본
                 bool ok = v.isObject();
@@ -400,6 +404,7 @@ namespace yr::tool {
         j["hotReload"] = hotReload;
         j["journal"] = Json{ { "suggestLines", journalSuggestLines } };
         j["visualStudio"] = visualStudio.cStr();
+        j["scriptKey"] = scriptKey.cStr();
         j["download"] = Json{ { "android", downloadAndroid.cStr() }, { "web", downloadWeb.cStr() } };
         return j.dump(2) + "\n";
     }

@@ -1,5 +1,7 @@
 #include "yr_script_bundle.h"
 
+#include <monocypher/monocypher-ed25519.h>
+
 #include <cstring>
 
 namespace yr {
@@ -18,17 +20,18 @@ namespace yr {
         f.path = String(path);
         f.text = String(text);
         files_.pushBack(static_cast<File&&>(f));
+        signature_.clear();
     }
 
-    void ScriptBundle::write(Array<uint8_t>* out) const {
+    void ScriptBundle::writeMessage(Array<uint8_t>* out, uint32_t signatureSize) const {
         out->clear();
-        size_t total = 16;
+        size_t total = 16 + size_t(signatureSize);
         for (const File& f : files_) { total += 8 + f.path.size() + f.text.size(); }
         out->reserve(total);
         putU32(out, MAGIC);
         putU32(out, VERSION);
         putU32(out, uint32_t(files_.size()));
-        putU32(out, 0);
+        putU32(out, signatureSize);
         for (const File& f : files_) {
             putU32(out, uint32_t(f.path.size()));
             putU32(out, uint32_t(f.text.size()));
@@ -37,8 +40,46 @@ namespace yr {
         }
     }
 
+    void ScriptBundle::write(Array<uint8_t>* out) const {
+        writeMessage(out, uint32_t(signature_.size()));
+        for (uint8_t b : signature_) { out->pushBack(b); }
+    }
+
+    void ScriptBundle::sign(const uint8_t* seed) {
+        uint8_t s[SEED_SIZE];
+        std::memcpy(s, seed, SEED_SIZE);  // key_pair 가 씨앗을 지움
+        uint8_t secret[64];
+        uint8_t pub[32];
+        crypto_ed25519_key_pair(secret, pub, s);
+        Array<uint8_t> message;
+        writeMessage(&message, SIGNATURE_SIZE);
+        uint8_t sig[SIGNATURE_SIZE];
+        crypto_ed25519_sign(sig, secret, message.data(), message.size());
+        crypto_wipe(secret, sizeof(secret));
+        signature_.clear();
+        for (uint8_t b : sig) { signature_.pushBack(b); }
+    }
+
+    bool ScriptBundle::verify(const ScriptKey& key) const {
+        if (signature_.size() != SIGNATURE_SIZE) { return false; }
+        Array<uint8_t> message;
+        writeMessage(&message, SIGNATURE_SIZE);
+        return crypto_ed25519_check(signature_.data(), key.bytes, message.data(), message.size()) == 0;
+    }
+
+    ScriptKey ScriptBundle::publicKey(const uint8_t* seed) {
+        uint8_t s[SEED_SIZE];
+        std::memcpy(s, seed, SEED_SIZE);
+        uint8_t secret[64];
+        ScriptKey k;
+        crypto_ed25519_key_pair(secret, k.bytes, s);
+        crypto_wipe(secret, sizeof(secret));
+        return k;
+    }
+
     bool ScriptBundle::read(const void* data, size_t size, String* error) {
         files_.clear();
+        signature_.clear();
         const uint8_t* const p = static_cast<const uint8_t*>(data);
         size_t at = 0;
         const char* why = nullptr;
@@ -53,6 +94,7 @@ namespace yr {
         else if (!u32(&magic) || !u32(&version) || !u32(&count) || !u32(&signature)) { why = "short header"; }
         else if (magic != MAGIC) { why = "not a script bundle"; }
         else if (version != VERSION) { why = "bundle version"; }
+        else if (signature != 0 && signature != SIGNATURE_SIZE) { why = "signature size"; }
         for (uint32_t i = 0; !why && i < count; i++) {
             uint32_t pathLength = 0, textLength = 0;
             if (!u32(&pathLength) || !u32(&textLength)) { why = "short file header"; break; }
@@ -70,8 +112,12 @@ namespace yr {
             add(pv, StringView(text, textLength));
         }
         if (!why && size - at != signature) { why = signature > size - at ? "signature past the end" : "trailing bytes"; }
+        if (!why) {
+            for (size_t i = at; i < size; i++) { signature_.pushBack(p[i]); }
+        }
         if (why) {
             files_.clear();
+            signature_.clear();
             if (error) { *error = String(why); }
             return false;
         }

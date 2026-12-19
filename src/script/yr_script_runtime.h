@@ -83,7 +83,7 @@ namespace yr {
         /// 부품 part 의 주기(ms, NEVER 면 update 안 돎)·priority·수거 정책(spec-37 축 10 의 프로젝트 부품 표). load 전에.
         void setSchedule(StringView part, uint32_t periodMS, int priority, Reap reap);
         /// 원본 묶음(ScriptBundle 바이트 — 팩 애셋 SCRIPT)의 파일을 차례대로 원본으로 더합니다. 틀린 묶음이면 false 이고 아무것도 더하지 않음
-        /// (까닭은 diagnostics).
+        /// (까닭은 diagnostics). 권한 표 signers 가 있으면 그중 한 키로 서명이 맞아야 함(JR5d).
         bool addBundle(const void* data, size_t size);
         /// 기기 캐시(saveCache 가 쓴 바이트, 복사함). load 가 열쇠가 맞으면 컴파일 대신 씀. load 전에(reload 는 쓰지 않음).
         void setCache(const void* data, size_t size);
@@ -112,6 +112,8 @@ namespace yr {
         struct Source {
             String path;
             String text;
+            /// 권한 표 signers 의 키로 서명이 맞은 묶음에서 옴.
+            bool signedOk = false;
         };
         struct Schedule {
             String part;

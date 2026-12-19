@@ -417,7 +417,16 @@ namespace yr {
             diags_.pushBack(String(name_.view()) + ": error YRS: 원본 묶음을 읽을 수 없습니다(" + why.view() + ")");
             return false;
         }
-        for (uint32_t i = 0; i < b.fileCount(); i++) { addSource(b.path(i), b.text(i)); }
+        bool trusted = false;
+        for (const ScriptKey& k : permissions_.signers) { trusted = trusted || b.verify(k); }
+        if (!permissions_.signers.empty() && !trusted) {
+            diags_.pushBack(String(name_.view()) + ": error YRS: 원본 묶음 서명이 맞지 않습니다" + (b.isSigned() ? "" : "(서명 없음)"));
+            return false;
+        }
+        for (uint32_t i = 0; i < b.fileCount(); i++) {
+            addSource(b.path(i), b.text(i));
+            sources_.back().signedOk = trusted;
+        }
         return true;
     }
 
@@ -502,6 +511,16 @@ namespace yr {
 
     bool ScriptRuntime::install(ScriptUnit* unit, bool reloading) {
         unit->diags_.clear();
+        if (!unit->permissions_.signers.empty()) {
+            bool unsigned_ = false;
+            for (const ScriptUnit::Source& s : unit->sources_) {
+                if (!s.signedOk) {
+                    unit->diags_.pushBack(String(unit->name_.view()) + ": error YRS: 서명 필수 단위의 원본 '" + s.path.view() + "' 이 서명된 묶음에서 오지 않았습니다");
+                    unsigned_ = true;
+                }
+            }
+            if (unsigned_) { return false; }
+        }
         ScriptCompiler c;
         for (const ScriptUnit::Source& s : unit->sources_) { c.addSource(s.path.view(), s.text.view()); }
         c.setApi(&api_, unit->permissions_);

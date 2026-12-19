@@ -12,6 +12,10 @@
 //       언어 서버(spec-37 JId, yr_scripting_lsp.h)
 //   yr_scripting --api --clang <clang-cl> --src <엔진 src> --out <src/script/gen> [--work <폴더>] [-D <정의>]...
 //       해석 단위의 엔진 API 구운 표(spec-51 JR4, yr_scripting_api.h)
+//   yr_scripting --keygen <비밀 씨앗 파일> <공개 키 파일>
+//       해석 단위 원본 묶음 서명 키(spec-51 JR5d, Ed25519): OS 난수 씨앗 32 바이트와 공개 키 32 바이트를 날 바이트로 씀(있는 파일은 덮지
+//       않음), 공개 키 16진을 stdout 에. 씨앗은 툴 설정 "scriptKey" 로 Export 가 서명에 쓰고(저장소에 넣지 않음), 공개 키는 앱이
+//       ScriptPermissions::signers 로 줌.
 //
 // 산출은 내용이 바뀔 때만 다시 씁니다(쓰는 C++ 를 쓸데없이 다시 짓지 않게). 표지 파일은 늘 새로 써서 빌드 시스템이 이 단계를 끝난 것으로
 // 봅니다(CMake: OUTPUT 표지, BYPRODUCTS 산출). --project 를 주면 그 "parts" 표(부품 이름 → period·priority·reap)를 읽고 depfile 에 넣습니다.
@@ -33,6 +37,19 @@
 #include "yr_scripting_project.h"
 #include "yr_scripting_stub.h"
 
+#include <monocypher/monocypher-ed25519.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#endif
+
 namespace {
 
     namespace fs = std::filesystem;
@@ -51,8 +68,57 @@ namespace {
                      "yr_scripting --root <원본 폴더> --out <출력 폴더> --stamp <표지> [--depfile <d>] [--project <p>] [--stub <x>]... <원본>...\n"
                      "yr_scripting --stub --clang <clang-cl> --name <단위·모듈> --out <x.yrstub> [--depfile <d>] [--spell-root <폴더>] [-I <폴더>]... [-D <정의>]... --headers <헤더>...\n"
                      "yr_scripting --lsp [--stub-dir <폴더>] [--engine-src <폴더>]\n"
-                     "yr_scripting --api --clang <clang-cl> --src <엔진 src> --out <src/script/gen> [--work <폴더>] [-D <정의>]...\n");
+                     "yr_scripting --api --clang <clang-cl> --src <엔진 src> --out <src/script/gen> [--work <폴더>] [-D <정의>]...\n"
+                     "yr_scripting --keygen <비밀 씨앗 파일> <공개 키 파일>\n");
         return 2;
+    }
+
+    /// OS 난수 n 바이트.
+    bool osRandom(uint8_t* out, size_t n) {
+#ifdef _WIN32
+        return BCryptGenRandom(nullptr, out, ULONG(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+#else
+        FILE* f = std::fopen("/dev/urandom", "rb");
+        if (!f) { return false; }
+        const bool ok = std::fread(out, 1, n, f) == n;
+        std::fclose(f);
+        return ok;
+#endif
+    }
+
+    /// 있는 파일이면 알리고 true.
+    bool existing(const char* path) {
+        std::error_code ec;
+        const bool e = fs::exists(fs::u8path(path), ec) || ec;
+        if (e) { std::fprintf(stderr, "yr_scripting --keygen: 이미 있어 덮지 않습니다: %s\n", path); }
+        return e;
+    }
+
+    /// 날 바이트를 씀.
+    bool writeNew(const char* path, const uint8_t* p, size_t n) {
+        std::ofstream o(fs::u8path(path), std::ios::binary);
+        o.write(reinterpret_cast<const char*>(p), std::streamsize(n));
+        if (!o) { std::fprintf(stderr, "yr_scripting --keygen: 쓸 수 없습니다: %s\n", path); }
+        return bool(o);
+    }
+
+    int keygen(const char* seedPath, const char* publicPath) {
+        const bool seedExists = existing(seedPath);
+        if (existing(publicPath) || seedExists) { return 1; }
+        uint8_t seed[32], keep[32], secret[64], pub[32];
+        if (!osRandom(seed, sizeof(seed))) {
+            std::fprintf(stderr, "yr_scripting --keygen: OS 난수를 얻지 못했습니다\n");
+            return 1;
+        }
+        std::memcpy(keep, seed, sizeof(seed));  // key_pair 가 씨앗을 지움
+        crypto_ed25519_key_pair(secret, pub, seed);
+        crypto_wipe(secret, sizeof(secret));
+        const bool ok = writeNew(publicPath, pub, sizeof(pub)) && writeNew(seedPath, keep, sizeof(keep));
+        crypto_wipe(keep, sizeof(keep));
+        if (!ok) { return 1; }
+        for (uint8_t b : pub) { std::printf("%02x", b); }
+        std::printf("\n");
+        return 0;
     }
 
     /// 내용이 같으면 그대로 두고, 다르면(없으면) 씁니다.
@@ -156,6 +222,7 @@ int main(int argc, char** argv) {
         return yrs::makeStub(s) ? 0 : 1;
     }
     if (argc >= 2 && StringView(argv[1]) == "--lsp") { return yrs::runLsp(argc, argv); }
+    if (argc >= 2 && StringView(argv[1]) == "--keygen") { return argc == 4 ? keygen(argv[2], argv[3]) : usage(); }
     if (argc >= 2 && StringView(argv[1]) == "--api") {
         yrs::ApiArgs api;
         for (int i = 2; i < argc; ++i) {

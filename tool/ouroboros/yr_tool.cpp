@@ -3444,6 +3444,7 @@ namespace yr::tool {
                         plan.visualStudio = settings.visualStudio.clone();
                         plan.packSteps = project.packSteps.clone();
                         plan.project = String((std::filesystem::u8path(project.folder.cStr()) / Project::FILE_NAME).u8string().c_str());
+                        plan.scriptKey = settings.scriptKey.clone();
                         exporter.start(plan);
                         exporting = true;
                         exportShownStep = ExportChain::Step::DONE;

@@ -17,6 +17,7 @@
 
 #include "../core/yr_array.h"
 #include "../core/yr_string.h"
+#include "yr_script_bundle.h"   // ScriptKey(권한 표 signers)
 #include "yr_script_vm.h"
 
 #include <cstddef>
@@ -136,6 +137,9 @@ namespace yr {
         int64_t memory = 0;
         /// 상한을 이 횟수보다 많이 넘으면 단위 내림(0 은 끔 — 단위 싣기 JR5 가 셈).
         uint32_t strikes = 0;
+        /// 원본 묶음 서명 공개 키(앱이 줌). 비어 있으면 서명을 보지 않고, 있으면 단위의 원본은 모두 그중 한 키로 서명된 묶음(addBundle)이어야
+        /// 실림 — addSource 원본도 load 가 거부. 캐시 열쇠 밖(서명은 캐시를 쓰기 전에 봄).
+        Array<ScriptKey> signers;
 
         /// 배달(우리가 서명한 코드): 모든 모듈·바깥 꼬리표도 엶, 상한 끔.
         static ScriptPermissions delivered();

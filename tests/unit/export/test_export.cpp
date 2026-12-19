@@ -369,7 +369,7 @@ int main() {
         fs::create_directories(out, ec);
         yr::Array<String> log;
         String error;
-        CHECK(ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), &log, &error));
+        CHECK(ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), String(), &log, &error));
         if (!error.empty()) { std::printf("  %s\n", error.cStr()); }
         CHECK(log.size() == 1 && log[0].view().find(StringView("scripts/mods.yrscript")) != String::NPOS);
         const fs::path packPath = out / ExportChain::SCRIPT_PACK;
@@ -394,29 +394,72 @@ int main() {
                 CHECK(bundle.path(0) == "sub/a.yrs" && bundle.path(1) == "z.yrs");
                 CHECK(bundle.text(0) == "namespace m;\npart A { int32_t b = 2; }\n" && bundle.text(1) == "namespace m;\npart Z { int32_t a = 1; }\n");
             }
+            CHECK(!bundle.isSigned());
         }
         // 이미 팩이 있으면 실패(덮지 않음)
         error = String();
-        CHECK(!ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), &log, &error) && !error.empty());
+        CHECK(!ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), String(), &log, &error) && !error.empty());
         // 해석 단위 없음 → 안 씀
         const fs::path plain = dir / "plain";
         put(plain / "project.yrproject", "{\"version\":1,\"units\":{\"game\":{\"folder\":\"code/game\"}}}");
         const fs::path plainOut = dir / "plain_out";
         fs::create_directories(plainOut, ec);
-        CHECK(ExportChain::writeScriptPack(u8(plain / "project.yrproject"), u8(plainOut), &log, &error) && !fs::exists(plainOut / ExportChain::SCRIPT_PACK, ec));
-        CHECK(ExportChain::writeScriptPack(String(), u8(plainOut), &log, &error));
+        CHECK(ExportChain::writeScriptPack(u8(plain / "project.yrproject"), u8(plainOut), String(), &log, &error) && !fs::exists(plainOut / ExportChain::SCRIPT_PACK, ec));
+        CHECK(ExportChain::writeScriptPack(String(), u8(plainOut), String(), &log, &error));
         // 소문자로 겹치는 단위 이름·없는 폴더
         const fs::path clash = dir / "clash";
         put(clash / "project.yrproject", "{\"version\":1,\"units\":{\"Ab\":{\"folder\":\"a\",\"mode\":\"interpreted\"},\"ab\":{\"folder\":\"a\",\"mode\":\"interpreted\"}}}");
         put(clash / "a/x.yrs", "namespace q;\n");
         error = String();
-        CHECK(!ExportChain::writeScriptPack(u8(clash / "project.yrproject"), u8(dir / "clash_out"), &log, &error) && !error.empty());
+        CHECK(!ExportChain::writeScriptPack(u8(clash / "project.yrproject"), u8(dir / "clash_out"), String(), &log, &error) && !error.empty());
         const fs::path missing = dir / "missing";
         put(missing / "project.yrproject", "{\"version\":1,\"units\":{\"m\":{\"folder\":\"nowhere\",\"mode\":\"interpreted\"}}}");
         error = String();
-        CHECK(!ExportChain::writeScriptPack(u8(missing / "project.yrproject"), u8(dir / "missing_out"), &log, &error) && !error.empty());
+        CHECK(!ExportChain::writeScriptPack(u8(missing / "project.yrproject"), u8(dir / "missing_out"), String(), &log, &error) && !error.empty());
         error = String();
-        CHECK(!ExportChain::writeScriptPack(u8(dir / "no_such" / "project.yrproject"), u8(dir / "x_out"), &log, &error) && !error.empty());
+        CHECK(!ExportChain::writeScriptPack(u8(dir / "no_such" / "project.yrproject"), u8(dir / "x_out"), String(), &log, &error) && !error.empty());
+
+        // 서명(JR5d): 씨앗 파일 32 바이트 → 묶음마다 서명, 그 씨앗의 공개 키로 verify
+        uint8_t seed[32];
+        for (uint32_t i = 0; i < 32; i++) { seed[i] = uint8_t(i * 3 + 5); }
+        put(dir / "keys/seed.bin", std::string(reinterpret_cast<const char*>(seed), 32));
+        put(dir / "keys/short.bin", std::string(reinterpret_cast<const char*>(seed), 31));
+        const fs::path signedOut = dir / "signed_out";
+        fs::create_directories(signedOut, ec);
+        log.clear();
+        error = String();
+        CHECK(ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(signedOut), u8(dir / "keys/seed.bin"), &log, &error));
+        if (!error.empty()) { std::printf("  %s\n", error.cStr()); }
+        CHECK(log.size() == 1 && log[0].view().find(StringView("signed")) != String::NPOS);
+        {
+            const fs::path sp = signedOut / ExportChain::SCRIPT_PACK;
+            CHECK(ExportChain::checkPack(u8(sp), &error));
+            std::ifstream sin(sp, std::ios::binary);
+            const std::string sb((std::istreambuf_iterator<char>(sin)), std::istreambuf_iterator<char>());
+            yr::PackFileHeader sh{};
+            if (sb.size() >= sizeof(sh)) { std::memcpy(&sh, sb.data(), sizeof(sh)); }
+            CHECK(sh.entryCount == 1 && sh.regionCount == 1 && sh.fileSize == sb.size());
+            if (sh.entryCount == 1 && sh.regionCount == 1 && sh.bundleCount == 1 && sh.fileSize == sb.size()) {
+                yr::PackRegion r{};
+                yr::PackEntry e{};
+                std::memcpy(&r, sb.data() + sizeof(sh) + sizeof(yr::PackBundle), sizeof(r));
+                std::memcpy(&e, sb.data() + sizeof(sh) + sizeof(yr::PackBundle) + sizeof(r), sizeof(e));
+                yr::ScriptBundle bundle;
+                CHECK(r.offset + e.offset + e.size <= sb.size() && bundle.read(sb.data() + r.offset + e.offset, size_t(e.size)) && bundle.fileCount() == 2);
+                CHECK(bundle.isSigned() && bundle.verify(yr::ScriptBundle::publicKey(seed)));
+                uint8_t other[32] = {};
+                CHECK(!bundle.verify(yr::ScriptBundle::publicKey(other)));
+            }
+        }
+        // 씨앗 파일이 32 바이트가 아니거나 없으면 실패(팩을 쓰지 않음), 해석 단위가 없으면 씨앗을 보지 않음
+        const fs::path badOut = dir / "bad_key_out";
+        fs::create_directories(badOut, ec);
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(badOut), u8(dir / "keys/short.bin"), &log, &error) && !error.empty());
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(badOut), u8(dir / "keys/none.bin"), &log, &error) && !error.empty());
+        CHECK(!fs::exists(badOut / ExportChain::SCRIPT_PACK, ec));
+        CHECK(ExportChain::writeScriptPack(u8(plain / "project.yrproject"), u8(plainOut), u8(dir / "keys/none.bin"), &log, &error));
     }
 
     fs::remove_all(dir, ec);

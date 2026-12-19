@@ -14,6 +14,9 @@
 //   ⑧ 원본 배달·기기 캐시(JR5c): ScriptBundle 왕복·깨진 묶음 거부(아무것도 안 더함), addBundle 이 addSource 와 같은 모듈, saveCache →
 //      setCache 로 다시 실으면 컴파일 없이(fromCache) 같은 모듈 바이트·같은 부품 값, 원본 한 글자·권한 표·엔진 API 표·머리·형식·비트가
 //      바뀌면 조용히 다시 컴파일.
+//   ⑨ 서명(JR5d): Monocypher 가 RFC 8032 시험 1 과 같음, sign → write → read → verify 왕복, 다른 키·서명·머리·경로·글 한 바이트 변조는
+//      verify 거부, add 하면 서명 빠짐, 권한 표 signers 가 있으면 서명 맞는 묶음만 실림(서명 없음·다른 키·addSource 원본은 load 거부 —
+//      맞는 캐시가 있어도), 키 여럿이면 어느 것이든, signers 없으면 서명 묶음도 그냥 실림.
 // 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
 
 #include "../../../src/script/yr_script_runtime.h"
@@ -21,6 +24,8 @@
 #include "../../../src/core/yr_stage.h"
 #include "../../../src/core/yr_update.h"
 #include "../../../src/core/yr_log.h"
+
+#include <monocypher/monocypher-ed25519.h>
 
 #include <cstddef>
 #include <cstdio>
@@ -924,6 +929,141 @@ static void testDelivery() {
     recompiles("empty", one, nothing, modded, MODULES, MODULE_COUNT);
 }
 
+static void hexBytes(const char* hex, uint8_t* out, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned v = 0;
+        std::sscanf(hex + i * 2, "%2x", &v);
+        out[i] = uint8_t(v);
+    }
+}
+
+static void testSigning() {
+    std::printf("  signing\n");
+    // Monocypher 는 받은 그대로(RFC 8032 7.1 시험 1: 빈 메시지)
+    {
+        uint8_t seed[32], pub[32], expect[32], secret[64], sig[64], expectSig[64];
+        hexBytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", seed, 32);
+        hexBytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", expect, 32);
+        hexBytes("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", expectSig, 64);
+        uint8_t s2[32];
+        std::memcpy(s2, seed, 32);
+        crypto_ed25519_key_pair(secret, pub, s2);
+        CHECK(std::memcmp(pub, expect, 32) == 0);
+        crypto_ed25519_sign(sig, secret, nullptr, 0);
+        CHECK(std::memcmp(sig, expectSig, 64) == 0);
+        CHECK(crypto_ed25519_check(sig, pub, nullptr, 0) == 0);
+        ScriptKey k;
+        std::memcpy(k.bytes, expect, 32);
+        CHECK(ScriptBundle::publicKey(seed) == k);
+    }
+    uint8_t seedA[32], seedB[32];
+    for (uint32_t i = 0; i < 32; i++) { seedA[i] = uint8_t(i * 7 + 1); seedB[i] = uint8_t(255 - i); }
+    const ScriptKey keyA = ScriptBundle::publicKey(seedA), keyB = ScriptBundle::publicKey(seedB);
+    CHECK(!(keyA == keyB));
+    ScriptBundle b;
+    b.add("count.yrs", COUNT);
+    CHECK(!b.isSigned() && !b.verify(keyA));
+    Array<uint8_t> plain;
+    b.write(&plain);
+    b.sign(seedA);
+    CHECK(b.isSigned() && b.verify(keyA) && !b.verify(keyB));
+    Array<uint8_t> signedBytes;
+    b.write(&signedBytes);
+    CHECK(signedBytes.size() == plain.size() + ScriptBundle::SIGNATURE_SIZE);
+    CHECK(signedBytes[12] == ScriptBundle::SIGNATURE_SIZE && signedBytes[13] == 0);
+    {
+        ScriptBundle back;
+        CHECK(back.read(signedBytes.data(), signedBytes.size()) && back.isSigned() && back.verify(keyA) && !back.verify(keyB));
+        Array<uint8_t> again;
+        back.write(&again);
+        CHECK(again.size() == signedBytes.size() && std::memcmp(again.data(), signedBytes.data(), again.size()) == 0);
+        back.add("more.yrs", "");
+        CHECK(!back.isSigned() && !back.verify(keyA));   // 더하면 서명 빠짐
+        ScriptBundle p2;
+        CHECK(p2.read(plain.data(), plain.size()) && !p2.isSigned());
+        p2.sign(seedB);
+        CHECK(p2.verify(keyB));
+        p2.clear();
+        CHECK(!p2.isSigned());
+    }
+    // 한 바이트 변조: 읽히면 verify 가 거부(머리 magic·판·개수는 읽기에서 걸림)
+    {
+        uint32_t tried = 0;
+        for (size_t at = 0; at < signedBytes.size(); at++) {
+            if (at < 12) { continue; }
+            Array<uint8_t> v = signedBytes.clone();
+            v[at] ^= 0x01;
+            ScriptBundle x;
+            if (x.read(v.data(), v.size())) {
+                tried++;
+                if (x.verify(keyA)) { std::printf("    tampered byte %u still verifies\n", unsigned(at)); }
+                CHECK(!x.verify(keyA));
+            }
+        }
+        CHECK(tried > 64);   // 경로·글·서명 바이트는 읽힘
+        // 서명 칸 32(크기가 틀림)·서명 잘림
+        Array<uint8_t> half = signedBytes.clone();
+        half[12] = 32;
+        half.resize(half.size() - 32);
+        ScriptBundle x;
+        CHECK(!x.read(half.data(), half.size()) && !x.isSigned());
+        Array<uint8_t> cut = signedBytes.clone();
+        cut.popBack();
+        CHECK(!x.read(cut.data(), cut.size()));
+    }
+    // 권한 표 signers
+    const auto loads = [&](const char* what, const Array<uint8_t>& bundle, const ScriptPermissions& perms, bool bundleOk, bool loadOk) {
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        ScriptUnit* u = rt.addUnit("count", perms);
+        const bool added = u->addBundle(bundle.data(), bundle.size());
+        if (added != bundleOk) { std::printf("    %s: addBundle %d\n", what, int(added)); }
+        CHECK(added == bundleOk);
+        if (!added) { CHECK(!u->diagnostics().empty()); }
+        const bool loaded = added && rt.load(u);
+        if (loaded != loadOk) { std::printf("    %s: load %d\n", what, int(loaded)); printDiags(u); }
+        CHECK(loaded == loadOk);
+        CHECK(loadOk == (reg.find("Count") != nullptr));
+        reap();
+    };
+    ScriptPermissions needA = ScriptPermissions::modded();
+    needA.signers.pushBack(keyA);
+    ScriptPermissions needAB = needA.clone();
+    needAB.signers.pushBack(keyB);
+    CHECK(needAB.signers.size() == 2 && needAB.signers[0] == keyA && needAB.signers[1] == keyB);
+    Array<uint8_t> signedB;
+    {
+        ScriptBundle c;
+        c.add("count.yrs", COUNT);
+        c.sign(seedB);
+        c.write(&signedB);
+    }
+    loads("signed A, need A", signedBytes, needA, true, true);
+    loads("unsigned, need A", plain, needA, false, false);
+    loads("signed B, need A", signedB, needA, false, false);
+    loads("signed B, need A or B", signedB, needAB, true, true);
+    loads("signed A, no signers", signedBytes, ScriptPermissions::modded(), true, true);
+    loads("unsigned, no signers", plain, ScriptPermissions::modded(), true, true);
+    // 서명 필수 단위의 addSource 원본은 load 거부(서명 묶음과 섞여도, 맞는 캐시가 있어도)
+    const Delivered good = deliver(signedBytes, nullptr, needA, MODULES, MODULE_COUNT);
+    CHECK(good.loaded && good.n == 3 && !good.cache.empty());
+    const Delivered cached = deliver(signedBytes, &good.cache, needA, MODULES, MODULE_COUNT);
+    CHECK(cached.loaded && cached.fromCache);
+    {
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        ScriptUnit* u = rt.addUnit("count", needA);
+        u->addSource("count.yrs", COUNT);
+        u->setCache(good.cache.data(), good.cache.size());
+        CHECK(!rt.load(u) && !u->diagnostics().empty() && !reg.find("Count"));
+        ScriptUnit* mixed = rt.addUnit("mixed", needA);
+        CHECK(mixed->addBundle(signedBytes.data(), signedBytes.size()));
+        mixed->addSource("extra.yrs", "");
+        CHECK(!rt.load(mixed) && !reg.find("Count"));
+        reap();
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("unit/scriptunit\n");
@@ -938,6 +1078,7 @@ int main() {
         reap();
     }
     testDelivery();
+    testSigning();
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

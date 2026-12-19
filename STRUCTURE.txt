@@ -317,7 +317,7 @@ node SCRIPT_COMPILER
 
 node SCRIPT_VM
   what  해석 단위 VM 코어(spec-51 JR2): ScriptVm·ScriptModule·ScriptModuleBuilder — 레지스터 바이트코드(64비트 고정 명령, 타입별 명령, switch 디스패치), 8바이트 칸 프레임(태그 없음), 타입 ops 로 값 의미(struct 칸까지), 언어 정의 UB 의미, 부름당 단계·깊이·스택·메모리·시간 상한 + 함수별 파괴 표로 중단 정리·파일:줄 콜 스택 보고, BREAK 까우기 중단 훅 자리
-  needs CONTAINERS LOG MATH TIME SCRIPT_RUNTIME STAGE
+  needs CONTAINERS LOG MATH TIME SCRIPT_RUNTIME STAGE SCRIPT_BUNDLE
   file  src/script/yr_script_vm.h src/script/yr_script_vm.cpp src/script/yr_script_api.h src/script/yr_script_api.cpp
   test  unit/scriptvm unit/scriptc unit/scriptapi
   work  JR
@@ -330,8 +330,8 @@ node SCRIPT_API
   work  JR
 
 node SCRIPT_BUNDLE
-  what  해석 단위 원본 묶음(spec-51 JR5c): ScriptBundle — (경로, 글) 여럿 + 서명 칸 바이트 꼴(팩 애셋 SCRIPT), 쓰기·읽기 검사
-  needs CONTAINERS
+  what  해석 단위 원본 묶음(spec-51 JR5c): ScriptBundle — (경로, 글) 여럿 + 서명 칸 바이트 꼴(팩 애셋 SCRIPT), 쓰기·읽기 검사, Ed25519 서명·검사·ScriptKey(JR5d — 권한 표 signers 가 씀)
+  needs CONTAINERS MONOCYPHER
   file  src/script/yr_script_bundle.h src/script/yr_script_bundle.cpp
   test  unit/scriptunit unit/export
   work  JR
@@ -1330,8 +1330,8 @@ node GPULOCK
   work  G8
 
 node SCRIPTING_TOOL
-  what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록 JIa, 굽기 단위·clang 스텁 JIb, 몸체 JIc, 언어 서버 --lsp·VS Code 확장 vscode/ JId)와 엔진 모듈 표. 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
-  needs CONTAINERS JSON LOG NLOHMANN_JSON SCRIPT_FRONT SCRIPT_RUNTIME
+  what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록 JIa, 굽기 단위·clang 스텁 JIb, 몸체 JIc, 언어 서버 --lsp·VS Code 확장 vscode/ JId, 서명 키 --keygen JR5d)와 엔진 모듈 표. 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
+  needs CONTAINERS JSON LOG NLOHMANN_JSON SCRIPT_FRONT SCRIPT_RUNTIME MONOCYPHER
   file  tools/yr_scripting/** src/yr_modules.json
   test  unit/scripting unit/scripting_perf gpu/script tool/cli_mcp tool/export tool/lsp   # 생성 코드를 짓고 쓰는 시험, 성능, 전 대상 굽기(시험 앱), 언어 서버
   work  JI J2D
@@ -1477,6 +1477,10 @@ node BASISU
 node LZ4
   file  externals/lz4/**
   work  K
+node MONOCYPHER
+  what  Monocypher 4.0.3(BSD-2 / CC0, monocypher.org) — Ed25519 서명(해석 단위 원본 묶음, spec-51 JR5d)
+  file  externals/monocypher/**
+  work  JR
 node ZSTD
   file  externals/zstd/**
   work  K
