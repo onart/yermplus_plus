@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/waitloop	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156	commit=1a1305c86fcd7216ceaee887b0242525529ac4ac
+# testrec_cov=1	test=unit/waitloop	tree=f7c8cb849c39de45f56c752e4347632877e90832	commit=9d45a7cbea2b0c31e5757c63e1b237085fbce724
 # files=34
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -28,8 +28,8 @@ src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
-src/core/yr_update.cpp	whole	05e78f1c097aaeaf4cb9311707364b37afd1ec2d	-	-
-src/core/yr_update.h	whole	9ea43966b378b7ce5dff470a0e192579214b1f9a	-	-
+src/core/yr_update.cpp	whole	db17dee0899138678c7449de1a0333cc243f5036	-	-
+src/core/yr_update.h	whole	4daed0bbb31178a9fcac1f56b03e11ccd3ba9245	-	-
 src/core/yr_update_profile.h	whole	a0d1460d62f216efed7a0e105991f064dc1f6ee7	-	-
 src/core/yr_wake_signal.cpp	whole	7d7ab4dcd051d8a3d3be45c5a5e4fac0d963e072	-	-
 src/core/yr_wake_signal.h	whole	d06354895396be3b48d0f76e34ed59f4a0c9bea4	-	-

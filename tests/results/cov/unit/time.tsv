@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/time	tree=69a40862584c6bfd9cd7393ea2bb41010c3efc90	commit=30669ac1d06413f1217403153834fbb341bb2163
+# testrec_cov=1	test=unit/time	tree=f7c8cb849c39de45f56c752e4347632877e90832	commit=9d45a7cbea2b0c31e5757c63e1b237085fbce724
 # files=4
 path	kind	blob	hit	funcs
 src/core/yr_time.cpp	whole	eebddf74275e79063ca09f6b0fb5b6936c748966	-	-
