@@ -57,9 +57,18 @@ yr_glob_headers(_ui_headers ui)
 yr_read_sources(_script_sources script)
 yr_glob_headers(_script_headers script)
 
+# 2D 물리(spec-52 PH, YERM_PHYSICS2D). Box2D 헤더는 yr_physics_world2d_box2d.h 를 넣는 소스에만 보입니다.
+set(_physics_sources "")
+set(_physics_headers "")
+if(YERM_PHYSICS2D)
+    yr_read_sources(_physics_sources physics)
+    yr_glob_headers(_physics_headers physics)
+endif()
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
     ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
-    ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers} ${_script_sources} ${_script_headers})
+    ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers} ${_script_sources} ${_script_headers}
+    ${_physics_sources} ${_physics_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -99,6 +108,11 @@ if(YERM_GLTF_IMPORT)
     list(APPEND YR_PLATFORM_LINK yr::meshopt yr::mikk)
     # 켜졌는지 코드가 알게(gpu 시험 블록 gltfimport 등)
     add_compile_definitions(YR_GLTF_IMPORT)
+endif()
+# 2D 물리(spec-52 PH, YERM_PHYSICS2D)의 Box2D.
+if(YERM_PHYSICS2D)
+    list(APPEND YR_PLATFORM_LINK yr::box2d)
+    add_compile_definitions(YR_PHYSICS2D)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})

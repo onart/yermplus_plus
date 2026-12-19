@@ -155,6 +155,24 @@ endif()
 set_target_properties(yr_monocypher PROPERTIES FOLDER "externals")
 add_library(yr::monocypher ALIAS yr_monocypher)
 
+# ---------------------------------------------------------------- Box2D (2D 물리, YERM_PHYSICS2D)
+# Box2D v3.2.0(Erin Catto, MIT, github.com/erincatto/box2d 태그 v3.2.0 의 include/·src/·LICENSE·CMakeLists.txt).
+# 원본의 CMakeLists 를 그대로 add_subdirectory 합니다(최상위가 아니면 샘플·시험·벤치·pthreads 는 원본이 스스로 끔).
+# SIMD 는 원본 그대로: x64 SSE2 + AVX2 런타임 디스패치, arm64 NEON, 웹 wasm SIMD128(SSE2 길) — 웹에서 YERM_WEB_SIMD 를 끄면 스칼라.
+# 원본이 디렉터리 범위로 -ffp-contract=off(결정성)를 겁니다. 원본은 고치지 않습니다.
+if(YERM_PHYSICS2D)
+    if(YR_PLATFORM STREQUAL "web" AND NOT YERM_WEB_SIMD)
+        set(BOX2D_DISABLE_SIMD ON CACHE BOOL "" FORCE)
+    endif()
+    add_subdirectory(${YR_EXTERNALS_DIR}/box2d ${CMAKE_BINARY_DIR}/externals/box2d EXCLUDE_FROM_ALL)
+    if(MSVC)
+        # 원본 소스는 BOM 없는 UTF-8(island.c·timer.c 의 주석 글자) — 시스템 코드 페이지로 읽지 않게(C4819)
+        target_compile_options(box2d PRIVATE /utf-8)
+    endif()
+    set_target_properties(box2d PROPERTIES FOLDER "externals")
+    add_library(yr::box2d ALIAS box2d)
+endif()
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")

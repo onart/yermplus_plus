@@ -746,6 +746,12 @@ node TILE_MAP
   test  gpu/tilemap gpu/tileasset unit/tilemap gpu/os2dperf
   work  OS
 
+node PHYSICS_WORLD2D
+  what  2D 물리 맥락(spec-52 PH, YERM_PHYSICS2D) — PhysicsWorld2D(PH1: 길이 단위 픽셀/미터 setPixelsPerMeter, 기본 32), Box2D 직접 길 헤더 yr_physics_world2d_box2d.h
+  needs BOX2D LOG
+  file  src/physics/yr_physics_world2d.h src/physics/yr_physics_world2d_box2d.h src/physics/yr_physics_world2d.cpp
+  work  PH
+
 node SHAPE2D
   what  2D 도형(SDF 인스턴스 ShapeBatch·폴리라인 PolylineBatch·다각형 PolygonBatch(CPU 삼각화)와 머티리얼, 윗단 컴포넌트 …Renderer, spec-31 OS1a·OS1b) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
   needs SPRITE ALGORITHM
@@ -1508,6 +1514,10 @@ node MESHOPTIMIZER
 node MIKKTSPACE
   file  externals/mikktspace/**
   work  K6 GL
+node BOX2D
+  what  Box2D v3.2.0(github.com/erincatto/box2d 태그 v3.2.0 의 include/·src/·LICENSE·CMakeLists.txt, 고치지 않음 — spec-52 PH)
+  file  externals/box2d/**
+  work  PH
 node GLSLANG
   file  externals/glslang/**
   work  G

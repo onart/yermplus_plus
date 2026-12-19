@@ -23,7 +23,7 @@ namespace yr {
         using ns = Duration;
 
         // 튜닝값. 계약이 아니라서 밖으로 내보내지 않습니다.
-        constexpr ns BASE_TICK = Duration::ns(1'000'000);      // 주기 양자화 기준 (1ms)
+        constexpr ns BASE_TICK = Duration::ns(1'000);          // 주기 양자화 기준 (1µs — 60Hz 16,667µs 같은 주기를 담음)
         constexpr ns MAX_DT = Duration::ns(250'000'000);       // 죽음의 나선 방지용 전역 상한 (250ms)
         constexpr ns IDLE_INTERVAL = Duration::ns(16'666'667); // 표시가 없을 때 쉬는 최대 간격 (60Hz)
 
