@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scriptapi	tree=2e02b16b767bdb02add8e62339b4ddd0f7288883	commit=7942864d5a8286053e4ce626294da85e035100b0
+# testrec_cov=1	test=unit/scriptapi	tree=735f3799a13defb71eb5d4b34f004245ccdfacf9	commit=d3cb6bdaf913d93c7bd10193a8a4d5fd3857b065
 # files=76
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -59,21 +59,21 @@ src/script/gen/yr_script_api_log.cpp	whole	a26b956ce468cef7c1f3d7f8db5a08cc2d63f
 src/script/gen/yr_script_api_math.cpp	whole	91c488b4dbe7f0cd9ed23548120dc42ca634e80f	-	-
 src/script/gen/yr_script_api_scene.cpp	whole	825a1971a12b3d7c0f3b6bf23e2a6a6e9e48938a	-	-
 src/script/gen/yr_script_api_time.cpp	whole	da98b7e386d37f981f733b595ef86871d96660b3	-	-
-src/script/yr_script_api.cpp	whole	8c54061d9186702817e23b24a827604f2821722b	-	-
-src/script/yr_script_api.h	whole	0fdb5d6aa28a4acc502e8c7f41cee4a6eeaffc15	-	-
+src/script/yr_script_api.cpp	whole	9748366ffb1e6949d941fb4a8b2a288f32207191	-	-
+src/script/yr_script_api.h	whole	a5ffd0a09e4aeb3872b891f75e06bb356dc61f20	-	-
 src/script/yr_script_api_core.cpp	whole	022a73d224da11176620783acc84e318d940e3df	-	-
 src/script/yr_script_body.h	whole	3cbaac731d88c22a202a269eb83ff7e0ad9dddf7	-	-
 src/script/yr_script_check.cpp	whole	121f13bb46f8f46e1acf5710684f742aec3cde6d	-	-
-src/script/yr_script_compiler.cpp	whole	1da861ee1c558b6b65a2bed91f0f83d7f3dffc5d	-	-
+src/script/yr_script_compiler.cpp	whole	ea0bc7351725de1c7f1cb648f0ca96c3f8de8013	-	-
 src/script/yr_script_compiler.h	whole	9f1af2656e2b00c9d3dd1c38ade75d2191755e94	-	-
 src/script/yr_script_front.cpp	whole	d9babb094c18c13ed03c1c47a9706aadb4d9f647	-	-
 src/script/yr_script_front.h	whole	af70a0afe5c9d1df97c104541c2526b1b965bf5d	-	-
 src/script/yr_script_stub.h	whole	07a8a2fa9d80ecef8cc8d01c21f460041bb2e543	-	-
-src/script/yr_script_vm.cpp	whole	860cd8a52ce6529ad8e49d661bc3aec34de0d198	-	-
-src/script/yr_script_vm.h	whole	fdef8f37eda58854d1f4df66899d03a8a0530b75	-	-
+src/script/yr_script_vm.cpp	whole	8639c461b3c8356fd539ba55fe6dddf4c028a18a	-	-
+src/script/yr_script_vm.h	whole	68a13112db6dcffc05a374f5234f2a022f8a2f86	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/gpu/scripts/gputest/turn.yrs	whole	ada047e0e4ab86693b50eec72fd5a77df9a7678e	-	-
 tests/tool/sample_game/code/game/parts/orbit.yrs	whole	2b5318b5c780ad299c2827f191f2c6c662d8642a	-	-
 tests/unit/scriptapi/build.bat	whole	16853ba228ee69caf818e33cfd7fcad4ea8eb058	-	-
-tests/unit/scriptapi/test_script_api.cpp	whole	8449c3a37cb60469351b45edf0d32aa40a89442e	-	-
+tests/unit/scriptapi/test_script_api.cpp	whole	3fad0c6451ddda81fe11032eae340bcbf44c76a7	-	-
 tests/unit/stage/fake_gfx.cpp	whole	7d734bfe9fc75475166ab7aca3a3619f374852a7	-	-
