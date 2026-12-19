@@ -101,7 +101,11 @@ namespace yrs {
             UnitDesc d;
             d.name = String(name);
             d.folder = u["folder"].asString();
-            if (u["mode"].isString() && StringView(u["mode"].asString()) != "hard") { return bad(String(name) + ".mode"); }
+            // hard(굽기)·interpreted(해석 — 굽지 않으므로 생성기의 단위 목록에서 뺌, 참조 규칙은 아래·spec-51 JR5c)
+            const StringView mode = u["mode"].isString() ? StringView(u["mode"].asString()) : StringView("hard");
+            if (!u["mode"].isNull() && !u["mode"].isString()) { return bad(String(name) + ".mode"); }
+            if (mode != "hard" && mode != "interpreted") { return bad(String(name) + ".mode"); }
+            d.interpreted = mode == "interpreted";
             const yr::Json& refs = u["refs"];
             if (!refs.isNull()) {
                 if (!refs.isArray()) { return bad(String(name) + ".refs"); }
@@ -115,7 +119,7 @@ namespace yrs {
         for (const UnitDesc& d : *units) {
             for (const String& ref : d.refs) {
                 bool known = ref == StringView("engine");
-                for (const UnitDesc& o : *units) { known = known || (o.name == ref.view() && &o != &d); }
+                for (const UnitDesc& o : *units) { known = known || (o.name == ref.view() && &o != &d && !o.interpreted && !d.interpreted); }
                 if (!known) { return bad(d.name + ".refs " + ref); }
             }
         }

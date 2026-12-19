@@ -11,9 +11,13 @@
 //      (붙이지 못함)이었다가 다음 리로드에 되살아남, 새 부품 등록, 컴파일 오류·이름 겹침이면 옛 판 그대로, 위반 셈 0, 메모리 셈 맞음.
 //   ⑦ 부품 핸들(JR5b-2): 스크립트 부품 getComponent(칸 읽기·쓰기·메서드)·addComponent·removeComponent, 떼면 곧바로 빈 핸들, 훅 안에서 뗀
 //      부품의 onDestroy 는 훅 끝에, 자기 부품을 뗀 뒤 자기 칸 쓰기(저장소 잡기 — ASan 빌드로 봄), 리로드 뒤 새 배치로 찾음, 죽은 부품은 빈 핸들.
+//   ⑧ 원본 배달·기기 캐시(JR5c): ScriptBundle 왕복·깨진 묶음 거부(아무것도 안 더함), addBundle 이 addSource 와 같은 모듈, saveCache →
+//      setCache 로 다시 실으면 컴파일 없이(fromCache) 같은 모듈 바이트·같은 부품 값, 원본 한 글자·권한 표·엔진 API 표·머리·형식·비트가
+//      바뀌면 조용히 다시 컴파일.
 // 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
 
 #include "../../../src/script/yr_script_runtime.h"
+#include "../../../src/script/yr_script_bundle.h"
 #include "../../../src/core/yr_stage.h"
 #include "../../../src/core/yr_update.h"
 #include "../../../src/core/yr_log.h"
@@ -719,6 +723,207 @@ static void testRejects(ScriptRuntime& rt, StageRegistry& reg) {
     CHECK(!rt.load(nullptr));
 }
 
+// ---------------------------------------------------------------- 배달·캐시(JR5c)
+
+static const char* const COUNT =
+    "namespace c;\n"
+    "part Count {\n"
+    "    int32_t n = 3;\n"
+    "    String tag = \"t\";\n"
+    "    void update(float dt, Entity self) { n += 2; }\n"
+    "}\n";
+
+/// 따로 된 등록표·런타임에 단위 하나를 싣고(묶음·캐시를 줄 수 있음) 그 모듈 바이트·캐시·장의 Count.n 을 돌려줌.
+struct Delivered {
+    bool loaded = false;
+    bool fromCache = false;
+    Array<uint8_t> module;
+    Array<uint8_t> cache;
+    int32_t n = -1;
+    uint64_t sourceHash = 0;
+};
+static Delivered deliver(const Array<uint8_t>& bundle, const Array<uint8_t>* cache, const ScriptPermissions& perms, const ScriptApiModule* const* mods, uint32_t count) {
+    Delivered d;
+    StageRegistry reg;
+    ScriptRuntime rt(reg, mods, count);
+    ScriptUnit* u = rt.addUnit("count", perms);
+    CHECK(u->addBundle(bundle.data(), bundle.size()));
+    if (cache) { u->setCache(cache->data(), cache->size()); }
+    d.loaded = rt.load(u);
+    printDiags(u);
+    if (!d.loaded) { return d; }
+    d.fromCache = u->fromCache();
+    d.sourceHash = u->module().sourceHash();
+    CHECK(u->module().save(&d.module));
+    CHECK(u->saveCache(&d.cache));
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Count" } ] } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const StageRegistry::Part* p = reg.find("Count");
+        const Entity a = s.find(StageKey("a"));
+        const int32_t* v = p ? static_cast<const int32_t*>(p->get(p->context, a)) : nullptr;
+        CHECK(v != nullptr);
+        if (v) { d.n = *v; }
+    }
+    reap();
+    return d;
+}
+
+static void testDelivery() {
+    std::printf("  delivery\n");
+    // 묶음 왕복(빈 묶음도)
+    ScriptBundle b;
+    Array<uint8_t> bytes;
+    b.write(&bytes);
+    ScriptBundle back;
+    CHECK(bytes.size() == 16 && back.read(bytes.data(), bytes.size()) && back.fileCount() == 0);
+    b.add("a/count.yrs", COUNT);
+    b.add("b.yrs", "namespace c;\nstruct Extra { int32_t q = 1; }\n");
+    b.write(&bytes);
+    CHECK(back.read(bytes.data(), bytes.size()) && back.fileCount() == 2);
+    if (back.fileCount() == 2) {
+        CHECK(back.path(0) == "a/count.yrs" && back.text(0) == StringView(COUNT) && back.path(1) == "b.yrs");
+    }
+    // 깨진 묶음: 아무것도 더하지 않음
+    {
+        const auto broken = [&](const char* what, Array<uint8_t> v) {
+            ScriptBundle x;
+            String why;
+            const bool ok = x.read(v.data(), v.size(), &why);
+            if (ok) { std::printf("    accepted broken bundle: %s\n", what); }
+            CHECK(!ok && x.fileCount() == 0 && !why.empty());
+        };
+        const auto edited = [&](size_t at, uint8_t value) { Array<uint8_t> v = bytes.clone(); v[at] = value; return v; };
+        broken("magic", edited(0, 0));
+        broken("version", edited(4, 2));
+        broken("count up", edited(8, 3));
+        broken("signature size", edited(12, 1));
+        broken("path length 0", edited(16, 0));
+        broken("path NUL", edited(24, 0));
+        broken("text NUL", edited(24 + 11, 0));
+        Array<uint8_t> cut = bytes.clone();
+        cut.popBack();
+        broken("cut", static_cast<Array<uint8_t>&&>(cut));
+        Array<uint8_t> extra = bytes.clone();
+        extra.pushBack(0);
+        broken("trailing", static_cast<Array<uint8_t>&&>(extra));
+        Array<uint8_t> shortHead = bytes.clone();
+        shortHead.resize(10);
+        broken("short head", static_cast<Array<uint8_t>&&>(shortHead));
+        ScriptBundle dup;
+        dup.add("x.yrs", "a");
+        dup.add("x.yrs", "b");
+        Array<uint8_t> d;
+        dup.write(&d);
+        broken("duplicate path", static_cast<Array<uint8_t>&&>(d));
+        // addBundle 이 거부하면 원본이 안 들어감(이어 load 가 빈 원본으로 — 부품 없음)
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        ScriptUnit* u = rt.addUnit("broken", ScriptPermissions::modded());
+        Array<uint8_t> e = edited(8, 3);
+        CHECK(!u->addBundle(e.data(), e.size()) && !u->diagnostics().empty());
+        CHECK(rt.load(u) && u->module().partCount() == 0 && !reg.find("Count"));
+    }
+    // addBundle == addSource
+    Array<uint8_t> one;
+    {
+        ScriptBundle c;
+        c.add("count.yrs", COUNT);
+        c.write(&one);
+    }
+    const ScriptPermissions modded = ScriptPermissions::modded();
+    const Delivered first = deliver(one, nullptr, modded, MODULES, MODULE_COUNT);
+    CHECK(first.loaded && !first.fromCache && first.n == 3 && !first.cache.empty());
+    {
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        ScriptUnit* u = rt.addUnit("count", modded);
+        u->addSource("count.yrs", COUNT);
+        CHECK(rt.load(u) && u->module().sourceHash() == first.sourceHash);
+        Array<uint8_t> m;
+        CHECK(u->module().save(&m) && m.size() == first.module.size() && std::memcmp(m.data(), first.module.data(), m.size()) == 0);
+        CHECK(!u->fromCache());
+        Array<uint8_t> none;
+        ScriptUnit* empty = rt.addUnit("none", modded);
+        CHECK(!empty->saveCache(&none) && none.empty());   // 싣지 않은 단위
+    }
+    // 캐시로 다시: 컴파일 없이 같은 모듈·같은 값
+    const Delivered again = deliver(one, &first.cache, modded, MODULES, MODULE_COUNT);
+    CHECK(again.loaded && again.fromCache && again.n == 3);
+    CHECK(again.module.size() == first.module.size() && std::memcmp(again.module.data(), first.module.data(), first.module.size()) == 0);
+    CHECK(again.cache.size() == first.cache.size() && std::memcmp(again.cache.data(), first.cache.data(), first.cache.size()) == 0);
+    // 열쇠가 어긋나면 조용히 다시 컴파일(같은 결과)
+    const auto recompiles = [&](const char* what, const Array<uint8_t>& bundle, const Array<uint8_t>& cache, const ScriptPermissions& perms,
+                                const ScriptApiModule* const* mods, uint32_t count) {
+        const Delivered d = deliver(bundle, &cache, perms, mods, count);
+        if (d.fromCache) { std::printf("    cache used though %s\n", what); }
+        CHECK(d.loaded && !d.fromCache && d.n == 3);
+    };
+    {
+        ScriptBundle c;
+        String text(COUNT);
+        text += " ";
+        c.add("count.yrs", text.view());
+        Array<uint8_t> changed;
+        c.write(&changed);
+        recompiles("source changed", changed, first.cache, modded, MODULES, MODULE_COUNT);
+        ScriptBundle r;
+        r.add("other.yrs", COUNT);
+        r.write(&changed);
+        recompiles("path changed", changed, first.cache, modded, MODULES, MODULE_COUNT);
+    }
+    {
+        ScriptPermissions narrower = modded.clone();
+        narrower.removed.pushBack(String("probe::ready"));
+        recompiles("removed symbol", one, first.cache, narrower, MODULES, MODULE_COUNT);
+        // 뺀 심볼 수는 같고 이름만 다름(다른 것을 뺀 권한으로 지은 캐시)
+        ScriptPermissions other = modded.clone();
+        other.removed.pushBack(String("probe::destroyed"));
+        const Delivered withOther = deliver(one, nullptr, other, MODULES, MODULE_COUNT);
+        CHECK(withOther.loaded && !withOther.cache.empty());
+        recompiles("other removed symbol", one, withOther.cache, narrower, MODULES, MODULE_COUNT);
+        const Delivered sameOther = deliver(one, &withOther.cache, other, MODULES, MODULE_COUNT);
+        CHECK(sameOther.loaded && sameOther.fromCache);
+        ScriptPermissions outside = modded.clone();
+        outside.outside = true;
+        recompiles("outside tag", one, first.cache, outside, MODULES, MODULE_COUNT);
+        ScriptPermissions some = modded.clone();
+        some.allModules = false;
+        some.modules.pushBack(String("core"));
+        some.modules.pushBack(String("probe"));
+        recompiles("module list", one, first.cache, some, MODULES, MODULE_COUNT);
+        // 상한은 열쇠에 들지 않음
+        ScriptPermissions limits = modded.clone();
+        limits.limits.steps = 5;
+        limits.strikes = 9;
+        const Delivered d = deliver(one, &first.cache, limits, MODULES, MODULE_COUNT);
+        CHECK(d.loaded && d.fromCache);
+    }
+    recompiles("api table", one, first.cache, modded, MODULES, 1);
+    {
+        ScriptApiModule probe2 = probe::MODULE;
+        probe2.functionCount = 2;
+        const ScriptApiModule* const mods2[] = { MODULES[0], &probe2 };
+        recompiles("api function", one, first.cache, modded, mods2, 2);
+        const ScriptApi a(MODULES, MODULE_COUNT, nullptr), b2(mods2, 2, nullptr), c2(MODULES, MODULE_COUNT, nullptr);
+        CHECK(a.fingerprint() != b2.fingerprint() && a.fingerprint() == c2.fingerprint());
+    }
+    const auto edited = [&](size_t at) { Array<uint8_t> v = first.cache.clone(); v[at] ^= 0x10; return v; };
+    recompiles("magic", one, edited(0), modded, MODULES, MODULE_COUNT);
+    recompiles("format", one, edited(4), modded, MODULES, MODULE_COUNT);
+    recompiles("key", one, edited(8), modded, MODULES, MODULE_COUNT);
+    for (size_t at = 16; at < first.cache.size(); at += 37) { recompiles("module byte", one, edited(at), modded, MODULES, MODULE_COUNT); }
+    Array<uint8_t> head = first.cache.clone();
+    head.resize(16);
+    recompiles("head only", one, head, modded, MODULES, MODULE_COUNT);
+    Array<uint8_t> nothing;
+    recompiles("empty", one, nothing, modded, MODULES, MODULE_COUNT);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("unit/scriptunit\n");
@@ -732,6 +937,7 @@ int main() {
         testHandles(rt, reg);
         reap();
     }
+    testDelivery();
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

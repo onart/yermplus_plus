@@ -86,6 +86,27 @@ rem include_first.h goes first and reaches note.h as "../core/note.h": clang the
 for %%U in (core play) do (
     "%TOOL%" --project "%UNITS%\project.yrproject" --unit %%U --out "%UOUT%\%%U" --stamp "%UOUT%\%%U\yrs.stamp" --stub "%UOUT%\stubs\core.yrstub" --stub "%UOUT%\stubs\asset.yrstub" --stub "%UOUT%\stubs\math.yrstub" || exit /b 1
 )
+rem 3b) interpreted unit (spec-51 JR5c): mods (mode interpreted) is not read while baking core/play above (its source is broken on purpose),
+rem asking to bake it fails, and a hard unit may not ref it
+"%TOOL%" --project "%UNITS%\project.yrproject" --unit mods --out "%UOUT%\mods" --stamp "%UOUT%\mods\yrs.stamp" > "%UOUT%\mods.log" 2>&1
+if not errorlevel 1 (
+    echo FAIL interpreted: baking the interpreted unit succeeded
+    set "FAILED=1"
+)
+findstr /c:"mode interpreted" "%UOUT%\mods.log" >nul || (
+    echo FAIL interpreted: no interpreted-unit message
+    set "FAILED=1"
+)
+"%TOOL%" --project "%UNITS%\project_interp_ref.yrproject" --unit core --out "%UOUT%\interp_ref" --stamp "%UOUT%\interp_ref\yrs.stamp" > "%UOUT%\interp_ref.log" 2>&1
+if not errorlevel 1 (
+    echo FAIL interpreted: a hard unit referring to an interpreted unit was baked
+    set "FAILED=1"
+)
+findstr /c:"core.refs mods" "%UOUT%\interp_ref.log" >nul || (
+    echo FAIL interpreted: no refs message
+    set "FAILED=1"
+)
+if "%FAILED%"=="0" echo OK: interpreted unit is not baked
 if not exist "%OUT%\units_bin\" mkdir "%OUT%\units_bin"
 cl %FLAGS% /MP /Fe:"%OUT%\units_bin\test_scripting_units.exe" /Fo:"%OUT%\units_bin\\" /Fd:"%OUT%\units_bin\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPTING_SRC%" /I"%FRONT_SRC%" /I"%UOUT%\core" /I"%UOUT%\play" "%~dp0test_scripting_units.cpp" "%UOUT%\core\core.yrs.reg.cpp" "%UOUT%\play\play.yrs.reg.cpp" "%UOUT%\core\shapes.yrs.cpp" "%UOUT%\play\player.yrs.cpp" "%UOUT%\play\mover.yrs.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" || exit /b 1
 rem line table (JIc): the body compiled with /Z7 (CodeView in the obj), read by llvm-readobj next to clang-cl

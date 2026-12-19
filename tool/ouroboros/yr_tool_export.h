@@ -13,6 +13,10 @@
 //     팩 단계(P4) copy(옮김 — 실구현), stripShaders(백엔드 블롭만 남기기 — spec-26, 공용 팩 + 곁 팩 <팩>.shaders.<b>.yrpack),
 //                  amalgamate·stripUnused(자리 — 목록에 있으면 "Pack step not implemented yet: <이름>" 으로 실패).
 //                  copy 가 없으면 assets/ 가 빈 채로 나가므로 실패. 기본 [copy, stripShaders]. 빌드는 YERM_SHADER_STRIP=ON(exe 도 그 백엔드 블롭만).
+//     해석 단위(spec-51 JR5c) 팩 단계 뒤, 프로젝트 "units" 의 mode interpreted 단위마다 폴더 아래 .yrs(하위 폴더까지, 폴더 기준 '/' 상대
+//                  경로·글자 차례)를 원본 묶음(ScriptBundle)으로 묶어 assets/scripts.yrpack(압축 없음)의 SCRIPT "scripts/<단위 — 소문자>.yrscript" 로.
+//                  해석 단위가 없으면 아무것도 안 씀. assets/ 에 이미 scripts.yrpack 이 있거나 소문자로 겹치는 단위 이름이면 실패. 앱이
+//                  readAsset(AssetType::SCRIPT, …) → ScriptUnit::addBundle 로 실음.
 //     오래됨(P5)  짝 ① source/a/b.* ↔ assets/a/b.*(확장자 뺀 같은 상대 경로) ② assets/x.yrpack ↔ x.yrpack.d(yr_pack --depfile)의 입력.
 //                  원본이 새로우면 경고 줄 "stale baked asset: <구운 것> older than <원본>"(내보내기는 계속). 굽기는 돌리지 않음.
 //   ExportTargets  자리 대상의 도구 감지(P6): android = SDK(ANDROID_HOME·ANDROID_SDK_ROOT·%LOCALAPPDATA%\Android\Sdk)·그 아래 NDK(ndk/<판>
@@ -83,6 +87,11 @@ namespace yr::tool {
         /// 자리 단계·copy 없음·복사 실패·나누기 실패면 false 와 error.
         static bool runPackSteps(const String& steps, const String& from, const String& to, const String& backend, const String& packTool,
                                  Array<String>* log, String* error);
+        /// 해석 단위 팩(위 「해석 단위」): project 의 해석 단위를 assets(산출 assets/ 자리) 아래 SCRIPT_PACK 으로. 쓴 단위 이름은 log 에.
+        /// 프로젝트를 못 열거나·폴더·원본을 못 읽거나·겹치면 false 와 error.
+        static bool writeScriptPack(const String& project, const String& assets, Array<String>* log, String* error);
+        /// 해석 단위 팩 이름(assets/ 기준).
+        static constexpr const char* SCRIPT_PACK = "scripts.yrpack";
         /// 표지 파일 이름.
         static constexpr const char* MARKER = ".yrexport";
 

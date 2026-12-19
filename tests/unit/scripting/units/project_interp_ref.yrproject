@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "units": {
+    "core": { "folder": "core", "mode": "hard", "refs": ["engine", "mods"] },
+    "mods": { "folder": "mods", "mode": "interpreted", "refs": ["engine"] }
+  }
+}

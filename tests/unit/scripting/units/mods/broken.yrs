@@ -1,0 +1,3 @@
+// 해석 단위(spec-51 JR5c — mode interpreted)의 원본: 생성기는 읽지 않아야 함(읽으면 이 깨진 원본이 굽기를 멈춤).
+namespace mods;
+part Broken { int32_t a = ; }

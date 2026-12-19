@@ -205,6 +205,10 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "%s: error YRS: 굽기 단위 '%s' 가 \"units\" 에 없습니다\n", a.project.cStr(), a.unit.cStr());
             return 1;
         }
+        if (descs[target].interpreted) {
+            std::fprintf(stderr, "%s: error YRS: '%s' 는 해석 단위(mode interpreted)라 굽지 않습니다\n", a.project.cStr(), a.unit.cStr());
+            return 1;
+        }
         unitName = a.unit.clone();
         const fs::path projectDir = fs::absolute(fs::u8path(a.project.cStr())).parent_path();
         for (uint32_t u = 0; u < descs.size(); ++u) {
@@ -217,6 +221,8 @@ int main(int argc, char** argv) {
                     if (descs[o].name == ref.view()) { unit.buildUnits[u].refs.pushBack(o); }
                 }
             }
+            // 해석 단위의 원본은 굽기와 따로(참조도 못 함) — 읽지 않음. 부품 이름 겹침은 런타임 load 가 거부
+            if (descs[u].interpreted) { continue; }
             const String folder((projectDir / fs::u8path(descs[u].folder.cStr())).lexically_normal().u8string().c_str());
             Array<String> rels;
             if (!yrs::ProjectFile::scanScripts(folder, &rels, &error)) {

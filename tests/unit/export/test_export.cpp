@@ -2,10 +2,13 @@
 //   exe 이름, 팩 표 확인(맞음·마법 수·크기·영역·항목), 오래된 구운 것(줄기 짝·depfile 짝·새 것은 조용), 팩 단계(copy — 저널·depfile 뺌,
 //   자리 단계 실패, copy 없음 실패, 틀린 팩 실패), 도구 감지(android SDK·NDK·Studio / 웹 emsdk·PATH 의 emcc — 있음·없음 흉내),
 //   프로젝트 파일의 새 칸(firstStage·export — 모르는 단계·칸, 쓰기는 기본과 다를 때만).
+//   해석 단위(spec-51 JR5c): mode interpreted 읽기·쓰기, 참조 규칙(해석 단위는 engine 만, 남이 참조 못 함), writeScriptPack 이 쓴 팩을
+//   checkPack·항목 표로 읽어 SCRIPT 원본 묶음 맞대기, 해석 단위 없으면 안 씀, 이미 팩이 있음·이름 겹침·폴더 없음은 실패.
 
 #include "yr_tool_export.h"
 #include "yr_tool_project.h"
 #include "../../src/core/yr_pack_format.h"
+#include "../../src/script/yr_script_bundle.h"
 
 #include <cstdio>
 #include <cstring>
@@ -333,6 +336,87 @@ int main() {
         CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"refs\":[\"b\"]},\"b\":{\"folder\":\"y\",\"refs\":[\"c\"]},\"c\":{\"folder\":\"z\",\"refs\":[\"a\"]}}}"),
                              StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.refs cycle"));
         CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"zip\":1}}}"), StringView("g"), &p, &why) == Project::Result::UNKNOWN_FIELD && why == String("units.a.zip"));
+    }
+
+    // ---- 해석 단위(spec-51 JR5c)
+    {
+        Project p;
+        String why;
+        const char* mixed = "{\"units\":{\"game\":{\"folder\":\"code/game\",\"refs\":[\"engine\"]},\"mods\":{\"folder\":\"code/mods\",\"mode\":\"interpreted\",\"refs\":[\"engine\"]}}}";
+        CHECK(Project::parse(StringView(mixed), StringView("g"), &p, &why) == Project::Result::OK && p.units.size() == 2);
+        if (p.units.size() == 2) { CHECK(!p.units[0].interpreted && p.units[1].interpreted); }
+        Project back;
+        CHECK(Project::parse(p.write().view(), StringView("g"), &back, &why) == Project::Result::OK && back.units.size() == 2);
+        if (back.units.size() == 2) { CHECK(!back.units[0].interpreted && back.units[1].interpreted && back.units[1].refs.size() == 1); }
+        CHECK(p.write().view().find(StringView("\"mode\": \"interpreted\"")) != String::NPOS && p.write().view().find(StringView("\"mode\": \"hard\"")) != String::NPOS);
+        // 해석 단위가 다른 단위를 참조·다른 단위가 해석 단위를 참조 → 실패
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":\"interpreted\",\"refs\":[\"b\"]},\"b\":{\"folder\":\"y\"}}}"), StringView("g"), &p, &why) ==
+              Project::Result::BAD_FIELD && why == String("units.a.refs b"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"refs\":[\"b\"]},\"b\":{\"folder\":\"y\",\"mode\":\"interpreted\"}}}"), StringView("g"), &p, &why) ==
+              Project::Result::BAD_FIELD && why == String("units.a.refs b"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":\"interpreted\",\"refs\":[\"b\"]},\"b\":{\"folder\":\"y\",\"mode\":\"interpreted\"}}}"), StringView("g"), &p, &why) ==
+              Project::Result::BAD_FIELD && why == String("units.a.refs b"));
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":1}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("units.a.mode"));
+
+        // writeScriptPack: 해석 단위 Mods(대문자 — 경로는 소문자로)의 .yrs 둘(하위 폴더 포함·차례는 글자 차례), .txt 는 뺌
+        const fs::path proj = dir / "interp";
+        put(proj / "project.yrproject", "{\"version\":1,\"units\":{\"game\":{\"folder\":\"code/game\"},\"Mods\":{\"folder\":\"code/mods\",\"mode\":\"interpreted\",\"refs\":[\"engine\"]}}}");
+        put(proj / "code/game/hard.yrs", "namespace g;\n");
+        put(proj / "code/mods/z.yrs", "namespace m;\npart Z { int32_t a = 1; }\n");
+        put(proj / "code/mods/sub/a.yrs", "namespace m;\npart A { int32_t b = 2; }\n");
+        put(proj / "code/mods/notes.txt", "x");
+        const fs::path out = dir / "interp_out";
+        fs::create_directories(out, ec);
+        yr::Array<String> log;
+        String error;
+        CHECK(ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), &log, &error));
+        if (!error.empty()) { std::printf("  %s\n", error.cStr()); }
+        CHECK(log.size() == 1 && log[0].view().find(StringView("scripts/mods.yrscript")) != String::NPOS);
+        const fs::path packPath = out / ExportChain::SCRIPT_PACK;
+        CHECK(fs::is_regular_file(packPath, ec) && ExportChain::checkPack(u8(packPath), &error));
+        // 표를 직접 읽어 SCRIPT 항목 하나 → 묶음
+        std::ifstream in(packPath, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        yr::PackFileHeader h{};
+        if (bytes.size() >= sizeof(h)) { std::memcpy(&h, bytes.data(), sizeof(h)); }
+        CHECK(h.entryCount == 1 && h.regionCount == 1 && h.bundleCount == 1 && h.fileSize == bytes.size());
+        if (h.entryCount == 1 && h.regionCount == 1 && h.bundleCount == 1 && h.fileSize == bytes.size()) {
+            yr::PackRegion r{};
+            yr::PackEntry e{};
+            std::memcpy(&r, bytes.data() + sizeof(h) + sizeof(yr::PackBundle), sizeof(r));
+            std::memcpy(&e, bytes.data() + sizeof(h) + sizeof(yr::PackBundle) + sizeof(r), sizeof(e));
+            const char* paths = bytes.data() + sizeof(h) + sizeof(yr::PackBundle) + sizeof(r) + sizeof(e);
+            CHECK(e.type == yr::AssetType::SCRIPT && StringView(paths + e.pathOffset, e.pathLength) == "scripts/mods.yrscript" && r.codec == yr::PackCodec::NONE);
+            CHECK(e.contentHash != 0 && r.offset + e.offset + e.size <= bytes.size());
+            yr::ScriptBundle bundle;
+            CHECK(bundle.read(bytes.data() + r.offset + e.offset, size_t(e.size)) && bundle.fileCount() == 2);
+            if (bundle.fileCount() == 2) {
+                CHECK(bundle.path(0) == "sub/a.yrs" && bundle.path(1) == "z.yrs");
+                CHECK(bundle.text(0) == "namespace m;\npart A { int32_t b = 2; }\n" && bundle.text(1) == "namespace m;\npart Z { int32_t a = 1; }\n");
+            }
+        }
+        // 이미 팩이 있으면 실패(덮지 않음)
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), &log, &error) && !error.empty());
+        // 해석 단위 없음 → 안 씀
+        const fs::path plain = dir / "plain";
+        put(plain / "project.yrproject", "{\"version\":1,\"units\":{\"game\":{\"folder\":\"code/game\"}}}");
+        const fs::path plainOut = dir / "plain_out";
+        fs::create_directories(plainOut, ec);
+        CHECK(ExportChain::writeScriptPack(u8(plain / "project.yrproject"), u8(plainOut), &log, &error) && !fs::exists(plainOut / ExportChain::SCRIPT_PACK, ec));
+        CHECK(ExportChain::writeScriptPack(String(), u8(plainOut), &log, &error));
+        // 소문자로 겹치는 단위 이름·없는 폴더
+        const fs::path clash = dir / "clash";
+        put(clash / "project.yrproject", "{\"version\":1,\"units\":{\"Ab\":{\"folder\":\"a\",\"mode\":\"interpreted\"},\"ab\":{\"folder\":\"a\",\"mode\":\"interpreted\"}}}");
+        put(clash / "a/x.yrs", "namespace q;\n");
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(clash / "project.yrproject"), u8(dir / "clash_out"), &log, &error) && !error.empty());
+        const fs::path missing = dir / "missing";
+        put(missing / "project.yrproject", "{\"version\":1,\"units\":{\"m\":{\"folder\":\"nowhere\",\"mode\":\"interpreted\"}}}");
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(missing / "project.yrproject"), u8(dir / "missing_out"), &log, &error) && !error.empty());
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(dir / "no_such" / "project.yrproject"), u8(dir / "x_out"), &log, &error) && !error.empty());
     }
 
     fs::remove_all(dir, ec);

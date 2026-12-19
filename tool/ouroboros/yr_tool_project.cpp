@@ -191,7 +191,7 @@ namespace yr::tool {
                 }
             }
             else if (key == "units") {
-                // 단위 이름 → { folder(빈 글 아닌 글)·mode("hard")·refs(이름 배열) }. 다른 칸은 UNKNOWN_FIELD, 참조 검사는 다 읽은 뒤
+                // 단위 이름 → { folder(빈 글 아닌 글)·mode("hard"·"interpreted")·refs(이름 배열) }. 다른 칸은 UNKNOWN_FIELD, 참조 검사는 다 읽은 뒤
                 if (!v.isObject()) {
                     *detail = "units";
                     return Result::BAD_FIELD;
@@ -218,8 +218,11 @@ namespace yr::tool {
                             unit.folder = field.asString();
                         }
                         else if (uk == "mode") {
-                            // 해석 단위(spec-37 축 8-1)는 아직 없음
-                            if (!field.isString() || StringView(field.asString()) != "hard") {
+                            // hard(굽기) · interpreted(해석 — spec-51 JR5c)
+                            const StringView mode = field.isString() ? StringView(field.asString()) : StringView();
+                            if (mode == "hard") { unit.interpreted = false; }
+                            else if (mode == "interpreted") { unit.interpreted = true; }
+                            else {
                                 *detail = "units." + String(unitName) + ".mode";
                                 return Result::BAD_FIELD;
                             }
@@ -263,11 +266,12 @@ namespace yr::tool {
                 return Result::UNKNOWN_FIELD;
             }
         }
-        // 단위 참조: 있는 이름(또는 engine)·자기 아님·순환 없음. 순환은 참조를 단위 수만큼 따라가 자기로 돌아오는지로
+        // 단위 참조: 있는 이름(또는 engine)·자기 아님·순환 없음. 순환은 참조를 단위 수만큼 따라가 자기로 돌아오는지로.
+        // 해석 단위는 engine 만 참조하고, 해석 단위를 참조하는 단위는 없음(런타임이 단위 하나씩 컴파일 — spec-51 JR5c)
         for (const Unit& u : p.units) {
             for (const String& ref : u.refs) {
                 bool known = ref == ENGINE_UNIT;
-                for (const Unit& o : p.units) { known = known || (o.name == ref.view() && &o != &u); }
+                for (const Unit& o : p.units) { known = known || (o.name == ref.view() && &o != &u && !o.interpreted && !u.interpreted); }
                 if (!known) {
                     *detail = "units." + u.name + ".refs " + ref;
                     return Result::BAD_FIELD;
@@ -340,13 +344,13 @@ namespace yr::tool {
             }
             j["parts"] = std::move(table);
         }
-        // 단위 표는 있을 때만(mode 는 늘 적음 — 해석 단위가 생길 자리)
+        // 단위 표는 있을 때만(mode 는 늘 적음)
         if (!units.empty()) {
             Json table = Json::object();
             for (const Unit& u : units) {
                 Json one = Json::object();
                 one["folder"] = u.folder.cStr();
-                one["mode"] = "hard";
+                one["mode"] = u.interpreted ? "interpreted" : "hard";
                 Json refs = Json::array();
                 for (const String& ref : u.refs) { refs.pushBack(ref.cStr()); }
                 one["refs"] = std::move(refs);

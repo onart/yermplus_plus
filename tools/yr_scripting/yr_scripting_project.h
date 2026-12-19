@@ -17,6 +17,8 @@ namespace yrs {
         struct UnitDesc {
             String name, folder;
             Array<String> refs;
+            /// mode "interpreted"(해석 단위 — 굽지 않음, refs 는 engine 만, 남이 참조 못 함 — spec-51 JR5c).
+            bool interpreted = false;
         };
 
         /// 파일 전체(바이트 그대로).

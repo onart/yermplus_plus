@@ -68,8 +68,10 @@ namespace yr {
         TIMELINE,
         /// 2D 머티리얼(.yrmat2d, JSON 텍스트, Material2DAsset — 종류·모드·공용 매개변수, 텍스처 없음). spec-53 J2D-1.
         MATERIAL_2D,
+        /// 해석 단위 하나의 원본 묶음(.yrscript, ScriptBundle — script/yr_script_bundle.h: (경로, 글) 여럿 + 서명 칸). spec-51 JR5c.
+        SCRIPT,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 20;
+    constexpr uint32_t ASSET_TYPE_COUNT = 21;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

@@ -2,10 +2,55 @@
 
 #include "../core/yr_stage.h"
 
+#include <cstring>
+
 namespace yr {
 
     ScriptApi::ScriptApi(const ScriptApiModule* const* modules, uint32_t count, const StageRegistry* registry)
         : modules_(modules), count_(modules ? count : 0), registry_(registry) {}
+
+    uint64_t ScriptApi::fingerprint() const {
+        uint64_t h = 1469598103934665603ull;
+        const auto bytes = [&](const void* p, size_t n) {
+            const uint8_t* b = static_cast<const uint8_t*>(p);
+            for (size_t i = 0; i < n; i++) { h = (h ^ b[i]) * 1099511628211ull; }
+        };
+        const auto text = [&](const char* s) {
+            const size_t n = s ? std::strlen(s) : 0;
+            bytes(s, n);
+            bytes("", 1);
+        };
+        const auto num = [&](uint32_t v) { bytes(&v, sizeof(v)); };
+        num(count_);
+        for (uint32_t i = 0; i < count_; i++) {
+            const ScriptApiModule& m = *modules_[i];
+            text(m.name);
+            num(m.typeCount);
+            for (uint32_t k = 0; k < m.typeCount; k++) {
+                const ScriptApiType& t = m.types[k];
+                text(t.name);
+                text(t.kind);
+                text(t.target);
+                num(t.size);
+                num(t.align);
+                num(t.flags);
+            }
+            num(m.fieldCount);
+            for (uint32_t k = 0; k < m.fieldCount; k++) {
+                text(m.fields[k].owner);
+                text(m.fields[k].name);
+                text(m.fields[k].type);
+            }
+            num(m.functionCount);
+            for (uint32_t k = 0; k < m.functionCount; k++) {
+                text(m.functions[k].owner);
+                text(m.functions[k].name);
+                text(m.functions[k].type);
+                num(m.functions[k].flags);
+            }
+        }
+        return h;
+    }
 
     const ScriptApiModule* ScriptApi::findModule(StringView name) const {
         for (uint32_t i = 0; i < count_; i++) {

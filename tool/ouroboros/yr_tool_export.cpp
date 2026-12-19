@@ -2,6 +2,8 @@
 #include "../../src/core/yr_json.h"
 #include "../../src/core/yr_map.h"
 #include "../../src/core/yr_pack_format.h"
+#include "../../src/script/yr_script_bundle.h"
+#include "yr_tool_project.h"
 
 #include <chrono>
 #include <cstring>
@@ -181,6 +183,140 @@ namespace yr::tool {
                 word += c;
             }
         }
+    }
+
+    bool ExportChain::writeScriptPack(const String& project, const String& assets, Array<String>* log, String* error) {
+        Project p;
+        String detail;
+        if (project.empty()) { return true; }
+        if (Project::open(project, &p, &detail) != Project::Result::OK) {
+            *error = "cannot open project for interpreted units: " + project + " (" + detail + ")";
+            return false;
+        }
+        const fs::path root = fs::u8path(project.cStr()).parent_path();
+        std::error_code ec;
+        // 바이트 사전순(짧은 쪽이 앞) — 팩 항목 차례와 원본 차례
+        const auto less = [](const String& a, const String& b) {
+            const size_t n = a.size() < b.size() ? a.size() : b.size();
+            const int c = n ? std::memcmp(a.data(), b.data(), n) : 0;
+            return c < 0 || (c == 0 && a.size() < b.size());
+        };
+        const auto sortStrings = [&](Array<String>* v) {
+            for (size_t i = 1; i < v->size(); i++) {
+                for (size_t j = i; j > 0 && less((*v)[j], (*v)[j - 1]); j--) { String t = std::move((*v)[j]); (*v)[j] = std::move((*v)[j - 1]); (*v)[j - 1] = std::move(t); }
+            }
+        };
+        struct Item {
+            String path;
+            Array<uint8_t> bytes;
+        };
+        Array<Item> items;
+        for (const Project::Unit& u : p.units) {
+            if (!u.interpreted) { continue; }
+            const fs::path folder = root / fs::u8path(u.folder.cStr());
+            if (!fs::is_directory(folder, ec)) {
+                *error = "interpreted unit folder not found: " + String(folder.u8string().c_str());
+                return false;
+            }
+            Array<String> rels;
+            for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+                if (!it->is_regular_file(ec) || it->path().extension() != ".yrs") { continue; }
+                rels.pushBack(String(it->path().lexically_relative(folder).generic_u8string().c_str()));
+            }
+            if (ec) {
+                *error = "cannot list " + String(folder.u8string().c_str());
+                return false;
+            }
+            sortStrings(&rels);
+            ScriptBundle bundle;
+            for (const String& rel : rels) {
+                std::ifstream in(folder / fs::u8path(rel.cStr()), std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (!in.good() && !in.eof()) {
+                    *error = "cannot read " + rel;
+                    return false;
+                }
+                bundle.add(rel.view(), StringView(text.data(), text.size()));
+            }
+            Item item;
+            item.path = "scripts/";
+            for (char c : u.name) { item.path.pushBack(c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c); }
+            item.path += ".yrscript";
+            for (const Item& o : items) {
+                if (o.path == item.path) {
+                    *error = "interpreted unit names fold to the same pack path: " + item.path;
+                    return false;
+                }
+            }
+            bundle.write(&item.bytes);
+            if (log) { log->pushBack("[export] interpreted unit " + u.name + " (" + String::number(uint64_t(rels.size())) + " source(s)) -> " + item.path); }
+            items.pushBack(std::move(item));
+        }
+        if (items.empty()) { return true; }
+        const fs::path out = fs::u8path(assets.cStr()) / SCRIPT_PACK;
+        if (fs::exists(out, ec)) {
+            *error = String("assets already has ") + SCRIPT_PACK + " (the interpreted units' pack)";
+            return false;
+        }
+        // 팩 하나: 묶음 하나·영역 하나(압축 없음), 항목은 경로 차례
+        for (size_t i = 1; i < items.size(); i++) {
+            for (size_t j = i; j > 0 && less(items[j].path, items[j - 1].path); j--) { Item t = std::move(items[j]); items[j] = std::move(items[j - 1]); items[j - 1] = std::move(t); }
+        }
+        const char bundleName[] = "scripts";
+        Array<uint8_t> paths;
+        for (size_t i = 0; i < sizeof(bundleName); i++) { paths.pushBack(uint8_t(bundleName[i])); }
+        Array<PackEntry> entries;
+        Array<uint8_t> region;
+        for (const Item& it : items) {
+            PackEntry e{};
+            e.type = AssetType::SCRIPT;
+            e.pathOffset = uint32_t(paths.size());
+            e.pathLength = uint32_t(it.path.size());
+            e.region = 0;
+            while (region.size() % 8) { region.pushBack(0); }
+            e.offset = region.size();
+            e.size = it.bytes.size();
+            uint64_t h = 1469598103934665603ull;
+            for (uint8_t b : it.bytes) { h = (h ^ b) * 1099511628211ull; }
+            e.contentHash = h;
+            for (char c : it.path) { paths.pushBack(uint8_t(c)); }
+            paths.pushBack(0);
+            for (uint8_t b : it.bytes) { region.pushBack(b); }
+            entries.pushBack(e);
+        }
+        PackFileHeader h{};
+        h.magic = PACK_FILE_MAGIC;
+        h.version = PACK_FILE_VERSION;
+        h.bundleCount = 1;
+        h.regionCount = 1;
+        h.entryCount = uint32_t(entries.size());
+        h.pathBytes = uint32_t(paths.size());
+        const size_t tableEnd = sizeof(h) + sizeof(PackBundle) + sizeof(PackRegion) + entries.size() * sizeof(PackEntry) + paths.size();
+        const size_t regionOffset = (tableEnd + 7) & ~size_t(7);
+        h.fileSize = regionOffset + region.size();
+        PackBundle b{ 0, uint32_t(sizeof(bundleName) - 1), 0, 1 };
+        PackRegion g{};
+        g.codec = PackCodec::NONE;
+        g.bundle = 0;
+        g.offset = regionOffset;
+        g.storedSize = region.size();
+        g.rawSize = region.size();
+        Array<uint8_t> bytes;
+        bytes.assign(size_t(h.fileSize), 0);
+        uint8_t* w = bytes.data();
+        std::memcpy(w, &h, sizeof(h)); w += sizeof(h);
+        std::memcpy(w, &b, sizeof(b)); w += sizeof(b);
+        std::memcpy(w, &g, sizeof(g)); w += sizeof(g);
+        std::memcpy(w, entries.data(), entries.size() * sizeof(PackEntry)); w += entries.size() * sizeof(PackEntry);
+        std::memcpy(w, paths.data(), paths.size());
+        if (!region.empty()) { std::memcpy(bytes.data() + regionOffset, region.data(), region.size()); }
+        fs::create_directories(out.parent_path(), ec);
+        std::ofstream o(out, std::ios::binary | std::ios::trunc);
+        if (!o || !o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())) || (o.close(), o.fail())) {
+            *error = "cannot write " + String(out.u8string().c_str());
+            return false;
+        }
+        return checkPack(String(out.u8string().c_str()), error);
     }
 
     bool ExportChain::runPackSteps(const String& steps, const String& from, const String& to, const String& backend, const String& packTool,
@@ -369,8 +505,9 @@ namespace yr::tool {
             String error;
             Array<String> log;
             const String packTool = String((fs::u8path(plan.engineSource.cStr()) / "build" / "tools" / "yr_pack" / "bin" / "yr_pack.exe").u8string().c_str());
-            const bool ok = runPackSteps(plan.packSteps, plan.assets, String((temp / "out" / "assets").u8string().c_str()), plan.backend, packTool,
-                                         &log, &error);
+            const String outAssets((temp / "out" / "assets").u8string().c_str());
+            bool ok = runPackSteps(plan.packSteps, plan.assets, outAssets, plan.backend, packTool, &log, &error);
+            ok = ok && writeScriptPack(plan.project, outAssets, &log, &error);
             for (String& l : log) { say(std::move(l)); }
             if (!ok) {
                 finish(Step::PACK_STEPS, Result::FAILED, std::move(error));

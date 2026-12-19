@@ -3,6 +3,7 @@
 #include "../core/yr_log.h"
 #include "../core/yr_soft_manager.h"
 #include "../core/yr_stage.h"
+#include "yr_script_bundle.h"
 #include "yr_script_compiler.h"
 
 #include <cmath>
@@ -376,6 +377,69 @@ namespace yr {
         sources_.pushBack(static_cast<Source&&>(s));
     }
 
+    namespace {
+        /// 단위 캐시 머리: 'YRSK' · 형식 · 열쇠(u64) — 그 뒤가 ScriptModule::save 바이트.
+        constexpr uint32_t UNIT_CACHE_MAGIC = 0x4B535259u;
+        constexpr uint32_t UNIT_CACHE_FORMAT = 1;
+        constexpr size_t UNIT_CACHE_HEAD = 16;
+
+        uint64_t cacheKey(uint64_t sourceHash, const ScriptPermissions& p, const ScriptApi& api) {
+            uint64_t h = 1469598103934665603ull;
+            const auto bytes = [&](const void* d, size_t n) {
+                const uint8_t* b = static_cast<const uint8_t*>(d);
+                for (size_t i = 0; i < n; i++) { h = (h ^ b[i]) * 1099511628211ull; }
+            };
+            const auto text = [&](StringView s) {
+                const uint32_t n = uint32_t(s.size());
+                bytes(&n, sizeof(n));
+                bytes(s.data(), s.size());
+            };
+            const uint64_t fp = api.fingerprint();
+            const uint32_t head[4] = { UNIT_CACHE_FORMAT, uint32_t(p.allModules), uint32_t(p.outside), uint32_t(p.modules.size()) };
+            bytes(&sourceHash, sizeof(sourceHash));
+            bytes(&fp, sizeof(fp));
+            bytes(head, sizeof(head));
+            for (const String& m : p.modules) { text(m.view()); }
+            const uint32_t removed = uint32_t(p.removed.size());
+            bytes(&removed, sizeof(removed));
+            for (const String& r : p.removed) { text(r.view()); }
+            return h;
+        }
+
+        uint32_t readU32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
+        uint64_t readU64(const uint8_t* p) { return uint64_t(readU32(p)) | uint64_t(readU32(p + 4)) << 32; }
+    }
+
+    bool ScriptUnit::addBundle(const void* data, size_t size) {
+        ScriptBundle b;
+        String why;
+        if (!b.read(data, size, &why)) {
+            diags_.pushBack(String(name_.view()) + ": error YRS: 원본 묶음을 읽을 수 없습니다(" + why.view() + ")");
+            return false;
+        }
+        for (uint32_t i = 0; i < b.fileCount(); i++) { addSource(b.path(i), b.text(i)); }
+        return true;
+    }
+
+    void ScriptUnit::setCache(const void* data, size_t size) {
+        cache_.clear();
+        const uint8_t* p = static_cast<const uint8_t*>(data);
+        if (p) { cache_.reserve(size); for (size_t i = 0; i < size; i++) { cache_.pushBack(p[i]); } }
+    }
+
+    bool ScriptUnit::saveCache(Array<uint8_t>* out) const {
+        out->clear();
+        if (!loaded_) { return false; }
+        Array<uint8_t> body;
+        if (!module_->save(&body)) { return false; }
+        out->reserve(UNIT_CACHE_HEAD + body.size());
+        const uint32_t head[2] = { UNIT_CACHE_MAGIC, UNIT_CACHE_FORMAT };
+        for (uint32_t v : head) { for (uint32_t i = 0; i < 4; i++) { out->pushBack(uint8_t(v >> (i * 8))); } }
+        for (uint32_t i = 0; i < 8; i++) { out->pushBack(uint8_t(cacheKey_ >> (i * 8))); }
+        for (uint8_t b : body) { out->pushBack(b); }
+        return true;
+    }
+
     void ScriptUnit::setSchedule(StringView part, uint32_t periodMS, int priority, Reap reap) {
         for (Schedule& s : schedules_) {
             if (s.part.view() == part) {
@@ -442,7 +506,16 @@ namespace yr {
         for (const ScriptUnit::Source& s : unit->sources_) { c.addSource(s.path.view(), s.text.view()); }
         c.setApi(&api_, unit->permissions_);
         UniquePtr<ScriptModule> m = makeUnique<ScriptModule>();
-        if (!c.compile(m.get())) {
+        const uint64_t key = cacheKey(c.sourceHash(), unit->permissions_, api_);
+        // 기기 캐시(load 만): 머리·열쇠가 맞고 모듈 바이트가 실리면 컴파일하지 않음. 아니면 조용히 컴파일.
+        bool cached = false;
+        const Array<uint8_t>& cache = unit->cache_;
+        if (!reloading && cache.size() > UNIT_CACHE_HEAD && readU32(cache.data()) == UNIT_CACHE_MAGIC && readU32(cache.data() + 4) == UNIT_CACHE_FORMAT &&
+            readU64(cache.data() + 8) == key) {
+            cached = m->load(cache.data() + UNIT_CACHE_HEAD, cache.size() - UNIT_CACHE_HEAD, &api_) && m->sourceHash() == c.sourceHash();
+            if (!cached) { *m = ScriptModule(); }
+        }
+        if (!cached && !c.compile(m.get())) {
             unit->diags_ = c.diagnostics().clone();
             return false;
         }
@@ -558,6 +631,8 @@ namespace yr {
         }
         unit->module_ = static_cast<UniquePtr<ScriptModule>&&>(m);   // 옛 모듈은 옛 저장소가 다 부서진 뒤에 놓임
         unit->loaded_ = true;
+        unit->fromCache_ = cached;
+        unit->cacheKey_ = key;
 #if YR_SCRIPT_RELOAD
         if (reloading) {
             unit->reinstate();

@@ -11,6 +11,15 @@
 //   if (!rt.load(u)) { for (const String& d : u->diagnostics()) { … } }
 //   … 장을 불러 놓으면 Updator 가 부품 update 를 돌림
 //
+// 원본 배달·기기 캐시(spec-51 JR5c)
+//   u->addBundle(bytes.data(), bytes.size());          // 원본 묶음(ScriptBundle — 팩 애셋 SCRIPT "scripts/<단위>.yrscript", readAsset 으로)
+//   u->setCache(saved.data(), saved.size());           // 앞서 saveCache 로 받아 앱이 저장해 둔 바이트(없으면 안 부름)
+//   rt.load(u);                                        // 열쇠가 맞으면 컴파일 대신 캐시를 씀(fromCache)
+//   if (!u->fromCache()) { u->saveCache(&saved); … }    // 저장 자리(파일·IndexedDB 등)는 앱 몫
+// - 캐시 열쇠 = 원본 해시(경로·글·차례) + 권한 표의 컴파일에 드는 칸(열린 모듈·뺀 심볼·바깥 꼬리표) + 엔진 API 표 지문(ScriptApi::fingerprint)
+//   + 캐시 형식. 하나라도 다르면 조용히 다시 컴파일합니다(권한을 좁힌 뒤 넓은 권한으로 지은 캐시를 쓰지 않게). 상한은 열쇠에 들지 않음(실행 때 검).
+// - 캐시는 기기 안에서 그 원본으로 지은 것만 믿습니다(체크섬은 우연한 깨짐만 막음 — 바이트코드 검증기 없음, spec-51 축 3). 받은 캐시를 배달하지 마십시오.
+//
 // 상한(spec-51 축 4 — 두 단계)
 // - 부름마다 권한 표의 limits(단계·깊이·시간)와 단위 메모리(memory — 단위의 모든 부름과 부품 값이 나눠 씀)를 겁니다.
 // - 넘으면 그 부름만 중단(VM 이 원본 파일·줄 + 콜 스택을 FAILURE 로그에)하고 위반을 하나 셉니다. 반쯤 바뀐 부품 칸은 되돌리지 않습니다.
@@ -73,6 +82,15 @@ namespace yr {
         void clearSources() { sources_.clear(); }
         /// 부품 part 의 주기(ms, NEVER 면 update 안 돎)·priority·수거 정책(spec-37 축 10 의 프로젝트 부품 표). load 전에.
         void setSchedule(StringView part, uint32_t periodMS, int priority, Reap reap);
+        /// 원본 묶음(ScriptBundle 바이트 — 팩 애셋 SCRIPT)의 파일을 차례대로 원본으로 더합니다. 틀린 묶음이면 false 이고 아무것도 더하지 않음
+        /// (까닭은 diagnostics).
+        bool addBundle(const void* data, size_t size);
+        /// 기기 캐시(saveCache 가 쓴 바이트, 복사함). load 가 열쇠가 맞으면 컴파일 대신 씀. load 전에(reload 는 쓰지 않음).
+        void setCache(const void* data, size_t size);
+        /// 실은 모듈의 캐시 바이트(out 은 비워서 채움). 실지 않았으면 false.
+        bool saveCache(Array<uint8_t>* out) const;
+        /// 마지막 load 가 캐시를 썼는지.
+        bool fromCache() const { return fromCache_; }
 
         bool loaded() const { return loaded_; }
         const Array<String>& diagnostics() const { return diags_; }
@@ -120,6 +138,10 @@ namespace yr {
         uint32_t strikes_ = 0;
         bool demoted_ = false;
         bool loaded_ = false;
+        bool fromCache_ = false;
+        Array<uint8_t> cache_;
+        /// 실은 모듈의 캐시 열쇠(saveCache 가 씀).
+        uint64_t cacheKey_ = 0;
         Array<UniquePtr<Pending>> pending_;
         /// 끝에(먼저 지워짐 — 저장소 소멸이 모듈·셈을 씀). 죽은 부품의 줄(저장소 없음)도 등록표 맥락이라 남음.
         Array<UniquePtr<Store>> stores_;

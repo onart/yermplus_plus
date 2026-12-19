@@ -110,6 +110,9 @@ namespace yr {
         const StageRegistry* registry() const { return registry_; }
         /// 타입 t 의 부품 찾기(등록표에 typeId 로) — 그 등록 줄의 칸 주소(ScriptPartBind). 없으면 false.
         bool findPart(const ScriptApiType& t, ScriptPartBind* out) const;
+        /// 표의 지문(FNV-1a 64): 모듈·타입(이름·꼴·대상·크기·정렬·꼬리표)·칸·함수(owner·이름·qualType·꼬리표)를 차례대로.
+        /// 기기 캐시(ScriptUnit::saveCache)의 열쇠에 들어 엔진 표가 바뀌면 다시 컴파일하게 합니다.
+        uint64_t fingerprint() const;
 
     private:
         const ScriptApiModule* const* modules_ = nullptr;
