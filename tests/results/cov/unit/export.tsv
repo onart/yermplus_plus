@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/export	tree=1c76649a1c6f16932ac1692d088aa91d17cdeb90	commit=754fdce80f4cf76f27cb4833ea6209d2a8a54d73
+# testrec_cov=1	test=unit/export	tree=072528c7ada2237e20cb97b0becfdc9d4fbc99bc	commit=08faed20cba4bab901eb200bfe99a88ee53ff006
 # files=19
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -14,9 +14,9 @@ src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/script/yr_script_bundle.h	whole	5a64635f9928bf4a77b657fbf14c17b83b1c4253	-	-
 tests/unit/export/build.bat	whole	f430d2ff77911ba323a2077ed46bafc79e3c070d	-	-
-tests/unit/export/test_export.cpp	whole	55c0f8db533fbcf346c730e6bc4ac7905edcd88c	-	-
-tool/ouroboros/yr_tool_export.cpp	whole	7471a67eeba243bb7e337fdb00b4236c7f03ebfc	-	-
-tool/ouroboros/yr_tool_export.h	whole	d649135aa7e9976731976c2c829d6b95a66b561b	-	-
+tests/unit/export/test_export.cpp	whole	6512875b08c37ec23b3da922cc3f3c000d3882a1	-	-
+tool/ouroboros/yr_tool_export.cpp	whole	4bc7e2e0e4982dd208816c6bc97b4dcd739250a4	-	-
+tool/ouroboros/yr_tool_export.h	whole	bc4033bd9d81c142ed58477af34b53a1e2515fb4	-	-
 tool/ouroboros/yr_tool_game.h	whole	284b9879200eff16d631a4d1a3972398d3b90de1	-	-
 tool/ouroboros/yr_tool_project.cpp	whole	c2cb6a7a60f4e097ddb9c2dc4720380d1cf868b8	-	-
 tool/ouroboros/yr_tool_project.h	whole	edbd2c12711aa020124089c5a7c58cdfb47c3abd	-	-
