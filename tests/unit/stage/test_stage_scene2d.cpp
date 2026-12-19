@@ -179,7 +179,7 @@ static bool registerTestDraw(StageRegistry& reg, StageScene2DContext& ctx) {
     p.fields.pushBack(StageRegistry::field<&TestDraw::page>("page"));
     p.fields.pushBack(StageRegistry::field<&TestDraw::owner>("owner"));
     p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<TestDraw, NEVER, 0, Reap::MarkCompact>().operator->(); };
-    p.get = +[](const Entity& e) -> void* { return e.getComponent<TestDraw, NEVER, 0, Reap::MarkCompact>().operator->(); };
+    p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<TestDraw, NEVER, 0, Reap::MarkCompact>().operator->(); };
     p.finish = +[](void* c, void* part, const Entity&, const Entity&) -> bool {
         TestDraw& d = *static_cast<TestDraw*>(part);
         if (d.texture > 2 || d.font > 2 || d.owner > 2) { return false; }

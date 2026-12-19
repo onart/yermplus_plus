@@ -144,7 +144,6 @@ namespace yr {
         { "yr::MaterialTexture", "struct", "", sizeof(::yr::MaterialTexture), alignof(::yr::MaterialTexture), ::yr::scriptapi::TypeOf<::yr::MaterialTexture>::ops(), &::yr::typeId<::yr::MaterialTexture>, ::yr::scriptapi::TypeOf<::yr::MaterialTexture>::flags(false) },
         { "yr::MaterialProperty", "struct", "", sizeof(::yr::MaterialProperty), alignof(::yr::MaterialProperty), ::yr::scriptapi::TypeOf<::yr::MaterialProperty>::ops(), &::yr::typeId<::yr::MaterialProperty>, ::yr::scriptapi::TypeOf<::yr::MaterialProperty>::flags(false) },
         { "yr::MaterialAsset", "class", "", sizeof(::yr::MaterialAsset), alignof(::yr::MaterialAsset), ::yr::scriptapi::TypeOf<::yr::MaterialAsset>::ops(), &::yr::typeId<::yr::MaterialAsset>, ::yr::scriptapi::TypeOf<::yr::MaterialAsset>::flags(false) },
-        { "yr::AssetRef<MeshAsset>", "class", "", sizeof(::yr::AssetRef<MeshAsset>), alignof(::yr::AssetRef<MeshAsset>), ::yr::scriptapi::TypeOf<::yr::AssetRef<MeshAsset>>::ops(), &::yr::typeId<::yr::AssetRef<MeshAsset>>, ::yr::scriptapi::TypeOf<::yr::AssetRef<MeshAsset>>::flags(false) },
     };
     const ::yr::ScriptApiField FIELDS[] = {
         { "yr::AssetId", "path", "String", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::AssetId*>(o)->path)); } },
@@ -382,5 +381,5 @@ namespace yr {
     }
 
     extern const ScriptApiModule YRS_API_asset;
-    const ScriptApiModule YRS_API_asset = { "asset", TYPES, 73, FIELDS, 172, FUNCTIONS, 57 };
+    const ScriptApiModule YRS_API_asset = { "asset", TYPES, 72, FIELDS, 172, FUNCTIONS, 57 };
 }

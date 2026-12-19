@@ -514,7 +514,9 @@ namespace yr {
                 }
                 return t;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageTransform2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageTransform2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             // 부모 노드에 Transform2D 가 있으면 그 자식으로 잇습니다(같은 차원만). addChild 는 전역을 보존하므로(지역을 역산) 지역 칸 값을 다시 넣습니다.
             p.finish = +[](void*, void* part, const Entity&, const Entity& parent) -> bool {
                 StageTransform2D& t = *static_cast<StageTransform2D*>(part);
@@ -582,7 +584,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageSprite2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageSprite2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageSprite2D& x = *static_cast<StageSprite2D*>(part);
@@ -663,7 +667,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageSpriteAnim2D>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageSpriteAnim2D>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageSpriteAnim2D>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageSpriteAnim2D>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageSpriteAnim2D& x = *static_cast<StageSpriteAnim2D*>(part);
@@ -741,7 +747,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageNineSlice2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageNineSlice2D& x = *static_cast<StageNineSlice2D*>(part);
@@ -831,7 +839,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageShape2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageShape2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageShape2D& x = *static_cast<StageShape2D*>(part);
@@ -910,7 +920,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StagePolyline2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StagePolyline2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StagePolyline2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StagePolyline2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StagePolyline2D& x = *static_cast<StagePolyline2D*>(part);
@@ -985,7 +997,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StagePolygon2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StagePolygon2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StagePolygon2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StagePolygon2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StagePolygon2D& x = *static_cast<StagePolygon2D*>(part);
@@ -1065,7 +1079,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageText2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageText2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageText2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageText2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageText2D& x = *static_cast<StageText2D*>(part);
@@ -1156,7 +1172,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageTileMap2D>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageTileMap2D>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageTileMap2D>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageTileMap2D>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageTileMap2D& x = *static_cast<StageTileMap2D*>(part);
@@ -1233,7 +1251,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageCamera2D>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageCamera2D>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageCamera2D>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageCamera2D>::each(fn, user); };
             p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
                 StageCamera2D& x = *static_cast<StageCamera2D*>(part);
                 const vec4& b = x.bounds;
@@ -1260,7 +1280,7 @@ namespace yr {
                 return true;
             };
             // 노드 참조를 푼 뒤(준비 훅): follow 대상으로 다시 잇고 바로 옮김
-            p.ready = +[](void* part, const Entity&) {
+            p.ready = +[](void*, void* part, const Entity&) {
                 StageCamera2D& x = *static_cast<StageCamera2D*>(part);
                 x.bindFollow();
                 if (x.rig) { x.rig->snap(); }
@@ -1283,7 +1303,9 @@ namespace yr {
                 StageRegistry::enumField<&StageMask2D::filter>("filter", { { "NEAREST", int64_t(Filter::NEAREST) }, { "LINEAR", int64_t(Filter::LINEAR) } }),
             };
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageMask2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageMask2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
                 StageMask2D& x = *static_cast<StageMask2D*>(part);
                 if (!(x.size.x >= 0.0f && x.size.y >= 0.0f && std::isfinite(x.size.x) && std::isfinite(x.size.y) && std::isfinite(x.pivot.x) &&
@@ -1328,7 +1350,9 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageLight2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageLight2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageScene2DContext& ctx = *static_cast<StageScene2DContext*>(c);
                 StageLight2D& x = *static_cast<StageLight2D*>(part);
@@ -1360,7 +1384,9 @@ namespace yr {
                 StageRegistry::field<&StageLighting2D::heightMargin>("heightMargin"),
             };
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<StageLighting2D, NEVER, 0, Reap::MarkCompact>::each(fn, user); };
             p.finish = +[](void*, void* part, const Entity&, const Entity&) -> bool {
                 const StageLighting2D& x = *static_cast<const StageLighting2D*>(part);
                 const vec3& a = x.ambient;

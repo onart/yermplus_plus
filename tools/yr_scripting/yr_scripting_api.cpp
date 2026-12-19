@@ -157,10 +157,11 @@ namespace yrs {
                 if (oneOf(full.view(), EXTRA, sizeof(EXTRA) / sizeof(EXTRA[0]))) { return true; }
                 const int32_t i = findType(full.view());
                 if (i < 0) {
-                    // 템플릿 인스턴스: 이름 부분의 모듈에서 다음 차례에 인스턴스화
+                    // 템플릿 인스턴스: 다음 차례에 인스턴스화. 템플릿의 모듈이 스스로 쓰면 그 모듈(표 자리가 템플릿과 같음), 아니면 처음 쓰는
+                    // 모듈(템플릿 인자의 타입이 그 모듈 헤더에 있음 — 템플릿의 모듈은 인자를 모를 수 있음: scene 의 AssetRef<Font>)
                     if (templateId) {
                         const String base(full.view().substr(0, full.view().find('<')));
-                        want(types_[size_t(findType(base.view()))].module, full.view());
+                        want(using_, types_[size_t(findType(base.view()))].module, full.view());
                     }
                     return false;
                 }
@@ -263,6 +264,7 @@ namespace yrs {
             /// 모든 칸·시그니처를 훑어 아직 없는 템플릿 인스턴스를 모읍니다.
             void discover() {
                 for (uint32_t m = 0; m < stubs_.size(); ++m) {
+                    using_ = m;
                     for (const StubField& f : stubs_[m].fields) {
                         Piece p;
                         piece(f.type.view(), scopesOf(f.owner.view()), false, true, &p);
@@ -399,9 +401,12 @@ namespace yrs {
                 return out;
             }
 
-            void want(uint32_t module, StringView name) {
-                for (const Want& w : wants_) {
-                    if (w.name == name) { return; }
+            void want(uint32_t module, uint32_t home, StringView name) {
+                for (Want& w : wants_) {
+                    if (w.name == name) {
+                        if (module == home) { w.module = home; }
+                        return;
+                    }
                 }
                 Want w;
                 w.module = module;
@@ -410,6 +415,8 @@ namespace yrs {
             }
 
             const Array<Stub>& stubs_;
+            /// discover 가 보는 모듈(인스턴스를 그 모듈에 둠).
+            uint32_t using_ = 0;
             Array<TypeInfo> types_;
             Array<Want> wants_;
             Array<String> counts_;
