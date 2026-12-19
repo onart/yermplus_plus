@@ -104,6 +104,8 @@ namespace yr {
             const cgltf_data* data = nullptr;
             Array<Property>* out = nullptr;
             Array<String>* warnings = nullptr;
+            /// GltfBakeOptions::textureExtensions.
+            bool textureExtensions = false;
 
             /// 토큰 i 의 하위 나무 다음 토큰.
             int skip(int i) const {
@@ -213,7 +215,8 @@ namespace yr {
                 const int index = int(num(find(v, "index")));
                 if (index < 0 || size_t(index) >= data->textures_count) { warnings->pushBack("텍스처 번호가 범위 밖: " + key); return; }
                 const cgltf_texture& t = data->textures[index];
-                const cgltf_image* img = t.image ? t.image : (t.has_basisu ? t.basisu_image : (t.has_webp ? t.webp_image : nullptr));
+                const cgltf_image* img = (textureExtensions && t.has_basisu && t.basisu_image) ? t.basisu_image
+                    : (t.image ? t.image : (t.has_basisu ? t.basisu_image : (t.has_webp ? t.webp_image : nullptr)));
                 p.tex.image = img ? int(img - data->images) : -1;
                 if (t.sampler) {
                     p.tex.magFilter = uint32_t(t.sampler->mag_filter);
@@ -370,7 +373,8 @@ namespace yr {
         if (cgltf_validate(data) != cgltf_result_success) { out->error = "glTF 검사 실패"; return false; }
         for (size_t i = 0; i < data->extensions_required_count; ++i) {
             const String e = data->extensions_required[i];
-            if (e != "KHR_texture_transform" && e != "KHR_materials_emissive_strength" && e != "KHR_mesh_quantization") {
+            const bool imageExt = args.textureExtensions && (e == "KHR_texture_basisu" || e == "EXT_texture_webp");
+            if (e != "KHR_texture_transform" && e != "KHR_materials_emissive_strength" && e != "KHR_mesh_quantization" && !imageExt) {
                 out->error = "받지 않는 필수 확장: " + e;
                 return false;
             }
@@ -389,6 +393,7 @@ namespace yr {
         }
         MaterialWalker walker;
         walker.js = data->json; walker.tok = tokens.data(); walker.data = data; walker.warnings = &warnings;
+        walker.textureExtensions = args.textureExtensions;
         const int materialsTok = walker.find(0, "materials");
         Array<String> materialPaths(data->materials_count);
         Map<Pair<int, bool>, String> texturePaths;   // (이미지, sRGB) → 가상 경로
@@ -442,6 +447,8 @@ namespace yr {
             tex.path = t.second.clone();
             tex.extension = ".png";
             if (img.mime_type && std::strcmp(img.mime_type, "image/jpeg") == 0) { tex.extension = ".jpg"; }
+            if (img.mime_type && std::strcmp(img.mime_type, "image/ktx2") == 0) { tex.extension = ".ktx2"; }
+            if (img.mime_type && std::strcmp(img.mime_type, "image/webp") == 0) { tex.extension = ".webp"; }
             if (img.uri && std::strncmp(img.uri, "data:", 5) != 0) {
                 String u = img.uri; cgltf_decode_uri(&u[0]); u.resize(std::strlen(u.cStr()));
                 tex.uri = std::move(u);
@@ -450,6 +457,8 @@ namespace yr {
                 const char* comma = std::strstr(img.uri, ";base64,");
                 if (!comma) { out->error = "base64 가 아닌 data URI 이미지 " + String::number(size_t(ii)); return false; }
                 if (std::strncmp(img.uri, "data:image/jpeg", 15) == 0) { tex.extension = ".jpg"; }
+                if (std::strncmp(img.uri, "data:image/ktx2", 15) == 0) { tex.extension = ".ktx2"; }
+                if (std::strncmp(img.uri, "data:image/webp", 15) == 0) { tex.extension = ".webp"; }
                 const char* b64 = comma + 8;
                 const size_t len = std::strlen(b64);
                 size_t bsize = len / 4 * 3;

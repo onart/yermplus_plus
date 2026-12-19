@@ -21,6 +21,26 @@ yr_glob_headers(_math_headers math)
 yr_read_sources(_shader_sources shaders)
 yr_glob_headers(_shader_headers shaders)
 
+# glTF 런타임 가져오기(spec-54 GL2, YERM_GLTF_IMPORT)의 기본 기술: src/scene/lit.yrpipe 를 구성 때 바이트 배열 소스로 심습니다
+# (아래 source_group 뒤에 YR_CORE_SOURCES 로 넣음). 원본이 바뀌면 다시 구성하고, 내용이 같으면 파일을 다시 쓰지 않습니다(file CONFIGURE).
+if(YERM_GLTF_IMPORT)
+    set(_lit_pipe ${CMAKE_CURRENT_LIST_DIR}/scene/lit.yrpipe)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_lit_pipe})
+    file(READ ${_lit_pipe} _lit_pipe_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _lit_pipe_hex "${_lit_pipe_hex}")
+    set(YR_GLTF_LIT_YRPIPE_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/gen/yr_gltf_lit_yrpipe.cpp)
+    file(CONFIGURE OUTPUT ${YR_GLTF_LIT_YRPIPE_SOURCE} CONTENT
+"// 빌드가 만든 파일(src/CMakeLists.txt): src/scene/lit.yrpipe 의 바이트 + 끝의 0. 고치지 마십시오.
+#include <cstddef>
+namespace yr { namespace detail {
+    extern const unsigned char GLTF_LIT_YRPIPE[];
+    extern const size_t GLTF_LIT_YRPIPE_SIZE;
+    const unsigned char GLTF_LIT_YRPIPE[] = { @_lit_pipe_hex@ 0 };
+    const size_t GLTF_LIT_YRPIPE_SIZE = sizeof(GLTF_LIT_YRPIPE) - 1;
+} }
+" @ONLY)
+endif()
+
 # 렌더 씬. 백엔드와 무관한 공통 구현입니다.
 yr_read_sources(_scene_sources scene)
 yr_glob_headers(_scene_headers scene)
@@ -70,9 +90,16 @@ list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
 # glTF 가져오기(spec-54 GL, YERM_GLTF_IMPORT)의 meshoptimizer·mikktspace.
 if(YERM_GLTF_IMPORT)
     list(APPEND YR_PLATFORM_LINK yr::meshopt yr::mikk)
+    # 켜졌는지 코드가 알게(gpu 시험 블록 gltfimport 등)
+    add_compile_definitions(YR_GLTF_IMPORT)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
+# 구성 때 만든 소스(빌드 폴더 — 위 TREE 밖)
+if(YERM_GLTF_IMPORT)
+    list(APPEND YR_CORE_SOURCES ${YR_GLTF_LIT_YRPIPE_SOURCE})
+    source_group("gen" FILES ${YR_GLTF_LIT_YRPIPE_SOURCE})
+endif()
 
 # ------------------------------------------------------------------ 백엔드
 if(YR_PLATFORM STREQUAL "windows")
@@ -336,6 +363,17 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "include ${yr_gputest_mesh_f_LIST}"
             "include ${yr_gputest_mesh_q_LIST}"
     )
+    # gltfimport 블록(spec-54 GL2): 런타임 가져오기의 원본(mesh 블록과 같은 mesh_sample.gltf + 바깥 PNG 셋)을 굽지 않고 BLOB 으로.
+    if(YERM_GLTF_IMPORT)
+        yr_add_pack(yr_gputest_gltfsrc OUTPUT gputest_gltfsrc.yrpack EMBED
+            ROOT ${_gputest_dir}/models
+            ENTRIES
+                "g none BLOB g/mesh_sample.gltf mesh_sample.gltf"
+                "g none BLOB g/quadrant.png quadrant.png"
+                "g none BLOB g/gradient.png gradient.png"
+                "g none BLOB g/bumps.png bumps.png"
+        )
+    endif()
     # 장 블록(spec-12 J3): lighting·deferred·shadow 의 장면 배치(장 파일)와 시험 머티리얼 글, mesh_flat·mesh_expand 의 모델 장. J4: motionvec·ssr·ssao·probe 장면. android 는 파일 팩이 APK 에 없어 EMBED.
     yr_add_pack(yr_gputest_stages OUTPUT gputest_stages.yrpack EMBED
         ROOT ${_gputest_dir}/stages DEPENDS yr_gputest_textures
@@ -463,6 +501,9 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         yr_target_pack(${app} yr_gputest_tilemap)
         yr_target_pack(${app} yr_gputest_mesh)
         yr_target_pack(${app} yr_gputest_stages)
+        if(YERM_GLTF_IMPORT)
+            yr_target_pack(${app} yr_gputest_gltfsrc)
+        endif()
         if(YR_PLATFORM STREQUAL "web")
             yr_web_app(${app})
         elseif(NOT YR_PLATFORM STREQUAL "android")

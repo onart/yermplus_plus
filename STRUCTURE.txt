@@ -939,7 +939,14 @@ node GLTF_IMPORT
   what  glTF 변환(bakeGltf: cgltf 읽기·좌표·정점 꼴·접선·양자화·머티리얼 → 구운 꼴 바이트, 굽기 도구와 런타임이 같이 씀 — spec-54)
   needs MESH_FORMAT MODEL_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE CONTAINERS ALGORITHM
   file  src/scene/yr_gltf_import.h src/scene/yr_gltf_import.cpp
-  test  gpu/mesh   # 도구를 거쳐 감(GL1) — 런타임 맞대기 시험은 GL2
+  test  gpu/mesh gpu/gltfimport   # gltfimport: 런타임 굽기 바이트 = 도구 산출(GL2)
+  work  GL
+
+node GLTF_IMPORTER
+  what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2)
+  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESC THREAD_POOL UPDATE STB CONTAINERS
+  file  src/scene/yr_gltf_importer.h src/scene/yr_gltf_importer.cpp
+  test  gpu/gltfimport
   work  GL
 
 node PACK_FORMAT
@@ -1386,7 +1393,7 @@ node STB_VORBIS
 node STB
   what  stb_image·stb_image_write·stb_rect_pack·stb_truetype
   file  externals/stb/stb_image.h externals/stb/stb_image_write.h externals/stb/stb_rect_pack.h externals/stb/stb_truetype.h externals/stb/LICENSE
-  work  G8
+  work  G8 GL
 node NOTO_SANS_KR
   what  Noto Sans KR Regular(OFL, notofonts/noto-cjk 165c01b4 Sans/SubsetOTF/KR) — 앱에 실려 나가는 UI 글꼴
   file  externals/fonts/notosanskr/**

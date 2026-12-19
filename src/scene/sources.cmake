@@ -46,5 +46,5 @@ set(YR_SOURCES
 )
 # glTF 가져오기(spec-54 GL) — 최상위 옵션 YERM_GLTF_IMPORT.
 if(YERM_GLTF_IMPORT)
-    list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/yr_gltf_import.cpp)
+    list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/yr_gltf_import.cpp ${CMAKE_CURRENT_LIST_DIR}/yr_gltf_importer.cpp)
 endif()

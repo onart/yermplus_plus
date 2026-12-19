@@ -85,7 +85,7 @@ namespace yr {
         /// 산출 이름(<이미지>_<srgb|linear>, 확장자 없음).
         String name;
         String uri;
-        /// 원본 꼴의 확장자(".png"·".jpg").
+        /// 원본 꼴의 확장자(mime·data URI 에서: ".png"(기본)·".jpg"·".ktx2"·".webp"). 바깥 URI 는 mime 이 없으면 ".png" 그대로라 꼴은 바이트로 가립니다.
         String extension;
         Array<uint8_t> bytes;
     };
@@ -131,6 +131,9 @@ namespace yr {
         bool cpuOnly = false;
         /// 인덱스를 늘 4 바이트로(기본은 정점 65536 개 미만이면 2 바이트).
         bool index32 = false;
+        /// 런타임 가져오기(GltfImporter): KHR_texture_basisu 이미지가 있으면 그것을 먼저 고르고, KHR_texture_basisu·EXT_texture_webp 를
+        /// 필수 확장으로도 받습니다. 끄면(도구) 기본 이미지를 먼저 고르고 둘은 필수 확장이면 실패입니다(원본을 KTX2 로 굽는 길이라).
+        bool textureExtensions = false;
     };
 
     /// bytes 는 .gltf JSON 또는 .glb 전체. 실패하면 false 와 out->error(그때 나머지 칸은 쓰다 만 것).
