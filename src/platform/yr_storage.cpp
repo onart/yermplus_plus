@@ -22,7 +22,6 @@
 #   include <shlobj.h>
 #   include <io.h>
 #elif defined(YR_PLATFORM_ANDROID)
-#   include "yr_gui_internal.h"
 #   include <game-activity/native_app_glue/android_native_app_glue.h>
 #   include <jni.h>
 #   include <sys/stat.h>
@@ -46,6 +45,13 @@ namespace yr {
         bool foldersSet = false;
         String folders[3];
         std::atomic<uint32_t> tmpCounter{ 0 };
+        std::atomic<void*> androidAppHandle{ nullptr };
+        struct Saver {
+            void* who;
+            void (*save)(void*);
+        };
+        Mutex saverLock;
+        Array<Saver> savers;
 #if defined(YR_PLATFORM_WEB)
         std::atomic<bool> webReady{ false };
         void (*webReadyCallback)() = nullptr;
@@ -117,7 +123,7 @@ namespace yr {
 #if defined(YR_PLATFORM_ANDROID)
         /// Context.getCacheDir().getAbsolutePath()(JNI). 붙지 않은 스레드면 붙였다가 뗍니다.
         String androidCacheDir() {
-            auto app = static_cast<android_app*>(detail::androidApp());
+            auto app = static_cast<android_app*>(androidAppHandle.load(std::memory_order_acquire));
             if (!app || !app->activity || !app->activity->vm) { return String(); }
             JavaVM* vm = app->activity->vm;
             JNIEnv* env = nullptr;
@@ -162,6 +168,9 @@ namespace yr {
         try { FS.mount(IDBFS, {}, '/yr_data'); FS.mount(IDBFS, {}, '/yr_cache'); }
         catch (e) { err('[storage] IDBFS mount: ' + e); _yr_storage_mounted(0); return; }
         Module.yrStorageSync = { busy: false, again: false };
+        // 수명 이벤트 자동 저장(spec-55 ST2): 탭 숨김·pagehide. pagehide 뒤 비동기 내리기가 끝난다는 보장은 없음(그래서 save() 도 바로 내림).
+        document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'hidden') { _yr_storage_lifecycle(); } });
+        window.addEventListener('pagehide', function() { _yr_storage_lifecycle(); });
         FS.syncfs(true, function(e) {
             if (e) { err('[storage] IDBFS first read: ' + e); }
             _yr_storage_mounted(e ? 0 : 1);
@@ -229,7 +238,7 @@ namespace yr {
                 if (!d.empty()) { data = d + "/" + app; }
                 if (!k.empty()) { cache = k + "/" + app; }
 #elif defined(YR_PLATFORM_ANDROID)
-                auto app = static_cast<android_app*>(detail::androidApp());
+                auto app = static_cast<android_app*>(androidAppHandle.load(std::memory_order_acquire));
                 if (app && app->activity && app->activity->internalDataPath) {
                     const String base = slashes(String(app->activity->internalDataPath));
                     settings = base + "/settings";
@@ -278,9 +287,14 @@ namespace yr {
             // 대상이 열려 있으면(다른 스레드가 읽는 중 등) MoveFileExW 의 바꿔 치기는 지우기 공유로 열렸어도 ACCESS_DENIED 입니다. 그래서
             // POSIX 의미의 이름 바꾸기(Windows 10 1607+ NTFS — 열린 대상도 바로 바뀌고 연 쪽은 옛 내용을 끝까지 읽음)를 먼저 쓰고, 그 길을
             // 받지 않는 파일 시스템(FAT 등 — INVALID_PARAMETER·NOT_SUPPORTED)에서만 MoveFileExW 로 갑니다.
+            // 바깥 프로세스(실시간 검사·색인기)가 방금 쓴 임시 파일이나 대상을 지우기 공유 없이 잠깐 열면 ACCESS_DENIED·SHARING_VIOLATION 이
+            // 납니다(시험에서 수백 번에 몇 번, 엔진 안의 핸들은 모두 지우기 공유). 그 두 오류만 짧게 기다려 다시 합니다(합쳐 약 1 초까지 — 쓰기가 몰리면 검사가 밀려 잠금이 길어짐).
             const WideString wpath = utf8ToWide(target);
             ok = false;
+            for (int attempt = 0; attempt < 24 && !ok; ++attempt) {
+            if (attempt > 0) { Sleep(DWORD(attempt < 4 ? 1 : 50)); }
             bool fallback = true;
+            bool transient = false;
             HANDLE h = CreateFileW(wtmp.cStr(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                    FILE_ATTRIBUTE_NORMAL, nullptr);
             if (h != INVALID_HANDLE_VALUE) {
@@ -295,12 +309,25 @@ namespace yr {
                 if (!ok) {
                     const DWORD e = GetLastError();
                     fallback = e == ERROR_INVALID_PARAMETER || e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION;
-                    if (!fallback) { LOGWITH("[storage] rename error", unsigned(e)); }
+                    transient = e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION;
+                    if (!fallback && !transient) { LOGWITH("[storage] rename error", unsigned(e)); }
                 }
                 CloseHandle(h);
             }
+            else {
+                const DWORD e = GetLastError();
+                transient = e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION;
+                fallback = !transient;
+            }
             if (!ok && fallback) {
                 ok = MoveFileExW(wtmp.cStr(), wpath.cStr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+                const DWORD e = ok ? 0 : GetLastError();
+                transient = e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION;
+            }
+            if (!ok && !transient) { break; }
+#if !defined(NDEBUG) || defined(YR_STORAGE_TRACE)
+            if (!ok) { LOGWITH("[storage] transient lock, retry", attempt + 1); }
+#endif
             }
 #else
             ok = std::rename(tmp.cStr(), path) == 0;
@@ -383,6 +410,31 @@ namespace yr {
         return true;
     }
 
+    void detail::addStorageSaver(void* who, void (*save)(void* who)) {
+        LockGuard g(saverLock);
+        savers.pushBack(Saver{ who, save });
+    }
+
+    void detail::removeStorageSaver(void* who) {
+        LockGuard g(saverLock);
+        for (size_t i = 0; i < savers.size(); ++i) {
+            if (savers[i].who != who) { continue; }
+            savers[i] = savers[savers.size() - 1];
+            savers.popBack();
+            return;
+        }
+    }
+
+    void detail::storageLifecycleSave() {
+        {
+            LockGuard g(saverLock);   // 쥔 채 부름 — 저장소 소멸(빠지기)이 이 동안 기다림
+            for (const Saver& s : savers) { s.save(s.who); }
+        }
+        flushStorage();
+    }
+
+    void detail::setStorageAndroidApp(void* app) { androidAppHandle.store(app, std::memory_order_release); }
+
     void detail::prepareStorage(void (*ready)()) {
 #if defined(YR_PLATFORM_WEB)
         webReadyCallback = ready;
@@ -395,6 +447,8 @@ namespace yr {
 
 #if defined(YR_PLATFORM_WEB)
 // IDBFS 첫 읽기가 끝나면 JS 가 부름(ok 0 이면 붙이기·읽기 실패 — 그래도 앱은 시작, 남지 않는 MEMFS 로 돎).
+extern "C" EMSCRIPTEN_KEEPALIVE void yr_storage_lifecycle() { yr::detail::storageLifecycleSave(); }
+
 extern "C" EMSCRIPTEN_KEEPALIVE void yr_storage_mounted(int ok) {
     if (!ok) { LOGWITH("[storage] IDBFS not available — writes will not survive a reload"); }
     yr::webReady.store(true, std::memory_order_release);

@@ -301,10 +301,17 @@ node FILE
   work  CORE K
 
 node STORAGE
-  what  앱 쓰기 폴더 셋(StorageKind SETTINGS·DATA·CACHE, storageFolder)·원자 파일 쓰기(writeFileAtomic)·readFile·removeFile·web IDBFS 와 시작 순서의 저장소 준비(spec-55 ST1)
-  needs LOG MUTEX TEXT_CONVERT CONTAINERS WINDOW
+  what  앱 쓰기 폴더 셋(StorageKind SETTINGS·DATA·CACHE, storageFolder)·원자 파일 쓰기(writeFileAtomic)·readFile·removeFile·web IDBFS 와 시작 순서의 저장소 준비(spec-55 ST1)·수명 이벤트 자동 저장 목록(ST2)
+  needs LOG MUTEX TEXT_CONVERT CONTAINERS
   file  src/platform/yr_storage.h src/platform/yr_storage.cpp
   test  unit/storage
+  work  ST
+
+node SETTINGS_STORE
+  what  앱 설정 키-값 저장소(Settings: 정수·실수·참거짓·글·글 목록, 키 정렬 JSON·바뀜 표시·save·수명 이벤트 자동 저장·깨진 파일 .bad, spec-55 ST2)
+  needs STORAGE JSON MUTEX ALGORITHM LOG CONTAINERS
+  file  src/platform/yr_settings.h src/platform/yr_settings.cpp
+  test  unit/settings
   work  ST
 
 node FILE_ANDROID
@@ -322,7 +329,7 @@ node TEXT_INPUT
 
 node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
-  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE WAIT_LOOP MUTEX
+  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE WAIT_LOOP MUTEX STORAGE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
   test  unit/inputgen unit/inputreplay unit/inputbehavior
   work  CORE Y SA IG WS EL
@@ -350,7 +357,7 @@ node AUDIO_OGG
 
 node APP
   what  엔진 수명(부팅·틀 돌리기·종료)
-  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE WAIT_LOOP
+  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE WAIT_LOOP STORAGE
   file  src/core/yr_app.cpp
   sym   src/core/yr_app.h App
   work  CORE

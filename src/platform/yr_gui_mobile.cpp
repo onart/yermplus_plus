@@ -1,6 +1,7 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
 #include "yr_text_mirror.h"
+#include "yr_storage.h"
 #include "../core/yr_log.h"
 #include "../core/yr_frame_stats.h"
 #include "../core/yr_app.h"
@@ -520,9 +521,10 @@ namespace yr {
             // PAUSE/RESUME 은 초점(GAINED/LOST_FOCUS)과 거의 겹칩니다(멀티 윈도우에서 보이지만 앞이 아닐 때 차이).
             // SAVE_STATE 는 곧 프로세스가 죽을 수 있으니 저장하라는 신호입니다(glue 의 savedState 로 넘김).
             case APP_CMD_EDITOR_ACTION: gui.editorAction = true; break;   // 글을 낸 뒤 Enter 로(pollEvents)
-            case APP_CMD_PAUSE:        LOGWITH("pause");      break;
+            // 앱 설정 자동 저장(spec-55 ST2): onPause 와 SAVE_STATE(곧 죽을 수 있음). 바뀐 것이 없으면 쓰지 않음.
+            case APP_CMD_PAUSE:        LOGWITH("pause");      detail::storageLifecycleSave(); break;
             case APP_CMD_RESUME:       LOGWITH("resume");     break;
-            case APP_CMD_SAVE_STATE:   LOGWITH("save state"); break;
+            case APP_CMD_SAVE_STATE:   LOGWITH("save state"); detail::storageLifecycleSave(); break;
             case APP_CMD_LOW_MEMORY:   LOGWITH("low memory"); break;
             default: break;
         }

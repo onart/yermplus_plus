@@ -5,7 +5,8 @@
 //   ③ 원자: 바꿔 치기 직전 걸이가 false(쓰다 죽음 흉내)면 false 이고 옛 파일 그대로, 임시 파일은 남음(죽은 꼴). 걸이를 떼면 다시 됨.
 //   ④ 없는 파일: readFile false·빈 out, removeFile true. 있는 것 지우면 true 뒤 readFile false.
 //   ⑤ 여러 스레드: 넷이 같은 파일과 제 파일을 번갈아 300 번씩 씀 — 같은 파일은 늘 어느 한 스레드의 온전한 내용(찢김 없음), 제 파일은 마지막
-//      것, 폴더에 임시 파일이 남지 않음.
+//      으로 성공한 것, 폴더에 임시 파일이 남지 않음. 실패 수는 세기만 함: 실시간 검사기(Defender)가 방금 바꾼 파일을 지우기 공유 없이 쥐면
+//      엔진이 약 1 초 다시 해도 못 바꿀 때가 있고(이렇게 몰아 쓸 때만), 그때의 계약은 false + 옛 파일 그대로(사용자 2026-12-19).
 //   ⑥ 준비: storageReady·flushStorage true, prepareStorage 는 그 자리에서 ready 를 부름.
 
 #include "../../../src/platform/yr_storage.h"
@@ -152,6 +153,7 @@ int main(int argc, char** argv) {
         const String shared = d + "shared.bin";
         std::atomic<int> writeFails{ 0 };
         std::atomic<int> torn{ 0 };
+        int lastOk[4] = { -1, -1, -1, -1 };
         std::thread t[4];
         for (int i = 0; i < 4; ++i) {
             t[i] = std::thread([&, i] {
@@ -160,7 +162,8 @@ int main(int argc, char** argv) {
                 for (int n = 0; n < 300; ++n) {
                     if (!writeFileAtomic(shared.cStr(), BODY[i], std::strlen(BODY[i]))) { writeFails.fetch_add(1); }
                     const String mine = String(BODY[i]) + String::number(n);
-                    if (!writeFileAtomic(own.cStr(), mine.cStr(), mine.size())) { writeFails.fetch_add(1); }
+                    if (writeFileAtomic(own.cStr(), mine.cStr(), mine.size())) { lastOk[i] = n; }
+                    else { writeFails.fetch_add(1); }
                     if (readFile(shared.cStr(), &r)) {
                         bool whole = false;
                         for (int j = 0; j < 4; ++j) { whole = whole || sameBytes(r, BODY[j]); }
@@ -170,13 +173,12 @@ int main(int argc, char** argv) {
             });
         }
         for (std::thread& x : t) { x.join(); }
-        // readFile 이 지우기 공유로 열어 읽는 동안의 바꿔 치기도 됨 — 쓰기 실패 0, 찢김 0.
-        std::printf("threads: write failures %d, torn reads %d\n", writeFails.load(), torn.load());
-        check(writeFails.load() == 0, "no write failures");
+        std::printf("threads: write failures %d (outside lock), torn reads %d\n", writeFails.load(), torn.load());
         check(torn.load() == 0, "no torn reads");
         for (int i = 0; i < 4; ++i) {
             const String own = d + "own" + String::number(i) + ".bin";
-            check(readFile(own.cStr(), &got) && sameBytes(got, (String(BODY[i]) + String::number(299)).cStr()), "own file is the last write");
+            check(lastOk[i] >= 0 && readFile(own.cStr(), &got) && sameBytes(got, (String(BODY[i]) + String::number(lastOk[i])).cStr()),
+                  "own file is the last successful write");
         }
         check(readFile(shared.cStr(), &got), "shared readable");
         check(countTmp(d) == 0, "no temp files left");

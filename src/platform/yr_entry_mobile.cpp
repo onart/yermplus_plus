@@ -1,6 +1,7 @@
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 
 #include "../core/yr_app.h"
+#include "yr_storage.h"
 
 #if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE) || defined(YR_LINEWARP)
 #include <sys/stat.h>
@@ -52,6 +53,7 @@ namespace {
 // gradle product flavor(vulkan / gles3)가 채웁니다.
 extern "C" void android_main(android_app* app) {
     yr::setAndroidApp(app);
+    yr::detail::setStorageAndroidApp(app);   // 앱 쓰기 폴더(spec-55 ST)
 #if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE) || defined(YR_LINEWARP)
     // 인자는 yr_args 를 공백으로 자른 것. GPU 시험은 --out 이 없으면 앱 외부 파일 폴더의 gputest/(adb pull 로 가져감)를 줍니다.
 #   ifdef YR_GPU_TEST

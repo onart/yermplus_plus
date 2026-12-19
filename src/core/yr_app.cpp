@@ -4,6 +4,7 @@
 #include "yr_gpu_profile.h"
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
+#include "../platform/yr_storage.h"
 #include "../audio/yr_audio.h"
 #include "yr_update.h"
 #include "yr_generic_update.h"
@@ -173,6 +174,7 @@ namespace yr {
 
         if(mainWindowHolder->p->pollEvents()){
             // common finalize here
+            detail::storageLifecycleSave();   // 앱 설정 자동 저장(spec-55 ST2 — PC 창 닫기·종료 포함, 앱 객체가 내려가기 전)
             for(auto& [k, cb]: finalizers){
                 cb();
             }
