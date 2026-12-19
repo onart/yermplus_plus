@@ -73,6 +73,7 @@ gpu/texturetable	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE �
 gpu/tableset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
 gpu/indirectperf	excluded	caf4c8568330	b452e6cc4e3e	2026-11-29	-	기본 제외(perf)
 gpu/safearea	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
+gpu/pcmstream	ran	b66cddef4b50	81238002eaee	2026-12-19	-	이 트리에서 돎
 gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
 gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
 gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
