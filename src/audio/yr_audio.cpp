@@ -2,6 +2,9 @@
 #include "yr_adpcm.h"
 #include "yr_ogg_stream.h"
 #include "../core/yr_log.h"
+#include "../core/yr_mutex.h"
+#include "../core/yr_system.h"
+#include "../core/yr_time.h"
 #include "../platform/yr_file.h"
 
 #include <miniaudio/miniaudio.h>
@@ -413,6 +416,56 @@ namespace yr {
 
         ma_node_vtable voiceVtable = { voiceProcess, nullptr, 0, 1, 0 };
 
+        // ---------------------------------------------------------------- PCM 스트림 노드(앱 요청 E2)
+        // 입력 0, 출력 1. 응용단이 쓰는 링(그래프 레이트 스테레오 f32)을 그대로 내놓습니다. 단일 생산자(write·flush 의 스레드)·
+        // 단일 소비자(오디오 스레드), 위치는 계속 늘어나는 프레임 수이고 칸은 위치 % capacity(위 StreamRing 과 같은 규약).
+        // flush 는 생산자가 flushMark 를 그때의 written 으로 올리고, 소비자는 readPos 가 그보다 뒤면 거기로 건너뜁니다.
+        // 생산자는 빈 자리를 늘 실제 readPos 로 세므로(flushMark 가 아니라) 소비자가 아직 읽는 칸을 덮지 않습니다 — flush 직후에는
+        // 소비자가 한 번 돌 때까지(장치 주기 하나) 자리가 나지 않을 수 있습니다.
+        // 변환기(원본 → 그래프 꼴)는 생산자 전용이고 링 안 칸에 바로 써 넣습니다.
+        struct PcmNode {
+            ma_node_base base;   // 반드시 첫 멤버
+            Array<float> frames;   // capacity × 스테레오
+            uint64_t capacity = 0;
+            std::atomic<uint64_t> written{ 0 };
+            std::atomic<uint64_t> readPos{ 0 };
+            std::atomic<uint64_t> flushMark{ 0 };   // 재생 위치의 기원이기도 함
+            // 생산자 전용
+            ma_data_converter converter{};
+            uint32_t srcRate = 0;
+            uint32_t srcFrameBytes = 0;
+            bool nodeInitialized = false;
+            bool converterInitialized = false;
+        };
+
+        void pcmProcess(ma_node* node, const float**, ma_uint32*, float** out, ma_uint32* outCount) {
+            PcmNode* p = reinterpret_cast<PcmNode*>(node);
+            const ma_uint32 cap = *outCount;
+            float* o = out[0];
+            // flushMark 를 written 보다 먼저: 생산자는 written 을 낸 뒤의 값으로 flushMark 를 세우므로 written ≥ flushMark 가 보장됨
+            const uint64_t mark = p->flushMark.load(std::memory_order_acquire);
+            const uint64_t w = p->written.load(std::memory_order_acquire);
+            const uint64_t rp = yr::max(p->readPos.load(std::memory_order_relaxed), mark);
+            const uint64_t n = yr::min<uint64_t>(w - rp, cap);
+            const uint64_t slot = rp % p->capacity;
+            const uint64_t first = yr::min<uint64_t>(n, p->capacity - slot);
+            std::memcpy(o, p->frames.data() + slot * CHANNELS, size_t(first) * CHANNELS * sizeof(float));
+            std::memcpy(o + first * CHANNELS, p->frames.data(), size_t(n - first) * CHANNELS * sizeof(float));
+            std::memset(o + n * CHANNELS, 0, size_t(cap - n) * CHANNELS * sizeof(float));   // 모자라면 무음(위치는 멈춤)
+            p->readPos.store(rp + n, std::memory_order_release);
+        }
+
+        ma_node_vtable pcmVtable = { pcmProcess, nullptr, 0, 1, 0 };
+
+        /// 노드와 변환기를 내립니다. 그래프에 붙어 있으면 떼고(오디오 스레드가 다 읽을 때까지 기다림) 내립니다.
+        void destroyPcmNode(PcmNode* p) {
+            if (p->nodeInitialized) {
+                ma_node_detach_output_bus(&p->base, 0);
+                ma_node_uninit(&p->base, nullptr);
+            }
+            if (p->converterInitialized) { ma_data_converter_uninit(&p->converter, nullptr); }
+        }
+
         // ---------------------------------------------------------------- 상태
         struct AudioState {
             ma_node_graph graph{};
@@ -425,10 +478,14 @@ namespace yr {
             Array<UniquePtr<VoiceNode>> voices;
             Array<VoiceNode*> busy;                     // 그래프에 붙어 있는 음성
             Array<VoiceNode*> idle;                     // 다시 쓸 음성(초기화됐고 떨어져 있음)
+            // PCM 스트림은 아무 스레드에서나 열고 놓으므로 잠금 아래 둡니다(앞의 칸들은 메인 스레드 전용).
+            Mutex pcmLock;
+            Array<UniquePtr<PcmNode>> pcmStreams;
 
             ~AudioState() {
                 // 장치부터 멈춰 오디오 스레드가 그래프를 더 읽지 않게 한 뒤 노드를 내립니다.
                 if (deviceInitialized) { ma_device_uninit(&device); }
+                for (auto& p : pcmStreams) { destroyPcmNode(p.get()); }   // 놓지 않은 핸들: 이후 그 핸들은 아무것도 하지 않음
                 for (auto& v : voices) { if (v->initialized) { ma_node_uninit(&v->base, nullptr); } }
                 for (auto& s : submixes) { ma_node_uninit(&s->base, nullptr); }
                 if (graphInitialized) { ma_node_graph_uninit(&graph, nullptr); }
@@ -683,6 +740,104 @@ namespace yr {
         return v && v->virtualOn.load(std::memory_order_relaxed);
     }
 
+    // ---------------------------------------------------------------- PcmStream
+    // Voice 와 같이 Audio 가 내려간 뒤(state 가 없음)에는 아무것도 하지 않습니다. 노드는 그때 AudioState 가 내렸습니다.
+    namespace {
+        PcmNode* pcmOf(void* handle) {
+            return state ? static_cast<PcmNode*>(handle) : nullptr;
+        }
+    }
+
+    void PcmStream::disposeValue() {
+        PcmNode* p = pcmOf(get());
+        if (!p) { return; }
+        destroyPcmNode(p);
+        LockGuard<Mutex> lock(state->pcmLock);
+        auto& list = state->pcmStreams;
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (list[i].get() != p) { continue; }
+            list[i] = std::move(list.back());
+            list.popBack();
+            break;
+        }
+    }
+
+    uint32_t PcmStream::write(const void* data, uint32_t frames, uint32_t timeoutMs) {
+        PcmNode* p = pcmOf(get());
+        if (!p || !data || frames == 0) { return 0; }
+        const uint8_t* in = static_cast<const uint8_t*>(data);
+        uint64_t inLeft = frames;
+        const TimePoint deadline = timeoutMs > 0 ? TimePoint::now() + Duration::ms(timeoutMs) : TimePoint();
+        while (inLeft > 0) {
+            const uint64_t w = p->written.load(std::memory_order_relaxed);
+            const uint64_t space = p->capacity - (w - p->readPos.load(std::memory_order_acquire));
+            if (space == 0) {
+                if (timeoutMs == 0 || TimePoint::now() >= deadline) { break; }
+                sleepFor(Duration::ms(1));
+                continue;
+            }
+            const uint64_t slot = w % p->capacity;
+            ma_uint64 inN = inLeft;
+            ma_uint64 outN = yr::min(space, p->capacity - slot);   // 끝에서 감기 전까지
+            if (ma_data_converter_process_pcm_frames(&p->converter, in, &inN, p->frames.data() + slot * CHANNELS, &outN) != MA_SUCCESS) {
+                LOGWITH("PcmStream::write: conversion failed");
+                break;
+            }
+            in += size_t(inN) * p->srcFrameBytes;
+            inLeft -= inN;
+            p->written.store(w + outN, std::memory_order_release);
+            if (inN == 0 && outN == 0) { break; }   // 진전 없음(변환기가 멈춤): 들어간 만큼만
+        }
+        return uint32_t(frames - inLeft);
+    }
+
+    void PcmStream::flush() {
+        PcmNode* p = pcmOf(get());
+        if (!p) { return; }
+        ma_data_converter_reset(&p->converter);   // 리샘플러에 남은 앞 원본도 버림
+        p->flushMark.store(p->written.load(std::memory_order_relaxed), std::memory_order_release);
+    }
+
+    void PcmStream::pause() {
+        if (PcmNode* p = pcmOf(get())) { ma_node_set_state(&p->base, ma_node_state_stopped); }
+    }
+
+    void PcmStream::resume() {
+        if (PcmNode* p = pcmOf(get())) { ma_node_set_state(&p->base, ma_node_state_started); }
+    }
+
+    bool PcmStream::isPaused() const {
+        const PcmNode* p = pcmOf(get());
+        return p && ma_node_get_state(&p->base) == ma_node_state_stopped;
+    }
+
+    void PcmStream::setVolume(float volume) {
+        if (PcmNode* p = pcmOf(get())) { ma_node_set_output_bus_volume(&p->base, 0, volume); }
+    }
+
+    float PcmStream::volume() const {
+        const PcmNode* p = pcmOf(get());
+        return p ? ma_node_get_output_bus_volume(&p->base, 0) : 0.0f;
+    }
+
+    uint64_t PcmStream::position() const {
+        const PcmNode* p = pcmOf(get());
+        if (!p) { return 0; }
+        const uint64_t mark = p->flushMark.load(std::memory_order_acquire);
+        const uint64_t rp = p->readPos.load(std::memory_order_acquire);
+        if (rp <= mark) { return 0; }   // flush 뒤 오디오 스레드가 아직 건너뛰지 않음
+        return (rp - mark) * p->srcRate / state->sampleRate;
+    }
+
+    uint64_t PcmStream::queuedFrames() const {
+        const PcmNode* p = pcmOf(get());
+        if (!p) { return 0; }
+        const uint64_t mark = p->flushMark.load(std::memory_order_acquire);
+        const uint64_t w = p->written.load(std::memory_order_acquire);
+        const uint64_t rp = yr::max(p->readPos.load(std::memory_order_acquire), mark);
+        return w > rp ? w - rp : 0;
+    }
+
     // ---------------------------------------------------------------- Audio
     bool Audio::init(const AudioConfig& config) {
         if (state) { return true; }
@@ -806,6 +961,48 @@ namespace yr {
         }
         state->busy.pushBack(v);
         return options.fireAndForget ? Voice() : Voice(v);
+    }
+
+    PcmStream Audio::openPcmStream(const PcmStreamOptions& options) {
+        if (!state || options.sampleRate == 0 || options.channels == 0) { return {}; }
+        ma_node* target = nullptr;
+        if (options.submix == MASTER) { target = ma_node_graph_get_endpoint(&state->graph); }
+        else if (options.submix < state->submixes.size()) { target = &state->submixes[options.submix]->base; }
+        else { return {}; }
+        const bool s16 = options.format == PcmFormat::S16;
+        auto node = makeUnique<PcmNode>();
+        PcmNode* p = node.get();
+        p->srcRate = options.sampleRate;
+        p->srcFrameBytes = options.channels * (s16 ? 2u : 4u);
+        p->capacity = options.bufferSeconds > 0.0f
+            ? yr::max<uint64_t>(1024, uint64_t(double(state->sampleRate) * options.bufferSeconds))
+            : state->streamFrames;
+        p->frames.resize(size_t(p->capacity) * CHANNELS);
+        const ma_data_converter_config conv = ma_data_converter_config_init(s16 ? ma_format_s16 : ma_format_f32, ma_format_f32,
+            options.channels, CHANNELS, options.sampleRate, state->sampleRate);
+        if (ma_data_converter_init(&conv, nullptr, &p->converter) != MA_SUCCESS) {
+            LOGWITH("openPcmStream: failed to create converter, rate", options.sampleRate, "channels", options.channels);
+            return {};
+        }
+        p->converterInitialized = true;
+        ma_node_config cfg = ma_node_config_init();
+        cfg.vtable = &pcmVtable;
+        cfg.pOutputChannels = &CHANNELS;
+        if (ma_node_init(&state->graph, &cfg, nullptr, &p->base) != MA_SUCCESS) {
+            LOGWITH("openPcmStream: failed to create node");
+            destroyPcmNode(p);
+            return {};
+        }
+        p->nodeInitialized = true;
+        // 붙이는 순간부터 오디오 스레드가 읽습니다(빈 링이라 무음). 위의 쓰기는 붙이기의 원자 연산이 내보냅니다.
+        if (ma_node_attach_output_bus(&p->base, 0, target, 0) != MA_SUCCESS) {
+            LOGWITH("openPcmStream: failed to attach to submix", options.submix);
+            destroyPcmNode(p);
+            return {};
+        }
+        LockGuard<Mutex> lock(state->pcmLock);
+        state->pcmStreams.pushBack(std::move(node));
+        return PcmStream(p);
     }
 
     uint32_t Audio::submixCount() {

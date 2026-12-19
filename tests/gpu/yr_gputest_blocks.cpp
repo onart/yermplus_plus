@@ -64,6 +64,7 @@ namespace yr {
     GpuTestBlock* createStorageArrayBlock();
     GpuTestBlock* createSetDisturbBlock();
     GpuTestBlock* createSafeAreaBlock();
+    GpuTestBlock* createPcmStreamBlock();
     GpuTestBlock* createStorageCopyBlock();
     GpuTestBlock* createSeedFillBlock();
     GpuTestBlock* createSeedFillPerfBlock();
@@ -162,6 +163,7 @@ namespace yr {
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
         { "setdisturb", "Vulkan descriptor-set disturbance: layout A (set 0 storage) -> layout B (set 0 empty, set 1) -> A again, in a compute node and a draw pass; three bands red/green/blue + counts Vulkan validation errors (must be 0; STORAGE_BUFFER backends)", createSetDisturbBlock },
         { "safearea", "SA Window::getSafeArea self-check every frame: PC/web equal the whole window (0, 0, getSize), android inside the window and not empty (values logged); clear color only", createSafeAreaBlock },
+        { "pcmstream", "E2 Audio::openPcmStream/PcmStream self-check on the real audio device: bad args, non-blocking fill to ring size, blocking writes track real time, pause/resume, flush, open-write-release on a worker thread, release while playing (440Hz tone); clear color only, skipped AUDIO without a device", createPcmStreamBlock },
         { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
         { "seedfill", "spec-47 SI scattered seed fill on the GPU (SeedFill TOPK_JFA; YR_SEEDFILL=gather NEIGHBOR_GATHER, gauss/fl/pullpush NORMALIZED_CONV kernels) against the CPU reference: 13 cases (densities, layouts, k, mask buffer, few/no seeds, JFA pass orders); seeds bit-exact, finite, convex hull, default value; error vs reference logged; capture 3 (COMPUTE backends; GLES/WebGL check the refusal)", createSeedFillBlock },
         { "seedfillperf", "spec-47 SI measurement (no pass criterion, Release + YERM_GPU_PROFILE=ON): 27 scenes (side 512/1024/2048 x density 0.1/5/50% x uniform/cluster/lines) x 5 GPU methods (topk, gather, gauss, fl, pullpush) x 2 value fields (noise, smooth); GPU ms median of 10 (node seedfill), CPU reference ms median of 3, error vs reference and vs the smooth field, gradient/Laplacian, 1-NN boundary continuity; tab rows [seedfillperf] A/M (YR_SEEDFILLPERF_DUMP=<dir> writes channel-0 planes; --frames 5000)", createSeedFillPerfBlock },

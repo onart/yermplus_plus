@@ -10,8 +10,8 @@
 //
 // 서브믹스 수는 시작 때 AudioConfig 로 정해지고 바뀌지 않습니다.
 // 노드는 내부 구현에만 보이고, 응용단에는 볼륨과 음성 핸들(Voice)만 엽니다.
-// 모든 함수는 메인 스레드에서 부릅니다(Sound 를 만드는 decode·load 는 예외: 아래). 장치를 못 열면 로그만 남기고 무음으로 돕니다
-// (play 는 빈 핸들).
+// 모든 함수는 메인 스레드에서 부릅니다(Sound 를 만드는 decode·load 와 PcmStream 은 예외: 아래). 장치를 못 열면 로그만 남기고 무음으로 돕니다
+// (play·openPcmStream 은 빈 핸들).
 
 #include <cstddef>
 #include <cstdint>
@@ -137,6 +137,68 @@ namespace yr {
         void disposeValue();
     };
 
+    /// PcmStream 에 쓰는 샘플 꼴(채널 인터리브).
+    enum class PcmFormat {
+        S16,   ///< 부호 있는 16비트 정수
+        F32,   ///< 32비트 실수, [-1, 1]
+    };
+
+    /// Audio::openPcmStream 의 선택. 레이트·채널·꼴은 써 넣을 원본의 것이고, 엔진이 그래프 레이트 스테레오 f32 로 바꿉니다.
+    struct PcmStreamOptions {
+        PcmStreamOptions(uint32_t submix, uint32_t sampleRate, uint32_t channels, PcmFormat format)
+            : submix(submix), sampleRate(sampleRate), channels(channels), format(format) {}
+
+        /// 붙일 서브믹스(Audio::MASTER 면 마스터에 바로).
+        uint32_t submix;
+        /// 원본 샘플레이트(1 이상).
+        uint32_t sampleRate;
+        /// 원본 채널 수(1 이상). 모노는 양쪽에, 3 채널 이상은 miniaudio 의 기본 채널 배치로 스테레오로 내립니다.
+        uint32_t channels;
+        PcmFormat format;
+        /// 링 버퍼 길이(초, 그래프 레이트 기준). 0 이하면 AudioConfig::streamBufferSeconds.
+        /// 막는 쓰기는 이만큼 앞서 채운 뒤 장치가 비우는 속도로 따라갑니다(소리가 늦게 들리는 정도이기도 함).
+        float bufferSeconds = 0.0f;
+    };
+
+    /// 응용단이 PCM 을 밀어 넣는 재생 하나(동영상 소리, 합성음 등). 이동만 되고, 놓으면 멈추고 정리됩니다.
+    ///
+    /// 스레드: write·flush 는 한 스레드(채우는 쪽)에서만 부릅니다. pause·resume·setVolume·읽는 함수는 아무 스레드에서나 됩니다.
+    /// 열기(Audio::openPcmStream)와 놓기도 아무 스레드에서나 되지만, 놓을 때는 다른 스레드가 write 중이면 안 됩니다.
+    /// Audio 가 내려간 뒤(앱 끝)에는 아무것도 하지 않으므로 그 전에 놓으세요.
+    /// 채운 게 모자라면 모자란 만큼 무음이 나고 재생 위치는 멈춥니다(끊김). 열자마자 재생 중이며, 채울 때까지는 무음입니다.
+    class PcmStream : public Unique<PcmStream, void*> {
+        friend Unique;
+        friend class Audio;
+    public:
+        static constexpr void* NONE = nullptr;
+        PcmStream() = default;
+
+        /// 원본 frames 프레임을 써 넣고 받아들인 프레임 수를 돌려줍니다. 링이 차 있으면 자리가 날 때까지 최대 timeoutMs 기다립니다
+        /// (0 이면 기다리지 않음 — 들어간 만큼만). 그래서 timeoutMs 를 넉넉히 주면 장치가 비우는 속도로 막혀 제 빠르기가 됩니다.
+        /// 기다리는 동안은 1ms 씩 잡니다. 스레드가 없는 웹 빌드에서는 0 만 쓰세요(메인 스레드가 막힘).
+        uint32_t write(const void* data, uint32_t frames, uint32_t timeoutMs);
+        /// 아직 소리 나지 않은 것을 버리고(찾기·건너뛰기 때) 재생 위치를 0 으로 되돌립니다. write 와 같은 스레드에서.
+        void flush();
+
+        /// 일시정지 동안은 링에서 읽지 않습니다(채운 것은 남음).
+        void pause();
+        void resume();
+        bool isPaused() const;
+
+        /// 선형 배율. 1 이 원음. 서브믹스·마스터 볼륨과 곱해집니다.
+        void setVolume(float volume);
+        float volume() const;
+
+        /// 열거나 flush 한 뒤 장치 쪽으로 넘어간 프레임 수(원본 레이트로 환산, 변환기 지연은 빼지 않음).
+        uint64_t position() const;
+        /// 써 넣었으나 아직 넘어가지 않은 양(그래프 레이트 프레임).
+        uint64_t queuedFrames() const;
+    private:
+        using Unique::get;
+        explicit PcmStream(void* node) : Unique(node) {}
+        void disposeValue();
+    };
+
     class Audio {
         friend class Context;
     public:
@@ -146,6 +208,9 @@ namespace yr {
         /// 처음부터 재생합니다. 핸들을 놓으면 멈춥니다(fireAndForget 이면 빈 핸들).
         /// 범위 밖 서브믹스나 빈 Sound 면 빈 핸들.
         static Voice play(const Sound& sound, const PlayOptions& options);
+        /// 응용단이 써 넣는 PCM 재생을 엽니다(PcmStream). 아무 스레드에서나 됩니다(앱 요청 E2).
+        /// 오디오가 없거나, 범위 밖 서브믹스·레이트 0·채널 0·변환기를 못 만들면 빈 핸들.
+        static PcmStream openPcmStream(const PcmStreamOptions& options);
 
         static uint32_t submixCount();
         /// 선형 배율. 1 이 원음.
