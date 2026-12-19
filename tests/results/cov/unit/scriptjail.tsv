@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scriptjail	tree=28639fb083073ab04eb2e344d7b16b4e129a8c6b	commit=f5127076670a29c754e89d1f03b252ae07e5c58c
+# testrec_cov=1	test=unit/scriptjail	tree=83318e1ef1f3cdfd9cc8423abd1a2505c808ca42	commit=0db6e69e8a8feb725491d23da5e6ec1338164ef7
 # files=94
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -69,7 +69,7 @@ src/scene/yr_shape2d.h	whole	e79cb897f0ae8269c65a5d2045e55f74cc2ef8c3	-	-
 src/scene/yr_sprite.h	whole	537af567dfadc00785904904f8afbf92a5052f79	-	-
 src/scene/yr_sprite_anim.h	whole	4dbc184295de782c9a4bd86196d77f73ee39e776	-	-
 src/scene/yr_sprite_sheet.h	whole	ff13a4dde8bcd8c9cb4dde3f7444a6fc35a74b18	-	-
-src/scene/yr_stage_scene.h	whole	f446a54efbfb8b704c001e82816e1c704c255abb	-	-
+src/scene/yr_stage_scene.h	whole	9ab1b398d1c710b5e99a3f1b617a68fc79baecfb	-	-
 src/scene/yr_stage_scene2d.h	whole	01dec47fe5d37c82364519504279cb56bb28bf89	-	-
 src/scene/yr_tile_map.h	whole	5c7dfc40a959ab3b97b114d988e711db63c2635a	-	-
 src/script/gen/yr_script_api_log.cpp	whole	a26b956ce468cef7c1f3d7f8db5a08cc2d63f5e5	-	-
@@ -82,16 +82,16 @@ src/script/yr_script_api_core.cpp	whole	022a73d224da11176620783acc84e318d940e3df
 src/script/yr_script_body.h	whole	3cbaac731d88c22a202a269eb83ff7e0ad9dddf7	-	-
 src/script/yr_script_bundle.cpp	whole	30a53fd8d10226ac4eea63aa649767d93f0c1e3b	-	-
 src/script/yr_script_bundle.h	whole	5a64635f9928bf4a77b657fbf14c17b83b1c4253	-	-
-src/script/yr_script_check.cpp	whole	8355078f6273d17dd93c1e3850cc6150150d8fa6	-	-
+src/script/yr_script_check.cpp	whole	971b8a9f6afe4db26c949885d58ef931a010089a	-	-
 src/script/yr_script_compiler.cpp	whole	49e1268e67644f372e6317bf482bd67d74f94120	-	-
 src/script/yr_script_compiler.h	whole	9f1af2656e2b00c9d3dd1c38ade75d2191755e94	-	-
-src/script/yr_script_front.cpp	whole	d9babb094c18c13ed03c1c47a9706aadb4d9f647	-	-
+src/script/yr_script_front.cpp	whole	1f05acc490b101594e92693cb3091da74f4d88a5	-	-
 src/script/yr_script_front.h	whole	af70a0afe5c9d1df97c104541c2526b1b965bf5d	-	-
 src/script/yr_script_runtime.cpp	whole	1ac14fe21a80e52ab8f97215274e815c82867892	-	-
-src/script/yr_script_runtime.h	whole	b6167d5c62f0d88565d395914c825dd075354ab5	-	-
+src/script/yr_script_runtime.h	whole	52111e4bdfc2a8ead1fe80cb8d6c4c5caae65626	-	-
 src/script/yr_script_stub.h	whole	bdafc4f3737e05e97ee732bd8a73c7653be958a9	-	-
 src/script/yr_script_vm.cpp	whole	8639c461b3c8356fd539ba55fe6dddf4c028a18a	-	-
 src/script/yr_script_vm.h	whole	68a13112db6dcffc05a374f5234f2a022f8a2f86	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
-tests/unit/scriptjail/build.bat	whole	224b10a036733cf252c9f2a79e455b95a2de8c16	-	-
+tests/unit/scriptjail/build.bat	whole	ec46b6265b1b1a9308cf44d21b3149d9dc1b5b08	-	-
 tests/unit/scriptjail/test_script_jail.cpp	whole	07318af7660a3de47ff57bf95fada6d7179d7a8d	-	-
