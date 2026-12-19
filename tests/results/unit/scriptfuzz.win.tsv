@@ -1,0 +1,5 @@
+# testrec=1	test=unit/scriptfuzz	platform=win	suite=4ff1be119f8a
+# own=39860a084270	tree=f1f3d3ce8745b9e86269134f5c23f418b6fc5cef	commit=0f648e797c563ff5f363e2ba807542ae1d388e3d	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-19T20:05:35	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	65869	f1f3d3ce8745	0f648e797c56	2026-12-19
