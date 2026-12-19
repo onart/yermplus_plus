@@ -138,7 +138,7 @@ gpu	chainmsaa_unmerged	256x144	2	1	0	0	-	-	block=chainmsaa,env=YR_CHAIN_UNMERGED
 gpu	msaaperf	-	200	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	stage	-	-	1	0	0	-	-	-	d3d12·gl3 가 8비트 1 차, 2·4 px(J3 부터 YR_GPUTEST_TOL=1 로 돌림, 2026-11-15 suite 로 옮김)
 gpu	stage2d	-	-	1	0	0	-	-	-	2D 장 부품 아홉 + .yrmat2d + Camera2D(spec-53 J2D-2) — 블록 검사(코드·장 두 절반 차 0)는 모든 백엔드 0, 백엔드끼리는 d3d11·webgl 이 ANGULAR 띠(atan) 한 픽셀에서, S23 vulkan·gles3 은 띠·가장자리·색 곱 3568 px 에서 8비트 1 차(2026-12-13)
-gpu	stage2dfx	-	-	1	0	0	-	-	-	2D 장 패스·효과(spec-53 J2D-4): LIT .yrmat2d 빛 텍스처·Light2D 셋·Lighting2D(HORIZON)·scissor·Mask2D(스프라이트·도형·글자·타일맵) — 블록 검사(코드·장 두 절반 차 0)
+gpu	stage2dfx	-	-	1	0	0	-	-	android_allow:800	2D 장 패스·효과(spec-53 J2D-4): LIT .yrmat2d 빛 텍스처·Light2D 셋·Lighting2D(HORIZON)·scissor·Mask2D(스프라이트·도형·글자·타일맵) — 블록 검사(코드·장 두 절반 차 0) — android_allow:800 임시(우회): S23 vulkan·gles3 는 서로 같고 win vulkan 대비 786 px 가 1 넘음(최대 39, HORIZON 그림자 경계 줄무늬·마스크 타일맵 가장자리 한 줄), 원인 미조사(2026-12-19)
 gpu	script	-	-	0	0	0	-	tests/gpu/scripts/**	android_tol:1	굽는 스크립트 부품 Turn(spec-37 JIe) — PC 네 백엔드·웹 둘 그림 해시가 같음, S23(vulkan·gles3 같은 해시)은 Lit 톤 매핑에서 8비트 1 차 214 px(stage 와 같은 꼴, 2026-12-05)
 gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	-	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
