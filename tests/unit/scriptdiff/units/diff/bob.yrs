@@ -1,0 +1,31 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): 견본 tests/tool/sample_game 의 Bob 그대로(이름공간만 diff).
+namespace diff;
+
+use scene;
+use math;
+
+enum BobShape : uint8_t { SINE, TRIANGLE, SQUARE }
+
+part Bob {
+    float height = 0.25;
+    float<slider(0.5, 8, 0.5)> period = 2;
+    bool<check> enabled = true;
+    BobShape<dropdown> shape = SINE;
+    String<text> label;
+    vec4<color> tint = { 1, 1, 1, 1 };
+    @transient float time = 0;
+
+    void update(float dt, Entity self) {
+        if (!enabled || !(period > 0)) {
+            return;
+        }
+        auto t = self.getComponent<yr::StageTransform>();
+        if (!t) {
+            return;
+        }
+        time += dt;
+        auto p = t.transform.getLocalPosition();
+        p.y = height * yr::sin(time * 6.2831853 / period);
+        t.transform.setLocalPosition(p);
+    }
+}

@@ -1,0 +1,53 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): 재귀·for·while·break·continue·enum·struct 칸·자유 함수.
+namespace diff;
+
+use probe;
+
+enum Phase : uint8_t { IDLE, RUN, DONE }
+
+struct Acc {
+    int32_t sum = 0;
+    int32_t count = 0;
+}
+
+int32_t fib(int32_t n) {
+    if (n < 2) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+part Flow {
+    Phase phase = IDLE;
+    int32_t n = 0;
+    Acc acc;
+
+    void update(float dt, Entity self) {
+        n++;
+        if (phase == IDLE && n > 3) {
+            phase = RUN;
+        } else if (phase == RUN && n > 40) {
+            phase = DONE;
+        }
+        int32_t s = 0;
+        for (int32_t i = 0; i < n; i++) {
+            if (i % 3 == 0) {
+                continue;
+            }
+            if (i > 20) {
+                break;
+            }
+            s += i;
+        }
+        int32_t w = 0;
+        while (w * w < n) {
+            w++;
+        }
+        acc.sum += s;
+        acc.count += 1;
+        probe::i32(10, fib(n % 15));
+        probe::i32(11, s);
+        probe::i32(12, w);
+        probe::i32(14, acc.sum);
+    }
+}

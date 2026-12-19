@@ -1,0 +1,40 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): 수명 훅 차례(onReady·onDestroy), 다른 스크립트 부품 꺼내기, 훅 안에서 붙이기·떼기.
+namespace diff;
+
+use probe;
+
+part Life {
+    int32_t id = 0;
+    int32_t seen = 0;
+
+    void onReady(Entity self) { probe::i32(40, id); }
+    void onDestroy(Entity self) { probe::i32(41, id); }
+
+    void update(float dt, Entity self) {
+        seen++;
+        auto o = self.getComponent<Arith>();
+        if (o) {
+            probe::i32(42, o.frame);
+        }
+        if (seen == 10) {
+            auto l = self.addComponent<Late>();
+            if (l) {
+                l.t = id * 100;
+            }
+        }
+        if (seen == 20) {
+            self.removeComponent<Late>();
+        }
+    }
+}
+
+part Late {
+    int32_t t = 0;
+
+    void onReady(Entity self) { probe::i32(50, t); }
+    void update(float dt, Entity self) {
+        t++;
+        probe::i32(51, t);
+    }
+    void onDestroy(Entity self) { probe::i32(52, t); }
+}

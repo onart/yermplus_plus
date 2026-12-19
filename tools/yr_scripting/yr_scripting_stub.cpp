@@ -308,6 +308,7 @@ namespace yrs {
                     StubFunction fn;
                     fn.name = full.clone();
                     fn.type = f.qualType.clone();
+                    fn.header = spellings_[size_t(target)].clone();
                     fn.file = slashed(f.file);
                     fn.line = f.line;
                     fn.outside = f.outside;
@@ -500,6 +501,7 @@ namespace yrs {
             o["type"] = f.type.cStr();
             o["file"] = f.file.cStr();
             o["line"] = int64_t(f.line);
+            if (!f.header.empty()) { o["header"] = f.header.cStr(); }
             if (f.isStatic) { o["static"] = true; }
             if (f.defaultedTemplate) { o["defaulted"] = true; }
             if (f.outside) { o["outside"] = true; }
@@ -568,6 +570,7 @@ namespace yrs {
             f.name = o["name"].isString() ? String(o["name"].asString()) : String();
             f.type = o["type"].isString() ? String(o["type"].asString()) : String();
             f.file = o["file"].isString() ? String(o["file"].asString()) : String();
+            f.header = o["header"].isString() ? String(o["header"].asString()) : String();
             f.line = o["line"].isInteger() ? uint32_t(o["line"].asInt64()) : 0;
             f.isStatic = o["static"].isBool() && o["static"].asBool();
             f.defaultedTemplate = o["defaulted"].isBool() && o["defaulted"].asBool();

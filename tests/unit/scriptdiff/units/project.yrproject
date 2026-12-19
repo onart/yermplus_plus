@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "units": {
+    "diff": { "folder": "diff", "mode": "hard", "refs": ["engine"] }
+  }
+}

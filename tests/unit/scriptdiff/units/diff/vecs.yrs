@@ -1,0 +1,25 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): vec3·quat 값 셈(VM 내장 명령 vs 구운 C++ 연산자)과 엔진 math 메서드·함수.
+namespace diff;
+
+use math;
+use probe;
+
+part Vecs {
+    vec3 p = { 1, 2, 3 };
+    vec3 v = { 0.5, -0.25, 0.125 };
+    float len = 0;
+    float turn = 0;
+
+    void update(float dt, Entity self) {
+        p = p + v * dt;
+        v = v + v.cross(p) * 0.01;
+        len = p.length();
+        auto q = yr::quat::rotation(v.normal(), len);
+        turn += yr::sin(len) * dt - yr::cos(turn) * 0.001;
+        probe::f32(20, len);
+        probe::f32(21, q.x);
+        probe::f32(22, q.w);
+        probe::f32(23, turn);
+        probe::f32(24, p.dot(v));
+    }
+}

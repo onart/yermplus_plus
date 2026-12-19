@@ -13,6 +13,9 @@
 //
 // - 타입이 템플릿 인자가 아니라 런타임 값입니다. 주기·priority·수거 정책도 생성 때 값으로 받습니다(프로젝트 부품 표).
 // - 수명은 만든 쪽이 정합니다(비어도 사라지지 않음). StageRegistry::Part::context 가 이것을 가리키므로 등록표보다 오래 살아야 합니다.
+//   대신 스케줄러·수거 목록에서는 Manager 의 자멸·다시 만들기를 그대로 따릅니다(spec-51 JR6a — 맞대기가 찾은 update·수거 차례 어긋남):
+//   만들 때는 어디에도 없고, 첫 add 에서 스케줄러(주기 작업)·수거 목록 끝에 오르며, tickAll·수거 패스 끝에 비어 있으면 둘에서 내려오고
+//   남은 조각·묘비를 놓습니다. 그래서 부품 종류 사이의 update·reap 차례가 같은 장의 굽기 부품과 같습니다.
 //   지우면 남은 Pointer 는 모두 비고(onDestroy 없이 값 소멸), 스케줄러·수거 목록에서 빠집니다.
 // - ManagerManager::finalize 는 onDestroy 없이 비우고 스케줄러·수거 목록에서 뺍니다. 객체는 남고 지우는 것은 여전히 만든 쪽입니다
 //   (그 뒤에 붙이지 마십시오).
@@ -136,6 +139,8 @@ namespace yr {
         void repair(uint32_t pos);
         void settle();
         void compactFrom(size_t from);
+        /// 비었을 때 Manager::die 의 자리: 스케줄러·수거 목록에서 내려오고 묘비·조각을 놓음. busy 가 아닐 때만.
+        void retire();
 
         void finalize() override;
         void reap(const detail::DeathList& deaths) override;
@@ -145,7 +150,9 @@ namespace yr {
         Reap policy;
         bool ok = false;
         bool finalized = false;
-        Tick* tick = nullptr;               // periodMS != NEVER 일 때만
+        Tick* tick = nullptr;               // periodMS != NEVER 이고 붙은 것이 있을 때만(Manager 의 Ticker 와 같은 수명)
+        uint32_t periodMS_ = 0;
+        int priority_ = 0;
 
         size_t stride = 0;                  // 값 하나의 자리(size 를 align 으로 올림, 0 이면 align)
         size_t pieceShift = 0;              // 조각 하나의 값 수 = 1 << pieceShift (약 16KiB)

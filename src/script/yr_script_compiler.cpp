@@ -1739,7 +1739,8 @@ namespace yr {
                         return 0;
                     }
                     case Expr::Kind::MEMBER:
-                        if (x.deref && (x.nativeStub == NONE || !n_)) {
+                        // 스크립트 부품 핸들의 칸(앞이 HANDLE, 엔진 스텁 아님)은 자리로 읽음 — C++ 멤버가 아님(JR6a 맞대기가 찾음)
+                        if (x.deref && !(x.nativeStub == NONE && u_->exprs[x.a].type.kind == Ty::Kind::HANDLE) && (x.nativeStub == NONE || !n_)) {
                             notInterpreted(x.file, x.line, x.column, String("C++ 멤버 '") + x.text.view() + "'");
                             return 0;
                         }

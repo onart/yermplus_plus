@@ -12,7 +12,9 @@ namespace yr {
         SoftManager* store;
     };
 
-    SoftManager::SoftManager(const Ops& ops, uint32_t periodMS, int priority, Reap reap) : ops_(ops), policy(reap) {
+    SoftManager::SoftManager(const Ops& ops, uint32_t periodMS, int priority, Reap reap) : ops_(ops), policy(reap), periodMS_(periodMS), priority_(priority) {
+        // Manager 는 첫 add 때 생기므로 그 전에는 수거 목록에 없음 — 첫 add 에서 붙음
+        leaveManagers();
         // 셀 풀은 모든 SoftManager 가 하나를 나눠 쓰므로 트림 등록도 한 번
         static const bool registered = (registerPoolTrim(+[] { Pool::instance().trim(); }), true);
         (void)registered;
@@ -31,7 +33,6 @@ namespace yr {
         pieceShift = 4;
         while ((size_t(1) << (pieceShift + 1)) <= n) { ++pieceShift; }
         pieceMask = (size_t(1) << pieceShift) - 1;
-        if (periodMS != NEVER && ops.update) { tick = new Tick(this, periodMS, priority); }
         ok = true;
     }
 
@@ -58,6 +59,9 @@ namespace yr {
         if (!ok || finalized || !owner.isAlive()) { return Pointer{}; }
         const void* key = detail::EntityInternal::key(owner);
         if (const Cell* c = owning.find(key)) { return Pointer(owner, *c, this); }
+        // Manager::instance() 가 다시 만들어지는 자리: 스케줄러·수거 목록 끝에 오름(이미 있으면 그대로)
+        joinManagers();
+        if (!tick && periodMS_ != NEVER && ops_.update) { tick = new Tick(this, periodMS_, priority_); }
 
         uint32_t pos;
         Slot* s;
@@ -236,6 +240,23 @@ namespace yr {
         }
         --busy;
         settle();
+        if (live == 0) { retire(); }   // Manager 의 tickAll 끝 자멸 — 부른 Tick 이 지워지므로 뒤로는 멤버만
+    }
+
+    void SoftManager::retire() {
+        if (busy) { return; }
+        for (size_t i = 0, n = slots.size(); i < n; ++i) { ops_.destroy(ops_.user, valueAt(i)); }   // 묘비의 다시 지은 값
+        for (size_t k = 0, n = valuePieces.size(); k < n; ++k) { ::operator delete(valuePieces[k], std::align_val_t(ops_.align)); }
+        valuePieces.clear();
+        slots.clear();
+        owning.clear();
+        pending.clear();
+        freeList.clear();
+        rebuildList.clear();
+        tombs = 0;
+        delete tick;
+        tick = nullptr;
+        leaveManagers();
     }
 
     void SoftManager::reap(const detail::DeathList& deaths) {
@@ -247,6 +268,7 @@ namespace yr {
             // 묘비가 25% 를 넘으면 압축(Manager 와 같음)
             if (tombs * 4 > slots.size()) { compactFrom(0); }
         }
+        if (live == 0) { retire(); }   // Manager 의 reap 끝 자멸
     }
 
     void SoftManager::trim() {

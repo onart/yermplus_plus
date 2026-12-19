@@ -1,0 +1,40 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): 정수 넘침(감김)·나눗셈·나머지·자리 옮김·부호 없는 셈(곱 감김·FNV 루프)·float 누적.
+namespace diff;
+
+use probe;
+
+part Arith {
+    int32_t a = 2147480000;
+    int32_t m = -7;
+    uint32_t u = 5;
+    float f = 0.1;
+    int32_t frame = 0;
+
+    void update(float dt, Entity self) {
+        frame++;
+        a += 123457;
+        m = m * 31 + frame;
+        uint32_t mul = 1664525;
+        uint32_t inc = 1013904223;
+        u = u * mul + inc;
+        uint32_t h = 2166136261;
+        for (int32_t i = 0; i < frame; i++) {
+            uint32_t prime = 16777619;
+            h = (h ^ u) * prime;
+        }
+        f = f * 1.0001 + dt * 0.5;
+        int32_t q = m / 7;
+        int32_t r = m % 7;
+        int32_t sh = (a >> 3) ^ (frame << 4);
+        uint32_t us = u >> 5;
+        probe::i32(1, a);
+        probe::i32(2, m);
+        probe::u32(3, u);
+        probe::u32(4, h);
+        probe::f32(5, f);
+        probe::i32(6, q);
+        probe::i32(7, r);
+        probe::i32(8, sh);
+        probe::u32(9, us);
+    }
+}

@@ -1,0 +1,19 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): 견본 tests/tool/sample_game 의 Orbit 그대로(이름공간만 diff).
+namespace diff;
+
+use scene;
+use math;
+
+part Orbit {
+    float<slider(0, 5, 0.1)> speed = 1;
+    vec3 axis = { 0, 1, 0 };
+    @transient float angle = 0;
+
+    void update(float dt, Entity self) {
+        angle += speed * dt;
+        auto t = self.getComponent<yr::StageTransform>();
+        if (t) {
+            t.transform.setLocalRotation(yr::quat::rotation(axis, angle));
+        }
+    }
+}

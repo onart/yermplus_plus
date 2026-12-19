@@ -43,6 +43,9 @@ namespace yrs {
         /// 선언 자리(LSP 정의로 가기, JId).
         String file;
         uint32_t line = 0;
+        /// 자유 함수를 선언한 헤더를 넣는 꼴(StubType::header 와 같은 꼴, 메서드는 빈 글 — owner 타입의 헤더). 굽기 몸이 넣음(spec-51 JR6a:
+        /// 타입 없이 함수만 있는 모듈의 몸이 헤더를 못 넣던 것).
+        String header;
         /// static 메서드(spec-51 JR4 — 굽기는 안 씀).
         bool isStatic = false;
         /// YR_SCRIPT_OUTSIDE(자신 또는 메서드면 그 record).

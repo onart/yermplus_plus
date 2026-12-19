@@ -1,0 +1,18 @@
+// unit/scriptdiff 맞대기 원본(spec-51 JR6a): String 칸·지역(옮김·clone)·이어 붙이기 — 값은 장 글로 맞댐.
+namespace diff;
+
+part Strs {
+    String name = "a";
+    String tail;
+    int32_t k = 0;
+
+    void update(float dt, Entity self) {
+        k++;
+        if (k % 5 == 0) {
+            name += "b";
+        }
+        String t = clone(name);
+        t += "!";
+        tail = t;
+    }
+}

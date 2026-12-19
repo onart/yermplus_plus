@@ -993,6 +993,12 @@ namespace yrs {
                 for (const String& h : headers) { seen = seen || h == t.header.view(); }
                 if (!seen) { headers.pushBack(t.header.clone()); }
             }
+            // 자유 함수만 든 헤더(타입이 없는 모듈도 부를 수 있게)
+            for (const StubFunction& fn : st.functions) {
+                bool seen = fn.header.empty();
+                for (const String& h : headers) { seen = seen || h == fn.header.view(); }
+                if (!seen) { headers.pushBack(fn.header.clone()); }
+            }
         }
         for (const String& h : headers) {
             s += "#include \"";

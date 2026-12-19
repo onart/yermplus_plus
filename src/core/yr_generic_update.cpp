@@ -109,6 +109,18 @@ namespace yr {
         managedLinked = false;
     }
 
+    void ManagedManager::joinManagers() {
+        if (managedLinked) { return; }
+        ManagerManager::ensurePasses();
+        auto& l = managers();
+        prevManaged = l.tail;
+        nextManaged = nullptr;
+        if (l.tail) { l.tail->nextManaged = this; }
+        else { l.head = this; }
+        l.tail = this;
+        managedLinked = true;
+    }
+
     void ManagedManager::registerPoolTrim(void (*trim)()) {
         poolTrims().pushBack(trim);
     }

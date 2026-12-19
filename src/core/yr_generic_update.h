@@ -508,8 +508,11 @@ namespace yr {
         /// 풀은 Manager 보다 오래 살아서, Manager 가 없을 때도 트림 패스가 돌봐야 합니다.
         static void registerPoolTrim(void (*trim)());
 
-        /// 목록에서 지금 빠집니다(소멸 때는 다시 빼지 않음). 스스로 사라지지 않는 저장소(SoftManager, spec-51)의 finalize 가 씁니다.
+        /// 목록에서 지금 빠집니다(소멸 때는 다시 빼지 않음). 스스로 사라지지 않는 저장소(SoftManager, spec-51)가 씁니다 — finalize 와,
+        /// Manager 가 비어 사라지는 자리(tickAll·reap 끝)에서.
         void leaveManagers();
+        /// 빠졌으면 목록 끝에 다시 붙습니다(Manager 가 다시 만들어지는 것과 같은 자리 — SoftManager 의 첫 add, spec-51 JR6a).
+        void joinManagers();
 
     private:
         /// 종료. onDestroy 없이 비우고 **스스로 사라집니다**(SoftManager 는 비우고 leaveManagers 로 목록에서만 빠짐).

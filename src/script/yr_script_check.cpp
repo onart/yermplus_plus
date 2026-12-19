@@ -744,6 +744,14 @@ namespace yrs {
                     }
                     // C++ 값(빌트인 부품 핸들 포함)의 메서드: 엔진 모듈 스텁이면 시그니처를 맞대고, 아니면 그대로
                     const bool cppOwner = base.kind == Ty::Kind::CPP || (base.kind == Ty::Kind::HANDLE && base.ref == NONE);
+                    // 빌트인 벡터·quat 의 메서드(length·dot·cross…)는 엔진 math 스텁의 yr::vecN·yr::quat 메서드로 맞댐
+                    // (JR6a 맞대기가 찾음: 전엔 모르는 값이 되어 해석 단위가 못 썼음)
+                    if (isVector(base)) {
+                        const uint8_t b = base.builtin;
+                        const StringView owner = b == uint8_t(Builtin::VEC2) ? StringView("yr::vec2") : b == uint8_t(Builtin::VEC3) ? StringView("yr::vec3")
+                                               : b == uint8_t(Builtin::VEC4) ? StringView("yr::vec4") : StringView("yr::quat");
+                        return cppCall(e, owner, name.view());
+                    }
                     return cppCall(e, cppOwner ? base.cpp.view() : StringView(), name.view());
                 }
                 const Ty c = check(calleeIndex, nullptr);
