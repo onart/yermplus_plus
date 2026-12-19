@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scriptunit	tree=1c76649a1c6f16932ac1692d088aa91d17cdeb90	commit=754fdce80f4cf76f27cb4833ea6209d2a8a54d73
+# testrec_cov=1	test=unit/scriptunit	tree=296307c64542df7fb108dfdf77fcc71a72dc4860	commit=c0525a65729e8774a653e42becc192b2209dc09f
 # files=53
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -7,7 +7,7 @@ src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
-src/core/yr_generic_update.h	whole	c81ee130b753c8d0e6afc14f27dc2d0e97036f55	-	-
+src/core/yr_generic_update.h	whole	d30a9486564149dfd07505df59d3c56f96953e12	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
@@ -19,7 +19,7 @@ src/core/yr_ptrmap.h	whole	efc510df37e08fe602a2699c854195a9d986b260	-	-
 src/core/yr_scripting.h	whole	84362027a7a43fe1347c482dfbade3d977a67999	-	-
 src/core/yr_shared.h	whole	0acb76a65ce73d082b997a246ef060a81d731870	-	-
 src/core/yr_shared_ptr.h	whole	e0baaf45b46d6a630311f71c9b5806e81607501c	-	-
-src/core/yr_soft_manager.h	whole	7201c32190fbb3003bcd39eaf4a1f25323e2596a	-	-
+src/core/yr_soft_manager.h	whole	c57b34efe28f9b05379683281f0c98cad5b0783c	-	-
 src/core/yr_stage.h	whole	735aba80eb2774ffa6d288bc200b9ff58b405866	-	-
 src/core/yr_stage_record.h	whole	ea05b12c4ba1baddfd3d4d5b3917a131ea0e623b	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
@@ -42,14 +42,14 @@ src/script/yr_script_api_core.cpp	whole	022a73d224da11176620783acc84e318d940e3df
 src/script/yr_script_body.h	whole	3cbaac731d88c22a202a269eb83ff7e0ad9dddf7	-	-
 src/script/yr_script_bundle.cpp	whole	30a53fd8d10226ac4eea63aa649767d93f0c1e3b	-	-
 src/script/yr_script_bundle.h	whole	5a64635f9928bf4a77b657fbf14c17b83b1c4253	-	-
-src/script/yr_script_check.cpp	whole	e23d480abac32d7f85dc5dfaf7e233c8e6aad987	-	-
-src/script/yr_script_compiler.cpp	whole	ea0bc7351725de1c7f1cb648f0ca96c3f8de8013	-	-
+src/script/yr_script_check.cpp	whole	8355078f6273d17dd93c1e3850cc6150150d8fa6	-	-
+src/script/yr_script_compiler.cpp	whole	49e1268e67644f372e6317bf482bd67d74f94120	-	-
 src/script/yr_script_compiler.h	whole	9f1af2656e2b00c9d3dd1c38ade75d2191755e94	-	-
 src/script/yr_script_front.cpp	whole	d9babb094c18c13ed03c1c47a9706aadb4d9f647	-	-
 src/script/yr_script_front.h	whole	af70a0afe5c9d1df97c104541c2526b1b965bf5d	-	-
 src/script/yr_script_runtime.cpp	whole	1ac14fe21a80e52ab8f97215274e815c82867892	-	-
 src/script/yr_script_runtime.h	whole	b6167d5c62f0d88565d395914c825dd075354ab5	-	-
-src/script/yr_script_stub.h	whole	07a8a2fa9d80ecef8cc8d01c21f460041bb2e543	-	-
+src/script/yr_script_stub.h	whole	bdafc4f3737e05e97ee732bd8a73c7653be958a9	-	-
 src/script/yr_script_vm.cpp	whole	8639c461b3c8356fd539ba55fe6dddf4c028a18a	-	-
 src/script/yr_script_vm.h	whole	68a13112db6dcffc05a374f5234f2a022f8a2f86	-	-
 tests/unit/scriptunit/build.bat	whole	11c7e20e57e891b6b5da2f668139723258b886cb	-	-
