@@ -1147,7 +1147,7 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake
   work  CORE BE WS EL SM
 
 node WEB_SHELL

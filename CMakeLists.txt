@@ -95,11 +95,13 @@ yr_report_backends()
 # 서브모듈 꼴(spec-50 SM): 앱 리포의 최상위 디렉터리가 엔진과 같은 설정으로 앱 대상을 만들도록 디렉터리 범위 변수를 올려 줍니다.
 #   CMAKE_MSVC_RUNTIME_LIBRARY·CMAKE_CXX_FLAGS  CRT(/MT·/MD)와 /EHsc 걷기(cmake/YrPlatform.cmake) — 엔진 라이브러리와 같아야 링크됨
 #   CMAKE_*_CL_SHOWINCLUDES_PREFIX               ninja 는 최상위 디렉터리의 것만 읽음(cmake/YrMsvcDeps.cmake)
+#   CMAKE_*_COMPILER_LAUNCHER                    앱 대상도 접두어를 UTF-8 로 바꾸는 런처 yr_cl_deps 를 거치게(cmake/YrMsvcDeps.cmake)
 #   CMAKE_*_OUTPUT_DIRECTORY                     앱 exe 가 엔진의 DLL(yr_gpuprofile 등)과 같은 bin/$<CONFIG> 에 놓이게
 #   YERM_ROOT·YR_PLATFORM·YR_ENGINE_DYNAMIC      앱 쪽에서 부르는 yr_add_app·yr_add_shaders 류가 읽음
 if(NOT PROJECT_IS_TOP_LEVEL)
     foreach(v YERM_ROOT YR_PLATFORM YR_ENGINE_DYNAMIC CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_CXX_FLAGS
               CMAKE_CL_SHOWINCLUDES_PREFIX CMAKE_C_CL_SHOWINCLUDES_PREFIX CMAKE_CXX_CL_SHOWINCLUDES_PREFIX
+              CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
               CMAKE_RUNTIME_OUTPUT_DIRECTORY CMAKE_ARCHIVE_OUTPUT_DIRECTORY CMAKE_LIBRARY_OUTPUT_DIRECTORY)
         set(${v} "${${v}}" PARENT_SCOPE)
     endforeach()

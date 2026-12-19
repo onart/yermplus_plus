@@ -53,14 +53,14 @@ if(CMAKE_SCRIPT_MODE_FILE)
         if(NOT EXISTS "${YR_BUILD}/bin/${YR_TOOL}${_yr_tool_suffix}")
             message(FATAL_ERROR "YrTools record: 지은 도구가 없습니다: ${YR_BUILD}/bin/${YR_TOOL}${_yr_tool_suffix}")
         endif()
-        # 입력 후보: tools/<도구> 의 추적 파일 + 헤더 의존 공통(cmake/YrMsvcDeps.cmake) + 컴파일한 소스 + 넣은 헤더
+        # 입력 후보: tools/<도구> 의 추적 파일 + 헤더 의존 공통(cmake/YrMsvcDeps.cmake·yr_cl_deps.c) + 컴파일한 소스 + 넣은 헤더
         execute_process(COMMAND git -C "${_yr_tools_root}" ls-files -- "tools/${YR_TOOL}"
                         OUTPUT_VARIABLE tracked RESULT_VARIABLE rc OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT rc EQUAL 0 OR tracked STREQUAL "")
             message(FATAL_ERROR "YrTools record: git ls-files tools/${YR_TOOL} 실패(엔진이 git 체크아웃이어야 함)")
         endif()
         string(REPLACE "\n" ";" candidates "${tracked}")
-        list(APPEND candidates "cmake/YrMsvcDeps.cmake")
+        list(APPEND candidates "cmake/YrMsvcDeps.cmake" "cmake/yr_cl_deps.c")
         set(absolute "")
         if(EXISTS "${YR_BUILD}/compile_commands.json")
             file(READ "${YR_BUILD}/compile_commands.json" json)

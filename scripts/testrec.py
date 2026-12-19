@@ -380,8 +380,8 @@ def vcenv():
                 _vcenv[k] = v
         _vcenv['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'   # 이 PC 의 암묵 레이어(OBS·Steam 등)가 검증 오류를 냄
         # 컴파일러 메시지를 영어로(scripts/_env.bat 과 같음): 영어 접두어는 ASCII 라 코드 페이지와 무관. VS 영어 언어 팩이 없으면
-        # 듣지 않으므로 main() 이 콘솔 코드 페이지도 65001 로 고정함. 근본 수리는 cmake/YrMsvcDeps.cmake(configure 가 65001 바이트로 적음)와
-        # 빌드 전 check_deps().
+        # 듣지 않으므로 main() 이 콘솔 코드 페이지도 65001 로 고정함. 근본 수리는 cmake/YrMsvcDeps.cmake(configure 가 65001 바이트로 적고
+        # 런처 yr_cl_deps 가 빌드 때 cl 출력 접두어를 그 바이트로 바꿈)와 빌드 전 check_deps().
         _vcenv['VSLANG'] = '1033'
     return _vcenv
 

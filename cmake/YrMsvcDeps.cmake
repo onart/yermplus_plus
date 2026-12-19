@@ -12,12 +12,16 @@
 #                              바이트로 쓰므로 누가 어느 코드 페이지에서 configure 해도 빌드(65001)와 같습니다.
 #                              CP949 콘솔에서 손으로 cmake 를 부르면 끝난 뒤에도 그 콘솔은 65001 로 남습니다(메시지로 알림).
 #                              ninja 는 최상위 디렉터리의 변수만 읽으므로 하위 디렉터리에서 include 하면 듣지 않습니다.
+#                              빌드 쪽은 cmake/yr_cl_deps.c 런처를 지어 C·C++ 컴파일러 앞에 끼웁니다(CMAKE_<LANG>_COMPILER_LAUNCHER).
+#                              cl 은 빌드하는 콘솔의 코드 페이지(콘솔이 없으면 ANSI)로 찍으므로, 런처가 접두어만 UTF-8 로 바꿔
+#                              ninja 에 넘깁니다 — vcvars 뒤 949 콘솔에서 cmake --build 를 바로 불러도 헤더 의존이 잡힙니다.
 #   cmake -DYR_DIR=<빌드 폴더> -P cmake/YrMsvcDeps.cmake
 #                              검사기(build.bat·testrec 이 빌드 전에 부름). 그 폴더 rules.ninja 의 접두어 바이트가 지금 콘솔에서
-#                              cl 이 찍는 바이트와 같은지 보고, 다르면 멈추고 다시 configure 하는 길을 알립니다(몰래 고치지 않음).
+#                              cl 이(런처가 걸린 폴더면 런처를 거쳐) 찍는 바이트와 같은지 보고, 다르면 멈추고 다시 configure 하는 길을 알립니다(몰래 고치지 않음).
 #                              rules.ninja 가 없거나 접두어가 없으면(구성 전·MSVC 아님) 그냥 통과.
 
-# cl /showIncludes 를 한 번 돌려 출력을 돌려줍니다. dir: 작업 폴더, compiler: cl 경로, out: 출력 변수, encoding: execute_process ENCODING.
+# cl /showIncludes 를 한 번 돌려 출력을 돌려줍니다. dir: 작업 폴더, compiler: cl 경로, out: 출력 변수, encoding: execute_process ENCODING,
+# 다음 인자(있으면): cl 앞에 끼울 런처(yr_cl_deps.exe) — 빌드가 부르는 꼴 그대로.
 # bat 하나로 chcp 65001 과 cl 을 같은 cmd 안에서 돌립니다(콘솔이 없을 때 — IDE 가 파이프로 부를 때 — 도 cl 이 UTF-8 로 찍게).
 function(_yr_msvc_deps_run dir compiler chcp out encoding)
     file(MAKE_DIRECTORY ${dir})
@@ -28,7 +32,12 @@ function(_yr_msvc_deps_run dir compiler chcp out encoding)
     if(chcp)
         string(APPEND _bat "chcp 65001 >nul\r\n")
     endif()
-    string(APPEND _bat "\"${_cl}\" /nologo /showIncludes /c main.c\r\n")
+    set(_launch "")
+    if(ARGV5)
+        file(TO_NATIVE_PATH "${ARGV5}" _launch)
+        set(_launch "\"${_launch}\" ")
+    endif()
+    string(APPEND _bat "${_launch}\"${_cl}\" /nologo /showIncludes /c main.c\r\n")
     file(WRITE ${dir}/show.bat "${_bat}")
     # 전체 경로로 부름: NoDefaultCurrentDirectoryInExePath 가 켜진 환경에서는 cmd 가 현재 폴더의 bat 를 찾지 않음.
     file(TO_NATIVE_PATH "${dir}/show.bat" _nbat)
@@ -89,7 +98,14 @@ if(CMAKE_SCRIPT_MODE_FILE)
     if(NOT EXISTS "${_cc}")
         message(FATAL_ERROR "YrMsvcDeps: ${YR_DIR} 의 컴파일러를 찾지 못했습니다: ${_cc}")
     endif()
-    _yr_msvc_deps_run("${YR_DIR}/CMakeFiles/YrMsvcDeps" "${_cc}" OFF _out NONE)
+    # 런처(cmake/yr_cl_deps.c)가 걸린 폴더는 빌드처럼 런처를 거쳐 돌림 — 그러면 어느 콘솔에서든 UTF-8 접두어가 나와 통과.
+    # 런처가 없는 옛 폴더는 cl 을 그대로 돌려, 콘솔이 65001 이 아니면 멈춥니다(다시 configure 하면 런처가 들어감).
+    set(_launch "")
+    file(STRINGS "${YR_DIR}/build.ninja" _uses REGEX "yr_cl_deps\\.exe" LIMIT_COUNT 1)
+    if(_uses AND EXISTS "${YR_DIR}/CMakeFiles/YrMsvcDeps/launcher/yr_cl_deps.exe")
+        set(_launch "${YR_DIR}/CMakeFiles/YrMsvcDeps/launcher/yr_cl_deps.exe")
+    endif()
+    _yr_msvc_deps_run("${YR_DIR}/CMakeFiles/YrMsvcDeps" "${_cc}" OFF _out NONE "${_launch}")
     if(_out STREQUAL "")
         message(FATAL_ERROR "YrMsvcDeps: ${_cc} /showIncludes 를 돌리지 못했습니다(${YR_DIR}/CMakeFiles/YrMsvcDeps).")
     endif()
@@ -132,6 +148,47 @@ if(_yr_out MATCHES "(^|\n)([^:\n][^:\n]+:[^:\n]*[^: \n][^: \n]:?[ \t]+)([A-Za-z]
     set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
     set(CMAKE_C_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
     set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
+    # 빌드 쪽: 위 접두어는 UTF-8 바이트로 적히지만 cl 은 빌드하는 콘솔의 코드 페이지로 찍습니다(65001 이 아닌 콘솔에서 cmake --build 를
+    # 바로 부르면 다시 #deps 0). cmake/yr_cl_deps.c 런처를 지어 컴파일러 앞에 끼우면 cl 출력의 접두어만 UTF-8 로 바꿔 ninja 에 넘기므로
+    # 누가 어느 콘솔에서 지어도 맞습니다. 접두어나 소스가 바뀐 때만 다시 짓습니다. 짓지 못하면 경고만 하고 런처 없이 갑니다(검사기가 막음).
+    set(_yr_ld "${CMAKE_BINARY_DIR}/CMakeFiles/YrMsvcDeps/launcher")
+    string(HEX "${CMAKE_MATCH_2}" _yr_hex)
+    string(REGEX REPLACE "(..)" "\\\\x\\1" _yr_esc "${_yr_hex}")
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/yr_cl_deps.c" _yr_src)
+    string(SHA1 _yr_stamp "${_yr_hex}\n${_yr_cl}\n${_yr_src}")
+    set(_yr_exe "${_yr_ld}/yr_cl_deps.exe")
+    set(_yr_old "")
+    if(EXISTS "${_yr_ld}/stamp.txt")
+        file(READ "${_yr_ld}/stamp.txt" _yr_old)
+    endif()
+    if(NOT EXISTS "${_yr_exe}" OR NOT _yr_old STREQUAL _yr_stamp)
+        file(MAKE_DIRECTORY "${_yr_ld}")
+        file(REMOVE "${_yr_ld}/stamp.txt")
+        file(WRITE "${_yr_ld}/yr_cl_deps_prefix.h" "#define YR_CL_DEPS_PREFIX \"${_yr_esc}\"\n")
+        file(TO_NATIVE_PATH "${CMAKE_CURRENT_LIST_DIR}/yr_cl_deps.c" _yr_nsrc)
+        execute_process(COMMAND "${_yr_cl}" /nologo /utf-8 /O1 /MT /W4 /WX /I. "${_yr_nsrc}" /Fe:yr_cl_deps.exe /Fo:yr_cl_deps.obj
+            WORKING_DIRECTORY "${_yr_ld}" OUTPUT_VARIABLE _yr_bout ERROR_VARIABLE _yr_berr RESULT_VARIABLE _yr_bres)
+        if(_yr_bres EQUAL 0 AND EXISTS "${_yr_exe}")
+            file(WRITE "${_yr_ld}/stamp.txt" "${_yr_stamp}")
+        else()
+            file(REMOVE "${_yr_exe}")
+            message(WARNING "[yerm] 헤더 의존 런처(cmake/yr_cl_deps.c)를 짓지 못했습니다 — 65001 콘솔에서만 헤더 의존이 잡힙니다.\n${_yr_bout}${_yr_berr}")
+        endif()
+    endif()
+    if(EXISTS "${_yr_exe}")
+        foreach(_yr_lang C CXX)
+            if(NOT CMAKE_${_yr_lang}_COMPILER_LAUNCHER MATCHES "yr_cl_deps\\.exe")
+                list(PREPEND CMAKE_${_yr_lang}_COMPILER_LAUNCHER "${_yr_exe}")   # 이 런처가 맨 앞: 뒤의 명령줄을 그대로 부름
+            endif()
+        endforeach()
+    endif()
+    unset(_yr_ld)
+    unset(_yr_hex)
+    unset(_yr_esc)
+    unset(_yr_src)
+    unset(_yr_stamp)
+    unset(_yr_exe)
+    unset(_yr_old)
 else()
     message(WARNING "[yerm] cl /showIncludes 접두어를 다시 얻지 못했습니다 — CMake 가 찾은 값을 그대로 씁니다.\n${_yr_out}")
 endif()
