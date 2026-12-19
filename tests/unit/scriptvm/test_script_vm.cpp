@@ -1331,6 +1331,9 @@ namespace vmnat {
     void* fieldNext(void* o) { return &static_cast<Obj*>(o)->next; }
     /// 가짜 부품 찾기: context 가 돌려줄 객체(nullptr 이면 떨어진 부품).
     void* partGet(void* context, const Entity&) { return context; }
+    int partAdds = 0, partRemoves = 0;
+    void* partAdd(void* context, const Entity&) { ++partAdds; return context; }
+    void partRemove(void*, const Entity&) { ++partRemoves; }
 
     const ScriptApiType TYPES[] = {
         { "vmnat::Obj", "struct", "", uint32_t(sizeof(Obj)), uint32_t(alignof(Obj)), nullptr, nullptr, ScriptApiType::VALUE | ScriptApiType::DEFAULT },
@@ -1449,9 +1452,22 @@ static void testNative() {
     // part(ent*, which) → which ? (PHAS live) : get live.a / dead.a
     Obj partObj;
     partObj.a = 77;
-    const uint32_t pLive = b.part(mod, "vmnat::Obj", &partGet, &partObj);
-    const uint32_t pDead = b.part(StringView("other"), "vmnat::Obj", &partGet, nullptr);
-    CHECK(b.part(mod, "vmnat::Obj", &partGet, &partObj) == pLive);
+    // 부품 표는 등록표 줄의 칸 주소를 듦(JR5b-2) — 여기서는 지역 칸
+    static const ScriptPartGet getFn = &partGet;
+    static const ScriptPartAdd addFn = &partAdd;
+    static const ScriptPartRemove removeFn = &partRemove;
+    void* const liveCtx = &partObj;
+    void* const deadCtx = nullptr;
+    ScriptPartBind live;
+    live.get = &getFn;
+    live.add = &addFn;
+    live.remove = &removeFn;
+    live.context = &liveCtx;
+    ScriptPartBind dead = live;
+    dead.context = &deadCtx;
+    const uint32_t pLive = b.part(mod, "vmnat::Obj", live);
+    const uint32_t pDead = b.part(StringView("other"), "vmnat::Obj", dead);
+    CHECK(b.part(mod, "vmnat::Obj", live) == pLive);
     const uint32_t has = b.function("has", file, 1, 3, B::U32);
     b.emit(has, Op::PHAS, 1, 0, uint16_t(pLive), 1);
     b.emit(has, Op::PHAS, 2, 0, uint16_t(pDead), 1);
@@ -1466,6 +1482,27 @@ static void testNative() {
     const uint32_t getDead = b.function("getDead", file, 1, 3, B::I32);
     b.emit(getDead, Op::PGET, 1, 0, uint16_t(pDead), 7);
     b.emit(getDead, Op::RET, 1, 0, 0, 7);
+    // 붙이기·떼기(JR5b-2), 안 묶인 스크립트 부품 줄(늘 없음), remove 칸이 빈 줄(떼기는 아무것도 안 함)
+    static const ScriptPartRemove noRemoveFn = nullptr;
+    ScriptPartBind noRemove = live;
+    noRemove.remove = &noRemoveFn;
+    const uint32_t pNoRemove = b.part(StringView("third"), "vmnat::Obj", noRemove);
+    const uint32_t pScript = b.part(StringView(), "Script", ScriptPartBind::unbound());
+    const uint32_t attach = b.function("attach", file, 1, 2, B::VOID);
+    b.emit(attach, Op::PATTACH, 0, 0, uint16_t(pLive), 8);
+    b.emit(attach, Op::PATTACH, 0, 0, uint16_t(pScript), 8);
+    b.emit(attach, Op::PREMOVE, 0, 0, uint16_t(pLive), 8);
+    b.emit(attach, Op::PREMOVE, 0, 0, uint16_t(pNoRemove), 8);
+    b.emit(attach, Op::PREMOVE, 0, 0, uint16_t(pScript), 8);
+    b.emit(attach, Op::RET, 0, 0, 0, 8);
+    const uint32_t hasScript = b.function("hasScript", file, 1, 2, B::U32);
+    b.emit(hasScript, Op::PHAS, 1, 0, uint16_t(pScript), 9);
+    b.emit(hasScript, Op::RET, 1, 0, 0, 9);
+    const uint32_t getScript = b.function("getScript", file, 1, 3, B::I32);
+    b.emit(getScript, Op::PGET, 1, 0, uint16_t(pScript), 10);
+    b.emit(getScript, Op::NFIELD, 2, 1, uint16_t(fA), 10);
+    b.emit(getScript, Op::LD_32, 1, 2, 0, 10);
+    b.emit(getScript, Op::RET, 1, 0, 0, 10);
     ScriptModule m;
     CHECK(build(b, &m));
     ScriptVm vm(16 * 1024);
@@ -1527,10 +1564,53 @@ static void testNative() {
         int32_t r = 0;
         CHECK(vm.call(m, getDead, &arg, 8, &r, ScriptLimits{}, nullptr) == ScriptStatus::NULL_ACCESS);
         CHECK(contains(vm.lastReport(), "native.yrs:7"));
+        // 붙이기·떼기: 묶인 줄은 add·remove 를 부르고, remove 칸이 빈 줄·안 묶인 줄은 아무것도 안 함
+        partAdds = 0;
+        partRemoves = 0;
+        CHECK(vm.call(m, attach, &arg, 8, nullptr, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        CHECK(partAdds == 1 && partRemoves == 1);
+        // 안 묶인 스크립트 부품 줄: 없음·꺼내면 중단
+        CHECK(m.partRefCount() == 4 && m.partRefModule(pScript).empty() && m.partRefName(pScript) == "Script" && m.partRefModule(pLive) == mod);
+        CHECK(call1<uint32_t>(vm, m, hasScript, arg) == 0);
+        CHECK(vm.call(m, getScript, &arg, 8, &r, ScriptLimits{}, nullptr) == ScriptStatus::NULL_ACCESS);
+        CHECK(contains(vm.lastReport(), "native.yrs:10"));
+        // 묶으면 그 칸을 읽음 — 덜 채운 묶기는 거부
+        ScriptPartBind half = live;
+        half.add = nullptr;
+        CHECK(!m.bindPart(pScript, half) && !m.bindPart(99, live));
+        CHECK(m.bindPart(pScript, live));
+        CHECK(call1<uint32_t>(vm, m, hasScript, arg) == 1 && call1<int32_t>(vm, m, getScript, arg) == 77);
+        // 칸을 바꾸면(등록표 줄을 그 자리에서 바꾼 것처럼) 다음 부름이 새 것을 봄
+        Obj other;
+        other.a = 5;
+        void* swapped = &other;
+        ScriptPartBind moved = live;
+        moved.context = &swapped;
+        CHECK(m.bindPart(pScript, moved) && call1<int32_t>(vm, m, getScript, arg) == 5);
+        swapped = nullptr;
+        CHECK(call1<uint32_t>(vm, m, hasScript, arg) == 0);
     }
     setLogSink(prev, prevUser);
 
     // 검사 거부: 홀수 기저·없는 표 번호·인자 칸이 프레임 밖·비싼 인자 자리가 인자 칸 밖
+    {
+        // PATTACH·PREMOVE 의 없는 부품 표 번호·프레임 밖 Entity 칸, 묶기 없는 부품 줄
+        for (int k = 0; k < 3; ++k) {
+            B c;
+            const uint32_t pp = c.part(mod, "vmnat::Obj", live);
+            const uint32_t f = c.function("pa", 0, 1, 2, B::VOID);
+            if (k == 0) { c.emit(f, Op::PATTACH, 0, 0, uint16_t(pp + 1), 1); }
+            if (k == 1) { c.emit(f, Op::PREMOVE, 5, 0, uint16_t(pp), 1); }
+            if (k == 2) {
+                ScriptPartBind none;
+                c.part(StringView("x"), "vmnat::Obj", none);
+            }
+            c.emit(f, Op::RET, 0, 0, 0, 1);
+            ScriptModule x;
+            String err;
+            CHECK(!c.finish(&x, &err));
+        }
+    }
     {
         B c;
         const uint32_t n = c.native(mod, FUNCTIONS[0], 2, B::I32, false, nullptr, 0);

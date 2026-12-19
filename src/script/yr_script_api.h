@@ -108,8 +108,8 @@ namespace yr {
         const ScriptApiField* findField(StringView module, StringView owner, StringView name) const;
         const ScriptApiType* findType(StringView module, StringView name) const;
         const StageRegistry* registry() const { return registry_; }
-        /// 타입 t 의 부품 찾기(등록표에 typeId 로). 없으면 false.
-        bool findPart(const ScriptApiType& t, ScriptPartGet* get, void** context) const;
+        /// 타입 t 의 부품 찾기(등록표에 typeId 로) — 그 등록 줄의 칸 주소(ScriptPartBind). 없으면 false.
+        bool findPart(const ScriptApiType& t, ScriptPartBind* out) const;
 
     private:
         const ScriptApiModule* const* modules_ = nullptr;

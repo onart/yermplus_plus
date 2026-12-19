@@ -374,7 +374,7 @@ namespace yr {
             w.str(f.name);
         }
         w.u32(uint32_t(parts_.size()));
-        for (const PartRef& p : parts_) {
+        for (const PartRef& p : parts_) {   // 스크립트 부품(module 빔)도 이름만
             w.str(p.module);
             w.str(p.name);
         }
@@ -513,11 +513,15 @@ namespace yr {
         const uint32_t parts = r.count(8);
         for (uint32_t i = 0; i < parts && r.ok; i++) {
             const String module = r.str(), name = r.str();
-            const ScriptApiType* t = api && r.ok ? api->findType(module.view(), name.view()) : nullptr;
-            ScriptPartGet get = nullptr;
-            void* context = nullptr;
-            if (!t || !api->findPart(*t, &get, &context)) { return false; }
-            b.part(module.view(), name.view(), get, context);
+            if (!r.ok) { return false; }
+            if (module.empty()) {
+                b.part(module.view(), name.view(), ScriptPartBind::unbound());   // 같은 단위의 스크립트 부품 — 단위가 묶음
+                continue;
+            }
+            const ScriptApiType* t = api ? api->findType(module.view(), name.view()) : nullptr;
+            ScriptPartBind bind;
+            if (!t || !api->findPart(*t, &bind)) { return false; }
+            b.part(module.view(), name.view(), bind);
         }
         const uint32_t constants = r.count(8);
         for (uint32_t i = 0; i < constants && r.ok; i++) { b.constant(r.u64()); }
@@ -720,18 +724,44 @@ namespace yr {
         return uint32_t(m_.fieldRefs_.size() - 1);
     }
 
-    uint32_t ScriptModuleBuilder::part(StringView module, StringView name, ScriptPartGet get, void* context) {
+    namespace {
+        void* unboundGetFn(void*, const Entity&) { return nullptr; }
+        void unboundRemoveFn(void*, const Entity&) {}
+        const ScriptPartGet UNBOUND_GET = &unboundGetFn;
+        const ScriptPartAdd UNBOUND_ADD = &unboundGetFn;
+        const ScriptPartRemove UNBOUND_REMOVE = &unboundRemoveFn;
+        void* const UNBOUND_CONTEXT = nullptr;
+    }
+
+    ScriptPartBind ScriptPartBind::unbound() {
+        ScriptPartBind b;
+        b.get = &UNBOUND_GET;
+        b.add = &UNBOUND_ADD;
+        b.remove = &UNBOUND_REMOVE;
+        b.context = &UNBOUND_CONTEXT;
+        return b;
+    }
+
+    uint32_t ScriptModule::partRefCount() const { return uint32_t(parts_.size()); }
+    StringView ScriptModule::partRefModule(uint32_t i) const { return parts_[i].module.view(); }
+    StringView ScriptModule::partRefName(uint32_t i) const { return parts_[i].name.view(); }
+    bool ScriptModule::bindPart(uint32_t i, const ScriptPartBind& bind) {
+        if (i >= parts_.size() || !bind.get || !*bind.get || !bind.add || !*bind.add || !bind.remove || !bind.context) { return false; }
+        parts_[i].bind = bind;
+        return true;
+    }
+
+    uint32_t ScriptModuleBuilder::part(StringView module, StringView name, const ScriptPartBind& bind) {
         for (uint32_t i = 0; i < m_.parts_.size(); i++) {
             if (m_.parts_[i].module == module && m_.parts_[i].name == name) { return i; }
         }
         ScriptModule::PartRef r;
         r.module = String(module);
         r.name = String(name);
-        r.get = get;
-        r.context = context;
-        if (!get) {
+        r.bind = bind;
+        if (!bind.get || !*bind.get || !bind.add || !*bind.add || !bind.remove || !bind.context) {
             failed_ = true;
-            failReason_ = String("part without get ") + name;
+            failReason_ = String("part without get/add ") + name;
         }
         m_.parts_.pushBack(static_cast<ScriptModule::PartRef&&>(r));
         return uint32_t(m_.parts_.size() - 1);
@@ -985,6 +1015,7 @@ namespace yr {
                     case Op::NFIELD: ok = in(o.a, 1) && in(o.b, 1) && o.c < m_.fieldRefs_.size(); break;
                     case Op::PCHECK: ok = in(o.a, 1); break;
                     case Op::PGET: case Op::PHAS: ok = in(o.a, 1) && in(o.b, 1) && o.c < m_.parts_.size(); break;
+                    case Op::PATTACH: case Op::PREMOVE: ok = in(o.a, 1) && o.c < m_.parts_.size(); break;
 
                     default: ok = false; break;
                 }
@@ -1536,8 +1567,8 @@ namespace yr {
                     break;
                 case Op::PGET:
                 case Op::PHAS: {
-                    const ScriptModule::PartRef& part = m.parts_[ins.c];
-                    void* o = part.get(part.context, *static_cast<const Entity*>(rdPtr(fp, ins.b)));
+                    const ScriptPartBind& part = m.parts_[ins.c].bind;
+                    void* o = (*part.get)(*part.context, *static_cast<const Entity*>(rdPtr(fp, ins.b)));
                     if (Op(ins.op) == Op::PHAS) {
                         wrBool(fp, ins.a, o != nullptr);
                         break;
@@ -1549,6 +1580,15 @@ namespace yr {
                         goto abort;
                     }
                     wrPtr(fp, ins.a, o);
+                    break;
+                }
+                case Op::PATTACH:
+                case Op::PREMOVE: {
+                    // 붙이기·떼기는 엔진(저장소)이 정함 — 훅 안의 떼기는 해석 런타임이 훅 끝까지 값 소멸을 미룸(ScriptRuntime)
+                    const ScriptPartBind& part = m.parts_[ins.c].bind;
+                    const Entity& e = *static_cast<const Entity*>(rdPtr(fp, ins.a));
+                    if (Op(ins.op) == Op::PATTACH) { (void)(*part.add)(*part.context, e); }
+                    else if (*part.remove) { (*part.remove)(*part.context, e); }
                     break;
                 }
                 default: break;

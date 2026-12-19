@@ -5,6 +5,7 @@
 //   quat::rotation 과 비트까지 맞댐(getComponent → PGET, StageTransform::transform 포인터 칸 → NFIELD·PCHECK, 엔진 메서드 → NCALL).
 //   Transform 없는 노드는 핸들이 비어 돌지 않음(PHAS), 엔진 표로 save → load 다시 묶기, 표의 모든 함수 줄이 연결 함수를 가졌는지
 //   (생성기가 못 짓는 시그니처를 걸렀는지), 이름이 겹치지 않는지.
+//   빌트인 부품 addComponent·removeComponent(JR5b-2): 붙이면 엔진 쪽에서도 붙어 있고, 떼면 곧바로 빈 핸들.
 // GPU 가 없으므로 그래픽스 앞면 함수는 tests/unit/stage/fake_gfx.cpp 의 가짜가 정의합니다.
 
 #include "../../../src/script/yr_script_compiler.h"
@@ -218,6 +219,62 @@ static void testSamples(const StageRegistry& reg, const char* orbitPath, const c
     reap();
 }
 
+static void testAttach(const StageRegistry& reg) {
+    std::printf("  attach\n");
+    uint32_t count = 0;
+    const ScriptApiModule* const* mods = testModules(&count);
+    const ScriptApi api(mods, count, &reg);
+    ScriptCompiler sc;
+    sc.setApi(&api, ScriptPermissions::modded());
+    sc.addSource("put.yrs",
+                 "namespace a;\n"
+                 "use scene;\n"
+                 "part Put {\n"
+                 "    int32_t seen = 0;\n"
+                 "    void update(float dt, Entity self) {\n"
+                 "        auto t = self.addComponent<yr::StageTransform>();\n"
+                 "        if (t) { seen += 1; }\n"
+                 "        if (self.getComponent<yr::StageTransform>()) { seen += 10; }\n"
+                 "        self.removeComponent<yr::StageTransform>();\n"
+                 "        if (self.getComponent<yr::StageTransform>()) { seen += 100; }\n"
+                 "        if (t) { seen += 1000; }\n"
+                 "    }\n"
+                 "    void keep(Entity self) { self.addComponent<yr::StageTransform>(); }\n"
+                 "}\n");
+    ScriptModule m;
+    const bool ok = sc.compile(&m);
+    for (const String& d : sc.diagnostics()) { std::printf("    %s\n", d.cStr()); }
+    CHECK(ok);
+    if (!ok) { return; }
+    const uint32_t put = findHook(m, "Put::update"), keep = findHook(m, "Put::keep");
+    if (put == ~0u || keep == ~0u) { return; }
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [ { "key": "bare" } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const Entity bare = s.find(StageKey("bare"));
+        CHECK(!bare.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>());
+        ScriptVm vm(1 << 16);
+        ScriptBudget budget;
+        int32_t seen = 0;
+        CHECK(callHook(vm, m, put, &seen, 0.016f, &bare, &budget) == ScriptStatus::OK);
+        CHECK(seen == 11);   // 붙임 + 꺼냄, 뗀 뒤 빈 핸들(핸들은 쓸 때마다 찾음)
+        CHECK(!bare.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>());
+        uint64_t args[2] = {};
+        int32_t* ps = &seen;
+        const Entity* pe = &bare;
+        std::memcpy(&args[0], &ps, sizeof(ps));
+        std::memcpy(&args[1], &pe, sizeof(pe));
+        CHECK(vm.call(m, keep, args, sizeof(args), nullptr, ScriptLimits{}, &budget) == ScriptStatus::OK);
+        CHECK(bare.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>());   // 엔진 쪽에서도 붙어 있음
+        CHECK(budget.used == 0);
+    }
+    reap();
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("unit/scriptapi\n");
@@ -232,6 +289,7 @@ int main(int argc, char** argv) {
         StageRegistry reg;
         CHECK(ctx.registerParts<TestMaterial>(reg));
         testSamples(reg, argv[1], argv[2]);
+        testAttach(reg);
         reap();
     }
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);

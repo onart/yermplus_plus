@@ -43,16 +43,24 @@ namespace yr {
         return nullptr;
     }
 
-    bool ScriptApi::findPart(const ScriptApiType& t, ScriptPartGet* get, void** context) const {
+    static ScriptPartBind bindOf(const StageRegistry::Part& p) {
+        ScriptPartBind b;
+        b.get = &p.get;
+        b.add = &p.add;
+        b.remove = &p.remove;
+        b.context = &p.context;
+        return b;
+    }
+
+    bool ScriptApi::findPart(const ScriptApiType& t, ScriptPartBind* out) const {
         if (!registry_ || !t.typeId) { return false; }
         // 싣기·컴파일 때만 — 등록 순으로 훑음(findType 은 등록표 안쪽)
         const size_t id = t.typeId();
         for (size_t i = 0; i < registry_->partCount(); i++) {
             const StageRegistry::Part* p = registry_->partAt(i);
             if (p->typeId != id) { continue; }
-            if (!p->get) { return false; }
-            *get = p->get;
-            *context = p->context;
+            if (!p->get || !p->add) { return false; }
+            *out = bindOf(*p);
             return true;
         }
         return false;

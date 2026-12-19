@@ -153,6 +153,8 @@ namespace yr {
         /// s[a] = 부품 표 c 의 객체 주소(Entity *p[b] 에 붙은 것, 없으면 중단) / s[a] = 붙어 있는지(bool).
         /// Entity 자체(값·isAlive·destroy·==)는 엔진 API core 모듈의 타입·연결 함수(VM 은 엔진 ECS 를 모름).
         PGET, PHAS,
+        /// 부품 표 c 의 부품을 Entity *p[a] 에 붙임(있으면 그대로 — 빈 엔티티·죽은 부품이면 아무것도 안 함) / 뗌(없으면 아무것도 안 함). JR5b-2.
+        PATTACH, PREMOVE,
 
         COUNT_,
     };
@@ -185,6 +187,19 @@ namespace yr {
     class Entity;
     /// 부품 찾기(StageRegistry::Part::get 과 같은 꼴): 붙어 있으면 객체 주소, 아니면 nullptr.
     using ScriptPartGet = void* (*)(void* context, const Entity& e);
+    /// 붙이기(StageRegistry::Part::add 꼴 — 붙은 객체 주소, 못 붙이면 nullptr)·떼기(Part::remove 꼴).
+    using ScriptPartAdd = void* (*)(void* context, const Entity& e);
+    using ScriptPartRemove = void (*)(void* context, const Entity& e);
+    /// 부품 표 한 줄이 닿는 자리: 등록표 줄(StageRegistry::Part)의 get·add·remove·context 칸 주소. VM 은 쓸 때마다 이 칸을 읽으므로
+    /// 줄이 그 자리에서 바뀌면(해석 단위 리로드 — replacePart) 새 기술을 봄. remove 칸이 nullptr 이면 떼기는 아무것도 안 함.
+    /// unbound() 는 아직 안 묶인 줄(늘 없음 — 스크립트 부품은 단위가 등록한 뒤 ScriptModule::bindPart 로 묶음).
+    struct ScriptPartBind {
+        const ScriptPartGet* get = nullptr;
+        const ScriptPartAdd* add = nullptr;
+        const ScriptPartRemove* remove = nullptr;
+        void* const* context = nullptr;
+        static ScriptPartBind unbound();
+    };
     class ScriptApi;
     struct ScriptApiType;
     struct ScriptApiField;
@@ -286,6 +301,12 @@ namespace yr {
         /// 해석 부품(spec-51 JR5).
         uint32_t partCount() const { return uint32_t(partInfos_.size()); }
         const ScriptPartInfo& partInfo(uint32_t i) const { return partInfos_[i]; }
+        /// 부품 표(PGET·PHAS·PATTACH·PREMOVE 가 쓰는 줄): 모듈 이름(빈 글자 = 같은 단위의 스크립트 부품)·이름, 그리고 묶기(JR5b-2 —
+        /// 스크립트 부품 줄은 단위가 등록한 뒤 등록표 줄 칸 주소로. 다 채운 bind 만 받음).
+        uint32_t partRefCount() const;
+        StringView partRefModule(uint32_t i) const;
+        StringView partRefName(uint32_t i) const;
+        bool bindPart(uint32_t i, const ScriptPartBind& bind);
         /// 모듈 타입 type 의 값 ops(호스트가 부품 저장소에서 씀 — VM 의 V* 명령과 같은 뜻). construct 는 0 채움 + 비싼 칸 생성
         /// (칸 초깃값은 init 함수가 씀). heapBytes 는 메모리 셈에 쓰는 힙 바이트.
         void constructValue(uint16_t type, void* at) const;
@@ -367,12 +388,12 @@ namespace yr {
             String module, owner, name;
             ScriptFieldAddress address = nullptr;
         };
-        /// 부품(PGET·PHAS c).
+        /// 부품(PGET·PHAS·PATTACH·PREMOVE c).
         struct PartRef {
             /// 엔진 API 타입(모듈·온 이름 "yr::StageTransform") — load 가 그 typeId 로 등록표에서 다시 찾음.
+            /// module 이 비면 같은 단위의 스크립트 부품(name = 부품 이름) — load 는 안 묶인 채로 두고 단위가 묶음.
             String module, name;
-            ScriptPartGet get = nullptr;
-            void* context = nullptr;
+            ScriptPartBind bind;
         };
 
         Array<Type> types_;
@@ -408,7 +429,8 @@ namespace yr {
         /// 칸 주소 표 한 줄(NFIELD c). 같은 것은 한 번.
         uint32_t field(StringView module, const ScriptApiField& f);
         /// 부품 표 한 줄(PGET·PHAS c — 엔진 API 타입 module·name 의 부품). 같은 것은 한 번.
-        uint32_t part(StringView module, StringView name, ScriptPartGet get, void* context);
+        /// module 이 비면 같은 단위의 스크립트 부품 name(bind 는 보통 ScriptPartBind::unbound()).
+        uint32_t part(StringView module, StringView name, const ScriptPartBind& bind);
         /// struct(C++ 와 같은 배치). 칸은 모두 적어도 되고 싼 칸은 버립니다(기본 생성은 0 채움 + 비싼 칸 생성 — 기본값은 컴파일러가 씀).
         uint16_t structType(StringView name, uint32_t size, uint32_t align, const ScriptField* fields, uint32_t count);
         /// 상수 칸 하나 / n 개(이어서) — 첫 번호.
@@ -454,6 +476,8 @@ namespace yr {
         ScriptVm(const ScriptVm&) = delete;
         ScriptVm& operator=(const ScriptVm&) = delete;
 
+        /// 지금 부름 중인지(그 동안 call 은 BAD_CALL).
+        bool busy() const { return running_; }
         /// 함수 func 을 부릅니다. args 의 argBytes(함수의 paramSlots * 8 이하)를 첫 칸들에 놓고, OK 면 반환값을 result 에 짓습니다
         /// (비싼 타입은 이동 생성 — 부수는 것은 부른 쪽). 실패면 result 는 건드리지 않습니다. budget 은 nullptr 이면 메모리 상한 없음.
         ScriptStatus call(const ScriptModule& module, uint32_t func, const void* args, uint32_t argBytes, void* result,

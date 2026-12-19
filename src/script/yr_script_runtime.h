@@ -19,9 +19,18 @@
 //
 // 부품 값
 // - 붙일 때: 0 으로 채운 자리에 컴파일러가 지은 초깃값 함수("Part::$init")를 부름(상한 없음 — 단계·부름이 없는 곧은 코드).
-//   VM 이 부름 중이면(훅 안에서 붙임) 초깃값 없이 0·빈 값으로 짓고 알립니다.
+//   이 단위의 훅 안에서 붙이면(addComponent) 빈 값으로 짓고 컴파일러가 붙인 바로 뒤에 초깃값 함수를 부름. 다른 단위의 훅이 도는 중이면
+//   초깃값 없이 빈 값으로 짓고 알립니다.
 // - 칸은 굽기 등록과 같은 이름("a.b"·@old)으로 StageRegistry 칸 기술(byOffset)이 됩니다. 장에 못 적는 칸(C++ 값)은 빠짐.
 //   UI 힌트 꼬리표는 아직 옮기지 않습니다.
+//
+// 부품 핸들(JR5b-2): getComponent·addComponent·removeComponent<T> 는 스크립트 부품(같은 단위)·빌트인 부품 모두. 핸들은 (부품 종류, Entity)
+// 이고 모듈의 부품 표가 등록표 줄의 칸 주소를 들어 쓸 때마다 찾음 — 리로드(같은 줄)에도 살아남고 죽은 부품은 빈 핸들. 같은 단위의 스크립트
+// 부품 줄은 load·reload 가 등록한 뒤 묶음.
+// - 훅 하나가 도는 동안 단위의 저장소를 모두 잡아(SoftManager::hold) 떼기는 조회에서만 빠지고 값 소멸·옮기기는 훅 끝까지 미룸 — self·핸들이
+//   가리키는 값이 그 사이 부서지지 않음. 그 사이 뗀 스크립트 부품의 onDestroy 는 VM 이 비는 훅 끝에(뗀 차례로) 부름.
+// - 빌트인 부품 떼기는 그 Manager 가 곧바로 함(기본 MarkCompact 는 같은 자리에 다시 지어 주소가 그대로). SwapPop·Compact 로 등록한 빌트인은
+//   훅 안에서 떼면 그 부름의 핸들 칸 자리가 옮겨질 수 있어 가둔 단위에는 쓰지 마십시오.
 //
 // 핫 리로드(spec-51 JR5b — YR_SCRIPT_RELOAD 빌드만, 기본은 개발 빌드)
 //   u->clearSources(); u->addSource("hello.yrs", newText);
@@ -93,6 +102,8 @@ namespace yr {
             Reap reap;
         };
         struct Store;
+        /// 훅 안에서 뗀 스크립트 부품의 onDestroy(훅 끝에 부름).
+        struct Pending;
 
         ScriptUnit(ScriptRuntime* runtime, StringView name, const ScriptPermissions& permissions);
         /// 부름 하나의 끝: 위반이면 셈, 넘으면 내림.
@@ -109,6 +120,7 @@ namespace yr {
         uint32_t strikes_ = 0;
         bool demoted_ = false;
         bool loaded_ = false;
+        Array<UniquePtr<Pending>> pending_;
         /// 끝에(먼저 지워짐 — 저장소 소멸이 모듈·셈을 씀). 죽은 부품의 줄(저장소 없음)도 등록표 맥락이라 남음.
         Array<UniquePtr<Store>> stores_;
     };
@@ -146,6 +158,8 @@ namespace yr {
         ScriptApi api_;
         ScriptVm vm_;
         Array<UniquePtr<ScriptUnit>> units_;
+        /// 지금 훅을 부르는 단위(VM 이 비면 nullptr).
+        ScriptUnit* running_ = nullptr;
     };
 }
 

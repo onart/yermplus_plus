@@ -22,10 +22,20 @@ namespace yr {
         UniquePtr<SoftManager> store;
     };
 
+    struct ScriptUnit::Pending {
+        Store* store = nullptr;
+        void* part = nullptr;
+        Entity e;
+    };
+
     /// 이 파일의 저장소 ops 가 단위 안쪽에 닿는 길.
     struct ScriptRuntimeAccess {
         using Store = ScriptUnit::Store;
+        using Pending = ScriptUnit::Pending;
         static ScriptVm& vm(ScriptUnit& u) { return u.runtime_->vm_; }
+        static ScriptUnit*& running(ScriptUnit& u) { return u.runtime_->running_; }
+        static Array<UniquePtr<Store>>& stores(ScriptUnit& u) { return u.stores_; }
+        static Array<UniquePtr<Pending>>& pending(ScriptUnit& u) { return u.pending_; }
         static ScriptBudget& budget(ScriptUnit& u) { return u.budget_; }
         static void settle(ScriptUnit& u, ScriptStatus s) { u.settle(s); }
     };
@@ -75,6 +85,13 @@ namespace yr {
             const ScriptModule& m = *s->module;
             const ScriptPartInfo& p = m.partInfo(s->index);
             std::memset(at, 0, p.size);
+            if (ScriptRuntimeAccess::vm(u).busy() && ScriptRuntimeAccess::running(u) == &u) {
+                // 이 단위의 훅 안에서 붙임(addComponent) — 컴파일러가 붙인 바로 뒤에 초깃값 함수를 부름(셈은 그 부름이 함). 그 부름이
+                // 상한으로 끊겨도 값이 온전하게 빈 값으로 지어 둠(초깃값 함수는 그 위에 다시 지음 — String·Entity 의 빈 값은 힙이 없음)
+                m.constructValue(p.type, at);
+                ScriptRuntimeAccess::budget(u).used += m.heapBytes(p.type, at);
+                return;
+            }
             uint64_t self = uint64_t(reinterpret_cast<uintptr_t>(at));
             // 초깃값 함수는 단계·부름이 없는 곧은 코드라 상한 없이(메모리는 지은 뒤 셈). VM 이 부름 중이면 BAD_CALL — 그때는 0·빈 값.
             const ScriptStatus st = ScriptRuntimeAccess::vm(u).call(m, p.init, &self, sizeof(self), nullptr, ScriptLimits{}, nullptr);
@@ -95,10 +112,41 @@ namespace yr {
             ScriptRuntimeAccess::budget(*s->unit).used -= m.heapBytes(type, at);
             m.destroyValue(type, at);
         }
-        /// 훅 하나 부르기: self·(dt)·Entity 포인터 칸.
+        void runHook(Store* s, uint32_t func, void* part, const float* dt, const Entity& e);
+
+        /// 훅 하나 부르기: self·(dt)·Entity 포인터 칸. VM 이 비어 있으면(바깥에서 들어옴) 단위의 저장소를 모두 잡고 부른 뒤, 그 사이 뗀
+        /// 부품의 onDestroy 를 부르고 놓음. VM 이 부름 중이면 runHook 이 BAD_CALL 로 건너뜀(settle 이 알림).
         void callHook(Store* s, uint32_t func, void* part, const float* dt, const Entity& e) {
             ScriptUnit& u = *s->unit;
             if (func == ~0u || u.demoted()) { return; }
+            ScriptVm& vm = ScriptRuntimeAccess::vm(u);
+            if (vm.busy()) {
+                runHook(s, func, part, dt, e);
+                return;
+            }
+            Array<UniquePtr<Store>>& stores = ScriptRuntimeAccess::stores(u);
+            for (const UniquePtr<Store>& t : stores) {
+                if (t->store) { t->store->hold(); }
+            }
+            ScriptUnit*& running = ScriptRuntimeAccess::running(u);
+            ScriptUnit* const outer = running;
+            running = &u;
+            runHook(s, func, part, dt, e);
+            // 훅 안에서 뗀 부품의 onDestroy — 값은 잡혀 있어 아직 그 자리. 그 훅이 또 떼면 뒤에 붙음
+            Array<UniquePtr<ScriptRuntimeAccess::Pending>>& pending = ScriptRuntimeAccess::pending(u);
+            for (size_t k = 0; k < pending.size(); k++) {
+                ScriptRuntimeAccess::Pending& p = *pending[k];
+                const uint32_t f = p.store->module->partInfo(p.store->index).onDestroy;
+                if (f != ~0u && !u.demoted()) { runHook(p.store, f, p.part, nullptr, p.e); }
+            }
+            pending.clear();
+            running = outer;
+            for (const UniquePtr<Store>& t : stores) {
+                if (t->store) { t->store->release(); }   // 미룬 소멸(MarkCompact 다시 짓기·SwapPop 옮기기)
+            }
+        }
+        void runHook(Store* s, uint32_t func, void* part, const float* dt, const Entity& e) {
+            ScriptUnit& u = *s->unit;
             uint64_t args[3] = {};
             uint32_t n = 0;
             args[n++] = uint64_t(reinterpret_cast<uintptr_t>(part));
@@ -115,6 +163,16 @@ namespace yr {
         }
         void opOnDestroy(void* user, void* part, const Entity& e) {
             Store* s = static_cast<Store*>(user);
+            ScriptUnit& u = *s->unit;
+            if (ScriptRuntimeAccess::vm(u).busy() && ScriptRuntimeAccess::running(u) == &u) {
+                // 이 단위의 훅 안에서 뗌(PREMOVE) — 저장소가 잡혀 있어 값은 훅 끝까지 그 자리, onDestroy 는 그때
+                UniquePtr<ScriptRuntimeAccess::Pending> p = makeUnique<ScriptRuntimeAccess::Pending>();
+                p->store = s;
+                p->part = part;
+                p->e = e;
+                ScriptRuntimeAccess::pending(u).pushBack(static_cast<UniquePtr<ScriptRuntimeAccess::Pending>&&>(p));
+                return;
+            }
             callHook(s, s->module->partInfo(s->index).onDestroy, part, nullptr, e);
         }
 
@@ -486,6 +544,18 @@ namespace yr {
             unit->stores_.pushBack(static_cast<UniquePtr<Store>&&>(s));
         }
         old.clear();
+        // 같은 단위의 스크립트 부품 줄(PGET·PATTACH…)을 등록표 줄 칸 주소로 묶음 — 줄은 리로드에도 그 자리(죽은 줄이면 빈 핸들)
+        for (uint32_t i = 0; i < m->partRefCount(); i++) {
+            if (!m->partRefModule(i).empty()) { continue; }
+            const StageRegistry::Part* d = registry_->find(m->partRefName(i));
+            if (!d) { continue; }
+            ScriptPartBind b;
+            b.get = &d->get;
+            b.add = &d->add;
+            b.remove = &d->remove;
+            b.context = &d->context;
+            m->bindPart(i, b);
+        }
         unit->module_ = static_cast<UniquePtr<ScriptModule>&&>(m);   // 옛 모듈은 옛 저장소가 다 부서진 뒤에 놓임
         unit->loaded_ = true;
 #if YR_SCRIPT_RELOAD

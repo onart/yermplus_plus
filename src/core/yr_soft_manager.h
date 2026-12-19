@@ -111,6 +111,13 @@ namespace yr {
         /// 붙어 있는 컴포넌트마다 fn(user, part, 엔티티)를 dense 순으로 부릅니다. 도는 동안 원소를 옮기지 않습니다(tickAll 과 같은 규칙 —
         /// 그 동안의 제거는 끝에서, 추가는 다음 훑기부터 보임).
         void each(void (*fn)(void* user, void* part, const Entity& e), void* user);
+        /// 잡기·놓기(짝으로, 겹쳐도 됨): 잡힌 동안은 tickAll·each 안과 같이 떼기가 조회에서만 빠지고(onDestroy 는 곧바로) 값 소멸·옮기기는
+        /// 마지막 release 까지 미뤄집니다 — 그 동안 붙은 값의 주소가 그대로. 해석 런타임이 훅 하나 동안 단위의 저장소를 잡음(spec-51 JR5b-2).
+        void hold() { ++busy; }
+        void release() {
+            --busy;
+            settle();
+        }
         Stats stats() const { return Stats{ live, slots.size(), tombs }; }
 
     private:

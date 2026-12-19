@@ -9,6 +9,8 @@
 //   ⑥ 핫 리로드(JR5b — 이 시험은 YR_SCRIPT_RELOAD=1 로 지음): 산 값이 칸 이름·@old 로 새 저장소에 옮겨짐(같은 타입 그대로, int↔float 바꿈,
 //      enum 은 이름, 타입이 바뀐 칸은 새 초깃값), onReload 만 불림(onReady·onDestroy 안 불림), 등록 줄 주소 그대로, 빠진 부품은 죽은 줄
 //      (붙이지 못함)이었다가 다음 리로드에 되살아남, 새 부품 등록, 컴파일 오류·이름 겹침이면 옛 판 그대로, 위반 셈 0, 메모리 셈 맞음.
+//   ⑦ 부품 핸들(JR5b-2): 스크립트 부품 getComponent(칸 읽기·쓰기·메서드)·addComponent·removeComponent, 떼면 곧바로 빈 핸들, 훅 안에서 뗀
+//      부품의 onDestroy 는 훅 끝에, 자기 부품을 뗀 뒤 자기 칸 쓰기(저장소 잡기 — ASan 빌드로 봄), 리로드 뒤 새 배치로 찾음, 죽은 부품은 빈 핸들.
 // 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
 
 #include "../../../src/script/yr_script_runtime.h"
@@ -509,6 +511,180 @@ static void testReload(ScriptRuntime& rt, StageRegistry& reg) {
     CHECK(u->budget().used == 0);
 }
 
+// ---------------------------------------------------------------- ⑦ 부품 핸들
+
+static const char* const HANDLES =
+    "namespace h;\n"
+    "use probe;\n"
+    "part Hp {\n"
+    "    int32_t v = 5;\n"
+    "    String tag = \"hp\";\n"
+    "    void hit(int32_t d) { v -= d; }\n"
+    "    void onDestroy(Entity self) { probe::destroyed(v); }\n"
+    "}\n"
+    "part Shield { int32_t armor = 3; }\n"
+    "part Boss {\n"
+    "    int32_t phase = 0;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        phase += 1;\n"
+    "        auto h = self.getComponent<Hp>();\n"
+    "        if (h) {\n"
+    "            h.v -= 1;\n"
+    "            h.hit(1);\n"
+    "            h.tag = h.tag + \"0123456789abcdef\";\n"
+    "        }\n"
+    "        if (phase == 1) {\n"
+    "            auto s = self.addComponent<Shield>();\n"
+    "            s.armor += 10;\n"
+    "        }\n"
+    "        if (phase == 2) {\n"
+    "            self.removeComponent<Hp>();\n"
+    "            if (self.getComponent<Hp>()) { probe::ready(1); } else { probe::ready(0); }\n"
+    "        }\n"
+    "        if (phase == 3) {\n"
+    "            self.removeComponent<Boss>();\n"
+    "            phase = 100;\n"
+    "            probe::ready(phase);\n"
+    "        }\n"
+    "    }\n"
+    "    void onDestroy(Entity self) { probe::destroyed(0 - phase); }\n"
+    "}\n";
+static const char* const PAIR1 =
+    "namespace q;\n"
+    "part A {\n"
+    "    int32_t seen = 0;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        auto b = self.getComponent<B>();\n"
+    "        if (b) { b.k += 1; } else { seen += 1; }\n"
+    "    }\n"
+    "}\n"
+    "part B { int32_t k = 0; }\n";
+static const char* const PAIR2 =
+    "namespace q;\n"
+    "part A {\n"
+    "    int32_t seen = 0;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        auto b = self.getComponent<B>();\n"
+    "        if (b) { b.k += 10; } else { seen += 1; }\n"
+    "    }\n"
+    "}\n"
+    "part B {\n"
+    "    int32_t pad = 9;\n"
+    "    int32_t k = 0;\n"
+    "}\n";
+static const char* const PAIR3 =
+    "namespace q;\n"
+    "part A {\n"
+    "    int32_t seen = 0;\n"
+    "    void update(float dt, Entity self) { seen += 1; }\n"
+    "}\n";
+
+static void testHandles(ScriptRuntime& rt, StageRegistry& reg) {
+    std::printf("  handles\n");
+    ScriptUnit* u = rt.addUnit("hand", ScriptPermissions::modded());
+    u->addSource("hand.yrs", HANDLES);
+    const bool ok = rt.load(u);
+    printDiags(u);
+    CHECK(ok);
+    if (!ok) { return; }
+    const StageRegistry::Part* hp = reg.find("Hp");
+    const StageRegistry::Part* shield = reg.find("Shield");
+    const StageRegistry::Part* boss = reg.find("Boss");
+    CHECK(hp && shield && boss);
+    if (!hp || !shield || !boss) { return; }
+    // 캐시: 스크립트 부품 줄은 이름만(안 묶인 채로 실림 — 단위가 묶음)
+    {
+        Array<uint8_t> bytes;
+        CHECK(u->module().save(&bytes));
+        ScriptModule back;
+        CHECK(back.load(bytes.data(), bytes.size(), &rt.api()));
+        CHECK(back.partRefCount() == u->module().partRefCount() && back.partRefCount() == 3);
+        for (uint32_t i = 0; i < back.partRefCount() && i < u->module().partRefCount(); i++) {
+            CHECK(back.partRefModule(i).empty() && back.partRefName(i) == u->module().partRefName(i));
+        }
+    }
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "Hp" }, { "type": "Boss" } ] } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    probe::readies.clear();
+    probe::destroys.clear();
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const Entity x = s.find(StageKey("x"));
+        // 1: 꺼내 칸 쓰기·메서드(5 - 1 - 1), 붙이기 + 핸들로 쓰기
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(hp, x, "v") == 3 && at<int32_t>(boss, x, "phase") == 1);
+        const String* tag = textAt(hp, x, "tag");
+        CHECK(tag && tag->size() == 2 + 16);
+        CHECK(at<int32_t>(shield, x, "armor") == 13);
+        CHECK(u->strikes() == 0);
+        // 2: 떼면 곧바로 빈 핸들, onDestroy 는 훅 끝(그 사이 v 는 1)
+        Updator::update(Duration::ms(16));
+        CHECK(hp->get(hp->context, x) == nullptr);
+        CHECK(probe::readies.size() == 1 && probe::readies[0] == 0);
+        CHECK(probe::destroys.size() == 1);
+        if (probe::destroys.size() == 1) { CHECK(probe::destroys[0] == 1); }
+        // 3: 자기 부품을 떼고 자기 칸을 씀 — 값은 훅 끝까지 그 자리, onDestroy 는 훅 끝(phase 100)
+        Updator::update(Duration::ms(16));
+        CHECK(boss->get(boss->context, x) == nullptr);
+        CHECK(probe::readies.size() == 2);
+        if (probe::readies.size() == 2) { CHECK(probe::readies[1] == 100); }
+        CHECK(probe::destroys.size() == 2);
+        if (probe::destroys.size() == 2) { CHECK(probe::destroys[1] == -100); }
+        Updator::update(Duration::ms(16));
+        CHECK(probe::readies.size() == 2 && u->strikes() == 0);
+        CHECK(at<int32_t>(shield, x, "armor") == 13);
+    }
+    reap();
+    CHECK(probe::destroys.size() == 2);
+    CHECK(u->budget().used == 0);
+
+    // 리로드 뒤 핸들: 새 배치(k 앞에 pad)로 찾음, 빠진 부품은 빈 핸들
+    ScriptUnit* w = rt.addUnit("pair", ScriptPermissions::modded());
+    w->addSource("pair.yrs", PAIR1);
+    CHECK(rt.load(w));
+    printDiags(w);
+    const StageRegistry::Part* pa = reg.find("A");
+    const StageRegistry::Part* pb = reg.find("B");
+    CHECK(pa && pb);
+    if (!pa || !pb) { return; }
+    const char* t2 = R"({ "stage": 1, "nodes": [ { "key": "y", "parts": [ { "type": "A" }, { "type": "B" } ] } ] })";
+    StageRecord r2;
+    CHECK(StageRecord::parse(t2, std::strlen(t2), &r2, &line) == StageRecord::Result::OK);
+    {
+        Stage s;
+        CHECK(s.place(r2, reg));
+        const Entity y = s.find(StageKey("y"));
+        Updator::update(Duration::ms(16));
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(pb, y, "k") == 2 && at<int32_t>(pa, y, "seen") == 0);
+        w->clearSources();
+        w->addSource("pair.yrs", PAIR2);
+        CHECK(rt.reload(w));
+        printDiags(w);
+        CHECK(fieldOf(pb, "k") && fieldOf(pb, "k")->offset == 4);
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(pb, y, "k") == 12 && at<int32_t>(pb, y, "pad") == 9);
+        w->clearSources();
+        w->addSource("pair.yrs", PAIR3);
+        CHECK(rt.reload(w));
+        CHECK(pb->get(pb->context, y) == nullptr);
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(pa, y, "seen") == 1 && w->strikes() == 0);
+        // 판 2 로 되돌림: B 줄이 되살아나고(값은 없음) A 의 핸들이 다시 찾음
+        w->clearSources();
+        w->addSource("pair.yrs", PAIR2);
+        CHECK(rt.reload(w));
+        CHECK(pb->add(pb->context, y) != nullptr);
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(pb, y, "k") == 10 && at<int32_t>(pa, y, "seen") == 1);
+    }
+    reap();
+    CHECK(w->budget().used == 0);
+}
+
 // ---------------------------------------------------------------- ④ 거부
 
 static void testRejects(ScriptRuntime& rt, StageRegistry& reg) {
@@ -553,6 +729,7 @@ int main() {
         testDemote(rt, reg);
         testRejects(rt, reg);
         testReload(rt, reg);
+        testHandles(rt, reg);
         reap();
     }
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);

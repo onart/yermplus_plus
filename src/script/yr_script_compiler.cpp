@@ -284,6 +284,13 @@ namespace yr {
                     if (!ok) { continue; }
                     funcIndex_[f] = b_.function(name.view(), fn.file, uint16_t(params), 0, ret);
                 }
+                grow(&initIndex_, u_->decls.size());
+                for (uint32_t d = 0; d < u_->decls.size(); d++) {
+                    initIndex_[d] = NONE;
+                    if (n_ && u_->decls[d].kind == Decl::Kind::PART && declInfo_[d].ok) {
+                        initIndex_[d] = b_.function((u_->decls[d].name + "::$init").view(), u_->decls[d].pos.file, 1, 0, B::VOID);
+                    }
+                }
                 grow(&lambdaIndex_, u_->lambdas.size());
                 grow(&lambdaType_, u_->lambdas.size());
                 grow(&lambdaOffsets_, u_->lambdas.size());
@@ -315,7 +322,7 @@ namespace yr {
                 }
                 // 해석 부품 기술(spec-51 JR5): 장 칸·초깃값 함수·수명 훅 번호
                 for (uint32_t d = 0; d < u_->decls.size(); d++) {
-                    if (u_->decls[d].kind == Decl::Kind::PART && declInfo_[d].ok) { partInfo(d); }
+                    if (u_->decls[d].kind == Decl::Kind::PART && declInfo_[d].ok && initIndex_[d] != NONE) { partInfo(d); }
                 }
                 if (!ok_) { return false; }
                 String why;
@@ -390,9 +397,9 @@ namespace yr {
                         break;
                     case Ty::Kind::ASSET: notInterpreted(file, line, column, "애셋 칸"); break;
                     case Ty::Kind::HANDLE:
-                        // 빌트인 부품 핸들 = (부품 종류(타입에 있음), Entity) — 값은 Entity
-                        if (n_ && t.ref == NONE) { ti = nativeInfo(StringView("yr::Entity"), file, line, column); }
-                        else { notInterpreted(file, line, column, t.ref == NONE ? StringView("부품 핸들") : StringView("스크립트 부품 핸들(JR5)")); }
+                        // 부품 핸들 = (부품 종류(타입에 있음), Entity) — 값은 Entity. 빌트인·스크립트 부품 같음(JR5b-2)
+                        if (n_) { ti = nativeInfo(StringView("yr::Entity"), file, line, column); }
+                        else { notInterpreted(file, line, column, "부품 핸들"); }
                         break;
                     case Ty::Kind::UNKNOWN:
                         if (n_) { error(file, line, column, "타입을 모르는 C++ 값입니다(엔진 표에 없는 타입이거나 시그니처를 못 읽는 함수·칸) — 해석 단위에서 쓸 수 없습니다"); }
@@ -487,21 +494,38 @@ namespace yr {
                 }
                 return nullptr;
             }
-            /// 빌트인 부품 cpp 의 부품 표 번호(PGET·PHAS). 등록표에 없으면 알림.
-            uint32_t partIndex(StringView cpp, const Expr& x) {
+            /// 핸들 타입 t 의 부품 표 번호(PGET·PHAS·PATTACH·PREMOVE). 스크립트 부품은 이름만(단위가 등록한 뒤 묶음 — ScriptRuntime),
+            /// 빌트인은 등록표에서 찾고 없으면 알림.
+            uint32_t partIndex(const Ty& t, const Expr& x) {
+                if (t.ref != NONE) { return b_.part(StringView(), u_->decls[t.ref].name.view(), ScriptPartBind::unbound()); }
+                return builtinPartIndex(t.cpp.view(), x);
+            }
+            uint32_t builtinPartIndex(StringView cpp, const Expr& x) {
                 StringView module;
                 const ScriptApiType* t = apiTypeOf(cpp, &module);
-                ScriptPartGet get = nullptr;
-                void* context = nullptr;
-                if (!t || !n_->api->findPart(*t, &get, &context)) {
+                ScriptPartBind bind;
+                if (!t || !n_->api->findPart(*t, &bind)) {
                     error(x, String("부품 '") + cpp + "' 를 찾을 등록표가 없습니다(ScriptApi 의 registry 에 빌트인 부품을 등록하십시오)");
                     return 0;
                 }
-                return b_.part(module, cpp, get, context);
+                return b_.part(module, cpp, bind);
+            }
+            /// getComponent·addComponent·removeComponent<T> 의 T 핸들 타입(removeComponent 는 식 타입이 void 라 T 에서 다시 찾음 — 검사가 이미 고름).
+            Ty handleOfTypeArg(const Expr& x) const {
+                Ty h;
+                h.kind = Ty::Kind::HANDLE;
+                for (uint32_t i = 0; i < u_->decls.size(); i++) {
+                    if (u_->decls[i].kind == Decl::Kind::PART && u_->decls[i].name == x.typeArg.view()) {   // 해석 단위 원본은 한 단위(이름 겹침은 검사가 막음)
+                        h.ref = i;
+                        return h;
+                    }
+                }
+                h.cpp = x.typeArg.clone();
+                return h;
             }
             /// 핸들 식이 가리키는 부품 객체 포인터 칸(떨어졌으면 그 부름 중단).
             uint16_t handleObject(uint32_t e, uint32_t line) {
-                const uint32_t part = partIndex(u_->exprs[e].type.cpp.view(), u_->exprs[e]);
+                const uint32_t part = partIndex(u_->exprs[e].type, u_->exprs[e]);
                 const uint16_t entity = address(e);
                 const uint16_t d = alloc(1);
                 emit(Op::PGET, d, entity, part, line);
@@ -660,7 +684,7 @@ namespace yr {
             uint16_t truth(uint32_t e) {
                 const Expr& x = u_->exprs[e];
                 if (x.type.kind == Ty::Kind::HANDLE && n_) {
-                    const uint32_t part = partIndex(x.type.cpp.view(), x);
+                    const uint32_t part = partIndex(x.type, x);
                     const uint16_t entity = address(e);
                     const uint16_t d = alloc(1);
                     emit(Op::PHAS, d, entity, part, x.line);
@@ -807,7 +831,7 @@ namespace yr {
                 Array<String> names;
                 names.pushBack(String());
                 partFields(d, 0, names, &info.fields);
-                info.init = b_.function((decl.name + "::$init").view(), decl.pos.file, 1, 0, B::VOID);
+                info.init = initIndex_[d];
                 beginFunction(info.init, decl.pos.file);
                 selfDecl_ = NONE;
                 lambda_ = NONE;
@@ -1404,8 +1428,9 @@ namespace yr {
                     return x.ref == Expr::Ref::LOCAL || x.ref == Expr::Ref::PARAM || x.ref == Expr::Ref::CAPTURE || x.ref == Expr::Ref::FIELD;
                 }
                 if (x.kind == Expr::Kind::MEMBER) {
-                    // 엔진 칸: 포인터를 따라간 값·부품 객체의 칸은 늘 자리
-                    if (x.nativeStub != NONE && (x.fieldPointer || u_->exprs[x.a].type.kind == Ty::Kind::HANDLE)) { return true; }
+                    // 엔진 칸: 포인터를 따라간 값·부품 객체(빌트인·스크립트 핸들)의 칸은 늘 자리
+                    if (x.nativeStub != NONE && x.fieldPointer) { return true; }
+                    if (u_->exprs[x.a].type.kind == Ty::Kind::HANDLE) { return true; }
                     return isLvalue(x.a);
                 }
                 if (refCall(e)) { return true; }
@@ -1432,6 +1457,23 @@ namespace yr {
                     case Expr::Kind::MEMBER: {
                         if (x.nativeStub != NONE && n_) { return nativeField(e); }
                         const Ty& bt = u_->exprs[x.a].type;
+                        if (bt.kind == Ty::Kind::HANDLE && bt.ref != NONE) {
+                            // 스크립트 부품 핸들의 칸: 쓸 때마다 찾은 객체(떨어졌으면 중단) + 칸 자리
+                            declType(bt.ref);
+                            const Decl& d = u_->decls[bt.ref];
+                            for (uint32_t i = 0; i < d.members.size(); i++) {
+                                if (d.members[i].name == x.text.view()) {
+                                    Place p;
+                                    p.frame = false;
+                                    p.slot = handleObject(x.a, x.line);
+                                    p.offset = offsets_[bt.ref][i];
+                                    p.whole = false;
+                                    return p;
+                                }
+                            }
+                            error(x, "내부 오류: 부품 핸들 칸 자리");
+                            return Place();
+                        }
                         Place base = isLvalue(x.a) ? place(x.a) : materialize(x.a);
                         if (bt.kind == Ty::Kind::STRUCT || bt.kind == Ty::Kind::PART) {
                             const Decl& d = u_->decls[bt.ref];
@@ -2041,12 +2083,40 @@ namespace yr {
                 const Expr& callee = u_->exprs[x.a];
                 const bool onEntity = callee.kind == Expr::Kind::MEMBER && isBuiltin(u_->exprs[callee.a].type, Builtin::ENTITY);
                 if (!x.typeArg.empty()) {
-                    if (n_ && onEntity && callee.text == StringView("getComponent") && x.type.kind == Ty::Kind::HANDLE && x.type.ref == NONE) {
-                        // 핸들 = (부품 종류, Entity 복사) — 찾기는 쓸 때마다(PGET·PHAS)
-                        partIndex(x.type.cpp.view(), x);
+                    const bool getOrAdd = callee.text == StringView("getComponent") || callee.text == StringView("addComponent");
+                    if (n_ && onEntity && callee.text == StringView("removeComponent")) {
+                        const uint32_t part = partIndex(handleOfTypeArg(x), x);
+                        const uint16_t src = address(callee.a);
+                        emit(Op::PREMOVE, src, 0, part, line);
+                        return 0;
+                    }
+                    if (n_ && onEntity && getOrAdd && x.type.kind == Ty::Kind::HANDLE) {
+                        // 핸들 = (부품 종류, Entity 복사) — 찾기는 쓸 때마다(PGET·PHAS). addComponent 는 먼저 붙임(PATTACH)
+                        const uint32_t part = partIndex(x.type, x);
                         const TypeInfo ti = typeInfo(x.type, x.file, line, x.column);
                         if (!ti.ok) { return 0; }
                         const uint16_t src = address(callee.a);
+                        if (callee.text == StringView("addComponent")) {
+                            const bool init = x.type.ref != NONE && initIndex_[x.type.ref] != NONE;
+                            // 훅 안에서 새로 붙은 스크립트 부품: 저장소는 0 으로만 채움(VM 이 부름 중) — 초깃값 함수를 여기서 부름.
+                            // 이미 있었거나(그대로) 못 붙였으면(빈 엔티티·죽은 부품) 건너뜀
+                            const uint16_t had = init ? alloc(1) : 0;
+                            if (init) { emit(Op::PHAS, had, src, part, line); }
+                            emit(Op::PATTACH, src, 0, part, line);
+                            if (init) {
+                                const uint16_t now = alloc(1);
+                                emit(Op::PHAS, now, src, part, line);
+                                const uint32_t j1 = emitImm(Op::JT, had, 0, line);
+                                const uint32_t j2 = emitImm(Op::JF, now, 0, line);
+                                if (top_ & 1) { alloc(1); }
+                                const uint16_t base = uint16_t(top_);
+                                alloc(1);
+                                emit(Op::PGET, base, src, part, line);
+                                emit(Op::CALL, base, initIndex_[x.type.ref], 0, line);
+                                patch(j1, here());
+                                patch(j2, here());
+                            }
+                        }
                         const uint16_t d = allocFor(ti);
                         Place p;
                         p.slot = d;
@@ -2099,6 +2169,11 @@ namespace yr {
                     const Ty& bt = u_->exprs[callee.a].type;
                     if (bt.kind == Ty::Kind::STRUCT || bt.kind == Ty::Kind::PART) {
                         const uint16_t self = address(callee.a);
+                        return invoke(e, callee.type.ref, NONE, self);
+                    }
+                    if (bt.kind == Ty::Kind::HANDLE && bt.ref != NONE) {
+                        // 스크립트 부품 핸들의 메서드: self = 찾은 객체(떨어졌으면 중단)
+                        const uint16_t self = handleObject(callee.a, line);
                         return invoke(e, callee.type.ref, NONE, self);
                     }
                 }
@@ -2239,6 +2314,8 @@ namespace yr {
             Array<uint8_t> declState_;
             Array<Array<uint32_t>> offsets_;
             Array<uint32_t> funcIndex_;
+            /// 부품의 초깃값 함수 "Part::$init"(머리를 먼저 — 몸이 addComponent 에서 부름, JR5b-2). 없으면 NONE.
+            Array<uint32_t> initIndex_;
             Array<uint32_t> lambdaIndex_;
             Array<TypeInfo> lambdaType_;
             Array<Array<uint32_t>> lambdaOffsets_;
