@@ -511,6 +511,41 @@ namespace yr {
                     vinside->setValue(0.0f);
                     root.update();
                 }
+                // ⑧ end 칸에 아무것도 나올 수 없으면 칸이 없음(E15): 글꼴 없음, 또는 value-show never + value-edit false.
+                //    오른쪽 끝(옛 칸 자리)을 누르면 막대를 누른 것이라 값이 끝(10)으로 감 — 칸이 있으면 누름만 먹고 값은 그대로.
+                {
+                    auto pressEnd = [&]() {
+                        root.update();
+                        const ui::Rect r = vend->rect();
+                        const vec2 end(r.x + r.width - 1, r.y + r.height * 0.5f);
+                        root.pointerMove(-1, end);
+                        root.pointerDown(-1, end);
+                        root.pointerUp(-1, end);
+                        root.update();
+                        return vend->value();
+                    };
+                    vend->setProperty("font", "");
+                    const float noFont = pressEnd();
+                    if (vend->editing() || noFont != 10.0f) { fail("no font: end cell still there"); }
+                    vend->setValue(5.0f);
+                    vend->setProperty("font", "ut/f1");
+                    vend->setProperty("value-show", "never");
+                    vend->setProperty("value-edit", "false");
+                    const float neverShown = pressEnd();
+                    if (vend->editing() || neverShown != 10.0f) { fail("never + no edit: end cell still there"); }
+                    vend->setValue(5.0f);
+                    vend->setProperty("value-show", "never");
+                    vend->setProperty("value-edit", "true");
+                    const float editable = pressEnd();   // 입력은 열려 있으니 칸이 남아 누르면 입력 모드
+                    if (!vend->editing() || editable != 5.0f) { fail("never + edit: end cell gone"); }
+                    root.key(Key::ESCAPE, true);
+                    root.key(Key::ESCAPE, false);
+                    root.update();
+                    vend->setProperty("value-show", "always");
+                    vend->setValue(5.0f);
+                    root.update();
+                    if (vend->editing()) { fail("e15 restore"); }
+                }
                 // ⑥ active: hover 일 때만(그림 검사는 hover 없는 끝 상태에서 글이 없음을 봄).
                 root.pointerMove(-1, center(vinside));
                 if (!vinside->hasClass("hover")) { fail("hover"); }

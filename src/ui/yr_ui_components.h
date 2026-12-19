@@ -32,6 +32,8 @@
 //   값 글(spec-28 UV — 글꼴은 text 와 같은 속성 font·font-size·font-mode·text-color, 글꼴이 없으면 글은 그리지 않음):
 //     value-place  thumb(손잡이 위에 겹침) / inside(막대 안 가운데) / end(오른쪽 끝 칸 — 기본). end 면 막대는 내용 상자에서 칸을 뺀 너비.
 //     value-show   always(기본) / active(hover·끄는 동안·입력 중) / never.   value-width  end 칸 너비(UI 단위, 기본 48).
+//                  end 칸은 그 칸에 아무것도 나올 수 없으면 0 입니다: 글꼴이 없거나, value-show never 이고 value-edit false(E15) —
+//                  그러면 막대가 내용 상자를 다 씁니다. active 는 hover 때 칸이 생겼다 사라지지 않게 늘 자리를 둡니다.
 //     precision·scientific-above·prefix·suffix  ui::ValueFormat(precision 이 없고 step 이 정수면 0). 세로는 늘 가운데, thumb·inside 는
 //     가로 가운데, end 는 text-align(기본 left). 내용 크기(fit)는 너비 = end 칸(아니면 0), 높이 = 글 한 줄.
 //   직접 입력(spec-28 축 4 — spec-11 Q9 를 바꿈): end 칸을 누름 / 마우스로 0.4 초 안에 두 번 누름 / 터치로 0.5 초 넘게(6 UI 단위 안)

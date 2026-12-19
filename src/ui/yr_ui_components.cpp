@@ -485,6 +485,9 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
+        // end 칸에 아무것도 나올 수 없으면(값 글을 그릴 글꼴이 없음 — 입력칸도 같은 글꼴, 또는 글도 입력도 끔) 칸을 두지 않고
+        // 막대가 다 씁니다(E15 — 글꼴 없는 게이지가 오른쪽 48 을 비워 100% 손잡이가 끝에 닿지 않음). 크기·배치·그리기·누르기가 모두 이 값을 씀.
+        if (place_ == ValuePlace::END && (fontCount_ == 0 || (show_ == ValueShow::NEVER && !valueEdit_))) { valueWidth_ = 0; }
         format_.read(*this);
         // precision 이 없고 step 이 정수면 정수로(spec-28 축 2).
         if (!format_.hasPrecision && step_ > 0 && step_ == std::floor(step_)) { format_.precision = 0; }
@@ -816,6 +819,8 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
+        // end 칸에 글이 나올 수 없으면(글꼴 없음·value-show never) 칸을 두지 않음(slider 와 같음, E15).
+        if (place_ == ValuePlace::END && (fontCount_ == 0 || show_ == ValueShow::NEVER)) { valueWidth_ = 0; }
         format_.read(*this);
         // 백분율은 precision 이 없으면 정수로.
         if (!format_.hasPrecision && format_.percent) { format_.precision = 0; }
