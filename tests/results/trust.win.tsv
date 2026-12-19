@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=83318e1ef1f3cdfd9cc8423abd1a2505c808ca42	commit=0db6e69e8a8feb725491d23da5e6ec1338164ef7
-# dirty=0	date=2026-12-19T21:53:19
+# testrec_trust=1	platform=win	tree=a49b8bf4ec0866f5a5e09d2cc6ee00f5dfd7299f	commit=0124e22d777c3146d60b0f9b8d1dbe75f832033b
+# dirty=0	date=2026-12-19T22:03:20
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
 gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
@@ -153,7 +153,7 @@ unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src
 unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 22
 unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 14
-unit/export	deferred	072528c7ada2	08faed20cba4	2026-12-19	0db6e69e8a8f	BUILD 변경 ← cmake/YrScripting.cmake src/CMakeLists.txt (유예 커밋 0db6e69e8a8f)
+unit/export	deferred	072528c7ada2	08faed20cba4	2026-12-19	0db6e69e8a8f	BUILD 변경 ← cmake/YrScripting.cmake src/CMakeLists.txt tool/ouroboros/ouroboros.cmake (유예 커밋 0db6e69e8a8f)
 unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
 unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
 unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
@@ -191,11 +191,11 @@ unit/softmanager	deferred	296307c64542	c0525a65729e	2026-12-19	08faed20cba4	BUIL
 unit/scriptvm	deferred	296307c64542	c0525a65729e	2026-12-19	08faed20cba4	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 08faed20cba4)
 unit/scriptc	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPT_FRONT ← src/script/yr_script_check.cpp 외 4
 unit/scriptapi	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 STAGE_SCENE ← src/scene/yr_stage_scene.cpp 외 3
-unit/scriptunit	ran	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	이 트리에서 돎
-unit/scriptdiff	ran	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	이 트리에서 돎
-unit/scriptjail	ran	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	이 트리에서 돎
+unit/scriptunit	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD 변경 ← tool/ouroboros/ouroboros.cmake (유예 커밋 0124e22d777c)
+unit/scriptdiff	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD 변경 ← tool/ouroboros/ouroboros.cmake (유예 커밋 0124e22d777c)
+unit/scriptjail	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD 변경 ← tool/ouroboros/ouroboros.cmake (유예 커밋 0124e22d777c)
 unit/scriptfuzz	stale	f1f3d3ce8745	0f648e797c56	2026-12-19	-	노드 SCRIPT_FRONT ← src/script/yr_script_check.cpp 외 5
-unit/scriptperf	ran	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	이 트리에서 돎
+unit/scriptperf	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD 변경 ← tool/ouroboros/ouroboros.cmake (유예 커밋 0124e22d777c)
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
@@ -204,7 +204,7 @@ tool/cli_mcp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(
 tool/stage2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/export.py
-tool/dynamic	excluded	c1a39803c0b2	70c9237e1f58	2026-12-06	-	기본 제외(manual)
+tool/dynamic	ran	a49b8bf4ec08	0124e22d777c	2026-12-19	-	이 트리에서 돎
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
