@@ -249,6 +249,9 @@ if(YR_ENGINE_DYNAMIC)
 set(YERM_ROOT \"${YERM_ROOT}\")
 set(YERM_ENGINE_CONFIG \"$<CONFIG>\")
 set(YERM_ENGINE_BACKENDS \"${YR_BACKENDS}\")
+# 굽는 스크립트 생성기(spec-37): 엔진 구성이 YrTools 로 찾은 판을 그대로(게임 DLL 구성은 YrTools 를 거치지 않음 — 서브모듈 앱도 같은 판).
+# 엔진 헤더와 맞는 판이어야 하므로 덮어씀(FORCE).
+set(YR_SCRIPTING_TOOL \"${YR_SCRIPTING_TOOL}\" CACHE FILEPATH \"굽는 스크립트 생성기(엔진 빌드가 정함)\" FORCE)
 ${_ge_targets}include(\"${YERM_ROOT}/cmake/YrGameDll.cmake\")
 ")
 else()
