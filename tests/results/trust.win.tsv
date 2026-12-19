@@ -1,196 +1,198 @@
-# testrec_trust=1	platform=win	tree=f1d77e25d3f4586b9ebf7131b758e05b1d34366f	commit=5e4f15319c9468eaea353bc353ea9f7a245e9b23
-# dirty=1	date=2026-12-15T21:55:54
+# testrec_trust=1	platform=win	tree=4b79b809d378bba5a258a7775c05d551f0fc96eb	commit=af0435696bdd740c748c2f732e83121367c44a44
+# dirty=1	date=2026-12-19T13:29:32
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/sprite	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/shape2d	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/polyline2d	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
+gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
+gpu/sprite	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/shape2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/polyline2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
 gpu/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_spriteanim.cpp
-gpu/nineslice	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
+gpu/nineslice	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/tileasset	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/gradient2d	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/scissor2d	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/mask2d	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/hl_lit	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
+gpu/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/tileasset	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/gradient2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/scissor2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/mask2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/hl_lit	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
 gpu/hl_shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
 gpu/hl_shadow_horizon	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
 gpu/hl_shadow_horizon_fragment	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
-gpu/hl_budget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/hl_budget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
 gpu/hlperf	excluded	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	기본 제외(perf)
-gpu/glyph	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
+gpu/glyph	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 9
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
+gpu/ktx2	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/gbuffer	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/gbuffer_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/lighting	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/deferred_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
+gpu/subpass	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/gbuffer	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/gbuffer_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/lighting	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
+gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
+gpu/deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
+gpu/deferred_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
+gpu/ui	stale	6f39a4d9e868	af8aecd69f3c	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_ui.cpp
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 7
-gpu/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 8
-gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/debugparam	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
 gpu/textarea	stale	5ef232e6d150	94ec503b5921+	2026-12-10	-	suite 줄 바뀜
 gpu/textareainput	stale	5ef232e6d150	94ec503b5921+	2026-12-10	-	suite 줄 바뀜
-gpu/litreset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 2
-gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/rayquery	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/rtshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/rtmask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/rtmaskpath	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/rtmaskgi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/litreset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/rayquery	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/rtshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/rtmask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/rtmaskpath	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/rtmaskgi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/storagecopy	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/seedfill	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/seedfill_gather	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/seedfill_gauss	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/seedfill_fl	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/seedfill_pullpush	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/storagearray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/storagecopy	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/seedfill	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/seedfill_gather	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/seedfill_gauss	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/seedfill_fl	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/seedfill_pullpush	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
 gpu/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 0f25854c)
 gpu/linefillperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/linewarp	stale	-	-	-	-	기록 없음(줄 넣은 커밋 3d7561ee)
 gpu/lineaffine	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cdfdd039)
 gpu/seedfillperf	excluded	-	-	-	-	기본 제외(perf)
-gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/drawindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/dispatchindirect_samenode	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/indirectcull	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/indirectcull_fallback	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/texturetable	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/tableset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/drawindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/dispatchindirect_samenode	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/indirectcull	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/indirectcull_fallback	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/texturetable	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/tableset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
 gpu/indirectperf	excluded	caf4c8568330	b452e6cc4e3e	2026-11-29	-	기본 제외(perf)
-gpu/safearea	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
-gpu/pcmstream	ran	b66cddef4b50	81238002eaee	2026-12-19	-	이 트리에서 돎
-gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/taa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/depthpyramid	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+gpu/safearea	stale	16b908c65031	2357f78c4407	2026-12-15	-	구조에 안 붙은 시험
+gpu/pcmstream	stale	b66cddef4b50	81238002eaee	2026-12-19	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/taa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/depthpyramid	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
 gpu/texturetarget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
-gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
 gpu/mipgen_draw	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
-gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/readbackorder	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/ssaolit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/ssaolit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssaolit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssaolit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/ssrlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/ssrlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssrlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssrlit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssrlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/ssrlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/contactshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/contactlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/contactlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/contactlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/contactlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/contactlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/contactlit_ao_ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/motionvec	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/reproject	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/screenmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/readbackorder	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/ssaolit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/ssaolit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssaolit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssaolit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/ssrlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/ssrlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssrlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssrlit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssrlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/ssrlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/contactshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/contactlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/contactlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/contactlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/contactlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/contactlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/contactlit_ao_ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/motionvec	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/reproject	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/screenmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
-gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+gpu/mesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
+gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
+gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
+gpu/gltfimport	stale	e95fe9861ff9	af0435696bdd+	2026-12-19	-	감사: 구조는 믿음, 커버리지는 닿음 — A 없음
+gpu/mesh_gltf	ran	4b79b809d378	af0435696bdd+	2026-12-19	-	이 트리에서 돎
+gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 9
+gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
 gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
 gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/stage2d	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/stage2dfx	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
-gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
+gpu/stage2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 4
+gpu/stage2dfx	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	suite 줄 바뀜
+gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
+gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
+gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-unit/camera2d	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake (유예 커밋 ca6953d925da+)
+unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 1
+unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 68ba6eb0)
-unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 4
-unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
-unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/random	deferred	f050739a3f97	f82f94757b58+	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/behavior	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
+unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
+unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
+unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
+unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/random	deferred	f050739a3f97	f82f94757b58+	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/behavior	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
 unit/timeline	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 1
-unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/depthload	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← cmake/YrBackend.cmake samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake (유예 커밋 ca6953d925da+)
-unit/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 14
-unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 STAGE_SCENE_2D ← src/scene/yr_stage_scene2d.cpp 외 1
-unit/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 13
-unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 2
-unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/stage	ran	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	이 트리에서 돎
-unit/scripting	deferred	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13	be29b08e7656+	BUILD 변경 ← src/CMakeLists.txt tool/ouroboros/sources.cmake (유예 커밋 be29b08e7656+)
+unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
+unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 18
+unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 6
+unit/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 17
+unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 4
+unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/stage	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 MATH ← src/math/yr_math.h 외 3
+unit/scripting	stale	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13	-	노드 MATH ← src/math/yr_math.h 외 2
 unit/scripting_perf	excluded	890fc8f03959	6065faa4f368	2026-12-05	-	기본 제외(perf)
-unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/indirectargs	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/tableslots	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/tableshader	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 3
-unit/tensor	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/containers	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/ownership	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/algorithm	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
-unit/function	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
-unit/time	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 c1e9ed170a61+)
-unit/bitscan	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/waitloop	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/mutex	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/published	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/mpscqueue	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/meta	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/log	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
+unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/indirectargs	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/tableslots	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/tableshader	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
+unit/tensor	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
+unit/containers	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/ownership	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/algorithm	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
+unit/function	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
+unit/time	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
+unit/bitscan	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
+unit/waitloop	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
+unit/mutex	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/published	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/mpscqueue	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/meta	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/log	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/shaderstrip	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 2
-unit/textconvert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/path	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/textmirror	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-unit/syntax	deferred	33cc1cdbd87c	29386933b9ef+	2026-12-09	8a93939db056+	BUILD 변경 ← cmake/YrBackend.cmake samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake (유예 커밋 8a93939db056+)
+unit/textconvert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/path	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/textmirror	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/syntax	deferred	33cc1cdbd87c	29386933b9ef+	2026-12-09	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
 unit/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	지난 기록이 통과 아님
-unit/inputreplay	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/inputbehavior	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/debugparam	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 2
-unit/updateprofile	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← samples/linewarp/linewarp.cmake samples/linewarp/sources.cmake src/CMakeLists.txt (유예 커밋 8a93939db056+)
-unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrBackend.cmake cmake/YrGameDll.cmake (유예 커밋 ca6953d925da+)
-gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 5
-tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 STAGE_SCENE_2D ← src/scene/yr_stage_scene2d.cpp 외 1
-tool/hot_reload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 13
-tool/cli_mcp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 16
-tool/stage2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 STAGE_SCENE_2D ← src/scene/yr_stage_scene2d.cpp 외 1
-tool/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 14
-tool/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 17
+unit/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
+unit/inputbehavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
+unit/debugparam	deferred	16b908c65031	2357f78c4407	2026-12-15	af0435696bdd+	BUILD 변경 ← CMakeLists.txt cmake/YrExternals.cmake cmake/YrMsvcDeps.cmake (유예 커밋 af0435696bdd+)
+unit/updateprofile	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
+unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
+tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
+tool/hot_reload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 17
+tool/cli_mcp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 20
+tool/stage2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 6
+tool/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 18
+tool/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 21
 tool/dynamic	excluded	c1a39803c0b2	70c9237e1f58	2026-12-06	-	기본 제외(manual)
-tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 12
-tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
+tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 18
+tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8
 tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 SCRIPTING_TOOL ← src/yr_modules.json 외 1

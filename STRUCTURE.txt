@@ -897,11 +897,11 @@ node DATA_PIPELINE
   work  K6
 
 node STAGE_SCENE
-  what  장 → 씬 부품(StageTransform·RenderItem·Light·Occluder·Camera, J2·J3)·기본 도형(yr:box·plane·quad·sphere, J4 의 꼭짓점 지정 quad4)·빛 rayShadow·contactShadow 칸(J4 G2)
+  what  장 → 씬 부품(StageTransform·RenderItem·Light·Occluder·Camera, J2·J3)·기본 도형(yr:box·plane·quad·sphere, J4 의 꼭짓점 지정 quad4)·빛 rayShadow·contactShadow 칸(J4 G2)·장 파일 없이 모델 펼치기 spawnModel(GL3)
   needs STAGE SCENE LIT MESH_ASSET MODEL_ASSET CONTAINERS
   file  src/scene/yr_stage_scene.h src/scene/yr_stage_scene.cpp
-  test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage gpu/motionvec gpu/ssr gpu/contactshadow gpu/rtmask
-  work  J J4
+  test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage gpu/motionvec gpu/ssr gpu/contactshadow gpu/rtmask gpu/mesh_gltf
+  work  J J4 GL
 
 node STAGE_SCENE_2D
   what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)·패스·효과(J2D-4 — 공통 칸 scissor·mask, Mask2D·Light2D·Lighting2D, 커스텀 머티리얼 형식 registerParts<M>)·블록 장면을 장으로(J2D-6 — Sprite·NineSlice·Shape angle, Shape center, TileMap animate, Mask2D filter, Transform2D direction; 2D 블록 아홉이 tests/gpu/stages 의 장을 읽음)
@@ -943,10 +943,10 @@ node GLTF_IMPORT
   work  GL
 
 node GLTF_IMPORTER
-  what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2)
-  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESC THREAD_POOL UPDATE STB CONTAINERS
+  what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2, 펼치기 GltfImportResult::spawn — GL3)
+  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESC THREAD_POOL UPDATE STB STAGE_SCENE CONTAINERS
   file  src/scene/yr_gltf_importer.h src/scene/yr_gltf_importer.cpp
-  test  gpu/gltfimport
+  test  gpu/gltfimport gpu/mesh_gltf
   work  GL
 
 node PACK_FORMAT

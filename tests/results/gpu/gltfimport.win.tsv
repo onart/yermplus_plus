@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/gltfimport	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=94d046f18e64	own=9abf1fa399de	tree=e95fe9861ff9e7941a9c1e6f77e8a7b1a5aca1a7
+# commit=af0435696bdd740c748c2f732e83121367c44a44	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-19T13:26:27	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	gltfimport_vulkan_f10	pass	0,0	356,327	0	same	d31e6c271e10431f	ref	-	-	new	e95fe9861ff9	af0435696bdd+	2026-12-19
+d3d11	gltfimport_d3d11_f10	pass	0,0	312,310	0	same	d31e6c271e10431f	same	0	0	new	e95fe9861ff9	af0435696bdd+	2026-12-19
+d3d12	gltfimport_d3d12_f10	pass	0,0	386,363	0	same	d31e6c271e10431f	same	0	0	new	e95fe9861ff9	af0435696bdd+	2026-12-19
+gl3	gltfimport_opengl3_f10	pass	0,0	316,304	0	same	d31e6c271e10431f	same	0	0	new	e95fe9861ff9	af0435696bdd+	2026-12-19

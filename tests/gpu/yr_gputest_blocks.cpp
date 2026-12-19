@@ -68,6 +68,7 @@ namespace yr {
     GpuTestBlock* createPcmStreamBlock();
 #if defined(YR_GLTF_IMPORT)
     GpuTestBlock* createGltfImportBlock();
+    GpuTestBlock* createMeshGltfBlock();
 #endif
     GpuTestBlock* createStorageCopyBlock();
     GpuTestBlock* createSeedFillBlock();
@@ -203,6 +204,9 @@ namespace yr {
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },
+#if defined(YR_GLTF_IMPORT)
+        { "mesh_gltf", "GL3 the same glTF sample imported at runtime (GltfImporter: built-in lit / pack lit_quantized, PNG + mip generation) and placed with GltfImportResult::spawn (StageSceneContext::spawnModel); same probes as mesh, image close to mesh (textures are not the tool UASTC)", createMeshGltfBlock },
+#endif
         { "datamesh", "K6d data-driven pipeline: Lit emulated by a descriptor (AssetLoader<DataPipeline> + AssetLoader<DataMaterial>) vs builtin Lit, pixel diff 0, mismatched descriptors rejected with reasons, new kind, converter build times", createDataMeshBlock },
         { "msaa", "G9a MSAA: YR_MSAA_SAMPLES (default 4) pass with in-pass MSAA depth + resolve vs standard sample positions, 1-sample reference, alpha to coverage, support queries and failure paths (YR_MSAA_SCREEN=1: screen pass too)", createMsaaBlock },
         { "msaaresolve", "G9b MSAA resolve: depth NEAREST/SAMPLE_ZERO/FARTHEST vs CPU, color SAMPLE_ZERO, depth prepass -> main pass via shareFrom + LOAD (MSAA and 1-sample) vs one-pass reference, failure paths (YR_MSAA_SAMPLES, default 4)", createMsaaResolveBlock },

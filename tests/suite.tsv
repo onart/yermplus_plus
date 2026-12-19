@@ -131,6 +131,7 @@ gpu	mesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	mesh_flat	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같아야 함
 gpu	mesh_expand	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같아야 함
 gpu	gltfimport	-	-	0	0	0	-	tests/gpu/models/*,src/scene/lit.yrpipe,src/scene/lit_quantized.yrpipe	-	런타임 glTF 가져오기 자기 검사(spec-54 GL2) — 런타임 굽기 바이트 = 도구 산출(mesh 팩), 잘못된 입력·cancel, 그림은 지우기 색뿐
+gpu	mesh_gltf	-	-	2	0	0	-	tests/gpu/models/*,src/scene/lit.yrpipe,src/scene/lit_quantized.yrpipe	android_tol:8,skip=avd	mesh 를 런타임 가져오기 + spawnModel 로(spec-54 GL3) — 같은 탐침, 텍스처가 RGBA8 + 밉 생성이라 그림은 mesh 와 조금 다름, tol 2 = 밉 생성 길이 백엔드마다 다름(spec-38 축 3, mipgen 과 같은 반올림 ±2 — gl3 glGenerateMipmap 이 vulkan 대비 297 픽셀 ±1~2)
 gpu	datamesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	msaa	-	-	0	0	0	-	-	android_tol:1	-
 gpu	msaaresolve	-	-	0	0	0	-	-	android_tol:1	-

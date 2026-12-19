@@ -9,6 +9,8 @@
 //   ④ 이미지 셋을 하나는 없게, 하나는 깨진 PNG, 하나는 WebP 로 읽어 줌 → 성공 + 알림 셋 + 그 텍스처만 빈 핸들, LitMaterial 은 만들어짐.
 //   ⑤ 하나는 넣고 바로 cancel(콜백 안 옴), 하나는 기다리지 않음(프레임 맨 앞 펌프가 콜백) — busy 가 둘이 끝날 때까지 틀을 붙잡고,
 //      끝나면 cancel 쪽 콜백이 없었고 펌프 쪽은 성공, 넣지 않은 수 0.
+//   ⑥ KHR_texture_basisu(GL3): 원본 JSON 을 고쳐 텍스처마다 KHR_texture_basisu 이미지(바깥 *.ktx2 — 읽기 콜백이 도구가 구운 mesh 팩의 KTX2 를
+//      줌)를 달고 extensionsRequired 에도 넣음 → 성공, 텍스처 셋이 다 basisu 쪽 이미지(번호 3~5)에서 만들어지고 크기가 도구 KTX2 와 같음.
 #include "yr_gputest.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
@@ -30,6 +32,8 @@ namespace yr {
             const char* missing = nullptr;
             const char* brokenPng = nullptr;
             const char* webp = nullptr;
+            /// *.ktx2 를 mesh 팩의 도구 KTX2(m/f/textures/…)로 줌(⑥).
+            bool ktx2 = false;
         };
 
         bool readSource(void* user, StringView path, Array<uint8_t>* out) {
@@ -45,6 +49,14 @@ namespace yr {
                 static const uint8_t WEBP[16] = { 'R', 'I', 'F', 'F', 8, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ' };
                 out->assign(WEBP, sizeof(WEBP));
                 return true;
+            }
+            if (s->ktx2) {
+                const char* tool = p == "quadrant.ktx2" ? "m/f/textures/0_srgb" : p == "gradient.ktx2" ? "m/f/textures/1_srgb"
+                                 : p == "bumps.ktx2" ? "m/f/textures/2_linear" : nullptr;
+                if (tool) {
+                    *out = readAsset(AssetType::TEXTURE, tool);
+                    return !out->empty();
+                }
             }
             *out = readAsset(AssetType::BLOB, ("g/" + p).cStr());
             return !out->empty();
@@ -208,6 +220,53 @@ namespace yr {
                         for (const String& w : r.warnings) { YR_LOG("[gltfimport]   warn: %s\n", w.cStr()); }
                     }
                 }
+                // ⑥ KHR_texture_basisu
+                {
+                    String text(StringView(reinterpret_cast<const char*>(source.data()), source.size()));
+                    bool patched = text.size() > 1 && text[0] == '{';
+                    for (int i = 0; i < 3 && patched; ++i) {
+                        const String from = "\"source\": " + String::number(size_t(i)) + ",";
+                        const size_t at = text.find(from);
+                        if (at == String::NPOS) { patched = false; break; }
+                        const String to = from + " \"extensions\": {\"KHR_texture_basisu\": {\"source\": " + String::number(size_t(i + 3)) + "}},";
+                        text = text.substr(0, at) + to + text.substr(at + from.size());
+                    }
+                    const size_t bumps = patched ? text.find("\"uri\": \"bumps.png\"") : String::NPOS;
+                    const size_t close = bumps == String::NPOS ? String::NPOS : text.find('}', bumps);
+                    if (close == String::NPOS) { patched = false; }
+                    if (!patched) { fail("basisu: sample JSON not as expected"); }
+                    else {
+                        text = text.substr(0, close + 1) +
+                               ", {\"uri\": \"quadrant.ktx2\", \"mimeType\": \"image/ktx2\"}, {\"uri\": \"gradient.ktx2\", \"mimeType\": \"image/ktx2\"},"
+                               " {\"uri\": \"bumps.ktx2\", \"mimeType\": \"image/ktx2\"}" + text.substr(close + 1);
+                        text = "{\"extensionsRequired\": [\"KHR_texture_basisu\"], \"extensionsUsed\": [\"KHR_texture_basisu\"]," + text.substr(1);
+                        Array<uint8_t> b;
+                        b.assign(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+                        GltfImportOptions o;
+                        o.path = "basisu";
+                        o.lit = &lit;
+                        o.read = readSource;
+                        o.readUser = &ktx2Read;
+                        GltfImportResult r = importNow(o, std::move(b), "basisu");
+                        if (r.ok()) {
+                            if (r.textures.size() != 3) { fail("basisu: texture count"); }
+                            static const char* const WANT[3] = { "basisu/textures/3_srgb", "basisu/textures/4_srgb", "basisu/textures/5_linear" };
+                            static const char* const TOOL[3] = { "m/f/textures/0_srgb", "m/f/textures/1_srgb", "m/f/textures/2_linear" };
+                            for (int i = 0; i < 3; ++i) {
+                                const GltfImportedTexture* t = r.findTexture(WANT[i]);
+                                Ktx2File k;
+                                if (!t || !t->texture) { YR_LOG("[gltfimport] basisu: %s\n", WANT[i]); fail("basisu: texture not from the basisu image"); continue; }
+                                if (Ktx2File::open(readAsset(AssetType::TEXTURE, TOOL[i]), &k) != Ktx2File::Result::OK ||
+                                    t->texture->width() != k.width() || t->texture->height() != k.height()) {
+                                    fail("basisu: size differs from the tool KTX2");
+                                }
+                            }
+                            for (const String& w : r.warnings) { YR_LOG("[gltfimport]   basisu warn: %s\n", w.cStr()); }
+                            for (const GltfImportedMaterial& m : r.materials) { if (!m.lit) { fail("basisu: LitMaterial missing"); } }
+                            YR_LOG("[gltfimport] basisu: %u textures from KHR_texture_basisu\n", unsigned(r.textures.size()));
+                        }
+                    }
+                }
                 // ⑤ cancel·펌프
                 {
                     GltfImportOptions o;
@@ -296,6 +355,7 @@ namespace yr {
             Array<uint8_t> source;
             SourceRead plainRead;
             SourceRead badRead{ "bumps.png", "quadrant.png", "gradient.png" };
+            SourceRead ktx2Read{ nullptr, nullptr, nullptr, true };
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
             GltfImporter importer{ 0 };
 #else

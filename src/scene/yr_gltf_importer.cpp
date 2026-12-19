@@ -426,6 +426,25 @@ namespace yr {
         return n;
     }
 
+    bool GltfImportResult::spawn(StageSceneContext& context, const ModelSpawnOptions& options, Array<Entity>* out) const {
+        if (status != Status::OK || !model) { return false; }
+        Array<AssetRef<MeshAsset>> m;
+        m.reserve(model->meshCount());
+        for (uint32_t i = 0; i < model->meshCount(); ++i) {
+            const GltfImportedMesh* f = findMesh(model->mesh(i).path);
+            if (!f) { return false; }
+            m.pushBack(f->mesh);
+        }
+        Array<AssetRef<LitMaterial>> mats;
+        mats.reserve(model->slotCount());
+        for (uint32_t i = 0; i < model->slotCount(); ++i) {
+            const GltfImportedMaterial* f = findMaterial(model->slotPath(i));
+            if (!f || !f->lit) { return false; }
+            mats.pushBack(f->lit);
+        }
+        return context.spawnModel<LitMaterial>(model, m, mats, options, out);
+    }
+
     const GltfImportedMesh* GltfImportResult::findMesh(StringView path) const noexcept {
         for (const GltfImportedMesh& m : meshes) { if (StringView(m.path) == path) { return &m; } }
         return nullptr;

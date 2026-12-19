@@ -12,6 +12,9 @@
 // 로드 시간(모델·메시·머티리얼·텍스처, 관리자 주문 → 다 받음)을 판마다 적습니다.
 // mesh_flat·mesh_expand(spec-12 J3): 손으로 펼치는 대신 판마다 장 파일(tests/gpu/stages/mesh_<f|q>_<flat|expand>.yrstage, 모델 칸 하나)을
 // 놓아 같은 씬을 만듭니다. 검사는 같고, 이미지는 mesh 와 차 0 이어야 합니다(gputest 결과를 yr_imgcmp 로 mesh 와 대조).
+// mesh_gltf(spec-54 GL3): 굽지 않은 원본(gputest_gltfsrc 팩의 mesh_sample.gltf + PNG)을 런타임 가져오기(GltfImporter — F32 판은 엔진에 심은
+// lit, 양자화 판은 팩의 lit_quantized 기술)로 받아 GltfImportResult::spawn(StageSceneContext::spawnModel)으로 펼칩니다. 검사는 같습니다.
+// 텍스처가 도구의 UASTC KTX2 가 아니라 RGBA8 + 밉 생성이라 그림은 mesh 와 조금 다릅니다(바이트 대조 없음).
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
@@ -23,6 +26,10 @@
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_lit_asset.h"
 #include "../../src/scene/yr_stage_scene.h"
+#if defined(YR_GLTF_IMPORT)
+#include "../../src/scene/yr_gltf_importer.h"
+#include "yr_gputest_gltfsrc_yrpack.h"
+#endif
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 #include "yr_gputest_mesh_yrpack.h"
@@ -59,11 +66,24 @@ namespace yr {
             StageRegistry registry;
             UniquePtr<StageSceneContext> stageContext;
             Stage stage;
+#if defined(YR_GLTF_IMPORT)
+            // 런타임 가져오기 판(mesh_gltf): 결과(애셋 참조)와 펼친 엔티티(블록 소멸 때 destroy)
+            GltfImportResult imported;
+            Array<Entity> spawned;
+#endif
             UniquePtr<PassGraph> node;
         };
 
-        /// 씬을 만드는 길: 손으로 펼침(mesh), 장 FLAT(mesh_flat), 장 EXPAND(mesh_expand).
-        enum class MeshPlacement : uint8_t { HAND, FLAT, EXPAND };
+        /// 씬을 만드는 길: 손으로 펼침(mesh), 장 FLAT(mesh_flat), 장 EXPAND(mesh_expand), 런타임 가져오기 + spawnModel(mesh_gltf).
+        enum class MeshPlacement : uint8_t { HAND, FLAT, EXPAND, GLTF };
+
+#if defined(YR_GLTF_IMPORT)
+        /// mesh_gltf 의 바깥 파일 읽기(작업 스레드): 원본 팩 g/<이름>.
+        bool readGltfSource(void*, StringView path, Array<uint8_t>* out) {
+            *out = readAsset(AssetType::BLOB, ("g/" + String(path)).cStr());
+            return !out->empty();
+        }
+#endif
 
         class MeshBlock final : public GpuTestBlock, public PassRecorder {
         public:
@@ -73,6 +93,9 @@ namespace yr {
                 for (Half* h : { &f, &q }) {
                     if (h->node) { h->view.removeTarget(h->node.get()); }
                     h->stage.unload();
+#if defined(YR_GLTF_IMPORT)
+                    for (Entity& e : h->spawned) { e.destroy(); }
+#endif
                 }
             }
 
@@ -98,7 +121,7 @@ namespace yr {
                     attached = true;
                 }
                 static bool stagesAttached = false;
-                if (placement != MeshPlacement::HAND && !stagesAttached) {
+                if ((placement == MeshPlacement::FLAT || placement == MeshPlacement::EXPAND) && !stagesAttached) {
                     if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
                         YR_LOG("[mesh] attachAssetPack stages (reason %u)\n", unsigned(lastAssetReason()));
                         return false;
@@ -141,6 +164,12 @@ namespace yr {
                 for (Half* h : halves) {
                     // 변환기는 판마다 다른 문맥(파이프라인 + 기술)으로 다시 등록합니다(그 뒤 주문부터 새 문맥).
                     if (!assets.addLoader<LitMaterial>(LitMaterialLoading{ &h->lit, h->descriptor.get() })) { YR_LOG("[mesh] %s: addLoader<LitMaterial>\n", h->prefix); return false; }
+#if defined(YR_GLTF_IMPORT)
+                    if (placement == MeshPlacement::GLTF) {
+                        if (!importGltf(*h) || !makeView(*h)) { return false; }
+                        continue;
+                    }
+#endif
                     if (!load(assets, *h) || !(placement == MeshPlacement::HAND ? expand(*h) : place(assets, *h)) || !makeView(*h)) { return false; }
                 }
                 if (!makeBlit(node)) { return false; }
@@ -360,6 +389,60 @@ namespace yr {
                 return true;
             }
 
+#if defined(YR_GLTF_IMPORT)
+            /// 원본 glTF 를 런타임으로 가져와(F32 판은 심은 lit, 양자화 판은 팩의 기술) 펼칩니다. 시간은 가져오기 + 펼치기.
+            bool importGltf(Half& h) {
+                static bool srcAttached = false;
+                if (!srcAttached) {
+                    if (!attachAssetPack(yr_gputest_gltfsrc_yrpack, yr_gputest_gltfsrc_yrpack_size)) {
+                        YR_LOG("[mesh] attachAssetPack gltfsrc (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    srcAttached = true;
+                }
+                const bool quantized = h.prefix[2] == 'q';
+                const auto t0 = TimePoint::now();
+                GltfImporter importer(1);
+                GltfImportOptions o;
+                o.path = quantized ? "rt/q" : "rt/f";
+                o.descriptor = quantized ? h.descriptor.get() : nullptr;
+                o.lit = &h.lit;
+                o.read = readGltfSource;
+                bool fired = false;
+                const GltfImportOrder id = importer.importGltf(readAsset(AssetType::BLOB, "g/mesh_sample.gltf"), o, [&](GltfImportResult&& r) {
+                    h.imported = std::move(r);
+                    fired = true;
+                });
+                if (id == 0 || !importer.wait(id) || !fired || !h.imported.ok()) {
+                    YR_LOG("[mesh] %s import: status %u detail %u %s\n", h.prefix, unsigned(h.imported.status), h.imported.detail, h.imported.error.cStr());
+                    return false;
+                }
+                for (const String& w : h.imported.warnings) { YR_LOG("[mesh] %s import warning: %s\n", h.prefix, w.cStr()); }
+                h.model = h.imported.model;
+                h.stageContext = makeUnique<StageSceneContext>(&h.scene);
+                if (!h.imported.spawn(*h.stageContext, ModelSpawnOptions(), &h.spawned)) { YR_LOG("[mesh] %s spawn\n", h.prefix); return false; }
+                h.loadMs = ((TimePoint::now() - t0).seconds() * 1e3);
+                const ModelAsset& m = *h.model;
+                // 런타임이 구운 꼴 = 팩의 기술(심은 lit 판도 팩의 lit.yrpipe 와 같아야 함)
+                for (const GltfImportedMesh& gm : h.imported.meshes) {
+                    if (gm.mesh->vertexLayout() != h.descriptor->vertexLayout()) {
+                        YR_LOG("[mesh] %s: vertex layout (stride %u) differs from descriptor %s\n", gm.path.cStr(), unsigned(gm.mesh->vertexLayout().stride),
+                               h.descriptor->name().cStr());
+                        return false;
+                    }
+                }
+                const StageSceneContext::Stats ss = h.stageContext->stats();
+                if (h.spawned.size() != m.nodeCount() || ss.transforms != m.nodeCount() || ss.itemsRegistered == 0 || ss.items != ss.itemsRegistered) {
+                    YR_LOG("[mesh] %s: unexpected spawn (entities %u, transforms %u, items %u registered %u, model nodes %u)\n", h.prefix,
+                           unsigned(h.spawned.size()), ss.transforms, ss.items, ss.itemsRegistered, m.nodeCount());
+                    return false;
+                }
+                YR_LOG("[mesh] %s runtime: %u nodes, %u meshes, %u materials, %u textures, items %u, %.2f ms\n", h.prefix, m.nodeCount(), m.meshCount(),
+                       m.slotCount(), unsigned(h.imported.textures.size()), ss.items, h.loadMs);
+                return true;
+            }
+#endif
+
             bool makeView(Half& h) {
                 h.cam.setLocalPosition(vec3(0, 0, CAMERA_Z));
                 h.view.addScene(&h.scene);
@@ -418,4 +501,7 @@ namespace yr {
     GpuTestBlock* createMeshBlock() { return new MeshBlock(MeshPlacement::HAND); }
     GpuTestBlock* createMeshFlatBlock() { return new MeshBlock(MeshPlacement::FLAT); }
     GpuTestBlock* createMeshExpandBlock() { return new MeshBlock(MeshPlacement::EXPAND); }
+#if defined(YR_GLTF_IMPORT)
+    GpuTestBlock* createMeshGltfBlock() { return new MeshBlock(MeshPlacement::GLTF); }
+#endif
 }

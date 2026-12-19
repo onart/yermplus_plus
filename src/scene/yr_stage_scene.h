@@ -35,6 +35,9 @@
 //   Occluder    shape(BOX·QUAD·SPHERE)·center(vec3)·extent(vec3 반 크기, 구는 x 가 반지름)·motion.
 //   Camera      projection(PERSPECTIVE·ORTHOGRAPHIC)·fovY·near·far(0 이면 무한 원근)·height(직교 세로 높이). 노드에 Transform 이
 //               있어야 합니다(없으면 칸 오류). 보기에 거는 것은 윗단이 applyTo 로 합니다.
+// 장 파일 없이 모델 펼치기(spec-54 GL3): ctx.spawnModel(모델, 메시, 머티리얼, 옵션, &엔티티) 가 EXPAND 와 같은 것(모델 노드마다 엔티티 +
+//   StageTransform, 메시 노드면 StageRenderItem — LOD 0 부분마다 항목)을 만듭니다. 도구로 구운 모델이든 런타임 가져오기(GltfImportResult::spawn)든
+//   됩니다. 엔티티는 모델 노드 차례이고, 지우는 것은 윗단이 destroy 합니다(부품은 장의 노드와 같은 수거 규칙).
 // 칸 값은 객체의 setter 를 거칩니다. setter 가 거절하면(음수 색 등) 그 칸만 버리고 칸 오류로 셉니다. write 는 객체의 지금 값을 씁니다.
 //
 // 기본 도형(축 7 (가)): 메시 경로가 "yr:" 로 시작하면 관리자에 주문하지 않고 맥락이 정점을 만들어 올립니다(경로별 캐시, 맥락 수명).
@@ -201,6 +204,14 @@ namespace yr {
         bool applyTo(View3D& view) const;
     };
 
+    /// StageSceneContext::spawnModel 의 옵션.
+    struct ModelSpawnOptions {
+        /// 뿌리 노드(부모 없는 모델 노드)를 이을 Transform. nullptr 이면 뿌리는 부모가 없습니다.
+        Transform3D<>* parent = nullptr;
+        /// 모든 항목의 움직임 구분(장 파일 RenderItem 의 motion).
+        SceneMotion motion = SceneMotion::STATIC;
+    };
+
     /// 빌트인 부품의 놓기 맥락. 씬 하나와 고정 주소 풀·기본 도형 캐시를 듭니다. 복사·이동하지 않습니다.
     class StageSceneContext {
     public:
@@ -220,6 +231,12 @@ namespace yr {
         template<class M> bool registerParts(StageRegistry& registry);
 
         Scene3D<>* scene() const noexcept { return scene_; }
+
+        /// 장 파일 없이 모델을 펼칩니다(머리말). meshes 는 ModelAsset::mesh 번호 차례, materials 는 slotPath 번호 차례(M 은 Material 을 이은 것)
+        /// 이고 다 차 있어야 합니다. 모든 부분의 머티리얼 칸이 모델 칸 안이어야 합니다. 맞지 않거나 항목 경계·씬 등록이 실패하면 만든 엔티티를
+        /// destroy 하고 false(out 은 그대로). 성공이면 out 끝에 모델 노드 차례로 엔티티를 붙입니다. 부품은 애셋 참조를 쥡니다. tick 전용.
+        template<class M> bool spawnModel(const AssetRef<ModelAsset>& model, const Array<AssetRef<MeshAsset>>& meshes,
+                                          const Array<AssetRef<M>>& materials, const ModelSpawnOptions& options, Array<Entity>* out);
 
         /// 진단용 수치(풀에 산 칸, 그중 씬에 등록된 것, 기본 도형 캐시). 내린 장의 칸은 수거 패스 뒤에 빠집니다.
         struct Stats {
@@ -247,6 +264,8 @@ namespace yr {
 
         /// 부품 다섯의 기술(yr_stage_scene.cpp). material 은 registerParts 가 만든 머티리얼 칸.
         bool registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model);
+        /// spawnModel 의 타입과 무관한 몸통(yr_stage_scene.cpp).
+        bool spawnData(const SharedPtr<detail::StageModelData>& data, const ModelSpawnOptions& options, Array<Entity>* out);
 
         Scene3D<>* scene_;
         /// registerParts 때 등록표가 편집 표식이었는지.
@@ -255,6 +274,30 @@ namespace yr {
         HashMap<String, UniquePtr<ShapeMesh>> shapes;
         uint32_t shapeFailures = 0;
     };
+
+    template<class M> bool StageSceneContext::spawnModel(const AssetRef<ModelAsset>& model, const Array<AssetRef<MeshAsset>>& meshes,
+                                                         const Array<AssetRef<M>>& materials, const ModelSpawnOptions& options, Array<Entity>* out) {
+        static_assert(std::is_base_of_v<Material, M>, "머티리얼 형식은 Material 을 이어야 합니다");
+        if (!model || meshes.size() != model->meshCount() || materials.size() != model->slotCount()) { return false; }
+        SharedPtr<detail::StageModelData> data = makeShared<detail::StageModelData>();
+        data->model = model;
+        data->meshes.reserve(meshes.size());
+        for (const AssetRef<MeshAsset>& m : meshes) {
+            if (!m) { return false; }
+            data->meshes.pushBack(m);
+        }
+        data->materialHolds.reserve(materials.size());
+        data->materials.reserve(materials.size());
+        for (const AssetRef<M>& m : materials) {
+            if (!m) { return false; }
+            auto h = makeUnique<StageAssetRef<M>>();
+            h->type = typeId<M>();
+            h->ref = m;
+            data->materials.pushBack(h->ref.get());
+            data->materialHolds.pushBack(std::move(h));
+        }
+        return spawnData(data, options, out);
+    }
 
     template<class M> bool StageSceneContext::registerParts(StageRegistry& registry) {
         static_assert(std::is_base_of_v<Material, M>, "머티리얼 형식은 Material 을 이어야 합니다");

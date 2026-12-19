@@ -321,6 +321,82 @@ namespace yr {
     // 풀은 남은 컴포넌트가 쥐고 있으면 그것들이 떨어질 때 풀립니다.
     StageSceneContext::~StageSceneContext() = default;
 
+    // 장 파일 EXPAND 의 아이 놓기(registerCommon 의 RenderItem expandBuild)와 같은 것을 장 노드 없이 엔티티로(spec-54 GL3).
+    bool StageSceneContext::spawnData(const SharedPtr<detail::StageModelData>& data, const ModelSpawnOptions& options, Array<Entity>* out) {
+        const ModelAsset& m = *data->model;
+        // 부분의 머티리얼 칸이 모델이 준 칸 안인지 먼저 다 봅니다(반쯤 놓지 않음).
+        for (uint32_t i = 0; i < m.nodeCount(); ++i) {
+            const ModelNode& n = m.node(i);
+            if (n.mesh == MODEL_FILE_NONE) { continue; }
+            const MeshAsset& mesh = *data->meshes[n.mesh];
+            for (uint32_t k = 0; k < mesh.partCount(); ++k) {
+                if (mesh.part(0, k).materialSlot >= m.mesh(n.mesh).slotCount) { return false; }
+            }
+        }
+        Array<Entity> made;
+        made.reserve(m.nodeCount());
+        Array<Transform3D<>*> transforms;
+        transforms.reserve(m.nodeCount());
+        bool ok = true;
+        for (uint32_t i = 0; i < m.nodeCount() && ok; ++i) {
+            const ModelNode& n = m.node(i);
+            Entity e;
+            made.pushBack(e);
+            StageTransform* t = e.addComponent<StageTransform, NEVER, 0, Reap::MarkCompact>().operator->();
+            t->pools = pools;
+            t->ticket = pools->transforms.emplace();
+            t->transform = pools->transforms.find(t->ticket);
+            Transform3D<>* tr = t->transform;   // 풀 칸이라 다음 엔티티의 부품이 붙어도 주소가 그대로
+            transforms.pushBack(tr);
+            // 지역은 이은 뒤 넣습니다(addChild 가 전역을 보존). 부모가 앞이므로 transforms[n.parent] 는 이미 있음.
+            Transform3D<>* parent = n.parent != MODEL_FILE_NONE ? transforms[n.parent] : options.parent;
+            if (parent && !parent->addChild(tr)) { ok = false; break; }
+            tr->setLocalPosition(vec3(n.translation[0], n.translation[1], n.translation[2]));
+            tr->setLocalRotation(quat(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]));
+            tr->setLocalScale(vec3(n.scale[0], n.scale[1], n.scale[2]));
+            tr->setLocalShear(Transform3D<>::Shear());
+            if (n.mesh == MODEL_FILE_NONE) { continue; }
+            StageRenderItem& r = *e.addComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->();
+            r.pools = pools;
+            r.model = data;
+            r.form = StageRenderItem::Form::EXPAND;
+            r.modelMotion = options.motion;
+            const ModelMesh& mm = m.mesh(n.mesh);
+            const MeshAsset& mesh = *data->meshes[n.mesh];
+            for (uint32_t k = 0; k < mesh.partCount(); ++k) {
+                const MeshPart& mp = mesh.part(0, k);
+                UniqueTicket it = pools->items.emplace();
+                detail::StageSlot<RenderItem3D<>>* slot = pools->items.find(it);
+                RenderItem3D<>* item = &slot->object;
+                r.itemTickets.pushBack(std::move(it));
+                r.items.pushBack(item);
+                SceneGeometry g;
+                g.mesh = mesh.mesh();
+                g.first = mp.first;
+                g.count = mp.count;
+                g.vertexLayout = mesh.vertexLayout();
+                item->setGeometry(g);
+                item->setMaterial(data->materials[mm.firstSlot + mp.materialSlot]);
+                if (!item->setLocalAABB(AABB3D(vec4(mp.bounds.aabbMin[0], mp.bounds.aabbMin[1], mp.bounds.aabbMin[2], 0),
+                                               vec4(mp.bounds.aabbMax[0], mp.bounds.aabbMax[1], mp.bounds.aabbMax[2], 0)))) {
+                    ok = false;
+                    break;
+                }
+                item->setMotion(options.motion);
+                item->source.attachTo(tr);
+                if (!scene_) { continue; }
+                if (!scene_->add(item)) { ok = false; break; }
+                slot->registered = true;
+            }
+        }
+        if (!ok) {
+            for (Entity& e : made) { e.destroy(); }
+            return false;
+        }
+        for (Entity& e : made) { out->pushBack(std::move(e)); }
+        return true;
+    }
+
     StageSceneContext::Stats StageSceneContext::stats() {
         Stats s;
         s.transforms = pools->transforms.size();

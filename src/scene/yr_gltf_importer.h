@@ -22,6 +22,7 @@
 // 수명: options 의 descriptor·lit·readUser 는 완료 콜백이 불리거나 cancel 할 때까지 살아 있어야 합니다(작업 스레드도 읽음). read 는 작업
 // 스레드에서 불리므로 앱 쪽에서 스레드 안전해야 합니다. 결과 핸들은 AssetRef(원자 아닌 카운터)라 관리자 스레드에서만 씁니다.
 // 가져오기는 그 스레드 하나에서만 부릅니다(애셋 관리자와 같음).
+// 펼치기: 받은 결과를 r.spawn(장 씬 맥락, 옵션, &엔티티) 로 씬에 놓습니다(모델 노드마다 엔티티, yr_stage_scene.h 의 spawnModel).
 
 #include <cstdint>
 #include "../core/yr_array.h"
@@ -35,6 +36,7 @@
 #include "../core/yr_model_asset.h"
 #include "yr_gltf_import.h"
 #include "yr_lit.h"
+#include "yr_stage_scene.h"
 
 namespace yr {
 
@@ -113,6 +115,9 @@ namespace yr {
         const GltfImportedMesh* findMesh(StringView path) const noexcept;
         const GltfImportedMaterial* findMaterial(StringView path) const noexcept;
         const GltfImportedTexture* findTexture(StringView path) const noexcept;
+        /// 모델을 씬에 펼칩니다(StageSceneContext::spawnModel 에 메시·LitMaterial 을 모델 차례로 맞춰 넘김, spec-54 GL3). 성공한 결과이고
+        /// LitMaterial 을 만들었을 때만(GltfImportOptions::lit) 됩니다 — 아니면 false. 여러 번 펼쳐도 됩니다(애셋은 공유). tick 전용.
+        bool spawn(StageSceneContext& context, const ModelSpawnOptions& options, Array<Entity>* out) const;
     };
 
     /// 가져오기 번호. 0 은 없음입니다.
