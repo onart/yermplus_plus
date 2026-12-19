@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/pcmstream	platform=android	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=1e-06
+# allow=0	suite=2b1b5d35da98	own=66a5e2e4de0c	tree=f73b56b417c131cef400267f4184cdea4cba0dfb
+# commit=06ea773b2e4fb1c0e6f954c865dc13693e40c8e2	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-19T09:34:12	build_s=msvc_vulkan:2,apk:15	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	pcmstream_vulkan_f10	pass	0,0	1685,1667	0	same	d31e6c271e10431f	vulkan:same	0	0	new	f73b56b417c1	06ea773b2e4f+	2026-12-19
+gles3	pcmstream_opengles3_f10	pass	0,0	1616,1618	0	same	d31e6c271e10431f	vulkan:same	0	0	new	f73b56b417c1	06ea773b2e4f+	2026-12-19

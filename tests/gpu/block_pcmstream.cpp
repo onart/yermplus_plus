@@ -37,9 +37,10 @@ namespace yr {
             RenderPassCreationOptions passOptions() const override {
                 RenderPassCreationOptions o;
                 o.color[0].format = TextureFormat::RGBA8_UNORM;
-                o.color[0].clear[0] = 0.3f;
+                // 8비트로 딱 떨어지는 값(102·51·153 / 255): 반올림 경계(0.3 = 76.5)면 기기마다 1 차이가 남
+                o.color[0].clear[0] = 0.4f;
                 o.color[0].clear[1] = 0.2f;
-                o.color[0].clear[2] = 0.5f;
+                o.color[0].clear[2] = 0.6f;
                 o.color[0].clear[3] = 1.0f;
                 return o;
             }
