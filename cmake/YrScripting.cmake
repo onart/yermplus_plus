@@ -18,6 +18,19 @@ get_filename_component(_yr_scripting_tool_default "${_yr_scripting_tool_default}
 get_filename_component(_yr_scripting_src "${CMAKE_CURRENT_LIST_DIR}/../src" ABSOLUTE)
 set(YR_SCRIPTING_TOOL "${_yr_scripting_tool_default}" CACHE FILEPATH "호스트용 굽는 스크립트 생성기(tools/yr_scripting) 실행 파일")
 set(YR_SCRIPTING_CLANG "" CACHE FILEPATH "스텁을 만들 clang-cl(비면 vswhere 로 Visual Studio 의 LLVM 구성 요소 — 공식 LLVM 을 지어 넣을 자리)")
+
+# 스크립트 쪽 소스는 a*b+c 를 합치지 않음(spec-51 JR6e): 구운 몸체(.yrs.cpp)와 해석 쪽(src/script — VM·엔진 API 표)이 같은 값을 내야 하는데,
+# clang·gcc 의 기본 FMA 합침(-ffp-contract=on)이면 TU 마다 inline 된 엔진 수학(length·dot·cross 등)이 달리 합쳐져 android 에서 1 ulp
+# 어긋남(unit/scriptdiff). MSVC 는 기본으로 합치지 않음. 엔진 나머지의 합침은 그대로. 소스 속성은 디렉터리 범위 — 대상을 만드는 곳에서 부름.
+function(yr_script_fp_strict)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+            set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS "/clang:-ffp-contract=off")
+        else()
+            set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off")
+        endif()
+    endif()
+endfunction()
 set(YERM_PROJECT_FILE "" CACHE FILEPATH "굽는 스크립트의 \"units\"·\"parts\" 를 읽을 프로젝트 파일(project.yrproject — 툴이 빌드 때 넘김)")
 
 # 스텁용 clang-cl 경로를 out 에(못 찾으면 FATAL_ERROR).
@@ -215,6 +228,7 @@ namespace yr::game {
         set_source_files_properties("${dir}/${u}.yrs.reg.cpp" PROPERTIES GENERATED TRUE)
         list(APPEND sources "${dir}/${u}.yrs.reg.cpp" ${body_sources})
         set_source_files_properties(${body_sources} PROPERTIES GENERATED TRUE)
+        yr_script_fp_strict(${body_sources})
         list(APPEND includes "${dir}")
         list(APPEND stamps "${stamp}")
     endforeach()

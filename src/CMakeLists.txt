@@ -70,6 +70,8 @@ set(YR_ENTRY_SOURCES ${_plat_sources})
 set_property(SOURCE ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS YR_INTERNAL)
 # SIMD 단계별 소스(<모듈>_<단계>.cpp)에 그 단계 플래그. 같은 까닭으로 이 디렉터리에서 붙입니다.
 yr_apply_simd_flags(${YR_CORE_SOURCES})
+# 스크립트 해석 쪽(VM·엔진 API 표)은 구운 몸체와 같게 a*b+c 를 합치지 않음(cmake/YrScripting.cmake, spec-51 JR6e).
+yr_script_fp_strict(${_script_sources})
 
 # ------------------------------------------------------------------ 플랫폼별 링크
 if(YR_PLATFORM STREQUAL "web")

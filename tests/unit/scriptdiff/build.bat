@@ -3,6 +3,10 @@ setlocal
 rem Bake vs interpret differential test (spec-51 JR6a). Calls MSVC directly, separate from the engine targets.
 rem   build.bat           NDEBUG build, then run
 rem   build.bat asan      same with /fsanitize=address
+rem   build.bat ndk       Android NDK clang++ aarch64: build only (the generator still runs on this PC). Run on the device with adb
+rem                       under yr_gpulock --lock-name yerm_gpu_android_<serial>: push test_script_diff and units\diff as units to /data/local/tmp/yr_scriptdiff/, run it there
+rem   build.bat web       emscripten em++ (EMSDK) to a node script (-sNODERAWFS: reads the host files), then run it with emsdk's node
+rem The cross builds take the std file path (ndk: YR_PLATFORM_LINUX, web: YR_PLATFORM_WEB; log to stdout), the same D3D11 clip macro and YR_SCRIPT_RELOAD as on PC.
 rem FRONT_SRC (default src\script) is where the interpreter sources come from (a mutation runner may point it at a mutated copy).
 rem The same sources units\diff\*.yrs go two ways: the generator (tools\yr_scripting, built here with its stubs from the real clang-cl) bakes
 rem the hard unit diff into C++ linked into the test, and the test loads them as an interpreted unit through ScriptRuntime with the real
@@ -14,6 +18,9 @@ set "ROOT=%~dp0..\..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=release"
+set "CROSS="
+if "%MODE%"=="ndk" set "CROSS=1"
+if "%MODE%"=="web" set "CROSS=1"
 set "OUT=%ROOT%\build\unit\scriptdiff\%MODE%"
 if "%FRONT_SRC%"=="" set "FRONT_SRC=%ROOT%\src\script"
 set "SCRIPT_SRC=%ROOT%\src\script"
@@ -38,10 +45,12 @@ if "%MODE%"=="asan" (
     set "CFLAGS=%CFLAGS% /O1 /MT /Zi /fsanitize=address"
 )
 
-if not exist "%OUT%\deps\done.txt" (
+set DEPC="%ROOT%\externals\zstd\common\*.c" "%ROOT%\externals\zstd\decompress\*.c" "%ROOT%\externals\lz4\lz4.c" "%ROOT%\externals\monocypher\monocypher.c" "%ROOT%\externals\monocypher\monocypher-ed25519.c"
+set DEPCPP="%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_soft_manager.cpp" "%ROOT%\src\core\yr_asset_manager.cpp" "%ROOT%\src\core\yr_thread_pool.cpp" "%ROOT%\src\core\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\platform\yr_file.cpp" "%ROOT%\src\platform\yr_file_std.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\scene\yr_stage_scene.cpp" "%ROOT%\src\scene\yr_scene.cpp" "%ROOT%\src\scene\yr_material.cpp" "%ROOT%\src\scene\yr_occlusion.cpp" "%ROOT%\src\scene\yr_cluster.cpp" "%ROOT%\src\core\yr_exec_graph.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_mesh_asset.cpp" "%ROOT%\src\core\yr_vertex_layout.cpp" "%ROOT%\src\core\yr_model_asset.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_projection.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\tests\unit\stage\fake_gfx.cpp" "%ROOT%\tests\unit\stage\fake_sprite.cpp" "%ROOT%\tests\unit\stage\fake_draw2d.cpp" "%ROOT%\src\scene\yr_stage_scene2d.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\scene\yr_sprite_anim.cpp" "%ROOT%\src\scene\yr_sprite_anim_renderer.cpp" "%ROOT%\src\scene\yr_tile_map_data.cpp" "%ROOT%\src\scene\yr_camera_rig2d.cpp" "%ROOT%\src\scene\yr_gradient2d.cpp" "%ROOT%\src\scene\yr_mask2d.cpp" "%ROOT%\src\font\yr_text_layout.cpp" "%ROOT%\src\scene\yr_material2d_asset.cpp"
+if not defined CROSS if not exist "%OUT%\deps\done.txt" (
     if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
-    cl %CFLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\externals\zstd\common\*.c" "%ROOT%\externals\zstd\decompress\*.c" "%ROOT%\externals\lz4\lz4.c" "%ROOT%\externals\monocypher\monocypher.c" "%ROOT%\externals\monocypher\monocypher-ed25519.c" || exit /b 1
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_soft_manager.cpp" "%ROOT%\src\core\yr_asset_manager.cpp" "%ROOT%\src\core\yr_thread_pool.cpp" "%ROOT%\src\core\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\platform\yr_file.cpp" "%ROOT%\src\platform\yr_file_std.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\scene\yr_stage_scene.cpp" "%ROOT%\src\scene\yr_scene.cpp" "%ROOT%\src\scene\yr_material.cpp" "%ROOT%\src\scene\yr_occlusion.cpp" "%ROOT%\src\scene\yr_cluster.cpp" "%ROOT%\src\core\yr_exec_graph.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_mesh_asset.cpp" "%ROOT%\src\core\yr_vertex_layout.cpp" "%ROOT%\src\core\yr_model_asset.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_projection.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\tests\unit\stage\fake_gfx.cpp" "%ROOT%\tests\unit\stage\fake_sprite.cpp" "%ROOT%\tests\unit\stage\fake_draw2d.cpp" "%ROOT%\src\scene\yr_stage_scene2d.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\scene\yr_sprite_anim.cpp" "%ROOT%\src\scene\yr_sprite_anim_renderer.cpp" "%ROOT%\src\scene\yr_tile_map_data.cpp" "%ROOT%\src\scene\yr_camera_rig2d.cpp" "%ROOT%\src\scene\yr_gradient2d.cpp" "%ROOT%\src\scene\yr_mask2d.cpp" "%ROOT%\src\font\yr_text_layout.cpp" "%ROOT%\src\scene\yr_material2d_asset.cpp" || exit /b 1
+    cl %CFLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" %DEPC% || exit /b 1
+    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" %DEPCPP% || exit /b 1
     echo done> "%OUT%\deps\done.txt"
 )
 
@@ -70,9 +79,61 @@ if exist "%UOUT%\" rmdir /s /q "%UOUT%"
 "%TOOL%" --project "%UNITS%\project.yrproject" --unit diff --out "%UOUT%\diff" --stamp "%UOUT%\diff\yrs.stamp" --stub "%UOUT%\stubs\math.yrstub" --stub "%UOUT%\stubs\scene.yrstub" --stub "%UOUT%\stubs\probe.yrstub" || exit /b 1
 
 rem 2) the test: the baked unit + the interpreter (FRONT_SRC) + tables
+set "GENSRC=%UOUT%\diff\*.yrs.reg.cpp"
+set "BODYSRC=%UOUT%\diff\*.yrs.cpp"
+set SCRIPTSRC="%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp"
+set TESTSRC="%~dp0test_script_diff.cpp" %SCRIPTSRC%
+set "TESTINC=/I"%ROOT%\src" /I"%ROOT%\src\core" /I"%~dp0." /I"%FRONT_SRC%" /I"%UOUT%\diff""
+if defined CROSS goto :cross
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_diff.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /DYR_SCRIPT_RELOAD=1 /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%~dp0." /I"%FRONT_SRC%" /I"%UOUT%\diff" "%~dp0test_script_diff.cpp" "%UOUT%\diff\*.cpp" "%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_diff.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /DYR_SCRIPT_RELOAD=1 %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
 rem YR_NO_RUN: build only
 if defined YR_NO_RUN exit /b 0
 "%OUT%\test\test_script_diff.exe" "%UNITS%\diff"
+exit /b %ERRORLEVEL%
+
+:cross
+rem Cross builds: the same sources through a response file (forward slashes), C sources apart (no -std=c++17 for C).
+set "XOUT=%OUT%\x"
+if exist "%XOUT%\" rmdir /s /q "%XOUT%"
+mkdir "%XOUT%\obj"
+set "XDEF=-O2 -fno-exceptions -w -DNDEBUG -DYR_INTERNAL -DYR_USE_D3D11 -DYR_SCRIPT_RELOAD=1 -D_CRT_SECURE_NO_WARNINGS -DZSTD_DISABLE_ASM -DZSTD_LEGACY_SUPPORT=0"
+(for %%f in (%DEPC%) do echo "%%~f") > "%XOUT%\c.rsp"
+(for %%f in (%DEPCPP% "%~dp0test_script_diff.cpp" "%GENSRC%") do echo "%%~f") > "%XOUT%\cpp.rsp"
+(for %%f in ("%BODYSRC%" %SCRIPTSRC%) do echo "%%~f") > "%XOUT%\body.rsp"
+(for %%f in (%TESTINC:/I=%) do echo -I"%%~f") > "%XOUT%\inc.rsp"
+echo -I"%ROOT%\externals">> "%XOUT%\inc.rsp"
+powershell -NoProfile -Command "foreach ($f in 'c','cpp','inc','body') { $p = '%XOUT%\' + $f + '.rsp'; (Get-Content $p) -replace '\\','/' | Set-Content -Encoding ascii $p }" || exit /b 1
+if "%MODE%"=="web" goto :xweb
+rem android is a Linux for the std file path (the app build uses the asset manager file path)
+set "XDEF=%XDEF% -DYR_PLATFORM_LINUX"
+set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
+set "XBIN=%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin"
+pushd "%XOUT%\obj"
+"%XBIN%\clang.exe" --target=aarch64-linux-android28 %XDEF% -c @"%XOUT%\c.rsp" || (popd & exit /b 1)
+rem the script side (baked bodies, VM, API tables) without a*b+c contraction, as the engine CMake builds them (spec-51 JR6e)
+"%XBIN%\clang++.exe" --target=aarch64-linux-android28 -std=c++17 %XDEF% -ffp-contract=off @"%XOUT%\inc.rsp" -c @"%XOUT%\body.rsp" || (popd & exit /b 1)
+popd
+(for %%f in ("%XOUT%\obj\*.o") do echo "%%~f") > "%XOUT%\o.rsp"
+powershell -NoProfile -Command "(Get-Content '%XOUT%\o.rsp') -replace '\\','/' | Set-Content -Encoding ascii '%XOUT%\o.rsp'" || exit /b 1
+"%XBIN%\clang++.exe" --target=aarch64-linux-android28 -std=c++17 %XDEF% -static-libstdc++ @"%XOUT%\inc.rsp" -o "%XOUT%\test_script_diff" @"%XOUT%\cpp.rsp" @"%XOUT%\o.rsp" || exit /b 1
+echo ndk build OK: %XOUT%\test_script_diff
+exit /b 0
+
+:xweb
+set "XDEF=%XDEF% -DYR_PLATFORM_WEB"
+if not defined EMSDK ( echo EMSDK is not set & exit /b 1 )
+set "EM=%EMSDK%\upstream\emscripten"
+set "NODE="
+for /d %%d in ("%EMSDK%\node\*") do if exist "%%d\bin\node.exe" set "NODE=%%d\bin\node.exe"
+if not defined NODE ( echo node not found under %EMSDK%\node & exit /b 1 )
+pushd "%XOUT%\obj"
+"%EM%\emcc.exe" %XDEF% -c @"%XOUT%\c.rsp" || (popd & exit /b 1)
+"%EM%\em++.exe" -std=c++17 %XDEF% -ffp-contract=off @"%XOUT%\inc.rsp" -c @"%XOUT%\body.rsp" || (popd & exit /b 1)
+popd
+(for %%f in ("%XOUT%\obj\*.o") do echo "%%~f") > "%XOUT%\o.rsp"
+powershell -NoProfile -Command "(Get-Content '%XOUT%\o.rsp') -replace '\\','/' | Set-Content -Encoding ascii '%XOUT%\o.rsp'" || exit /b 1
+"%EM%\em++.exe" -std=c++17 %XDEF% -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB @"%XOUT%\inc.rsp" -o "%XOUT%\test_script_diff.js" @"%XOUT%\cpp.rsp" @"%XOUT%\o.rsp" || exit /b 1
+if defined YR_NO_RUN exit /b 0
+"%NODE%" "%XOUT%\test_script_diff.js" "%UNITS%\diff"
 exit /b %ERRORLEVEL%
