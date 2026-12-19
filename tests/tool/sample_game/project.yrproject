@@ -9,6 +9,7 @@
     "Glow": { "period": "never", "priority": 5 }
   },
   "units": {
-    "game": { "folder": "code/game", "mode": "hard", "refs": ["engine"] }
+    "game": { "folder": "code/game", "mode": "hard", "refs": ["engine"] },
+    "mods": { "folder": "code/mods", "mode": "interpreted", "refs": ["engine"] }
   }
 }

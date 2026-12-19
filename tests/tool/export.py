@@ -3,12 +3,14 @@
 Drives the sample game tool (ouroboros_sample_<backend>.exe) headless with --export on a copy of tests/tool/sample_game
 (firstStage set, a journal left by an earlier --batch save, a source file newer than its baked file):
   A  --export windows --backend <b>: result lines consolidate, pack, packSteps, build, assemble, swap, done (all ok), exit 0;
-     export/windows-vulkan = Sample.exe + game.json {name, stage, backend} + .yrexport + assets/ (stages, prefab, no journal);
+     export/windows-vulkan = Sample.exe + game.json {name, stage, backend, scripts} + .yrexport + assets/ (stages, prefab, no journal,
+     scripts.yrpack with the interpreted unit mods);
      export/symbols/windows-vulkan = Sample.pdb + .yrexport; the project's journal is consolidated away (the exported stage has the
      edit); the stale source gives a "stale baked asset" line; no .tmp-* left behind; packSteps (default copy, stripShaders — spec-26):
      assets/props.yrpack (a SHADER + a BLOB) becomes a common pack (no SHADER, no marker) + props.shaders.<b>.yrpack (the SHADER only,
      marker = the backend's blob target), no other side pack
-  B  the exported exe alone: --hidden --frames 3 --capture <png> -> exit 0, a PNG, "[host] stage" in its log, both props packs attached
+  B  the exported exe alone: --hidden --frames 3 --capture <png> -> exit 0, a PNG, "[host] stage" in its log, both props packs attached,
+     the interpreted unit mods loaded from assets/scripts.yrpack (game.json "scripts" — spec-51 JR6d)
      (the exe itself is built with YERM_SHADER_STRIP — its shader arrays hold the backend's blobs only)
   B2 the exported exe in a visible window: PrintWindow of its client area shows the stage (the floor's bright pixels), not the
      clear colour alone — the host lays the stage view on the window with DrawList::addScreen (the capture of B reads the view only)
@@ -205,7 +207,7 @@ def main():
         check(code == 0 and steps(out) == want, "A exit %d lines %s %s" % (code, steps(out), err[-1500:] if code else ""))
         check(os.path.isfile(os.path.join(out_dir, "Sample.exe")), "A Sample.exe")
         game = json.loads(read(os.path.join(out_dir, "game.json")).decode("utf-8")) if os.path.isfile(os.path.join(out_dir, "game.json")) else {}
-        check(game == {"name": "Sample", "stage": "stages/demo.yrstage", "backend": b}, "A game.json %s" % game)
+        check(game == {"name": "Sample", "stage": "stages/demo.yrstage", "backend": b, "scripts": ["mods"]}, "A game.json %s" % game)
         check(os.path.isfile(os.path.join(out_dir, ".yrexport")) and os.path.isfile(os.path.join(sym_dir, ".yrexport")), "A markers")
         check(os.path.isfile(os.path.join(sym_dir, "Sample.pdb")) and not os.path.exists(os.path.join(out_dir, "Sample.pdb")), "A PDB under symbols only")
         names = sorted(os.listdir(out_dir)) if os.path.isdir(out_dir) else []
@@ -227,7 +229,9 @@ def main():
         check(ci.get("version") == 3 and ci.get("targets") == 0 and 0 not in ci.get("types", [0]) and ci.get("types") == [5], "A common pack %s" % ci)
         check(si.get("targets") == target_bit and si.get("types") == [0], "A side pack %s" % si)
         packs = sorted(f for f in os.listdir(os.path.join(out_dir, "assets")) if f.endswith(".yrpack")) if os.path.isdir(out_dir) else []
-        check(packs == ["props.shaders.%s.yrpack" % b, "props.yrpack"], "A packs %s" % packs)
+        check(packs == ["props.shaders.%s.yrpack" % b, "props.yrpack", "scripts.yrpack"], "A packs %s" % packs)
+        si2 = pack_info(os.path.join(out_dir, "assets", "scripts.yrpack")) if os.path.isfile(os.path.join(out_dir, "assets", "scripts.yrpack")) else {}
+        check(si2.get("types") == [20], "A interpreted unit pack (one SCRIPT, spec-51 JR6d) %s" % si2)
         check(pack_info(os.path.join(p, "assets", "props.yrpack")).get("types") == [0, 5], "A the project's pack untouched")
 
         # ---- B
@@ -245,6 +249,7 @@ def main():
             check(os.path.isfile(png) and read(png)[:8] == b"\x89PNG\r\n\x1a\n", "B first frame PNG")
             check("[host] stage stages/demo.yrstage" in log and "[host] frames 3 done" in log, "B host log %s" % log[-400:])
             check("[host] export Sample" in log, "B exported form (game.json)")
+            check("[host] script units 1 of 1" in log and "unknown part" not in log, "B interpreted unit mods loaded from scripts.yrpack %s" % log[-600:])
             check("props.yrpack" in log and ("props.shaders.%s.yrpack" % b) in log and "pack attach failed" not in log, "B props packs attached %s" % log[-600:])
 
             # ---- B2: the window itself (not the view texture)

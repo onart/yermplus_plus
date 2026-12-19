@@ -18,6 +18,13 @@
 //   if (!u->fromCache()) { u->saveCache(&saved); … }    // 저장 자리(파일·IndexedDB 등)는 앱 몫
 // - 캐시 열쇠 = 원본 해시(경로·글·차례) + 권한 표의 컴파일에 드는 칸(열린 모듈·뺀 심볼·바깥 꼬리표) + 엔진 API 표 지문(ScriptApi::fingerprint)
 //   + 캐시 형식. 하나라도 다르면 조용히 다시 컴파일합니다(권한을 좁힌 뒤 넓은 권한으로 지은 캐시를 쓰지 않게). 상한은 열쇠에 들지 않음(실행 때 검).
+// 팩 도움 함수(spec-51 JR6d): 앱이 팩을 붙이고(attachAssetPack — 엔진은 팩을 찾지 않음) 단위 이름과 권한을 주면 위 차례를 한 번에 합니다.
+//   const ScriptPermissions mods = ScriptPermissions::modded();
+//   const ScriptPackUnit units[] = { { "mods", &mods } };
+//   rt.loadPackUnits(units, 1, storageFolder(StorageKind::CACHE));   // 캐시 폴더(끝에 /, 빈 글이면 캐시 안 씀 — platform/yr_storage.h)
+// - 단위마다 SCRIPT "scripts/<이름 — ASCII 소문자>.yrscript"(Export 가 쓰는 자리) → addUnit → addBundle → <폴더><이름 소문자>.yrscache 가 있으면
+//   setCache → load, 원본에서 지었으면 saveCache 를 그 파일에(writeFileAtomic). 못 실은 단위(팩에 없음·틀린 묶음·서명·컴파일 오류)는
+//   진단을 FAILURE 로그로 남기고 건너뜀(그 단위만 — 다른 단위는 그대로). 정의는 yr_script_pack_units.cpp(플랫폼 파일 층을 쓰는 곳만 링크).
 // - 캐시는 기기 안에서 그 원본으로 지은 것만 믿습니다(체크섬은 우연한 깨짐만 막음 — 바이트코드 검증기 없음, spec-51 축 3). 받은 캐시를 배달하지 마십시오.
 //
 // 상한(spec-51 축 4 — 두 단계)
@@ -149,6 +156,14 @@ namespace yr {
         Array<UniquePtr<Store>> stores_;
     };
 
+    /// 팩에서 실을 해석 단위 하나(ScriptRuntime::loadPackUnits — 이름과 권한은 앱이 줌).
+    struct ScriptPackUnit {
+        /// 단위 이름(프로젝트 "units" 의 이름 — 팩 자리는 그 ASCII 소문자).
+        StringView name;
+        /// 권한 표(복사해 씀 — 부르는 동안만 살아 있으면 됨).
+        const ScriptPermissions* permissions = nullptr;
+    };
+
     /// VM 하나와 단위들. 엔진 API(모듈 표)와 등록표를 묶습니다.
     class ScriptRuntime {
     public:
@@ -163,6 +178,8 @@ namespace yr {
         /// 원본을 컴파일하고 부품을 등록합니다. 컴파일 오류·부품 이름 겹침(등록표에 이미 있음)이면 false 이고 아무것도 등록하지 않습니다
         /// (까닭은 unit->diagnostics()). 이미 실은 단위면 false.
         bool load(ScriptUnit* unit);
+        /// 붙인 팩의 해석 단위들을 싣습니다(위 「팩 도움 함수」). cacheDir 은 끝에 / 가 붙은 폴더(빈 글이면 캐시 없이). 실은 단위 수.
+        uint32_t loadPackUnits(const ScriptPackUnit* units, uint32_t count, StringView cacheDir = StringView());
 #if YR_SCRIPT_RELOAD
         /// 실은 단위를 지금 원본으로 다시 싣습니다(위 「핫 리로드」). 컴파일 오류·남의 부품 이름과 겹침이면 false 이고 옛 판이 그대로.
         bool reload(ScriptUnit* unit);

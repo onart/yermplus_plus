@@ -57,6 +57,15 @@
         { "type": "RenderItem", "mesh": "yr:box 0.3 0.3 0.3" },
         { "type": "Follow", "target": "@spinner", "distance": 2.5 }
       ]
+    },
+    {
+      "key": "pulser",
+      "id": "0000000000000a08",
+      "parts": [
+        { "type": "Transform", "position": [ 1.5, 0.3, 1.5 ] },
+        { "type": "RenderItem", "mesh": "yr:sphere 0.2 16 8" },
+        { "type": "Pulse", "rate": 1.5, "depth": 0.35 }
+      ]
     }
   ]
 }

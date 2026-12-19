@@ -185,7 +185,8 @@ namespace yr::tool {
         }
     }
 
-    bool ExportChain::writeScriptPack(const String& project, const String& assets, const String& scriptKey, Array<String>* log, String* error) {
+    bool ExportChain::writeScriptPack(const String& project, const String& assets, const String& scriptKey, Array<String>* log, String* error,
+                                      Array<String>* units) {
         Project p;
         String detail;
         if (project.empty()) { return true; }
@@ -267,6 +268,7 @@ namespace yr::tool {
             bundle.write(&item.bytes);
             if (log) { log->pushBack("[export] interpreted unit " + u.name + " (" + String::number(uint64_t(rels.size())) + " source(s)" + (signing ? ", signed" : "") + ") -> " + item.path); }
             items.pushBack(std::move(item));
+            if (units) { units->pushBack(u.name.clone()); }
         }
         if (items.empty()) { return true; }
         const fs::path out = fs::u8path(assets.cStr()) / SCRIPT_PACK;
@@ -516,6 +518,7 @@ namespace yr::tool {
         if (cancelled(Step::PACK_STEPS)) { return; }
 
         // ---- 팩 단계(P4) ----
+        Array<String> scriptUnits;   // 해석 단위 팩에 쓴 단위(game.json "scripts")
         step_ = Step::PACK_STEPS;
         {
             String error;
@@ -523,7 +526,7 @@ namespace yr::tool {
             const String packTool = String((fs::u8path(plan.engineSource.cStr()) / "build" / "tools" / "yr_pack" / "bin" / "yr_pack.exe").u8string().c_str());
             const String outAssets((temp / "out" / "assets").u8string().c_str());
             bool ok = runPackSteps(plan.packSteps, plan.assets, outAssets, plan.backend, packTool, &log, &error);
-            ok = ok && writeScriptPack(plan.project, outAssets, plan.scriptKey, &log, &error);
+            ok = ok && writeScriptPack(plan.project, outAssets, plan.scriptKey, &log, &error, &scriptUnits);
             for (String& l : log) { say(std::move(l)); }
             if (!ok) {
                 finish(Step::PACK_STEPS, Result::FAILED, std::move(error));
@@ -574,7 +577,13 @@ namespace yr::tool {
                 finish(Step::ASSEMBLE, Result::FAILED, "cannot copy " + build_.detail());
                 return;
             }
-            const String game = Json{ { "name", plan.name.cStr() }, { "stage", plan.stage.cStr() }, { "backend", plan.backend.cStr() } }.dump(2) + "\n";
+            Json gameJson{ { "name", plan.name.cStr() }, { "stage", plan.stage.cStr() }, { "backend", plan.backend.cStr() } };
+            if (!scriptUnits.empty()) {
+                Json names = Json::array();
+                for (const String& n : scriptUnits) { names.pushBack(Json(n.cStr())); }
+                gameJson["scripts"] = std::move(names);
+            }
+            const String game = gameJson.dump(2) + "\n";
             if (!writeText(out / "game.json", game) || !writeText(out / MARKER, marker) || !writeText(temp / "symbols" / MARKER, marker)) {
                 finish(Step::ASSEMBLE, Result::FAILED, "cannot write game.json or " + String(MARKER));
                 return;

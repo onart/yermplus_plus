@@ -338,8 +338,8 @@ node SCRIPT_BUNDLE
 
 node SCRIPT_UNIT
   what  해석 단위 싣기(spec-51 JR5): ScriptRuntime(VM 하나·엔진 API·등록표)·ScriptUnit(원본·권한·컴파일한 모듈·부품마다 SoftManager·단위 메모리·위반 셈·단위 내림) — 해석 부품을 StageRegistry 에 등록(칸은 byOffset), 수명 훅(update·onReady·onDestroy)을 VM 으로 부름
-  needs CONTAINERS LOG SCRIPT_VM SCRIPT_COMPILER SCRIPT_BUNDLE SOFT_MANAGER STAGE GENERIC_UPDATE
-  file  src/script/yr_script_runtime.h src/script/yr_script_runtime.cpp
+  needs CONTAINERS LOG SCRIPT_VM SCRIPT_COMPILER SCRIPT_BUNDLE SOFT_MANAGER STAGE GENERIC_UPDATE FILE STORAGE
+  file  src/script/yr_script_runtime.h src/script/yr_script_runtime.cpp src/script/yr_script_pack_units.cpp
   test  unit/scriptunit unit/scriptdiff unit/scriptjail unit/scriptfuzz
   work  JR
 
@@ -1430,10 +1430,10 @@ node TOOL_EXPORT
 
 node TOOL_HOST
   what  게임 호스트(yerm_host: 툴이 띄우는 게임 실행, T5 — 툴의 뷰·장·프로젝트를 다시 씀. T8 내보낸 게임 exe 의 몸통이기도)
-  needs APP ENGINE_DLL TOOL_BASE TOOL_EDIT TOOL_PROJECT ASSET_MANAGER LIT_ASSET MESH_ASSET MODEL_ASSET PIPELINE_DESC TEXTURE_ASSET UI_CORE UI_RENDERER
+  needs APP ENGINE_DLL TOOL_BASE TOOL_EDIT TOOL_PROJECT ASSET_MANAGER LIT_ASSET MESH_ASSET MODEL_ASSET PIPELINE_DESC TEXTURE_ASSET UI_CORE UI_RENDERER SCRIPT_UNIT STORAGE
   file  tool/ouroboros/host/yr_host.h tool/ouroboros/host/yr_host.cpp
   test  tool/dynamic tool/export
-  work  C
+  work  C JR
 
 # ---------------------------------------------------------------- 외부(externals/) — 원본은 고치지 않음
 node GLFW

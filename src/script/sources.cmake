@@ -8,6 +8,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_api_core.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_bundle.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_script_pack_units.cpp
     # 구운 엔진 API 표(tools/yr_scripting --api 가 씀, spec-51 JR4)
     ${CMAKE_CURRENT_LIST_DIR}/gen/yr_script_api_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/gen/yr_script_api_log.cpp

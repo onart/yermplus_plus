@@ -369,8 +369,10 @@ int main() {
         fs::create_directories(out, ec);
         yr::Array<String> log;
         String error;
-        CHECK(ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), String(), &log, &error));
+        yr::Array<String> written;
+        CHECK(ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(out), String(), &log, &error, &written));
         if (!error.empty()) { std::printf("  %s\n", error.cStr()); }
+        CHECK(written.size() == 1 && written[0] == "Mods");   // game.json "scripts"(JR6d) — 프로젝트의 이름 그대로
         CHECK(log.size() == 1 && log[0].view().find(StringView("scripts/mods.yrscript")) != String::NPOS);
         const fs::path packPath = out / ExportChain::SCRIPT_PACK;
         CHECK(fs::is_regular_file(packPath, ec) && ExportChain::checkPack(u8(packPath), &error));

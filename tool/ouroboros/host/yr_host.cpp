@@ -24,6 +24,8 @@
 #include "../../../src/platform/yr_file.h"
 #include "../../../src/scene/yr_lit_asset.h"
 #include "../../../src/scene/yr_stage_scene2d.h"
+#include "../../../src/script/yr_script_runtime.h"
+#include "../../../src/platform/yr_storage.h"
 #include "../../../src/font/yr_font_asset.h"
 #include "../../../src/ui/yr_ui_draw_list.h"
 #include "../../../src/ui/yr_ui_renderer.h"
@@ -57,6 +59,8 @@ namespace yr::tool {
             String project, stage, game, capture, error;
             /// 내보낸 꼴(T8): game.json 의 이름과 exe 옆 assets/.
             String name, assets;
+            /// 내보낸 꼴: game.json "scripts"(해석 단위 이름 — Export 가 팩에 쓴 것, spec-51 JR6d).
+            Array<String> scripts;
             uint32_t frames = 0, width = 1280, height = 720;
             bool hidden = false;
         };
@@ -72,8 +76,9 @@ namespace yr::tool {
             ~HostApp() override {
                 if (present) { present->setRecorder(nullptr); }
                 present.reset();
-                // 장(엔티티·등록표)을 먼저, 그다음 씬·보기. 게임 DLL 은 내리지 않음(머리말)
+                // 장(엔티티·등록표)을 먼저, 그다음 해석 단위(부품 저장소 — 등록표·장보다 오래), 씬·보기. 게임 DLL 은 내리지 않음(머리말)
                 doc.reset();
+                scripts.reset();
                 retired.clear();
                 view.reset();
             }
@@ -231,6 +236,49 @@ namespace yr::tool {
                 if (!doc->create(&view->scene(), &view->scene2d(), &view->sprite(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }
                 doc->setAssetsDir(project.assetsPath());
 #endif
+                // 해석 단위(spec-51 JR6d) — 장을 열기 전에 부품을 등록. 내보낸 꼴은 game.json "scripts" 의 이름으로 붙은 팩(setAssetsDir 가
+                // 붙인 assets/scripts.yrpack)에서(캐시는 앱 쓰기 폴더 CACHE), 툴의 실행은 프로젝트의 해석 단위 폴더 원본에서(Export 와 같은 차례).
+                // 권한: 견본 호스트는 모두 「모드」 표(게임마다 단위별로 정할 자리는 남은 것). 못 실은 단위는 진단을 로그에 남기고 장은 그대로 엶.
+                {
+                    uint32_t moduleCount = 0;
+                    const ScriptApiModule* const* modules = scriptApiModules(&moduleCount);
+                    scripts = makeUnique<ScriptRuntime>(doc->registry(), modules, moduleCount);
+                    const ScriptPermissions perm = ScriptPermissions::modded();
+#ifdef YR_EXPORT_GAME
+                    Array<ScriptPackUnit> units;
+                    for (const String& n : gArgs.scripts) { units.pushBack(ScriptPackUnit{ n.view(), &perm }); }
+                    const uint32_t loaded = scripts->loadPackUnits(units.data(), uint32_t(units.size()), storageFolder(StorageKind::CACHE).view());
+                    if (!units.empty()) { LOGWITH("[host] script units", loaded, "of", units.size()); }
+#else
+                    uint32_t loaded = 0, total = 0;
+                    for (const Project::Unit& pu : project.units) {
+                        if (!pu.interpreted) { continue; }
+                        ++total;
+                        namespace fs = std::filesystem;
+                        std::error_code ec;
+                        const fs::path folder = fs::u8path(project.folder.cStr()) / fs::u8path(pu.folder.cStr());
+                        Array<String> rels;
+                        for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+                            if (it->is_regular_file(ec) && it->path().extension() == ".yrs") {
+                                rels.pushBack(String(it->path().lexically_relative(folder).generic_u8string().c_str()));
+                            }
+                        }
+                        // 글자 차례(바이트 — Export 의 묶음과 같은 원본 해시)
+                        for (size_t i = 1; i < rels.size(); i++) {
+                            for (size_t k = i; k > 0 && std::strcmp(rels[k].cStr(), rels[k - 1].cStr()) < 0; k--) { String t = std::move(rels[k]); rels[k] = std::move(rels[k - 1]); rels[k - 1] = std::move(t); }
+                        }
+                        ScriptUnit* u = scripts->addUnit(pu.name.view(), perm);
+                        for (const String& rel : rels) {
+                            std::ifstream in(folder / fs::u8path(rel.cStr()), std::ios::binary);
+                            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                            u->addSource(rel.view(), StringView(text.data(), text.size()));
+                        }
+                        if (scripts->load(u)) { ++loaded; }
+                        else { for (const String& d : u->diagnostics()) { LOGERROR("[host] script unit", pu.name, d); } }
+                    }
+                    if (total) { LOGWITH("[host] script units", loaded, "of", total); }
+#endif
+                }
                 String error;
                 if (!doc->open(gArgs.stage, &error)) {
                     LOGERROR("[host] stage", gArgs.stage, error);
@@ -260,6 +308,8 @@ namespace yr::tool {
             UniquePtr<AssetManager> assets;
             AssetRef<PipelineDescriptor> litDescriptor;
             UniquePtr<StageView> view;
+            /// 해석 단위(doc 의 등록표에 부품을 올림 — 장보다 오래 삶, 소멸자가 doc 다음에 지움).
+            UniquePtr<ScriptRuntime> scripts;
             UniquePtr<StageDoc> doc;
             UniquePtr<PresentGraph> present;
             Array<Pair<uint32_t, UniquePtr<PassGraph>>> retired;
@@ -334,6 +384,10 @@ namespace yr::tool {
             else {
                 a.name = j["name"].asString();
                 a.stage = j["stage"].asString();
+                if (j.contains("scripts") && j["scripts"].isArray()) {
+                    const Json& names = j["scripts"];
+                    for (size_t k = 0; k < names.size(); k++) { if (names.at(k).isString()) { a.scripts.pushBack(String(names.at(k).asString())); } }
+                }
                 a.assets = String((folder / "assets").u8string().c_str());
             }
         }

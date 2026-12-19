@@ -17,6 +17,9 @@
 //   ⑨ 서명(JR5d): Monocypher 가 RFC 8032 시험 1 과 같음, sign → write → read → verify 왕복, 다른 키·서명·머리·경로·글 한 바이트 변조는
 //      verify 거부, add 하면 서명 빠짐, 권한 표 signers 가 있으면 서명 맞는 묶음만 실림(서명 없음·다른 키·addSource 원본은 load 거부 —
 //      맞는 캐시가 있어도), 키 여럿이면 어느 것이든, signers 없으면 서명 묶음도 그냥 실림.
+//   ⑩ 팩 도움 함수(JR6d): 메모리 팩(SCRIPT 셋 — 단위 묶음·깨진 묶음·서명 묶음)을 붙여 loadPackUnits — 이름은 ASCII 소문자로 팩 자리,
+//      실은 수·등록, 없는 단위·깨진 묶음은 그 단위만 건너뜀(FAILURE 로그), 캐시 폴더에 <이름>.yrscache 를 쓰고 새 런타임은 그 캐시로
+//      (fromCache), 캐시가 깨지면 조용히 다시 컴파일해 고쳐 씀, 빈 폴더 글이면 캐시 없이, signers 가 있으면 서명 묶음만.
 // 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
 
 #include "../../../src/script/yr_script_runtime.h"
@@ -24,6 +27,9 @@
 #include "../../../src/core/yr_stage.h"
 #include "../../../src/core/yr_update.h"
 #include "../../../src/core/yr_log.h"
+#include "../../../src/core/yr_pack_format.h"
+#include "../../../src/platform/yr_file.h"
+#include "../../../src/platform/yr_storage.h"
 
 #include <monocypher/monocypher-ed25519.h>
 
@@ -31,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 using namespace yr;
 
@@ -1064,6 +1071,155 @@ static void testSigning() {
     }
 }
 
+// ---------------------------------------------------------------- ⑩ 팩 도움 함수
+
+static Array<String> g_packLog;
+static void packSink(LogLevel level, const char* line, size_t length, void*) {
+    if (level == LogLevel::FAILURE) { g_packLog.pushBack(String(StringView(line, length))); }
+}
+static bool packLogHas(const char* what) {
+    for (const String& l : g_packLog) { if (l.view().contains(StringView(what))) { return true; } }
+    return false;
+}
+
+/// 메모리 팩(Export 의 writeScriptPack 과 같은 꼴 — 묶음 하나·영역 하나·압축 없음). attachAssetPack 이 복사하지 않아 프로그램 끝까지 둠.
+static Array<uint8_t> g_pack;
+
+static void testPackUnits() {
+    std::printf("  pack units\n");
+    uint8_t seed[ScriptBundle::SEED_SIZE];
+    for (uint32_t i = 0; i < ScriptBundle::SEED_SIZE; i++) { seed[i] = uint8_t(i * 11 + 3); }
+    struct Item { const char* path; Array<uint8_t> bytes; };
+    Item items[3];   // 경로 차례(팩 표는 경로 차례여야 붙음)
+    {
+        ScriptBundle b;
+        b.add("count.yrs", COUNT);
+        items[1].path = "scripts/mods.yrscript";
+        b.write(&items[1].bytes);
+        items[0].path = "scripts/broken.yrscript";
+        for (uint32_t i = 0; i < 24; i++) { items[0].bytes.pushBack(uint8_t(i * 37)); }
+        ScriptBundle s;
+        s.add("signed.yrs", "namespace sg;\npart Signed {\n    int32_t k = 1;\n}\n");
+        s.sign(seed);
+        items[2].path = "scripts/signed.yrscript";
+        s.write(&items[2].bytes);
+    }
+    Array<uint8_t> paths, region;
+    const char bundleName[] = "scripts";
+    for (size_t i = 0; i < sizeof(bundleName); i++) { paths.pushBack(uint8_t(bundleName[i])); }
+    PackEntry entries[3] = {};
+    for (uint32_t i = 0; i < 3; i++) {
+        entries[i].type = AssetType::SCRIPT;
+        entries[i].pathOffset = uint32_t(paths.size());
+        entries[i].pathLength = uint32_t(std::strlen(items[i].path));
+        while (region.size() % 8) { region.pushBack(0); }
+        entries[i].offset = region.size();
+        entries[i].size = items[i].bytes.size();
+        for (const char* c = items[i].path; *c; c++) { paths.pushBack(uint8_t(*c)); }
+        paths.pushBack(0);
+        for (uint8_t v : items[i].bytes) { region.pushBack(v); }
+    }
+    PackFileHeader h{};
+    h.magic = PACK_FILE_MAGIC;
+    h.version = PACK_FILE_VERSION;
+    h.bundleCount = 1;
+    h.regionCount = 1;
+    h.entryCount = 3;
+    h.pathBytes = uint32_t(paths.size());
+    const size_t tableEnd = sizeof(h) + sizeof(PackBundle) + sizeof(PackRegion) + sizeof(entries) + paths.size();
+    const size_t regionOffset = (tableEnd + 7) & ~size_t(7);
+    h.fileSize = regionOffset + region.size();
+    const PackBundle pb{ 0, uint32_t(sizeof(bundleName) - 1), 0, 1 };
+    PackRegion pr{};
+    pr.codec = PackCodec::NONE;
+    pr.offset = regionOffset;
+    pr.storedSize = region.size();
+    pr.rawSize = region.size();
+    g_pack.assign(size_t(h.fileSize), 0);
+    uint8_t* w = g_pack.data();
+    std::memcpy(w, &h, sizeof(h)); w += sizeof(h);
+    std::memcpy(w, &pb, sizeof(pb)); w += sizeof(pb);
+    std::memcpy(w, &pr, sizeof(pr)); w += sizeof(pr);
+    std::memcpy(w, entries, sizeof(entries)); w += sizeof(entries);
+    std::memcpy(w, paths.data(), paths.size());
+    std::memcpy(g_pack.data() + regionOffset, region.data(), region.size());
+    CHECK(attachAssetPack(g_pack.data(), g_pack.size()));
+
+    // 캐시 폴더: 이 시험만의 자리(임시 폴더 아래, 끝에 / — 앱은 storageFolder(CACHE) 를 줌). writeFileAtomic 은 폴더를 만들지 않아 시험이 만듦.
+    std::error_code ec;
+    const std::filesystem::path cacheFolder = std::filesystem::temp_directory_path(ec) / "yr_scriptunit_pack";
+    std::filesystem::remove_all(cacheFolder, ec);
+    std::filesystem::create_directories(cacheFolder, ec);
+    const String cacheDir = String(cacheFolder.generic_u8string().c_str()) + "/";
+    const String cacheFile = cacheDir + "mods.yrscache";
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(packSink, nullptr, &prevUser);
+    const ScriptPermissions mods = ScriptPermissions::modded();
+    ScriptPermissions needSigned = ScriptPermissions::modded();
+    needSigned.signers.pushBack(ScriptBundle::publicKey(seed));
+
+    // 첫 싣기: Mods(대문자 → 팩 자리 소문자)는 실리고 캐시를 씀, 없는 단위·깨진 묶음은 그 단위만 건너뜀
+    {
+        g_packLog.clear();
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        const ScriptPackUnit units[] = { { "missing", &mods }, { "Mods", &mods }, { "broken", &mods } };
+        CHECK(rt.loadPackUnits(units, 3, cacheDir.view()) == 1);
+        CHECK(reg.find("Count") != nullptr && rt.unitCount() == 3);
+        CHECK(rt.unitCount() == 3 && rt.unitAt(1)->loaded() && !rt.unitAt(1)->fromCache() && !rt.unitAt(0)->loaded() && !rt.unitAt(2)->loaded());
+        CHECK(packLogHas("'missing': not in the attached packs (scripts/missing.yrscript)") && packLogHas("'broken':"));
+        Array<uint8_t> cache;
+        CHECK(readFile(cacheFile.cStr(), &cache) && !cache.empty());
+        reap();
+    }
+    // 새 런타임: 캐시로(컴파일 없이)
+    {
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        const ScriptPackUnit units[] = { { "mods", &mods } };
+        CHECK(rt.loadPackUnits(units, 1, cacheDir.view()) == 1 && rt.unitAt(0)->fromCache() && reg.find("Count"));
+        reap();
+    }
+    // 깨진 캐시: 조용히 다시 컴파일하고 고쳐 씀
+    {
+        Array<uint8_t> cache;
+        CHECK(readFile(cacheFile.cStr(), &cache) && cache.size() > 40);
+        if (cache.size() > 40) { cache[40] ^= 0x5a; }
+        CHECK(writeFileAtomic(cacheFile.cStr(), cache.data(), cache.size()));
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        const ScriptPackUnit units[] = { { "mods", &mods } };
+        CHECK(rt.loadPackUnits(units, 1, cacheDir.view()) == 1 && !rt.unitAt(0)->fromCache());
+        StageRegistry reg2;
+        ScriptRuntime rt2(reg2, MODULES, MODULE_COUNT);
+        CHECK(rt2.loadPackUnits(units, 1, cacheDir.view()) == 1 && rt2.unitAt(0)->fromCache());
+        reap();
+    }
+    // 빈 폴더 글: 캐시 없이(파일을 읽거나 쓰지 않음)
+    {
+        CHECK(removeFile(cacheFile.cStr()));
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        const ScriptPackUnit units[] = { { "mods", &mods } };
+        CHECK(rt.loadPackUnits(units, 1) == 1 && !rt.unitAt(0)->fromCache());
+        Array<uint8_t> none;
+        CHECK(!readFile(cacheFile.cStr(), &none));
+        reap();
+    }
+    // signers: 서명 없는 mods 는 거부, 서명 맞는 signed 는 실림
+    {
+        g_packLog.clear();
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        const ScriptPackUnit units[] = { { "mods", &needSigned }, { "signed", &needSigned } };
+        CHECK(rt.loadPackUnits(units, 2) == 1 && !reg.find("Count") && reg.find("Signed"));
+        CHECK(packLogHas("'mods':"));
+        reap();
+    }
+    setLogSink(prev, prevUser);
+    std::filesystem::remove_all(cacheFolder, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("unit/scriptunit\n");
@@ -1079,6 +1235,7 @@ int main() {
     }
     testDelivery();
     testSigning();
+    testPackUnits();
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

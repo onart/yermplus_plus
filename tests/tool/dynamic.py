@@ -14,7 +14,8 @@ and Visual Studio (vswhere) for the game builds. On copies of tests/tool/sample_
   5. Run (F5) starts yerm_host_<b> as the tool's child; Stop (Shift+F5) ends it and removes its DLL copy folder
   6. a syntax error in the game code -> Build -> notice "Build failed (see log)", the old DLL stays loaded
   7. a tool with settings "visualStudio" pointing nowhere -> Build -> notice "Visual Studio not found (...)"
-  8. the host alone: --frames 30 --hidden -> exit 0, "[host] stage ... nodes 11", "[host] frames 30 done"
+  8. the host alone: --frames 30 --hidden -> exit 0, "[host] stage ... nodes 12", "[host] frames 30 done", the interpreted unit mods
+     loaded from its folder ("[host] script units 1 of 1" — spec-51 JR6d)
   9. after the tools stop: no pipe, no host process; the next tool start sweeps the DLL copy folders of ended processes
 
   python tests/tool/dynamic.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12 | --all]
@@ -330,7 +331,8 @@ def run_backend(static_exe, dyn_dir, backend, config, lock_cmp, vs):
         r = subprocess.run([host, sg_dyn, "--stage", "stages/demo.yrstage", "--game", dll, "--frames", "30", "--hidden"], capture_output=True, timeout=120, env=env)
         log = (r.stdout + r.stderr).decode("utf-8", "replace")
         check(r.returncode == 0, tag + "host exit %d" % r.returncode)
-        check("[host] stage stages/demo.yrstage nodes 11" in log and "[host] frames 30 done" in log, tag + "host log")
+        check("[host] stage stages/demo.yrstage nodes 12" in log and "[host] frames 30 done" in log, tag + "host log")
+        check("[host] script units 1 of 1" in log and "unknown part" not in log, tag + "host loaded the interpreted unit mods")
         check("[host] game dll loaded" in log, tag + "host loaded the game dll")
 
         # ---- 9 sweep: the next start removes the copy folders of ended processes ----

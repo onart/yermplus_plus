@@ -99,6 +99,8 @@ namespace yr::tool {
 
         Stage& stage() noexcept { return stage_; }
         const StageRegistry& registry() const noexcept { return registry_; }
+        /// 등록표에 더 올릴 때(해석 단위 — ScriptRuntime 이 부품을 등록, spec-51 JR6d). 장을 열기 전에.
+        StageRegistry& registry() noexcept { return registry_; }
         AssetManager* assets() noexcept { return manager_; }
         History& history() noexcept { return history_; }
 
