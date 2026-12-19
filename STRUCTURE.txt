@@ -300,6 +300,13 @@ node FILE
   file  src/platform/yr_file.h src/platform/yr_file.cpp src/platform/yr_file_internal.h src/platform/yr_file_std.cpp
   work  CORE K
 
+node STORAGE
+  what  앱 쓰기 폴더 셋(StorageKind SETTINGS·DATA·CACHE, storageFolder)·원자 파일 쓰기(writeFileAtomic)·readFile·removeFile·web IDBFS 와 시작 순서의 저장소 준비(spec-55 ST1)
+  needs LOG MUTEX TEXT_CONVERT CONTAINERS WINDOW
+  file  src/platform/yr_storage.h src/platform/yr_storage.cpp
+  test  unit/storage
+  work  ST
+
 node FILE_ANDROID
   what  android 파일 읽기(AAssetManager 를 앱 창 쪽에서 얻음)
   needs FILE WINDOW LOG
@@ -350,9 +357,9 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP APP_ENTRY
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP APP_ENTRY STORAGE
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
-  work  CORE C
+  work  CORE C ST
 
 node APP_ENTRY
   what  바깥 앱 들머리(spec-50 SM): 앱 리포가 엔진을 서브모듈로 물고 yr_add_app(cmake/YrApp.cmake)으로 만든 앱이 정의하는 yr::app::windowOptions·start·exitCode

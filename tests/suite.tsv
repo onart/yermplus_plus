@@ -146,6 +146,7 @@ gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	-	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
 gpu	probeconv	-	1752	0	0	0	-	-	slow	끝에서 판정, d3d11·gl3 는 UNSUPPORTED 길
 gpu	probeperf	-	300	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
+unit	storage	-	-	-	-	-	-	-	-	앱 쓰기 폴더 셋(YR_STORAGE_ROOT 로 바꾼 위치)·원자 쓰기(바꿔 치기 전 멈춤 → 옛 파일 그대로)·왕복·한글 이름·없는 파일·네 스레드 찢김 없음(spec-55 ST1)
 unit	bigint	-	-	-	-	-	-	-	-	-
 unit	spriteanim	-	-	-	-	-	-	-	-	시트·컷 애니메이션 읽기·묶기와 재생기(spec-31 OS1c, GPU 없음)
 unit	camera2d	-	-	-	-	-	-	-	-	2D 카메라 보조: 따라가기·데드존·반감기·경계·흔들기·픽셀 맞춤(spec-31 OS1e, GPU 없음)

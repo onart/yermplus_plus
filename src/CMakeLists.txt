@@ -78,7 +78,8 @@ else()
     set(YR_PLATFORM_LINK glfw)
     if(YR_PLATFORM STREQUAL "windows")
         # 손조합 창의 IME 문맥 떼기(ImmAssociateContextEx), 파일 고르기 대화상자(GetOpenFileNameW) — platform/yr_gui_pc.cpp
-        list(APPEND YR_PLATFORM_LINK imm32 comdlg32)
+        # 앱 쓰기 폴더(SHGetKnownFolderPath·CoTaskMemFree) — platform/yr_storage.cpp(spec-55 ST)
+        list(APPEND YR_PLATFORM_LINK imm32 comdlg32 shell32 ole32)
     endif()
 endif()
 # 오디오(miniaudio)는 전 플랫폼 공통입니다.

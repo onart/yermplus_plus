@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=4b79b809d378bba5a258a7775c05d551f0fc96eb	commit=af0435696bdd740c748c2f732e83121367c44a44
-# dirty=1	date=2026-12-19T13:29:32
+# testrec_trust=1	platform=win	tree=c9160fe458893a969b76e9c912614fbe973a76fe	commit=204fa1a0290d954163f8495351115cb7f9432e9b
+# dirty=1	date=2026-12-19T14:04:56
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
 gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 12
@@ -113,8 +113,8 @@ gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
 gpu/mesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
-gpu/gltfimport	stale	e95fe9861ff9	af0435696bdd+	2026-12-19	-	감사: 구조는 믿음, 커버리지는 닿음 — A 없음
-gpu/mesh_gltf	ran	4b79b809d378	af0435696bdd+	2026-12-19	-	이 트리에서 돎
+gpu/gltfimport	deferred	e95fe9861ff9	af0435696bdd+	2026-12-19	204fa1a0290d+	BUILD 변경 ← cmake/YrApp.cmake cmake/YrBackend.cmake src/CMakeLists.txt (유예 커밋 204fa1a0290d+)
+gpu/mesh_gltf	deferred	4b79b809d378	af0435696bdd+	2026-12-19	204fa1a0290d+	BUILD 변경 ← cmake/YrApp.cmake cmake/YrBackend.cmake src/CMakeLists.txt (유예 커밋 204fa1a0290d+)
 gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 9
 gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
 gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 7
@@ -129,6 +129,7 @@ gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← sr
 gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
 gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 11
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
+unit/storage	ran	c9160fe45889	204fa1a0290d+	2026-12-19	-	이 트리에서 돎
 unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
 unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 1
@@ -182,7 +183,7 @@ unit/syntax	deferred	33cc1cdbd87c	29386933b9ef+	2026-12-09	8a93939db056+	BUILD �
 unit/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	지난 기록이 통과 아님
 unit/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
 unit/inputbehavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
-unit/debugparam	deferred	16b908c65031	2357f78c4407	2026-12-15	af0435696bdd+	BUILD 변경 ← CMakeLists.txt cmake/YrExternals.cmake cmake/YrMsvcDeps.cmake (유예 커밋 af0435696bdd+)
+unit/debugparam	deferred	16b908c65031	2357f78c4407	2026-12-15	af0435696bdd+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 af0435696bdd+)
 unit/updateprofile	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AUDIO ← src/audio/yr_audio.cpp 외 8

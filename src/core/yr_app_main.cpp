@@ -1,6 +1,7 @@
 #include "yr_app.h"
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
+#include "../platform/yr_storage.h"
 #include <cstdlib>
 #include <cstring>
 #ifdef YR_GPU_TEST
@@ -69,6 +70,15 @@ namespace yr {
         }
 #endif
         if (!startApp(options)) { return 1; }
+        // 저장소 준비(spec-55 ST1) 뒤에 앱 start. web 은 IDBFS 첫 읽기가 끝난 나중 프레임에(그동안 루프는 빈 프레임), 다른 플랫폼은 바로.
+        static int startArgc = 0;
+        static char** startArgv = nullptr;
+        startArgc = argc;
+        startArgv = argv;
+        detail::prepareStorage([] {
+            const int argc = startArgc;
+            char** const argv = startArgv;
+            (void)argc; (void)argv;
 #ifdef YR_GPU_TEST
         GpuTest::start(argc, argv);   // 시험 틀: 블록을 돌리고 끝나면 창을 닫음
 #elif defined(YR_TOOL)
@@ -86,6 +96,10 @@ namespace yr {
 #elif defined(YR_APP)
         app::start(argc, argv);
 #endif
+#if defined(YR_PLATFORM_WEB)
+            wake();   // 대기 꼴 루프(spec-49)가 잠들어 있어도 web 에서 늦게 시작한 앱이 첫 프레임을 받게
+#endif
+        });
         boot();
 
 #ifdef YR_GPU_TEST
