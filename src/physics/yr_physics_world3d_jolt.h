@@ -16,6 +16,7 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -45,6 +46,9 @@ namespace yr {
     inline JPH::BodyID bodyIdOf(const RigidBody3D& body) noexcept { return JPH::BodyID(body.handle()); }
     /// 모양 부품의 Jolt 모양(제 원점, 아직 없으면 nullptr).
     inline const JPH::Shape* shapeOf(const Collider3DBase& collider) noexcept { return static_cast<const JPH::Shape*>(collider.handle()); }
+    /// 캐릭터 부품의 CharacterVirtual(아직 없으면 nullptr). 위치·속도는 우리 층이 스텝마다 고쳐 씁니다(SetListener·
+    /// SetCharacterVsCharacterCollision 은 바꾸지 마십시오).
+    inline JPH::CharacterVirtual* characterOf(const CharacterController3D& c) noexcept { return static_cast<JPH::CharacterVirtual*>(c.handle()); }
     /// 이벤트의 두 모양·질의 결과의 몸.
     inline JPH::BodyID bodyIdOf(const PhysicsHit3D& hit) noexcept { return bodyIdOfShape(hit.shape); }
 

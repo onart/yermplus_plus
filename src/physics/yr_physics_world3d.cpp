@@ -38,12 +38,16 @@
 #include <cstdarg>
 #include <cstdio>
 
-// 3D 물리 맥락의 월드·레코드·스텝·질의·이벤트·디버그 그리기(spec-59 PJ2). 부품 등록은 yr_physics_parts3d.cpp.
+// 3D 물리 맥락의 월드·레코드·스텝·질의·이벤트·디버그 그리기(spec-59 PJ2), 발판·캐릭터(PJ4). 부품 등록은 yr_physics_parts3d.cpp.
 
 namespace yr {
 
     static_assert(int(RigidBody3DType::STATIC) == int(JPH::EMotionType::Static) && int(RigidBody3DType::KINEMATIC) == int(JPH::EMotionType::Kinematic) &&
                   int(RigidBody3DType::DYNAMIC) == int(JPH::EMotionType::Dynamic), "몸 종류 차례가 Jolt 와 같아야 함");
+    static_assert(int(CharacterGround3D::ON_GROUND) == int(JPH::CharacterBase::EGroundState::OnGround) &&
+                  int(CharacterGround3D::ON_STEEP_GROUND) == int(JPH::CharacterBase::EGroundState::OnSteepGround) &&
+                  int(CharacterGround3D::NOT_SUPPORTED) == int(JPH::CharacterBase::EGroundState::NotSupported) &&
+                  int(CharacterGround3D::IN_AIR) == int(JPH::CharacterBase::EGroundState::InAir), "땅 상태 차례가 Jolt 와 같아야 함");
 #ifdef JPH_DOUBLE_PRECISION
     static_assert(false, "Jolt 는 단정밀도로 짓습니다(DOUBLE_PRECISION 끔)");
 #endif
@@ -149,12 +153,7 @@ namespace yr {
         }
         vec3 apply(const float r[12], const vec3& p) { return linear(r, p) + vec3(r[9], r[10], r[11]); }
 
-        void eraseFrom(Array<Shape3DRec*>& a, const Shape3DRec* p) {
-            for (size_t i = 0; i < a.size(); ++i) {
-                if (a[i] == p) { a.erase(a.begin() + i); return; }
-            }
-        }
-        void eraseFrom(Array<Body3DRec*>& a, const Body3DRec* p) {
+        template<class T, class U> void eraseFrom(Array<T*>& a, const U* p) {
             for (size_t i = 0; i < a.size(); ++i) {
                 if (a[i] == p) { a.erase(a.begin() + i); return; }
             }
@@ -168,6 +167,23 @@ namespace yr {
         void releaseShape(void*& shape) {
             if (shape) { static_cast<JPH::Shape*>(shape)->Release(); }
             shape = nullptr;
+        }
+
+        /// oneWay 앞쪽 판정(45°).
+        constexpr float ONE_WAY_COS = 0.70710678f;
+        /// 캐릭터가 접촉을 찾는 거리(Jolt CharacterVirtualSettings 기본 mPredictiveContactDistance 0.1 + mCharacterPadding 0.02 — 바꾸지 않음).
+        constexpr float CHARACTER_REACH = 0.12f;
+        bool hasOneWay(const Shape3DRec* s) { return s && (s->oneWayWorld.x != 0.0f || s->oneWayWorld.y != 0.0f || s->oneWayWorld.z != 0.0f); }
+        bool isZero(const vec3& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; }
+        /// 이 모양이 붙은 몸·캐릭터의 스텝 이동 어림.
+        float travelOf(const Shape3DRec* s) {
+            if (!s) { return 0.0f; }
+            if (s->body) { return s->body->stepTravel; }
+            return s->character ? s->character->stepTravel : 0.0f;
+        }
+        /// 발판이 닿은 상대의 열쇠(우리 모양이면 그 레코드 — 메시 삼각형이 바뀌어도 같음, 아니면 몸·모양 날값).
+        uint64_t touchOther(const Shape3DRec* r, const JPH::BodyID& body, const JPH::SubShapeID& sub) {
+            return r ? uint64_t(uintptr_t(r)) : shapeKeyOf(body, sub);
         }
 
         /// 모양 짝의 열쇠(몸·모양 둘씩).
@@ -184,6 +200,24 @@ namespace yr {
             return PairKey{ p.GetBody1ID().GetIndexAndSequenceNumber(), p.GetSubShapeID1().GetValue(), p.GetBody2ID().GetIndexAndSequenceNumber(),
                             p.GetSubShapeID2().GetValue() };
         }
+        PairKey keyOf(const JPH::Body& b1, const JPH::Body& b2, const JPH::ContactManifold& m) {
+            return PairKey{ b1.GetID().GetIndexAndSequenceNumber(), m.mSubShapeID1.GetValue(), b2.GetID().GetIndexAndSequenceNumber(), m.mSubShapeID2.GetValue() };
+        }
+
+        /// oneWay 발판이 닿은 상대(발판 레코드, touchOther 값).
+        struct TouchKey {
+            const Shape3DRec* platform;
+            uint64_t other;
+            bool operator==(const TouchKey& o) const noexcept { return platform == o.platform && other == o.other; }
+        };
+        struct TouchKeyHash {
+            size_t operator()(const TouchKey& k) const noexcept { return detail::hashMix(uint64_t(uintptr_t(k.platform)) * 0x9E3779B97F4A7C15ull ^ k.other); }
+        };
+        /// Jolt 모양 짝 하나가 남긴 닿음(두 쪽이 다 oneWay 면 둘 — 아니면 b.platform 은 nullptr).
+        struct Touch {
+            TouchKey a;
+            TouchKey b;
+        };
 
         /// ObjectLayer 표의 한 줄(몸의 모양들 category·mask 의 합, 정지 = 정적 몸).
         struct LayerRow {
@@ -298,6 +332,45 @@ namespace yr {
         public:
             explicit Listener(Impl* impl) : impl(impl) {}
 
+            /// 한 방향 발판 거르기(축 8 — 새 접촉마다, 연속 충돌도). 몸 짝 캐시는 oneWay 몸에서 스텝마다 무효라 닿아 있는 짝도 매번 옴.
+            JPH::ValidateResult OnContactValidate(const JPH::Body& b1, const JPH::Body& b2, JPH::RVec3Arg, const JPH::CollideShapeResult& c) override {
+                const Shape3DRec* r1 = recOf(b1.GetShape()->GetSubShapeUserData(c.mSubShapeID1));
+                const Shape3DRec* r2 = recOf(b2.GetShape()->GetSubShapeUserData(c.mSubShapeID2));
+                const bool o1 = hasOneWay(r1), o2 = hasOneWay(r2);
+                if (!o1 && !o2) { return JPH::ValidateResult::AcceptContact; }
+                const vec3 n = fromJolt(c.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero()));   // 1 → 2(2 를 빼낼 쪽)
+                const float depth = c.mPenetrationDepth;
+                if (o1) {
+                    const uint64_t other = touchOther(r2, b2.GetID(), c.mSubShapeID2);
+                    if (impl->oneWayDrops(r1, r2 ? r2->body : nullptr, r2 ? r2->character : nullptr, n, depth, impl->touchCount.find(TouchKey{ r1, other }) != nullptr,
+                                          travelOf(r2))) {
+                        return JPH::ValidateResult::RejectContact;
+                    }
+                }
+                if (o2) {
+                    const uint64_t other = touchOther(r1, b1.GetID(), c.mSubShapeID1);
+                    if (impl->oneWayDrops(r2, r1 ? r1->body : nullptr, r1 ? r1->character : nullptr, vec3(-n.x, -n.y, -n.z), depth,
+                                          impl->touchCount.find(TouchKey{ r2, other }) != nullptr, travelOf(r1))) {
+                        return JPH::ValidateResult::RejectContact;
+                    }
+                }
+                return JPH::ValidateResult::AcceptContact;
+            }
+
+            /// 받은 접촉이 oneWay 발판에 닿음(다음 스텝의 깊이 면제 — 떨어질 때 OnContactRemoved 가 지움, 잠든 몸은 닿은 채 남음).
+            void touch(const JPH::Body& b1, const JPH::Body& b2, const JPH::ContactManifold& m, const Shape3DRec* r1, const Shape3DRec* r2) {
+                const bool o1 = hasOneWay(r1), o2 = hasOneWay(r2);
+                if (!o1 && !o2) { return; }
+                const PairKey key = keyOf(b1, b2, m);
+                if (impl->touchPairs.find(key)) { return; }
+                Touch t{ TouchKey{ nullptr, 0 }, TouchKey{ nullptr, 0 } };
+                if (o1) { t.a = TouchKey{ r1, touchOther(r2, b2.GetID(), m.mSubShapeID2) }; }
+                if (o2) { (o1 ? t.b : t.a) = TouchKey{ r2, touchOther(r1, b1.GetID(), m.mSubShapeID1) }; }
+                impl->touchPairs[key] = t;
+                ++impl->touchCount[t.a];
+                if (t.b.platform) { ++impl->touchCount[t.b]; }
+            }
+
             void settings(const JPH::Body& b1, const JPH::Body& b2, const JPH::ContactManifold& m, JPH::ContactSettings& s, const Shape3DRec* r1,
                           const Shape3DRec* r2) {
                 if ((r1 && r1->material.sensor) || (r2 && r2->material.sensor)) { s.mIsSensor = true; }
@@ -318,10 +391,10 @@ namespace yr {
                 const Shape3DRec* r1 = recOf(b1.GetShape()->GetSubShapeUserData(m.mSubShapeID1));
                 const Shape3DRec* r2 = recOf(b2.GetShape()->GetSubShapeUserData(m.mSubShapeID2));
                 settings(b1, b2, m, s, r1, r2);
+                touch(b1, b2, m, r1, r2);
                 if (!r1 || !r2) { return; }   // 우리 층이 만들지 않은 몸(Jolt 직접 길)
                 const bool sensor1 = r1->material.sensor, sensor2 = r2->material.sensor;
-                const PairKey key{ b1.GetID().GetIndexAndSequenceNumber(), m.mSubShapeID1.GetValue(), b2.GetID().GetIndexAndSequenceNumber(),
-                                   m.mSubShapeID2.GetValue() };
+                const PairKey key = keyOf(b1, b2, m);
                 if (sensor1 || sensor2) {
                     // 센서끼리는 감지하지 않음, 센서 쪽·상대 쪽이 다 sensorEvents 를 켜야 함
                     if ((sensor1 && sensor2) || !r1->material.sensorEvents || !r2->material.sensorEvents) { return; }
@@ -333,6 +406,7 @@ namespace yr {
                     impl->tracked[key] = Tracked{ e.a, e.b, true, swapped };
                     return;
                 }
+                if (r1->character || r2->character) { return; }   // 캐릭터 안쪽 몸: 몸 접촉 이벤트는 캐릭터 접촉에서(머리말 「캐릭터」)
                 const bool contact = r1->material.contactEvents || r2->material.contactEvents;
                 const bool hit = r1->material.hitEvents || r2->material.hitEvents;
                 if (!contact && !hit) { return; }
@@ -352,11 +426,15 @@ namespace yr {
             }
 
             void OnContactPersisted(const JPH::Body& b1, const JPH::Body& b2, const JPH::ContactManifold& m, JPH::ContactSettings& s) override {
-                settings(b1, b2, m, s, recOf(b1.GetShape()->GetSubShapeUserData(m.mSubShapeID1)), recOf(b2.GetShape()->GetSubShapeUserData(m.mSubShapeID2)));
+                const Shape3DRec* r1 = recOf(b1.GetShape()->GetSubShapeUserData(m.mSubShapeID1));
+                const Shape3DRec* r2 = recOf(b2.GetShape()->GetSubShapeUserData(m.mSubShapeID2));
+                settings(b1, b2, m, s, r1, r2);
+                touch(b1, b2, m, r1, r2);
             }
 
             void OnContactRemoved(const JPH::SubShapeIDPair& pair) override {
                 const PairKey key = keyOf(pair);
+                impl->untouch(key);
                 Tracked* t = impl->tracked.find(key);
                 if (!t) { return; }
                 RawEvent e{ t->sensor ? PhysicsEvent3DKind::SENSOR_END : PhysicsEvent3DKind::CONTACT_END,
@@ -390,6 +468,88 @@ namespace yr {
             return b;
         }
 
+        /// 캐릭터 접촉(축 7·8): 발판 거르기·다른 캐릭터의 안쪽 몸 무시·접촉 이벤트. 캐릭터 갱신(tick 스레드) 안에서 불림.
+        class CharacterListener final : public JPH::CharacterContactListener {
+        public:
+            explicit CharacterListener(Impl* impl) : impl(impl) {}
+
+            static detail::PhysicsCharacter3DRec* charOf(const JPH::CharacterVirtual* c) { return recOf(c->GetUserData() & ~OWN_BODY_TAG)->character; }
+            const Shape3DRec* recOfBody(const JPH::BodyID& id, const JPH::SubShapeID& sub) const {
+                JPH::BodyLockRead lock(impl->system.GetBodyLockInterfaceNoLock(), id);
+                return lock.Succeeded() ? recOf(lock.GetBody().GetShape()->GetSubShapeUserData(sub)) : nullptr;
+            }
+
+            bool OnContactValidate(const JPH::CharacterVirtual* character, const JPH::CharacterContact& c) override {
+                const Shape3DRec* r = recOfBody(c.mBodyB, c.mSubShapeIDB);
+                if (r && r->character) { return false; }   // 다른 캐릭터의 안쪽 몸(캐릭터끼리는 CharacterVsCharacterCollisionSimple)
+                // 센서 모양은 막지 않음(우리 센서는 모양마다라 Jolt 몸 센서 표식이 없음 — 감지는 안쪽 몸으로)
+                if (r && r->material.sensor) { return false; }
+                if (!hasOneWay(r)) { return true; }
+                const detail::PhysicsCharacter3DRec* me = charOf(character);
+                bool touched = false;
+                for (const Shape3DRec* t : me->touching) { touched = touched || t == r; }
+                // 법선은 상대 → 캐릭터(= 발판 → 상대), 거리 ≤ 0 이 닿음(음수만큼 침투)
+                return !impl->oneWayDrops(r, nullptr, me, fromJolt(c.mContactNormal), -c.mDistance, touched, me->stepTravel);
+            }
+
+            void OnContactAdded(const JPH::CharacterVirtual* character, const JPH::CharacterContact& c, JPH::CharacterContactSettings&) override {
+                const Shape3DRec* r = recOfBody(c.mBodyB, c.mSubShapeIDB);
+                if (!r || c.mIsSensorB || r->material.sensor) { return; }   // 센서 감지는 안쪽 몸으로
+                detail::PhysicsCharacter3DRec* me = charOf(character);
+                const bool contact = me->shape.material.contactEvents || r->material.contactEvents;
+                const bool hit = r->material.hitEvents;
+                if (!contact && !hit) { return; }
+                const JPH::Vec3 n = -c.mContactNormal;   // 캐릭터(A) → 상대(B)
+                const float speed = (character->GetLinearVelocity() - c.mLinearVelocity).Dot(n);
+                const JPH::BodyID inner = character->GetInnerBodyID();
+                Impl::RawEvent e{ PhysicsEvent3DKind::CONTACT_BEGIN, inner, c.mBodyB, JPH::SubShapeID(), c.mSubShapeIDB, &me->shape, r,
+                                  vec3(float(c.mPosition.GetX()), float(c.mPosition.GetY()), float(c.mPosition.GetZ())), fromJolt(n), speed };
+                if (contact) {
+                    impl->begins.pushBack(e);
+                    impl->tracked[PairKey{ inner.GetIndexAndSequenceNumber(), JPH::SubShapeID().GetValue(), c.mBodyB.GetIndexAndSequenceNumber(),
+                                           c.mSubShapeIDB.GetValue() }] = Impl::Tracked{ &me->shape, r, false, false };
+                }
+                if (hit && speed >= impl->hitThreshold) {
+                    e.kind = PhysicsEvent3DKind::HIT;
+                    impl->hits.pushBack(e);
+                }
+            }
+
+            void OnContactRemoved(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& sub) override {
+                const JPH::BodyID inner = character->GetInnerBodyID();
+                impl->trackedEnd(PairKey{ inner.GetIndexAndSequenceNumber(), JPH::SubShapeID().GetValue(), body.GetIndexAndSequenceNumber(), sub.GetValue() },
+                                 inner, body, JPH::SubShapeID(), sub);
+            }
+
+            /// 캐릭터끼리: ID 가 작은 쪽의 갱신만 남김(A = 작은 쪽).
+            void OnCharacterContactAdded(const JPH::CharacterVirtual* character, const JPH::CharacterContact& c, JPH::CharacterContactSettings&) override {
+                const JPH::CharacterVirtual* other = c.mCharacterB;
+                if (!other || !(character->GetID() < other->GetID())) { return; }
+                detail::PhysicsCharacter3DRec* me = charOf(character);
+                detail::PhysicsCharacter3DRec* you = charOf(other);
+                if (!me->shape.material.contactEvents && !you->shape.material.contactEvents) { return; }
+                const JPH::Vec3 n = -c.mContactNormal;
+                const float speed = (character->GetLinearVelocity() - other->GetLinearVelocity()).Dot(n);
+                impl->begins.pushBack(Impl::RawEvent{ PhysicsEvent3DKind::CONTACT_BEGIN, character->GetInnerBodyID(), other->GetInnerBodyID(), JPH::SubShapeID(),
+                                                      JPH::SubShapeID(), &me->shape, &you->shape,
+                                                      vec3(float(c.mPosition.GetX()), float(c.mPosition.GetY()), float(c.mPosition.GetZ())), fromJolt(n), speed });
+                impl->tracked[PairKey{ NO_BODY, character->GetID().GetValue(), NO_BODY, other->GetID().GetValue() }] = Impl::Tracked{ &me->shape, &you->shape, false, false };
+            }
+
+            void OnCharacterContactRemoved(const JPH::CharacterVirtual* character, const JPH::CharacterID& other, const JPH::SubShapeID&) override {
+                const PairKey key{ NO_BODY, character->GetID().GetValue(), NO_BODY, other.GetValue() };
+                // 상대의 안쪽 몸: 상대 캐릭터가 아직 있으면(지웠으면 forget 이 b 를 비움 — shapeB 는 빈 BodyID)
+                JPH::BodyID inner;
+                const Impl::Tracked* t = impl->tracked.find(key);
+                if (t && t->b && t->b->character && t->b->character->character) {
+                    inner = static_cast<const JPH::CharacterVirtual*>(t->b->character->character)->GetInnerBodyID();
+                }
+                impl->trackedEnd(key, character->GetInnerBodyID(), inner, JPH::SubShapeID(), JPH::SubShapeID());
+            }
+
+            Impl* impl;
+        };
+
         static float combineFriction(const JPH::Body& b1, const JPH::SubShapeID& s1, const JPH::Body& b2, const JPH::SubShapeID& s2) {
             const Shape3DRec* r1 = recOf(b1.GetShape()->GetSubShapeUserData(s1));
             const Shape3DRec* r2 = recOf(b2.GetShape()->GetSubShapeUserData(s2));
@@ -406,8 +566,10 @@ namespace yr {
         }
 
         explicit Impl(const Limits& limits)
-            : temp(limits.tempBytes), jobs(JPH::cMaxPhysicsJobs), bpLayers(&layers), objectVsBp(&layers), layerPairs(&layers), listener(this) {
+            : temp(limits.tempBytes), jobs(JPH::cMaxPhysicsJobs), bpLayers(&layers), objectVsBp(&layers), layerPairs(&layers), listener(this),
+              characterListener(this) {
             system.Init(limits.maxBodies, 0, limits.maxBodyPairs, limits.maxContactConstraints, bpLayers, objectVsBp, layerPairs);
+            speculative = system.GetPhysicsSettings().mSpeculativeContactDistance;
             system.SetContactListener(&listener);
             system.SetSimShapeFilter(&shapePairs);
             system.SetCombineFriction(&combineFriction);
@@ -424,12 +586,55 @@ namespace yr {
             return JPH::ObjectLayer(layers.size() - 1);
         }
 
-        /// 모양 레코드가 지워짐: 끝 이벤트를 기다리는 짝과 모은 날 이벤트에서 그 레코드를 비움(끝 이벤트는 valid 없이 나감).
+        /// 모양 레코드가 지워짐: 끝 이벤트를 기다리는 짝과 모은 날 이벤트에서 그 레코드를 비움(끝 이벤트는 valid 없이 나감), 발판 닿음에서 지움.
         void forget(const Shape3DRec* r) {
             for (auto& kv : tracked) {
                 if (kv.second.a == r) { kv.second.a = nullptr; }
                 if (kv.second.b == r) { kv.second.b = nullptr; }
             }
+            Array<PairKey> gone;
+            const uint64_t asOther = uint64_t(uintptr_t(r));
+            for (auto& kv : touchPairs) {
+                const Touch& t = kv.second;
+                if (t.a.platform == r || t.a.other == asOther || t.b.platform == r || (t.b.platform && t.b.other == asOther)) { gone.pushBack(kv.first); }
+            }
+            for (const PairKey& k : gone) { untouch(k); }
+            pools->characters.forEach([&](detail::PhysicsCharacter3DRec& c) { eraseFrom(c.touching, r); });
+        }
+
+        /// Jolt 모양 짝이 떨어짐: 발판 닿음 셈을 줄임.
+        void untouch(const PairKey& key) {
+            const Touch* t = touchPairs.find(key);
+            if (!t) { return; }
+            for (const TouchKey& k : { t->a, t->b }) {
+                if (!k.platform) { continue; }
+                uint32_t* n = touchCount.find(k);
+                if (n && --*n == 0) { touchCount.erase(k); }
+            }
+            touchPairs.erase(key);
+        }
+
+        /// 끝 이벤트(시작을 남긴 짝이면).
+        void trackedEnd(const PairKey& key, const JPH::BodyID& body1, const JPH::BodyID& body2, const JPH::SubShapeID& sub1, const JPH::SubShapeID& sub2) {
+            Tracked* t = tracked.find(key);
+            if (!t) { return; }
+            ends.pushBack(RawEvent{ PhysicsEvent3DKind::CONTACT_END, body1, body2, sub1, sub2, t->a, t->b, vec3(0, 0, 0), vec3(0, 0, 0), 0.0f });
+            tracked.erase(key);
+        }
+
+        /// platform(oneWay 모양)이 상대(몸 ownerBody 나 캐릭터 ownerChar 의 것)와의 접촉을 버려야 하는지. normal 은 발판 → 상대 단위 벡터,
+        /// depth 는 침투(양수 = 박힘), touched 는 지난 스텝 끝에 닿아 있었는지(그러면 깊이를 안 봄).
+        bool oneWayDrops(const Shape3DRec* platform, const detail::PhysicsBody3DRec* ownerBody, const detail::PhysicsCharacter3DRec* ownerChar, const vec3& normal,
+                         float depth, bool touched, float otherTravel) const {
+            if (ownerBody || ownerChar) {
+                for (const detail::PhysicsWorld3DPools::PassPair& p : pools->passPairs) {
+                    if (p.platform == platform && ((ownerBody && p.body == ownerBody) || (ownerChar && p.character == ownerChar))) { return true; }
+                }
+            }
+            if (normal.dot(platform->oneWayWorld) < ONE_WAY_COS) { return true; }
+            if (touched) { return false; }
+            const float travel = otherTravel + (platform->body ? platform->body->stepTravel : 0.0f);
+            return depth > speculative + travel;
         }
 
         JPH::TempAllocatorImpl temp;
@@ -440,11 +645,20 @@ namespace yr {
         LayerPairs layerPairs;
         ShapePairs shapePairs;
         Listener listener;
+        CharacterListener characterListener;
         JPH::PhysicsSystem system;
+        JPH::CharacterVsCharacterCollisionSimple characterPairs;
         float hitThreshold = 1.0f;
+        /// Jolt 투기 접촉 거리(oneWay 침투 허용의 바탕).
+        float speculative = 0.02f;
+        /// 맥락의 풀(passThrough 짝·캐릭터를 콜백이 읽음).
+        detail::PhysicsWorld3DPools* pools = nullptr;
 
         Array<RawEvent> begins, ends, hits, sensorBegins, sensorEnds;
         HashMap<PairKey, Tracked, PairKeyHash> tracked;
+        /// oneWay 발판 닿음: Jolt 모양 짝 → 닿음, (발판, 상대) → 짝 수.
+        HashMap<PairKey, Touch, PairKeyHash> touchPairs;
+        HashMap<TouchKey, uint32_t, TouchKeyHash> touchCount;
 
         UniquePtr<Stepper> stepper;
         UniquePtr<TickEnd> tickEnd;
@@ -515,7 +729,7 @@ namespace yr {
             const Shape3DRec* s = recOf(lock.GetBody().GetShape()->GetSubShapeUserData(sub));
             if (s) {
                 h->node = s->node;
-                h->body = s->body ? s->body->node : Entity(nullptr);
+                h->body = s->body ? s->body->node : (s->character ? s->node : Entity(nullptr));
             }
         }
 
@@ -575,6 +789,15 @@ namespace yr {
         }
     }
 
+    void detail::PhysicsWorld3DPools::dropPassPairs(const void* owner, const PhysicsShape3DRec* platform) {
+        for (size_t i = 0; i < passPairs.size();) {
+            const PassPair& p = passPairs[i];
+            const bool hit = (owner && (static_cast<const void*>(p.body) == owner || static_cast<const void*>(p.character) == owner)) || (platform && p.platform == platform);
+            if (hit) { passPairs.erase(passPairs.begin() + i); }
+            else { ++i; }
+        }
+    }
+
     void detail::PhysicsWorld3DPools::markDirty(PhysicsBody3DRec* body) {
         if (!body || body->dirty) { return; }
         body->dirty = true;
@@ -585,6 +808,7 @@ namespace yr {
         if (!pools) { return; }
         if (pending) { eraseFrom(pools->pendingShapes, this); }
         pools->invalidateEvents(node);
+        pools->dropPassPairs(nullptr, this);
         if (pools->world) {
             PhysicsWorld3D::Impl& w = *implOf(pools);
             w.forget(this);
@@ -600,6 +824,7 @@ namespace yr {
     detail::PhysicsBody3DRec::~PhysicsBody3DRec() {
         if (!pools) { return; }
         if (dirty) { eraseFrom(pools->dirtyBodies, this); }
+        pools->dropPassPairs(this, nullptr);
         if (transform) {
             PhysicsBody3DRec** f = pools->bodyByTransform.find(transformKey(transform));
             if (f && *f == this) { pools->bodyByTransform.erase(transformKey(transform)); }
@@ -618,12 +843,28 @@ namespace yr {
         if (pools->world) { destroyBody(*implOf(pools), id); }
     }
 
+    detail::PhysicsCharacter3DRec::~PhysicsCharacter3DRec() {
+        if (!pools) { return; }
+        if (pending) { eraseFrom(pools->pendingCharacters, this); }
+        pools->invalidateEvents(node);
+        pools->dropPassPairs(this, nullptr);
+        if (pools->world && character) {
+            PhysicsWorld3D::Impl& w = *implOf(pools);
+            w.forget(&shape);
+            auto* ch = static_cast<JPH::CharacterVirtual*>(character);
+            w.characterPairs.Remove(ch);
+            ch->Release();   // 안쪽 몸도 지움
+        }
+        character = nullptr;
+    }
+
     // ---------------------------------------------------------------- 맥락
 
     PhysicsWorld3D::PhysicsWorld3D(const Limits& limits) : pools(makeShared<detail::PhysicsWorld3DPools>()) {
         registerJolt();
         impl_ = makeUnique<Impl>(limits);
         impl_->system.SetGravity(toJolt(gravity_));
+        impl_->pools = pools.get();
         pools->world = impl_.get();
         impl_->stepper = makeUnique<Impl::Stepper>(this, period_);
         impl_->tickEnd = makeUnique<Impl::TickEnd>(this);
@@ -634,6 +875,18 @@ namespace yr {
         impl_->tickEnd.reset();
         if (draw_ && Impl::bridge().target == draw_) { Impl::bridge().target = nullptr; }
         // 레코드는 부품이 쥐고 더 살 수 있습니다: 월드를 지우기 전에 핸들을 비워 레코드 소멸자가 Jolt 를 부르지 않게 합니다(Jolt 모양 참조는 놓음).
+        pools->characters.forEach([&](detail::PhysicsCharacter3DRec& c) {
+            if (c.character) {
+                auto* ch = static_cast<JPH::CharacterVirtual*>(c.character);
+                impl_->characterPairs.Remove(ch);
+                ch->Release();
+            }
+            c.character = nullptr;
+            c.pending = false;
+            c.touching.clear();
+        });
+        pools->pendingCharacters.clear();
+        pools->passPairs.clear();
         JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
         pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
             if (b.id != NO_BODY) { bi.RemoveBody(JPH::BodyID(b.id)); bi.DestroyBody(JPH::BodyID(b.id)); }
@@ -707,6 +960,8 @@ namespace yr {
         s.steps = steps_;
         s.failures = failures_;
         s.layers = uint32_t(impl_->layers.size());
+        s.characters = pools->characters.size();
+        s.passPairs = uint32_t(pools->passPairs.size());
         return s;
     }
 
@@ -747,6 +1002,47 @@ namespace yr {
             b->dirty = false;
             buildBody(*b);
         }
+        Array<detail::PhysicsCharacter3DRec*> characters = std::move(pools->pendingCharacters);
+        pools->pendingCharacters = Array<detail::PhysicsCharacter3DRec*>();
+        for (detail::PhysicsCharacter3DRec* c : characters) {
+            c->pending = false;
+            if (!buildCharacter(*c)) { ++failures_; }
+        }
+    }
+
+    bool PhysicsWorld3D::buildCharacter(detail::PhysicsCharacter3DRec& c) {
+        Impl& w = *impl_;
+        // 발이 원점인 캡슐(안쪽 몸도 같은 모양 — 모양 사용자 값은 캐릭터의 모양 레코드)
+        JPH::Ref<JPH::Shape> capsule = new JPH::CapsuleShape(c.halfHeight, c.radius);
+        capsule->SetUserData(userDataOf(&c.shape));
+        JPH::RotatedTranslatedShapeSettings placed(JPH::Vec3(0.0f, c.halfHeight + c.radius, 0.0f), JPH::Quat::sIdentity(), capsule.GetPtr());
+        placed.mUserData = userDataOf(&c.shape);
+        const JPH::ShapeSettings::ShapeResult shape = placed.Create();
+        if (shape.HasError()) {
+            LOGWARN("[physics3d] character shape could not be built:", shape.GetError().c_str());
+            return false;
+        }
+        JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings();
+        settings->mShape = shape.Get();
+        settings->mInnerBodyShape = shape.Get();
+        settings->mInnerBodyLayer = w.layerOf(c.shape.material.category, c.shape.material.mask, false);
+        settings->mMaxSlopeAngle = c.maxSlope;
+        settings->mMass = c.mass;
+        settings->mMaxStrength = c.maxStrength;
+        settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -c.radius);   // 아래 반구의 닿음만 받쳐 줌
+        vec3 p;
+        quat q;
+        poseOf(c.transform, &p, &q);
+        auto* ch = new JPH::CharacterVirtual(settings, toR(p), JPH::Quat::sIdentity(), userDataOf(&c.shape) | OWN_BODY_TAG, &w.system);
+        ch->AddRef();
+        if (ch->GetInnerBodyID().IsInvalid()) { LOGWARN("[physics3d] character inner body not created (PhysicsWorld3D::Limits::maxBodies)"); }
+        ch->SetListener(&w.characterListener);
+        ch->SetCharacterVsCharacterCollision(&w.characterPairs);
+        w.characterPairs.Add(ch);
+        c.character = ch;
+        c.position = p;
+        c.ground = CharacterGround3D(uint8_t(ch->GetGroundState()));
+        return true;
     }
 
     bool PhysicsWorld3D::buildShape(detail::PhysicsShape3DRec& s) {
@@ -1094,13 +1390,88 @@ namespace yr {
             else { buildOwnBody(s); }
         });
         flush();
-
-        // 3. 스텝(접점 그리기는 스텝 동안 Jolt 가 그림)
         w.begins.clear();
         w.ends.clear();
         w.hits.clear();
         w.sensorBegins.clear();
         w.sensorEnds.clear();
+
+        // 3. 발판 값(확인 콜백이 읽음): 몸의 스텝 이동 어림, oneWay 의 월드 법선(몸 틀 견준 변환의 역전치 → 몸 회전), oneWay 몸의 짝 캐시 무효
+        pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
+            b.stepTravel = 0.0f;
+            if (b.id == NO_BODY || b.type == RigidBody3DType::STATIC) { return; }
+            b.stepTravel = bi.GetLinearVelocity(JPH::BodyID(b.id)).Length() * dt;
+        });
+        pools->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
+            s.oneWayWorld = vec3(0, 0, 0);
+            const vec3 o = s.material.oneWay;
+            const uint32_t id = s.body ? s.body->id : s.ownBody;
+            if (!s.shape || isZero(o) || id == NO_BODY) { return; }
+            const float* r = s.rel;
+            const vec3 c0(r[0], r[1], r[2]), c1(r[3], r[4], r[5]), c2(r[6], r[7], r[8]);
+            const float sign = c0.dot(c1.cross(c2)) < 0.0f ? -1.0f : 1.0f;
+            const vec3 local = (c1.cross(c2) * o.x + c2.cross(c0) * o.y + c0.cross(c1) * o.z) * sign;
+            const vec3 world = fromJolt(bi.GetRotation(JPH::BodyID(id)) * toJolt(local));
+            const float len = world.length();
+            if (len > 0.0f && std::isfinite(len)) { s.oneWayWorld = world * (1.0f / len); }
+            bi.InvalidateContactCache(JPH::BodyID(id));
+        });
+
+        // 4. 캐릭터(풀 차례): 땅에 있으면 땅 속도 + jump, 아니면 세로 속도 + 중력, 걸음 → ExtendedUpdate → Transform
+        pools->characters.forEach([&](detail::PhysicsCharacter3DRec& c) {
+            auto* ch = static_cast<JPH::CharacterVirtual*>(c.character);
+            if (!ch) { return; }
+            if (c.transform) {
+                vec3 p;
+                quat q;
+                poseOf(c.transform, &p, &q);
+                if (p.x != c.position.x || p.y != c.position.y || p.z != c.position.z) { ch->SetPosition(toR(p)); }   // 게임이 옮김
+            }
+            ch->UpdateGroundVelocity();
+            const vec3 gv = gravity_ * c.gravityScale;
+            const JPH::Vec3 g = toJolt(gv);
+            const float vy = ch->GetLinearVelocity().GetY();
+            const JPH::Vec3 ground = ch->GetGroundVelocity();
+            JPH::Vec3 v;
+            if (ch->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && vy - ground.GetY() < 0.1f) {   // 땅에서 멀어지는 중이 아님
+                v = ground;
+                if (c.jump > 0.0f) { v += JPH::Vec3(0.0f, c.jump, 0.0f); }
+            }
+            else { v = JPH::Vec3(0.0f, vy, 0.0f); }
+            v += g * dt;
+            v += toJolt(c.walk);
+            c.jump = 0.0f;
+            ch->SetLinearVelocity(v);
+            c.stepTravel = v.Length() * dt;
+            JPH::CharacterVirtual::ExtendedUpdateSettings eu;
+            eu.mStickToFloorStepDown = JPH::Vec3(0.0f, -c.stickDown, 0.0f);
+            eu.mWalkStairsStepUp = JPH::Vec3(0.0f, c.stepHeight, 0.0f);
+            const JPH::ObjectLayer layer = w.layerOf(c.shape.material.category, c.shape.material.mask, false);
+            const Impl::QueryShapes shapes(PhysicsQueryFilter3D{ c.shape.material.category, c.shape.material.mask });
+            ch->ExtendedUpdate(dt, g, eu, w.system.GetDefaultBroadPhaseLayerFilter(layer), w.system.GetDefaultLayerFilter(layer), JPH::BodyFilter(), shapes, w.temp);
+            const JPH::RVec3 np = ch->GetPosition();
+            const vec3 p(float(np.GetX()), float(np.GetY()), float(np.GetZ()));
+            c.position = p;
+            if (c.transform) {
+                c.transform->setGlobalPosition(p);
+                quat q;
+                poseOf(c.transform, &c.position, &q);   // 되읽은 값(부모 변환의 반올림 — 다음 스텝이 옮김으로 보지 않게)
+            }
+            c.ground = CharacterGround3D(uint8_t(ch->GetGroundState()));
+            c.groundNormal = fromJolt(ch->GetGroundNormal());
+            c.groundVelocity = fromJolt(ch->GetGroundVelocity());
+            c.velocity = fromJolt(ch->GetLinearVelocity());
+            c.touching.clear();
+            for (const JPH::CharacterContact& k : ch->GetActiveContacts()) {
+                if (!k.mHadCollision || k.mWasDiscarded || k.mBodyB.IsInvalid()) { continue; }
+                const Shape3DRec* r = w.characterListener.recOfBody(k.mBodyB, k.mSubShapeIDB);
+                bool have = !hasOneWay(r);
+                for (const Shape3DRec* t : c.touching) { have = have || t == r; }
+                if (!have) { c.touching.pushBack(r); }
+            }
+        });
+
+        // 5. 스텝(접점 그리기는 스텝 동안 Jolt 가 그림)
         const bool drawing = drawFlags_ && draw_;
 #ifdef JPH_DEBUG_RENDERER
         if (drawing) {
@@ -1116,7 +1487,7 @@ namespace yr {
         if (error != JPH::EPhysicsUpdateError::None) { LOGWARN("[physics3d] step overflow (raise PhysicsWorld3D::Limits); error bits:", uint32_t(error)); }
         ++steps_;
 
-        // 4. 동적: 물리 → Transform(깨어 있는 몸만)
+        // 6. 동적: 물리 → Transform(깨어 있는 몸만)
         pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
             if (b.id == NO_BODY || !b.transform || b.type != RigidBody3DType::DYNAMIC) { return; }
             const JPH::BodyID id(b.id);
@@ -1141,14 +1512,14 @@ namespace yr {
             b.rotation = q;
         });
 
-        // 5. 이벤트: 날 이벤트 → 우리 꼴(시작 → 끝 → hit → 센서 시작 → 끝)
+        // 7. 이벤트: 날 이벤트 → 우리 꼴(시작 → 끝 → hit → 센서 시작 → 끝)
         Array<PhysicsEvent3D>& out = pools->stepEvents;
         out.clear();
         auto side = [](const Shape3DRec* r, bool* valid, Entity* node, Entity* body) {
             *valid = r != nullptr;
             if (!r) { return; }
             *node = r->node;
-            *body = r->body ? r->body->node : Entity(nullptr);
+            *body = r->body ? r->body->node : (r->character ? r->node : Entity(nullptr));
         };
         for (const Array<Impl::RawEvent>* list : { &w.begins, &w.ends, &w.hits, &w.sensorBegins, &w.sensorEnds }) {
             for (const Impl::RawEvent& raw : *list) {
@@ -1167,8 +1538,82 @@ namespace yr {
         }
         for (const PhysicsEvent3D& e : out) { pools->tickEvents.pushBack(e); }
 
-        // 6. 디버그 그리기
+        // 8. 내려 통과 짝: 몸·캐릭터와 발판의 경계 상자가 떨어졌으면 풂(끈 접촉은 닿음이 아니라 끝 이벤트가 없음). 몸·캐릭터 상자는 접촉을
+        //    찾는 거리(몸 = 투기 거리, 캐릭터 = 예측 거리 + 여유)만큼 넓힘 — 얹혀 있던 캐릭터는 여유만큼 떠 있어 상자가 맞닿기만 함
+        for (size_t i = 0; i < pools->passPairs.size();) {
+            const detail::PhysicsWorld3DPools::PassPair& p = pools->passPairs[i];
+            bool apart = true;
+            JPH::AABox a;
+            bool have = false;
+            if (p.body && p.body->id != NO_BODY) {
+                JPH::BodyLockRead lock(w.system.GetBodyLockInterfaceNoLock(), JPH::BodyID(p.body->id));
+                if (lock.Succeeded()) {
+                    a = lock.GetBody().GetWorldSpaceBounds();
+                    a.ExpandBy(JPH::Vec3::sReplicate(w.speculative));
+                    have = true;
+                }
+            }
+            else if (p.character && p.character->character) {
+                const auto* ch = static_cast<const JPH::CharacterVirtual*>(p.character->character);
+                a = ch->GetShape()->GetWorldSpaceBounds(ch->GetCenterOfMassTransform(), JPH::Vec3::sOne());
+                a.ExpandBy(JPH::Vec3::sReplicate(CHARACTER_REACH));
+                have = true;
+            }
+            const uint32_t pid = p.platform->body ? p.platform->body->id : p.platform->ownBody;
+            if (have && p.platform->shape && pid != NO_BODY) {
+                JPH::BodyLockRead lock(w.system.GetBodyLockInterfaceNoLock(), JPH::BodyID(pid));
+                if (lock.Succeeded()) {
+                    // 발판 모양 하나의 경계(몸 원점 × 몸 틀 안 자리 × 모양 질량 중심)
+                    const auto* leaf = static_cast<const JPH::Shape*>(p.platform->shape);
+                    const JPH::Mat44 t = (lock.GetBody().GetWorldTransform() *
+                                          JPH::Mat44::sRotationTranslation(toJolt(p.platform->placeRotation), toJolt(p.platform->placePosition)))
+                                             .PreTranslated(leaf->GetCenterOfMass());
+                    apart = !a.Overlaps(leaf->GetWorldSpaceBounds(t, JPH::Vec3::sOne()));
+                }
+            }
+            if (apart) { pools->passPairs.erase(pools->passPairs.begin() + i); }
+            else { ++i; }
+        }
+
+        // 9. 디버그 그리기
         if (drawing) { drawWorld(false); }
+    }
+
+    // ---------------------------------------------------------------- 발판
+
+    bool PhysicsWorld3D::passThrough(const Entity& body, const Entity& platform) {
+        flush();
+        detail::PhysicsBody3DRec* b = nullptr;
+        detail::PhysicsCharacter3DRec* c = nullptr;
+        if (!detail::EntityInternal::isEmpty(body)) {
+            if (const auto rb = body.getComponent<RigidBody3D, NEVER, 0, Reap::MarkCompact>()) { b = rb->rec; }
+            else if (const auto cc = body.getComponent<CharacterController3D, NEVER, 0, Reap::MarkCompact>()) { c = cc->rec; }
+        }
+        detail::PhysicsShape3DRec* s = nullptr;
+        if (!detail::EntityInternal::isEmpty(platform)) {
+            if (const auto x1 = platform.getComponent<SphereCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x1->rec; }
+            else if (const auto x2 = platform.getComponent<BoxCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x2->rec; }
+            else if (const auto x3 = platform.getComponent<CapsuleCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x3->rec; }
+            else if (const auto x4 = platform.getComponent<CylinderCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x4->rec; }
+            else if (const auto x5 = platform.getComponent<ConvexHullCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x5->rec; }
+            else if (const auto x6 = platform.getComponent<MeshCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x6->rec; }
+            else if (const auto x7 = platform.getComponent<HeightFieldCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x7->rec; }
+        }
+        const bool made = (b && b->id != NO_BODY && b->pools == pools.get()) || (c && c->character && c->pools == pools.get());
+        if (!made || !s || !s->shape || s->pools != pools.get()) {
+            YR_DEBUG_ALERT("PhysicsWorld3D::passThrough: 이 맥락의 만든 RigidBody3D·CharacterController3D·모양이 아님");
+            return false;
+        }
+        if (isZero(s->material.oneWay)) {
+            YR_DEBUG_ALERT("PhysicsWorld3D::passThrough: 발판이 oneWay 모양이 아님");
+            return false;
+        }
+        if (b) { impl_->system.GetBodyInterfaceNoLock().ActivateBody(JPH::BodyID(b->id)); }   // 잠든 몸은 접촉을 다시 보지 않음
+        for (const detail::PhysicsWorld3DPools::PassPair& p : pools->passPairs) {
+            if (p.platform == s && p.body == b && p.character == c) { return true; }
+        }
+        pools->passPairs.pushBack(detail::PhysicsWorld3DPools::PassPair{ b, c, s });
+        return true;
     }
 
     // ---------------------------------------------------------------- 질의
@@ -1268,7 +1713,11 @@ namespace yr {
             if (lock.Succeeded()) {
                 // 몸 사용자 값: 몸 레코드(부품 몸) 또는 아래 비트를 켠 모양 레코드(모양만의 정적 몸)
                 const uint64_t ud = lock.GetBody().GetUserData();
-                if (ud & OWN_BODY_TAG) { h.node = recOf(ud & ~OWN_BODY_TAG)->node; }
+                if (ud & OWN_BODY_TAG) {
+                    const Shape3DRec* s = recOf(ud & ~OWN_BODY_TAG);
+                    h.node = s->node;
+                    if (s->character) { h.body = s->node; }   // 캐릭터 안쪽 몸
+                }
                 else if (ud) {
                     const auto* b = reinterpret_cast<const detail::PhysicsBody3DRec*>(uintptr_t(ud));
                     h.node = b->node;

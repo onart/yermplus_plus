@@ -9,22 +9,30 @@ namespace yr {
     constexpr ::yr::ScriptThunk YRSA_1 = ::yr::scriptapi::Thunk<static_cast<::yr::PhysicsQueryShape3D (*)(const ::yr::vec3 &, const ::yr::vec3 &, const ::yr::quat &)>(&::yr::PhysicsQueryShape3D::box)>::get();
     constexpr ::yr::ScriptThunk YRSA_2 = ::yr::scriptapi::Thunk<static_cast<::yr::PhysicsQueryShape3D (*)(const ::yr::vec3 &, float, float, const ::yr::quat &)>(&::yr::PhysicsQueryShape3D::capsule)>::get();
     constexpr ::yr::ScriptThunk YRSA_3 = ::yr::scriptapi::Thunk<static_cast<uint32_t (::yr::RigidBody3D::*)() const>(&::yr::RigidBody3D::handle)>::get();
-    constexpr ::yr::ScriptThunk YRSA_4 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)(const ::yr::vec3 &)>(&::yr::PhysicsWorld3D::setGravity)>::get();
-    constexpr ::yr::ScriptThunk YRSA_5 = ::yr::scriptapi::Thunk<static_cast<::yr::vec3 (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::gravity)>::get();
-    constexpr ::yr::ScriptThunk YRSA_6 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(::yr::Duration)>(&::yr::PhysicsWorld3D::setStepPeriod)>::get();
-    constexpr ::yr::ScriptThunk YRSA_7 = ::yr::scriptapi::Thunk<static_cast<::yr::Duration (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::stepPeriod)>::get();
-    constexpr ::yr::ScriptThunk YRSA_8 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(int)>(&::yr::PhysicsWorld3D::setCollisionSteps)>::get();
-    constexpr ::yr::ScriptThunk YRSA_9 = ::yr::scriptapi::Thunk<static_cast<int (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::collisionSteps)>::get();
-    constexpr ::yr::ScriptThunk YRSA_10 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(float)>(&::yr::PhysicsWorld3D::setHitEventThreshold)>::get();
-    constexpr ::yr::ScriptThunk YRSA_11 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)(bool)>(&::yr::PhysicsWorld3D::setRunning)>::get();
-    constexpr ::yr::ScriptThunk YRSA_12 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::running)>::get();
-    constexpr ::yr::ScriptThunk YRSA_13 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::step)>::get();
-    constexpr ::yr::ScriptThunk YRSA_14 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::flush)>::get();
-    constexpr ::yr::ScriptThunk YRSA_15 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::clearTickEvents)>::get();
-    constexpr ::yr::ScriptThunk YRSA_16 = ::yr::scriptapi::Thunk<static_cast<uint32_t (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::debugDrawFlags)>::get();
-    constexpr ::yr::ScriptThunk YRSA_17 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::debugDrawNow)>::get();
-    constexpr ::yr::ScriptThunk YRSA_18 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)(const ::yr::vec3 &)>(&::yr::PhysicsWorld3D::setDebugDrawCamera)>::get();
-    constexpr ::yr::ScriptThunk YRSA_19 = ::yr::scriptapi::Thunk<static_cast<uint32_t (::yr::PhysicsWorld3D::*)(uint32_t, uint32_t, bool)>(&::yr::PhysicsWorld3D::objectLayer)>::get();
+    constexpr ::yr::ScriptThunk YRSA_4 = ::yr::scriptapi::Thunk<static_cast<void (::yr::CharacterController3D::*)(const ::yr::vec3 &)>(&::yr::CharacterController3D::setWalk)>::get();
+    constexpr ::yr::ScriptThunk YRSA_5 = ::yr::scriptapi::Thunk<static_cast<void (::yr::CharacterController3D::*)(float)>(&::yr::CharacterController3D::jump)>::get();
+    constexpr ::yr::ScriptThunk YRSA_6 = ::yr::scriptapi::Thunk<static_cast<::yr::CharacterGround3D (::yr::CharacterController3D::*)() const>(&::yr::CharacterController3D::groundState)>::get();
+    constexpr ::yr::ScriptThunk YRSA_7 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::CharacterController3D::*)() const>(&::yr::CharacterController3D::onGround)>::get();
+    constexpr ::yr::ScriptThunk YRSA_8 = ::yr::scriptapi::Thunk<static_cast<::yr::vec3 (::yr::CharacterController3D::*)() const>(&::yr::CharacterController3D::groundNormal)>::get();
+    constexpr ::yr::ScriptThunk YRSA_9 = ::yr::scriptapi::Thunk<static_cast<::yr::vec3 (::yr::CharacterController3D::*)() const>(&::yr::CharacterController3D::groundVelocity)>::get();
+    constexpr ::yr::ScriptThunk YRSA_10 = ::yr::scriptapi::Thunk<static_cast<::yr::vec3 (::yr::CharacterController3D::*)() const>(&::yr::CharacterController3D::velocity)>::get();
+    constexpr ::yr::ScriptThunk YRSA_11 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)(const ::yr::vec3 &)>(&::yr::PhysicsWorld3D::setGravity)>::get();
+    constexpr ::yr::ScriptThunk YRSA_12 = ::yr::scriptapi::Thunk<static_cast<::yr::vec3 (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::gravity)>::get();
+    constexpr ::yr::ScriptThunk YRSA_13 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(::yr::Duration)>(&::yr::PhysicsWorld3D::setStepPeriod)>::get();
+    constexpr ::yr::ScriptThunk YRSA_14 = ::yr::scriptapi::Thunk<static_cast<::yr::Duration (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::stepPeriod)>::get();
+    constexpr ::yr::ScriptThunk YRSA_15 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(int)>(&::yr::PhysicsWorld3D::setCollisionSteps)>::get();
+    constexpr ::yr::ScriptThunk YRSA_16 = ::yr::scriptapi::Thunk<static_cast<int (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::collisionSteps)>::get();
+    constexpr ::yr::ScriptThunk YRSA_17 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(float)>(&::yr::PhysicsWorld3D::setHitEventThreshold)>::get();
+    constexpr ::yr::ScriptThunk YRSA_18 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)(bool)>(&::yr::PhysicsWorld3D::setRunning)>::get();
+    constexpr ::yr::ScriptThunk YRSA_19 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::running)>::get();
+    constexpr ::yr::ScriptThunk YRSA_20 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::step)>::get();
+    constexpr ::yr::ScriptThunk YRSA_21 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::flush)>::get();
+    constexpr ::yr::ScriptThunk YRSA_22 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::clearTickEvents)>::get();
+    constexpr ::yr::ScriptThunk YRSA_23 = ::yr::scriptapi::Thunk<static_cast<bool (::yr::PhysicsWorld3D::*)(const ::yr::Entity &, const ::yr::Entity &)>(&::yr::PhysicsWorld3D::passThrough)>::get();
+    constexpr ::yr::ScriptThunk YRSA_24 = ::yr::scriptapi::Thunk<static_cast<uint32_t (::yr::PhysicsWorld3D::*)() const>(&::yr::PhysicsWorld3D::debugDrawFlags)>::get();
+    constexpr ::yr::ScriptThunk YRSA_25 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)()>(&::yr::PhysicsWorld3D::debugDrawNow)>::get();
+    constexpr ::yr::ScriptThunk YRSA_26 = ::yr::scriptapi::Thunk<static_cast<void (::yr::PhysicsWorld3D::*)(const ::yr::vec3 &)>(&::yr::PhysicsWorld3D::setDebugDrawCamera)>::get();
+    constexpr ::yr::ScriptThunk YRSA_27 = ::yr::scriptapi::Thunk<static_cast<uint32_t (::yr::PhysicsWorld3D::*)(uint32_t, uint32_t, bool)>(&::yr::PhysicsWorld3D::objectLayer)>::get();
 }
 
 namespace yr {
@@ -34,6 +42,7 @@ namespace yr {
         { "yr::RigidBody3DType", "enum", "", sizeof(::yr::RigidBody3DType), alignof(::yr::RigidBody3DType), ::yr::scriptapi::TypeOf<::yr::RigidBody3DType>::ops(), &::yr::typeId<::yr::RigidBody3DType>, ::yr::scriptapi::TypeOf<::yr::RigidBody3DType>::flags(false) },
         { "yr::Collider3DKind", "enum", "", sizeof(::yr::Collider3DKind), alignof(::yr::Collider3DKind), ::yr::scriptapi::TypeOf<::yr::Collider3DKind>::ops(), &::yr::typeId<::yr::Collider3DKind>, ::yr::scriptapi::TypeOf<::yr::Collider3DKind>::flags(false) },
         { "yr::Collider3DMaterial", "struct", "", sizeof(::yr::Collider3DMaterial), alignof(::yr::Collider3DMaterial), ::yr::scriptapi::TypeOf<::yr::Collider3DMaterial>::ops(), &::yr::typeId<::yr::Collider3DMaterial>, ::yr::scriptapi::TypeOf<::yr::Collider3DMaterial>::flags(false) },
+        { "yr::CharacterGround3D", "enum", "", sizeof(::yr::CharacterGround3D), alignof(::yr::CharacterGround3D), ::yr::scriptapi::TypeOf<::yr::CharacterGround3D>::ops(), &::yr::typeId<::yr::CharacterGround3D>, ::yr::scriptapi::TypeOf<::yr::CharacterGround3D>::flags(false) },
         { "yr::PhysicsEvent3DKind", "enum", "", sizeof(::yr::PhysicsEvent3DKind), alignof(::yr::PhysicsEvent3DKind), ::yr::scriptapi::TypeOf<::yr::PhysicsEvent3DKind>::ops(), &::yr::typeId<::yr::PhysicsEvent3DKind>, ::yr::scriptapi::TypeOf<::yr::PhysicsEvent3DKind>::flags(false) },
         { "yr::PhysicsEvent3D", "struct", "", sizeof(::yr::PhysicsEvent3D), alignof(::yr::PhysicsEvent3D), ::yr::scriptapi::TypeOf<::yr::PhysicsEvent3D>::ops(), &::yr::typeId<::yr::PhysicsEvent3D>, ::yr::scriptapi::TypeOf<::yr::PhysicsEvent3D>::flags(false) },
         { "yr::PhysicsQueryFilter3D", "struct", "", sizeof(::yr::PhysicsQueryFilter3D), alignof(::yr::PhysicsQueryFilter3D), ::yr::scriptapi::TypeOf<::yr::PhysicsQueryFilter3D>::ops(), &::yr::typeId<::yr::PhysicsQueryFilter3D>, ::yr::scriptapi::TypeOf<::yr::PhysicsQueryFilter3D>::flags(false) },
@@ -48,6 +57,7 @@ namespace yr {
         { "yr::ConvexHullCollider3D", "struct", "", sizeof(::yr::ConvexHullCollider3D), alignof(::yr::ConvexHullCollider3D), ::yr::scriptapi::TypeOf<::yr::ConvexHullCollider3D>::ops(), &::yr::typeId<::yr::ConvexHullCollider3D>, ::yr::scriptapi::TypeOf<::yr::ConvexHullCollider3D>::flags(false) },
         { "yr::MeshCollider3D", "struct", "", sizeof(::yr::MeshCollider3D), alignof(::yr::MeshCollider3D), ::yr::scriptapi::TypeOf<::yr::MeshCollider3D>::ops(), &::yr::typeId<::yr::MeshCollider3D>, ::yr::scriptapi::TypeOf<::yr::MeshCollider3D>::flags(false) },
         { "yr::HeightFieldCollider3D", "struct", "", sizeof(::yr::HeightFieldCollider3D), alignof(::yr::HeightFieldCollider3D), ::yr::scriptapi::TypeOf<::yr::HeightFieldCollider3D>::ops(), &::yr::typeId<::yr::HeightFieldCollider3D>, ::yr::scriptapi::TypeOf<::yr::HeightFieldCollider3D>::flags(false) },
+        { "yr::CharacterController3D", "struct", "", sizeof(::yr::CharacterController3D), alignof(::yr::CharacterController3D), ::yr::scriptapi::TypeOf<::yr::CharacterController3D>::ops(), &::yr::typeId<::yr::CharacterController3D>, ::yr::scriptapi::TypeOf<::yr::CharacterController3D>::flags(false) },
     };
     const ::yr::ScriptApiField FIELDS[] = {
         { "yr::Collider3DMaterial", "friction", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Collider3DMaterial*>(o)->friction)); } },
@@ -60,6 +70,7 @@ namespace yr {
         { "yr::Collider3DMaterial", "hitEvents", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Collider3DMaterial*>(o)->hitEvents)); } },
         { "yr::Collider3DMaterial", "sensorEvents", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Collider3DMaterial*>(o)->sensorEvents)); } },
         { "yr::Collider3DMaterial", "tangentSpeed", "vec3", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Collider3DMaterial*>(o)->tangentSpeed)); } },
+        { "yr::Collider3DMaterial", "oneWay", "vec3", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Collider3DMaterial*>(o)->oneWay)); } },
         { "yr::PhysicsEvent3D", "kind", "PhysicsEvent3DKind", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::PhysicsEvent3D*>(o)->kind)); } },
         { "yr::PhysicsEvent3D", "validA", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::PhysicsEvent3D*>(o)->validA)); } },
         { "yr::PhysicsEvent3D", "validB", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::PhysicsEvent3D*>(o)->validB)); } },
@@ -113,31 +124,51 @@ namespace yr {
         { "yr::HeightFieldCollider3D", "scale", "vec3", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::HeightFieldCollider3D*>(o)->scale)); } },
         { "yr::HeightFieldCollider3D", "offset", "vec3", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::HeightFieldCollider3D*>(o)->offset)); } },
         { "yr::HeightFieldCollider3D", "holeBelow", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::HeightFieldCollider3D*>(o)->holeBelow)); } },
+        { "yr::CharacterController3D", "radius", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->radius)); } },
+        { "yr::CharacterController3D", "halfHeight", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->halfHeight)); } },
+        { "yr::CharacterController3D", "maxSlope", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->maxSlope)); } },
+        { "yr::CharacterController3D", "stepHeight", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->stepHeight)); } },
+        { "yr::CharacterController3D", "stickDown", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->stickDown)); } },
+        { "yr::CharacterController3D", "mass", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->mass)); } },
+        { "yr::CharacterController3D", "maxStrength", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->maxStrength)); } },
+        { "yr::CharacterController3D", "gravityScale", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->gravityScale)); } },
+        { "yr::CharacterController3D", "category", "uint32_t", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->category)); } },
+        { "yr::CharacterController3D", "mask", "uint32_t", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->mask)); } },
+        { "yr::CharacterController3D", "contactEvents", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->contactEvents)); } },
+        { "yr::CharacterController3D", "sensorEvents", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CharacterController3D*>(o)->sensorEvents)); } },
     };
     const ::yr::ScriptApiFunction FUNCTIONS[] = {
         { "yr::PhysicsQueryShape3D", "sphere", "PhysicsQueryShape3D (const vec3 &, float)", ::yr::YRSA_0, uint8_t(::yr::ScriptApiFunction::STATIC | 0) },
         { "yr::PhysicsQueryShape3D", "box", "PhysicsQueryShape3D (const vec3 &, const vec3 &, const quat &)", ::yr::YRSA_1, uint8_t(::yr::ScriptApiFunction::STATIC | 0) },
         { "yr::PhysicsQueryShape3D", "capsule", "PhysicsQueryShape3D (const vec3 &, float, float, const quat &)", ::yr::YRSA_2, uint8_t(::yr::ScriptApiFunction::STATIC | 0) },
         { "yr::RigidBody3D", "handle", "uint32_t () const noexcept", ::yr::YRSA_3, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "setGravity", "void (const vec3 &)", ::yr::YRSA_4, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "gravity", "vec3 () const noexcept", ::yr::YRSA_5, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "setStepPeriod", "bool (Duration)", ::yr::YRSA_6, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "stepPeriod", "Duration () const noexcept", ::yr::YRSA_7, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "setCollisionSteps", "bool (int)", ::yr::YRSA_8, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "collisionSteps", "int () const noexcept", ::yr::YRSA_9, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "setHitEventThreshold", "bool (float)", ::yr::YRSA_10, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "setRunning", "void (bool) noexcept", ::yr::YRSA_11, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "running", "bool () const noexcept", ::yr::YRSA_12, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "step", "void ()", ::yr::YRSA_13, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "flush", "void ()", ::yr::YRSA_14, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "clearTickEvents", "void () noexcept", ::yr::YRSA_15, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "debugDrawFlags", "uint32_t () const noexcept", ::yr::YRSA_16, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "debugDrawNow", "void ()", ::yr::YRSA_17, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "setDebugDrawCamera", "void (const vec3 &) noexcept", ::yr::YRSA_18, uint8_t(0 | 0) },
-        { "yr::PhysicsWorld3D", "objectLayer", "uint32_t (uint32_t, uint32_t, bool)", ::yr::YRSA_19, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "setWalk", "void (const vec3 &) noexcept", ::yr::YRSA_4, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "jump", "void (float) noexcept", ::yr::YRSA_5, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "groundState", "CharacterGround3D () const noexcept", ::yr::YRSA_6, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "onGround", "bool () const noexcept", ::yr::YRSA_7, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "groundNormal", "vec3 () const noexcept", ::yr::YRSA_8, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "groundVelocity", "vec3 () const noexcept", ::yr::YRSA_9, uint8_t(0 | 0) },
+        { "yr::CharacterController3D", "velocity", "vec3 () const noexcept", ::yr::YRSA_10, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "setGravity", "void (const vec3 &)", ::yr::YRSA_11, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "gravity", "vec3 () const noexcept", ::yr::YRSA_12, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "setStepPeriod", "bool (Duration)", ::yr::YRSA_13, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "stepPeriod", "Duration () const noexcept", ::yr::YRSA_14, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "setCollisionSteps", "bool (int)", ::yr::YRSA_15, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "collisionSteps", "int () const noexcept", ::yr::YRSA_16, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "setHitEventThreshold", "bool (float)", ::yr::YRSA_17, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "setRunning", "void (bool) noexcept", ::yr::YRSA_18, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "running", "bool () const noexcept", ::yr::YRSA_19, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "step", "void ()", ::yr::YRSA_20, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "flush", "void ()", ::yr::YRSA_21, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "clearTickEvents", "void () noexcept", ::yr::YRSA_22, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "passThrough", "bool (const Entity &, const Entity &)", ::yr::YRSA_23, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "debugDrawFlags", "uint32_t () const noexcept", ::yr::YRSA_24, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "debugDrawNow", "void ()", ::yr::YRSA_25, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "setDebugDrawCamera", "void (const vec3 &) noexcept", ::yr::YRSA_26, uint8_t(0 | 0) },
+        { "yr::PhysicsWorld3D", "objectLayer", "uint32_t (uint32_t, uint32_t, bool)", ::yr::YRSA_27, uint8_t(0 | 0) },
     };
     }
 
     extern const ScriptApiModule YRS_API_physics3d;
-    const ScriptApiModule YRS_API_physics3d = { "physics3d", TYPES, 18, FIELDS, 63, FUNCTIONS, 20 };
+    const ScriptApiModule YRS_API_physics3d = { "physics3d", TYPES, 20, FIELDS, 76, FUNCTIONS, 28 };
 }

@@ -6,6 +6,9 @@
 //   칸 오류, 같은 입력 두 번 자세·이벤트 해시, 스텝 작업(Updator)·tick 비움·편집 표식, 디버그 그리기(가짜 DebugDraw3D 로 선·삼각형 수).
 //   PJ3: 메시 콜라이더(메모리 팩의 CPU 사본 .yrmesh — 바닥 감김·뒤집은 노드·부분·동적이면 볼록 껍질·convex·칸 오류), 높이장(표본 높이·배율·
 //   구멍·동적 몸 거절·칸 오류), 짓기 시간 수치(격자 메시 삼각형 1만·10만·100만, 볼록 껍질 정점 1만·10만, 높이장 257²·1025² — ASan 판은 뺌).
+//   PJ4: 한 방향 발판(위에서 막음·아래에서 지나감·빠른 연속 충돌 몸·얹힌 상자 안 잠김·뒤집은 발판)·내려 통과(짝·풀림·지우면 사라짐·거절),
+//   캐릭터(땅 상태·안쪽 몸 레이·경계 질의, 걷기·계단·벽·30° 오름·60° 못 오름·순간 이동, 키네마틱 발판 실려 가기·점프 높이·상자 밀기·센서·
+//   캐릭터끼리·한 방향 발판 올라섬·내려 통과, 칸 오류, 같은 입력 두 번 자세 해시).
 // GPU 가 없으므로 그래픽스 앞면은 tests/unit/stage 의 가짜(fake_gfx)와 이 폴더의 fake_draw3d 를 씁니다.
 
 #include "../../../src/physics/yr_physics_world3d_jolt.h"
@@ -932,6 +935,266 @@ static void testMeshAndHeightField() {
     testBuildTimes(assets);
 }
 
+// ---------------------------------------------------------------- PJ4 한 방향 발판·내려 통과
+
+static const char* ONEWAY = R"({ "stage": 1, "nodes": [ )" GROUND R"(,
+    { "key": "plat", "parts": [ { "type": "Transform", "position": [0, 2, 0] }, { "type": "BoxCollider3D", "size": [6, 0.2, 6], "oneWay": [0, 1, 0] } ] },
+    { "key": "drop", "parts": [ { "type": "Transform", "position": [-2, 4, 0] }, { "type": "RigidBody3D" }, { "type": "SphereCollider3D", "radius": 0.25 } ] },
+    { "key": "rise", "parts": [ { "type": "Transform", "position": [0, 0.25, 0] }, { "type": "RigidBody3D", "linearVelocity": [0, 9, 0] },
+                                { "type": "SphereCollider3D", "radius": 0.25 } ] },
+    { "key": "bullet", "parts": [ { "type": "Transform", "position": [2, 12, 0] }, { "type": "RigidBody3D", "linearVelocity": [0, -30, 0], "bullet": true },
+                                  { "type": "SphereCollider3D", "radius": 0.25 } ] },
+    { "key": "crate", "parts": [ { "type": "Transform", "position": [2, 4, 2] }, { "type": "RigidBody3D" }, { "type": "BoxCollider3D", "size": [0.5, 0.5, 0.5] } ] },
+    { "key": "flip", "parts": [ { "type": "Transform", "position": [10, 2, 0], "rotation": [1, 0, 0, 0] },
+                                { "type": "BoxCollider3D", "size": [3, 0.2, 3], "oneWay": [0, 1, 0] } ] },
+    { "key": "under", "parts": [ { "type": "Transform", "position": [10, 4, 0] }, { "type": "RigidBody3D" }, { "type": "SphereCollider3D", "radius": 0.25 } ] }
+] })";
+
+static void testOneWay() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(ONEWAY), rig.reg) && s.failures() == 0);
+    rig.physics.flush();
+    CHECK(near(collider<BoxCollider3D>(s, "flip")->material.oneWay.y, 1.0f, 0.0f));
+    rig.steps(1);
+    CHECK(nearV(collider<BoxCollider3D>(s, "plat")->rec->oneWayWorld, vec3(0, 1, 0), 1e-6f));
+    CHECK(nearV(collider<BoxCollider3D>(s, "flip")->rec->oneWayWorld, vec3(0, -1, 0), 1e-6f));   // 노드가 X 둘레 180° — 아래를 봄
+    float riseTop = 0.0f, crateLow = 10.0f;
+    for (int i = 0; i < 299; ++i) {
+        rig.physics.step();
+        riseTop = gpos(t3(s, "rise")).y > riseTop ? gpos(t3(s, "rise")).y : riseTop;
+        if (i >= 120) { crateLow = gpos(t3(s, "crate")).y < crateLow ? gpos(t3(s, "crate")).y : crateLow; }
+    }
+    const float drop = gpos(t3(s, "drop")).y, rise = gpos(t3(s, "rise")).y, bullet = gpos(t3(s, "bullet")).y, crate = gpos(t3(s, "crate")).y,
+                under = gpos(t3(s, "under")).y;
+    std::printf("  one-way: drop %.4f rise %.4f (top %.3f) bullet %.4f crate %.4f (low %.4f) under %.4f\n", drop, rise, riseTop, bullet, crate, crateLow, under);
+    CHECK(near(drop, 2.35f, 0.03f));     // 위에서: 막음
+    CHECK(near(rise, 2.35f, 0.03f) && riseTop > 2.4f);   // 아래에서 올라와 지나가 위에 내려앉음
+    CHECK(near(bullet, 2.35f, 0.03f));   // 빠른 연속 충돌 몸도 위에서는 막음
+    CHECK(near(crate, 2.35f, 0.03f) && crateLow > 2.3f);   // 얹힌 상자가 잠기지 않음(지난 스텝 끝 닿음은 깊이 면제)
+    CHECK(near(under, 0.25f, 0.03f));    // 뒤집은 발판: 위에서 오면 지나감
+    CHECK(rig.physics.stats().failures == 0 && rig.physics.stats().passPairs == 0);
+
+    // 내려 통과: 짝이 생기고, 떨어진 뒤 풀림
+    const Entity dropNode = s.find(StageKey("drop")), plat = s.find(StageKey("plat"));
+    CHECK(rig.physics.passThrough(dropNode, plat));
+    CHECK(rig.physics.passThrough(dropNode, plat) && rig.physics.stats().passPairs == 1);   // 이미 있음
+    bool released = false;
+    for (int i = 0; i < 120; ++i) {
+        rig.physics.step();
+        if (!released && rig.physics.stats().passPairs == 0) {
+            released = true;
+            CHECK(gpos(t3(s, "drop")).y < 1.9f - 0.25f + 0.05f);   // 경계 상자가 떨어진 뒤
+        }
+    }
+    CHECK(released && near(gpos(t3(s, "drop")).y, 0.25f, 0.03f));
+    CHECK(near(gpos(t3(s, "crate")).y, 2.35f, 0.03f));   // 다른 몸은 그대로
+    CHECK(!rig.physics.passThrough(dropNode, s.find(StageKey("ground"))));   // oneWay 아님
+    CHECK(!rig.physics.passThrough(plat, plat) && !rig.physics.passThrough(Entity(nullptr), plat));
+    // 짝이 든 몸을 지우면 짝도 사라짐
+    CHECK(rig.physics.passThrough(s.find(StageKey("crate")), plat) && rig.physics.stats().passPairs == 1);
+    s.find(StageKey("crate")).removeComponent<RigidBody3D, NEVER, 0, Reap::MarkCompact>();
+    reap();
+    CHECK(rig.physics.stats().passPairs == 0);
+    rig.steps(2);
+    CHECK(rig.physics.stats().failures == 0);
+}
+
+// ---------------------------------------------------------------- PJ4 캐릭터
+
+static CharacterController3D* hero(const Stage& s, const char* key) { return collider<CharacterController3D>(s, key); }
+
+static const char* WALK = R"({ "stage": 1, "nodes": [ )" GROUND R"(,
+    { "key": "hero", "parts": [ { "type": "Transform", "position": [0, 0, 0] }, { "type": "CharacterController3D" } ] },
+    { "key": "step", "parts": [ { "type": "Transform", "position": [4.5, 0.15, 0] }, { "type": "BoxCollider3D", "size": [4, 0.3, 4] } ] },
+    { "key": "walker", "parts": [ { "type": "Transform", "position": [0, 0, 10] }, { "type": "CharacterController3D" } ] },
+    { "key": "wall", "parts": [ { "type": "Transform", "position": [3, 0.3, 10] }, { "type": "BoxCollider3D", "size": [1, 0.6, 4] } ] },
+    { "key": "climber", "parts": [ { "type": "Transform", "position": [0, 0, -10] }, { "type": "CharacterController3D" } ] },
+    { "key": "ramp", "parts": [ { "type": "Transform", "position": [5, 1.3, -10], "rotation": [0, 0, 0.25881905, 0.96592583] },
+                                { "type": "BoxCollider3D", "size": [6, 0.2, 4] } ] },
+    { "key": "sliper", "parts": [ { "type": "Transform", "position": [0, 0, -16] }, { "type": "CharacterController3D" } ] },
+    { "key": "cliff", "parts": [ { "type": "Transform", "position": [4, 2.6, -16], "rotation": [0, 0, 0.5, 0.8660254] },
+                                 { "type": "BoxCollider3D", "size": [6, 0.2, 4] } ] }
+] })";
+
+static void testCharacterWalk() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(WALK), rig.reg) && s.failures() == 0);
+    CHECK(rig.physics.stats().characters == 4 && hero(s, "hero")->handle() == nullptr);
+    rig.physics.flush();
+    CharacterController3D* h = hero(s, "hero");
+    CHECK(characterOf(*h) && !characterOf(*h)->GetInnerBodyID().IsInvalid());
+    CHECK(rig.physics.stats().worldBodies == 5 + 4);   // 모양 다섯의 정적 몸 + 안쪽 몸 넷
+    rig.steps(5);
+    CHECK(h->groundState() == CharacterGround3D::ON_GROUND && h->onGround());
+    CHECK(near(gpos(t3(s, "hero")).y, 0.0f, 0.02f) && nearV(h->groundNormal(), vec3(0, 1, 0), 1e-3f));
+    // 안쪽 몸: 레이가 캐릭터를 봄(node·body 모두 캐릭터 노드)
+    PhysicsHit3D hit;
+    CHECK(rig.physics.rayCast(vec3(0, 5, 0), vec3(0, -5, 0), &hit));
+    const Entity heroNode = s.find(StageKey("hero"));
+    CHECK(hit.node == heroNode && hit.body == heroNode && near(hit.point.y, 1.8f, 0.02f));
+    Array<PhysicsHit3D> hits;
+    CHECK(rig.physics.overlapBounds(vec3(-0.1f, 0.5f, -0.1f), vec3(0.1f, 1.0f, 0.1f), &hits) == 1 && hits[0].node == heroNode && hits[0].body == heroNode);
+
+    // 걷기 2 m/s → 계단(0.3) 오름, 벽(0.6) 막힘, 30° 경사 오름, 60° 경사 못 오름
+    for (const char* k : { "hero", "walker", "climber", "sliper" }) { hero(s, k)->setWalk(vec3(2, 7, 0)); }
+    CHECK(h->rec->walk.y == 0.0f);   // 수평만
+    const Entity walker = s.find(StageKey("walker")), wall = s.find(StageKey("wall"));
+    bool wallContact = false, steep = false;
+    for (int i = 0; i < 120; ++i) {
+        rig.physics.step();
+        for (const PhysicsEvent3D& e : rig.physics.stepEvents()) {
+            if (e.kind == PhysicsEvent3DKind::CONTACT_BEGIN && e.nodeA == walker && e.nodeB == wall) {
+                wallContact = true;
+                CHECK(e.validA && e.validB && e.bodyA == walker && detail::EntityInternal::isEmpty(e.bodyB) && near(e.normal.x, 1.0f, 1e-2f));
+            }
+        }
+        steep = steep || hero(s, "sliper")->groundState() == CharacterGround3D::ON_STEEP_GROUND;
+    }
+    const vec3 a = gpos(t3(s, "hero")), b = gpos(t3(s, "walker")), c = gpos(t3(s, "climber")), d = gpos(t3(s, "sliper"));
+    const vec3 hv = h->velocity();
+    std::printf("  character walk: stairs (%.3f, %.3f) v (%.3f, %.3f, %.3f) wall x %.3f ramp (%.3f, %.3f) cliff (%.3f, %.3f) steep %d, bodies %u\n", a.x, a.y,
+                hv.x, hv.y, hv.z, b.x, c.x, c.y, d.x, d.y, int(steep), rig.physics.stats().worldBodies);
+    CHECK(a.x > 3.7f && near(a.y, 0.3f, 0.02f) && h->onGround());   // 계단을 올라서며 조금 늦음
+    CHECK(b.x < 2.5f - 0.3f + 0.01f && b.x > 2.1f && wallContact);
+    CHECK(c.y > 0.6f && hero(s, "climber")->onGround());
+    CHECK(d.x < 2.5f && d.y < 0.6f);
+    CHECK(near(hv.x, 2.0f, 0.05f) && near(hv.z, 0.0f, 1e-4f));
+    // 게임이 옮김: 다음 스텝에 그 자리
+    t3(s, "hero")->setGlobalPosition(vec3(-5, 0, 3));
+    h->setWalk(vec3(0, 0, 0));
+    rig.steps(3);
+    CHECK(nearV(gpos(t3(s, "hero")), vec3(-5, 0, 3), 0.02f));
+    CHECK(rig.physics.stats().failures == 0);
+}
+
+static const char* RIDE = R"({ "stage": 1, "nodes": [ )" GROUND R"(,
+    { "key": "lift", "parts": [ { "type": "Transform", "position": [0, 0.1, 0] }, { "type": "RigidBody3D", "kind": "KINEMATIC" },
+                                { "type": "BoxCollider3D", "size": [2, 0.2, 2] } ] },
+    { "key": "rider", "parts": [ { "type": "Transform", "position": [0, 0.2, 0] }, { "type": "CharacterController3D" } ] },
+    { "key": "jumper", "parts": [ { "type": "Transform", "position": [0, 0, -15] }, { "type": "CharacterController3D" } ] },
+    { "key": "pusher", "parts": [ { "type": "Transform", "position": [0, 0, -10] }, { "type": "CharacterController3D" } ] },
+    { "key": "crate", "parts": [ { "type": "Transform", "position": [1.2, 0.3, -10] }, { "type": "RigidBody3D" },
+                                 { "type": "BoxCollider3D", "size": [0.6, 0.6, 0.6], "density": 20 } ] },
+    { "key": "runner", "parts": [ { "type": "Transform", "position": [0, 0, -5] }, { "type": "CharacterController3D" } ] },
+    { "key": "zone", "parts": [ { "type": "Transform", "position": [2, 1, -5] }, { "type": "BoxCollider3D", "size": [1, 2, 1], "sensor": true } ] },
+    { "key": "leaper", "parts": [ { "type": "Transform", "position": [0, 0, 5] }, { "type": "CharacterController3D" } ] },
+    { "key": "ledge", "parts": [ { "type": "Transform", "position": [0, 1, 5] }, { "type": "BoxCollider3D", "size": [2, 0.1, 2], "oneWay": [0, 1, 0] } ] },
+    { "key": "left", "parts": [ { "type": "Transform", "position": [0, 0, 10] }, { "type": "CharacterController3D" } ] },
+    { "key": "right", "parts": [ { "type": "Transform", "position": [2, 0, 10] }, { "type": "CharacterController3D" } ] }
+] })";
+
+static void testCharacterRide() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(RIDE), rig.reg) && s.failures() == 0);
+    rig.steps(5);
+    // 실려 가기: 키네마틱 발판을 게임이 +Z 로 1 m/s
+    Transform3D<>* lift = t3(s, "lift");
+    hero(s, "pusher")->setWalk(vec3(1, 0, 0));
+    hero(s, "runner")->setWalk(vec3(2, 0, 0));
+    hero(s, "left")->setWalk(vec3(1, 0, 0));
+    hero(s, "right")->setWalk(vec3(-1, 0, 0));
+    hero(s, "jumper")->jump(5.0f);
+    hero(s, "leaper")->jump(6.0f);
+    const Entity runner = s.find(StageKey("runner")), zone = s.find(StageKey("zone")), left = s.find(StageKey("left")), right = s.find(StageKey("right"));
+    float top = 0.0f;
+    int sensorBegins = 0, sensorEnds = 0, pairBegins = 0, zoneContacts = 0;
+    for (int i = 0; i < 60; ++i) {
+        lift->setGlobalPosition(vec3(0, 0.1f, float(i + 1) / 60.0f));
+        rig.physics.step();
+        top = gpos(t3(s, "jumper")).y > top ? gpos(t3(s, "jumper")).y : top;
+        for (const PhysicsEvent3D& e : rig.physics.stepEvents()) {
+            if (e.kind == PhysicsEvent3DKind::SENSOR_BEGIN && e.nodeA == zone) {
+                ++sensorBegins;
+                CHECK(e.nodeB == runner && e.bodyB == runner && e.validB);
+            }
+            if (e.kind == PhysicsEvent3DKind::SENSOR_END && e.nodeA == zone) { ++sensorEnds; }
+            if ((e.kind == PhysicsEvent3DKind::CONTACT_BEGIN || e.kind == PhysicsEvent3DKind::HIT) && (e.nodeA == zone || e.nodeB == zone)) { ++zoneContacts; }
+            if (e.kind == PhysicsEvent3DKind::CONTACT_BEGIN && ((e.nodeA == left && e.nodeB == right) || (e.nodeA == right && e.nodeB == left))) { ++pairBegins; }
+        }
+    }
+    const vec3 r = gpos(t3(s, "rider"));
+    std::printf("  character ride: rider (%.4f, %.4f, %.4f) ground v z %.3f, jump top %.4f\n", r.x, r.y, r.z, hero(s, "rider")->groundVelocity().z, top);
+    CHECK(near(r.z, 1.0f, 0.05f) && near(r.y, 0.2f, 0.02f) && near(hero(s, "rider")->groundVelocity().z, 1.0f, 0.02f));
+    CHECK(near(top, 5.0f * 5.0f / (2.0f * 9.81f) - 5.0f / 120.0f, 0.01f));   // 스텝 앞에 중력 한 번 — 고른 셈의 v²/2g − v·dt/2
+    for (int i = 0; i < 60; ++i) {
+        rig.physics.step();
+        for (const PhysicsEvent3D& e : rig.physics.stepEvents()) {
+            if (e.kind == PhysicsEvent3DKind::SENSOR_BEGIN && e.nodeA == zone) { ++sensorBegins; }
+            if (e.kind == PhysicsEvent3DKind::SENSOR_END && e.nodeA == zone) { ++sensorEnds; }
+            if (e.kind == PhysicsEvent3DKind::CONTACT_BEGIN && ((e.nodeA == left && e.nodeB == right) || (e.nodeA == right && e.nodeB == left))) { ++pairBegins; }
+        }
+    }
+    const float crateX = gpos(t3(s, "crate")).x, lx = gpos(t3(s, "left")).x, rx = gpos(t3(s, "right")).x;
+    const vec3 lp = gpos(t3(s, "leaper"));
+    std::printf("  character ride: crate x %.4f runner x %.3f sensor %d/%d pair (%.3f, %.3f) begins %d leaper (%.3f, %.4f)\n", crateX, gpos(t3(s, "runner")).x,
+                sensorBegins, sensorEnds, lx, rx, pairBegins, lp.x, lp.y);
+    CHECK(crateX > 1.5f && hero(s, "jumper")->onGround());   // 가벼운 상자를 밂, 점프한 캐릭터는 내려옴
+    CHECK(sensorBegins == 1 && sensorEnds == 1 && zoneContacts == 0 && near(gpos(t3(s, "runner")).x, 4.0f, 0.1f));   // 센서는 막지 않음
+    CHECK(rx - lx > 0.55f && pairBegins == 1);   // 캐릭터끼리 막힘, 이벤트 하나
+    // 한 방향 발판: 아래에서 뛰어 올라 위에 섬 → 내려 통과
+    CHECK(near(lp.y, 1.05f, 0.02f) && hero(s, "leaper")->onGround());
+    const Entity leaper = s.find(StageKey("leaper")), ledge = s.find(StageKey("ledge"));
+    CHECK(rig.physics.passThrough(leaper, ledge) && rig.physics.stats().passPairs == 1);
+    rig.steps(60);
+    CHECK(near(gpos(t3(s, "leaper")).y, 0.0f, 0.02f) && rig.physics.stats().passPairs == 1);   // 키 1.8 m 가 발판(1 m)을 가로질러 짝이 남음
+    hero(s, "leaper")->setWalk(vec3(2, 0, 0));
+    rig.steps(60);
+    CHECK(gpos(t3(s, "leaper")).x > 1.5f && rig.physics.stats().passPairs == 0);   // 발판 밖으로 나가면 풀림
+    // 지우면 짝·이벤트 쪽 정리
+    CHECK(rig.physics.passThrough(leaper, ledge) && rig.physics.stats().passPairs == 1);
+    leaper.removeComponent<CharacterController3D, NEVER, 0, Reap::MarkCompact>();
+    reap();
+    CHECK(rig.physics.stats().passPairs == 0 && rig.physics.stats().characters == 6);
+    rig.steps(2);
+    CHECK(rig.physics.stats().failures == 0);
+}
+
+static void testCharacterErrors() {
+    Rig rig;
+    const char* bads[] = {
+        R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Transform" }, { "type": "CharacterController3D", "radius": 0 } ] } ] })",
+        R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Transform" }, { "type": "CharacterController3D", "maxSlope": 90 } ] } ] })",
+        R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Transform" }, { "type": "CharacterController3D", "mass": 0 } ] } ] })",
+        R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Transform" }, { "type": "CharacterController3D" }, { "type": "BoxCollider3D" } ] } ] })",
+        R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Transform" }, { "type": "RigidBody3D" }, { "type": "CharacterController3D" } ] } ] })",
+    };
+    for (const char* text : bads) {
+        Stage s;
+        s.place(parseOk(text), rig.reg);
+        CHECK(s.failures() > 0);
+    }
+}
+
+/// 같은 입력이면 캐릭터 자세가 비트로 같음(걷기·점프·발판).
+static uint64_t characterRun() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(RIDE), rig.reg) && s.failures() == 0);
+    uint64_t hash = 1469598103934665603ull;
+    for (int i = 0; i < 120; ++i) {
+        t3(s, "lift")->setGlobalPosition(vec3(0, 0.1f, float(i) / 60.0f));
+        if (i == 10) { hero(s, "jumper")->jump(5.0f); }
+        hero(s, "pusher")->setWalk(vec3(1, 0, float(i % 7) * 0.1f));
+        rig.physics.step();
+        for (const char* k : { "rider", "jumper", "pusher", "crate", "left", "right" }) {
+            const vec3 p = gpos(t3(s, k));
+            uint32_t bits[3];
+            std::memcpy(bits, &p, sizeof bits);
+            for (uint32_t b : bits) { hash = (hash ^ b) * 1099511628211ull; }
+        }
+    }
+    return hash;
+}
+
+static void testCharacterDeterminism() {
+    const uint64_t a = characterRun(), b = characterRun();
+    std::printf("  character determinism: %016llx %016llx\n", (unsigned long long)a, (unsigned long long)b);
+    CHECK(a == b);
+}
+
 int runWorldTests(int* checks) {
     testBasics();
     testDrop();
@@ -948,6 +1211,11 @@ int runWorldTests(int* checks) {
     testUpdator();
     testDebugDraw();
     testMeshAndHeightField();
+    testOneWay();
+    testCharacterWalk();
+    testCharacterRide();
+    testCharacterErrors();
+    testCharacterDeterminism();
     reap();
     *checks = g_checks;
     return g_failed;

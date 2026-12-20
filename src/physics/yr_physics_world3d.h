@@ -5,7 +5,7 @@
 // yr_physics_world2d.h)와 같습니다.
 //
 //   PhysicsWorld3D physics;                       // 월드 하나(Jolt PhysicsSystem), 60Hz 고정 스텝 작업을 듦
-//   physics.registerParts(parts);                 // RigidBody3D·…Collider3D 일곱을 등록표에(3D 맥락 StageSceneContext 와 같은 등록표)
+//   physics.registerParts(parts);                 // RigidBody3D·…Collider3D 일곱·CharacterController3D 를 등록표에(3D 맥락 StageSceneContext 와 같은 등록표)
 //   level.load(assets, "stages/room.yrstage", parts);
 //   physics.setDebugDraw(&draw, PhysicsWorld3D::DRAW_SHAPES);   // DebugDraw3D(yr_debug_draw3d.h)로 — 끄려면 nullptr 이나 flags 0
 //
@@ -27,7 +27,8 @@
 //                 Jolt LinearCast)·allowSleep(기본 켬)·awake(기본 켬).
 //   모양 공통     friction(기본 0.6 — 2D 와 같음)·restitution·density(기본 1000 kg/m³)·sensor·category(기본 1)·mask(기본 전부, 32 비트)·
 //                 contactEvents(기본 켬)·hitEvents(기본 끔)·sensorEvents(기본 켬 — 센서도 상대도 켜야 감지)·tangentSpeed(모양 지역 축의 표면
-//                 속도 m/s, 컨베이어 — 법선 성분은 버림). 두 모양의 friction 은 기하 평균, restitution 은 큰 쪽(Jolt 기본 합치기)입니다.
+//                 속도 m/s, 컨베이어 — 법선 성분은 버림)·oneWay(한 방향 통과 노드 지역 법선, 0 = 끔 — 아래 「발판」). 두 모양의 friction 은
+//                 기하 평균, restitution 은 큰 쪽(Jolt 기본 합치기)입니다.
 //   SphereCollider3D    center·radius(기본 0.5).
 //   BoxCollider3D       size(기본 1×1×1)·center·rotation(quat). 모서리 둥글림은 Jolt 기본(0.05 m, 반 크기보다 작게 줄임).
 //   CapsuleCollider3D   center·rotation·halfHeight(원기둥 부분의 반 길이, 기본 0.5)·radius(기본 0.25). 축은 지역 Y.
@@ -56,6 +57,33 @@
 //   동기화(축 3) 동적: 스텝 뒤 물리 자세 → Transform 전역(부모 링크를 둔 채 지역을 역산 — 부모가 회전 + 비균일 스케일이면 회전은 근사).
 //                키네마틱: 스텝 앞 Transform 전역 → 목표 자세(MoveKinematic, 목표 속도). 정적: 만들 때 한 번, Transform 이 바뀌면 스텝 앞에서 옮김.
 //   칸 고침     모든 칸이 놓을 때만 듣는 칸입니다(편집 setField 는 노드를 다시 놓음). 실행 중 바꿈은 Jolt 핸들로 합니다.
+//
+// 발판(축 7·8, PJ4 — 2D PH3 와 같은 꼴):
+//   한 방향     oneWay 가 0 이 아닌 모양은 상대가 그 법선(모양 노드의 변환으로 돌린 것 — 역전치, 몸과 함께 돎) 앞쪽에서 올 때만 막습니다:
+//               접촉 법선(발판 → 상대)이 법선과 45° 안이고 침투가 얕을 때(Jolt 투기 거리 0.02 m + 두 쪽의 스텝 앞 속력 합 × dt 안)만
+//               받습니다. 지난 스텝 끝에 이미 닿아 있던 상대(모양 단위 — 메시 삼각형이 바뀌어도 같은 상대)는 깊이를 보지 않습니다.
+//               몸은 Jolt 접촉 확인 콜백(OnContactValidate — 연속 충돌도 같은 콜백), 캐릭터는 CharacterContactListener 의 같은 콜백에서
+//               거릅니다. 몸 짝 캐시는 확인 콜백을 건너뛰므로 oneWay 모양이 붙은 몸(자기 정적 몸 포함)은 스텝마다 캐시를 무효로 합니다
+//               (그 몸의 다른 접촉도 캐시하지 않음 — 2D 의 접촉 재활용 끔과 같은 뜻). 콜백은 ECS 를 만지지 않고 레코드 값만 읽습니다.
+//   내려 통과   passThrough(몸이나 캐릭터 노드, 발판 노드) — 그 몸(의 모든 모양)이나 캐릭터와 그 발판(oneWay 모양만) 사이 접촉을 둘의
+//               경계 상자가 떨어질 때까지 끕니다. 스텝 끝에 떨어진 짝을 풉니다. 몸·모양·캐릭터를 지우면 그 짝도 사라집니다.
+//   컨베이어    tangentSpeed(위 모양 공통 칸). 실려 가기는 키네마틱 몸의 목표 속도 + 마찰(몸), 땅 속도(캐릭터).
+//
+// 캐릭터(축 7, PJ4): CharacterController3D 는 Jolt CharacterVirtual 을 감쌉니다. 모양은 부품 안의 캡슐(발이 노드 원점 — 모양 부품과 따로),
+//   위는 +Y 고정, 노드 회전은 쓰지 않습니다(보이는 방향은 게임 몫).
+//   칸: radius(기본 0.3)·halfHeight(원기둥 부분 반 길이, 기본 0.6 — 키 1.8 m)·maxSlope(걸을 수 있는 경사, 도, 기본 50)·stepHeight(계단,
+//       기본 0.4)·stickDown(바닥 붙기 내림, 기본 0.5)·mass(kg, 기본 70 — 밟은 몸을 누름)·maxStrength(밀 수 있는 힘 N, 기본 100)·
+//       gravityScale(기본 1)·category·mask·contactEvents(기본 켬)·sensorEvents(기본 켬).
+//   움직임: 게임은 setWalk(원하는 수평 속도 m/s — y 는 버림)와 jump(위 속도 m/s — 다음 스텝에 땅에 있으면 씀, 스텝마다 비움)만 줍니다.
+//       스텝마다(Jolt 스텝 앞, 캐릭터 풀 차례 — 결정적) 땅에 있고 땅에서 멀어지는 중이 아니면 속도 = 땅 속도(실려 가기) + jump, 아니면 지금 세로
+//       속도를 두고 중력 × gravityScale × dt 를 더한 뒤 걸음을 더해 Jolt ExtendedUpdate(계단·바닥 붙기)로 옮기고 Transform 전역 위치에
+//       씁니다. 게임이 Transform 을 옮기면(마지막으로 쓴 위치와 다르면) 그 자리로 순간 이동합니다.
+//   상태: groundState(ON_GROUND·ON_STEEP_GROUND·NOT_SUPPORTED·IN_AIR — Jolt 와 같은 뜻)·groundNormal·groundVelocity·velocity(마지막 스텝 뒤).
+//   안쪽 몸: 캐릭터마다 같은 캡슐의 키네마틱 몸(Jolt mInnerBodyShape)을 둡니다. 레이·겹침·모양 던지기 질의와 센서 이벤트가 이 몸으로
+//       캐릭터를 봅니다(node·body 모두 캐릭터 노드). 동적 몸은 그 몸에 얹히고 밀립니다(Jolt 키네마틱 — 캐릭터가 미는 힘은 maxStrength).
+//       캐릭터끼리는 Jolt CharacterVsCharacterCollisionSimple 로 부딪힙니다(다른 캐릭터의 안쪽 몸은 무시).
+//   이벤트: 캐릭터의 접촉 시작·끝·hit 는 CharacterVirtual 접촉(정적 몸 포함 — 상대 모양의 hitEvents 로 hit)에서, 센서 시작·끝은 안쪽 몸에서
+//       나옵니다(안쪽 몸의 몸 접촉 이벤트는 남기지 않음). 캐릭터끼리는 Jolt ID 가 작은 쪽이 A 인 이벤트 하나입니다.
 //
 // 이벤트(축 9): 스텝마다 Jolt 접촉 콜백을 우리 꼴(PhysicsEvent3D)로 옮겨 쌓습니다. 차례는 콜백 차례(결정적) 안에서 접촉 시작 → 끝 → hit →
 //   센서 시작 → 끝. 접촉 단위는 모양 짝(컴파운드의 모양 하나하나)입니다. 두 보기 — stepEvents(마지막 스텝 몫)와 tickEvents(이번 tick 의
@@ -104,11 +132,26 @@ namespace yr {
         bool sensorEvents = true;
         /// 표면 속도(모양 지역 축, m/s — 컨베이어). 접촉 법선 방향 성분은 버립니다.
         vec3 tangentSpeed{ 0, 0, 0 };
+        /// 한 방향 통과 법선(노드 지역, 0 = 끔). 상대가 이 쪽에서 올 때만 막습니다.
+        vec3 oneWay{ 0, 0, 0 };
+    };
+
+    /// 캐릭터의 땅 상태(Jolt CharacterBase::EGroundState 와 같은 차례).
+    enum class CharacterGround3D : uint8_t {
+        /// 걸을 수 있는 땅 위.
+        ON_GROUND,
+        /// 너무 가파른 경사 위(미끄러짐).
+        ON_STEEP_GROUND,
+        /// 닿아 있지만 받쳐 주지 않음(옆벽 등).
+        NOT_SUPPORTED,
+        /// 공중.
+        IN_AIR,
     };
 
     namespace detail {
         struct PhysicsWorld3DPools;
         struct PhysicsShape3DRec;
+        struct PhysicsCharacter3DRec;
 
         /// 몸 레코드(고정 주소 풀 칸). 부품이 티켓으로 쥡니다.
         struct PhysicsBody3DRec {
@@ -135,6 +178,8 @@ namespace yr {
             /// 마지막으로 맞춘 자세(정적·키네마틱이 Transform 바뀜을 볼 때, 모양 틀).
             vec3 position{ 0, 0, 0 };
             quat rotation;
+            /// 이번 스텝의 이동 어림(스텝 앞 속력 × dt, m — oneWay 의 침투 허용에 씀).
+            float stepTravel = 0.0f;
             /// 붙은 모양(놓인 차례).
             Array<PhysicsShape3DRec*> shapes;
 
@@ -184,11 +229,55 @@ namespace yr {
             float rel[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 };
             /// 표면 속도의 몸 틀 축 값(지을 때 계산 — 접촉 콜백이 몸 회전으로 돌림).
             vec3 tangentBody{ 0, 0, 0 };
+            /// oneWay 의 월드 단위 법선(스텝 앞에 계산 — 접촉 확인 콜백이 읽음). oneWay 가 0 이면 0.
+            vec3 oneWayWorld{ 0, 0, 0 };
+            /// 캐릭터 안쪽 몸의 레코드면 그 캐릭터(캐릭터 레코드에 든 것 — 풀에 없음, pools 는 nullptr).
+            PhysicsCharacter3DRec* character = nullptr;
 
             PhysicsShape3DRec() = default;
             ~PhysicsShape3DRec();
             PhysicsShape3DRec(const PhysicsShape3DRec&) = delete;
             PhysicsShape3DRec& operator=(const PhysicsShape3DRec&) = delete;
+        };
+
+        /// 캐릭터 레코드.
+        struct PhysicsCharacter3DRec {
+            PhysicsWorld3DPools* pools = nullptr;
+            Entity node{ nullptr };
+            Transform3D<>* transform = nullptr;
+            float radius = 0.3f;
+            float halfHeight = 0.6f;
+            /// 라디안.
+            float maxSlope = 0.0f;
+            float stepHeight = 0.4f;
+            float stickDown = 0.5f;
+            float mass = 70.0f;
+            float maxStrength = 100.0f;
+            float gravityScale = 1.0f;
+            /// 게임 입력(수평 걸음, 다음 스텝의 점프 속도 — 스텝이 비움).
+            vec3 walk{ 0, 0, 0 };
+            float jump = 0.0f;
+            /// 마지막 스텝 뒤 상태.
+            CharacterGround3D ground = CharacterGround3D::IN_AIR;
+            vec3 groundNormal{ 0, 0, 0 };
+            vec3 groundVelocity{ 0, 0, 0 };
+            vec3 velocity{ 0, 0, 0 };
+            /// 마지막으로 Transform 에 쓴 위치(게임이 옮긴 것을 봄).
+            vec3 position{ 0, 0, 0 };
+            /// 이번 스텝의 이동 어림(m).
+            float stepTravel = 0.0f;
+            /// 지난 스텝 끝에 닿아 있던 oneWay 모양(접촉 확인 콜백이 읽음).
+            Array<const PhysicsShape3DRec*> touching;
+            bool pending = false;
+            /// JPH::CharacterVirtual*(참조 하나를 쥠). nullptr = 아직 없음.
+            void* character = nullptr;
+            /// 안쪽 몸의 모양 레코드(node 는 캐릭터 노드, material 은 category·mask·이벤트 칸, character 는 이 레코드).
+            PhysicsShape3DRec shape;
+
+            PhysicsCharacter3DRec() = default;
+            ~PhysicsCharacter3DRec();
+            PhysicsCharacter3DRec(const PhysicsCharacter3DRec&) = delete;
+            PhysicsCharacter3DRec& operator=(const PhysicsCharacter3DRec&) = delete;
         };
     }
 
@@ -354,6 +443,42 @@ namespace yr {
         float holeBelow = -3.402823466e38f;
     };
 
+    /// 캐릭터 이동기 부품(Jolt CharacterVirtual — 위 머리말 「캐릭터」).
+    struct CharacterController3D {
+        float radius = 0.3f;
+        float halfHeight = 0.6f;
+        /// 도.
+        float maxSlope = 50.0f;
+        float stepHeight = 0.4f;
+        float stickDown = 0.5f;
+        float mass = 70.0f;
+        float maxStrength = 100.0f;
+        float gravityScale = 1.0f;
+        uint32_t category = 1;
+        uint32_t mask = 0xFFFFFFFFu;
+        bool contactEvents = true;
+        bool sensorEvents = true;
+        detail::PhysicsCharacter3DRec* rec = nullptr;
+        SharedPtr<detail::PhysicsWorld3DPools> pools;
+        UniqueTicket ticket;
+
+        /// 원하는 수평 속도(m/s, y 는 버림). 바꿀 때까지 이어집니다.
+        void setWalk(const vec3& velocity) noexcept {
+            if (rec) { rec->walk = vec3(velocity.x, 0.0f, velocity.z); }
+        }
+        /// 다음 스텝에 땅에 있으면 위로 이 속도(m/s)를 줍니다(그 스텝이 비움 — 공중이면 버림).
+        void jump(float speed) noexcept {
+            if (rec) { rec->jump = speed; }
+        }
+        CharacterGround3D groundState() const noexcept { return rec ? rec->ground : CharacterGround3D::IN_AIR; }
+        bool onGround() const noexcept { return rec && rec->ground == CharacterGround3D::ON_GROUND; }
+        vec3 groundNormal() const noexcept { return rec ? rec->groundNormal : vec3(0, 0, 0); }
+        vec3 groundVelocity() const noexcept { return rec ? rec->groundVelocity : vec3(0, 0, 0); }
+        vec3 velocity() const noexcept { return rec ? rec->velocity : vec3(0, 0, 0); }
+        /// JPH::CharacterVirtual*(yr_physics_world3d_jolt.h 의 characterOf 로 풂). 아직 없으면 nullptr.
+        void* handle() const noexcept { return rec ? rec->character : nullptr; }
+    };
+
     namespace detail {
         /// 맥락의 레코드 풀과 이벤트 목록. 맥락·부품이 함께 쥡니다.
         struct PhysicsWorld3DPools {
@@ -368,9 +493,21 @@ namespace yr {
             void* world = nullptr;
             Array<PhysicsEvent3D> stepEvents;
             Array<PhysicsEvent3D> tickEvents;
+            TicketVector<PhysicsCharacter3DRec> characters;
+            /// 만들기를 기다리는 캐릭터(놓인 차례).
+            Array<PhysicsCharacter3DRec*> pendingCharacters;
+            /// passThrough 로 접촉을 끈 짝(몸이나 캐릭터 하나, 발판 모양). 확인 콜백이 읽고 스텝 끝에 떨어진 것을 풂.
+            struct PassPair {
+                PhysicsBody3DRec* body;
+                PhysicsCharacter3DRec* character;
+                PhysicsShape3DRec* platform;
+            };
+            Array<PassPair> passPairs;
 
             /// 그 노드의 모양을 가리키는 이벤트를 무효로(모양을 지울 때 — 노드 하나에 모양 하나).
             void invalidateEvents(const Entity& node);
+            /// 그 몸·캐릭터·발판이 든 짝을 지움(nullptr 인 것은 보지 않음).
+            void dropPassPairs(const void* owner, const PhysicsShape3DRec* platform);
             /// 몸의 모양 묶음이 바뀜(다음 flush 에서 Jolt 몸을 만들거나 모양을 바꿈).
             void markDirty(PhysicsBody3DRec* body);
         };
@@ -420,6 +557,10 @@ namespace yr {
             uint32_t failures = 0;
             /// ObjectLayer 표의 줄 수.
             uint32_t layers = 0;
+            /// 캐릭터 부품 수(만든 것과 기다리는 것).
+            uint32_t characters = 0;
+            /// passThrough 로 끈 짝 수.
+            uint32_t passPairs = 0;
         };
 
         /// 월드를 만들고(첫 월드면 Jolt 타입을 등록) 스텝 작업을 등록합니다.
@@ -429,7 +570,7 @@ namespace yr {
         PhysicsWorld3D(const PhysicsWorld3D&) = delete;
         PhysicsWorld3D& operator=(const PhysicsWorld3D&) = delete;
 
-        /// RigidBody3D·SphereCollider3D·BoxCollider3D·CapsuleCollider3D·CylinderCollider3D·ConvexHullCollider3D 를 등록표에 넣습니다.
+        /// RigidBody3D·모양 일곱(Sphere·Box·Capsule·Cylinder·ConvexHull·Mesh·HeightFieldCollider3D)·CharacterController3D 를 등록표에 넣습니다.
         /// 등록표가 편집 표식(툴)이면 스텝 작업을 멈춥니다(setRunning(false)). 이름이 이미 있으면 그 부품만 알리고 넘어가며 false.
         bool registerParts(StageRegistry& registry);
 
@@ -448,7 +589,8 @@ namespace yr {
         void setRunning(bool on) noexcept { running_ = on; }
         bool running() const noexcept { return running_; }
 
-        /// 한 스텝 나아갑니다(쌓인 몸·모양 만들기 → 정적·키네마틱 맞춤 → Jolt 스텝 → 동적 쓰기 → 이벤트 → 디버그 그리기).
+        /// 한 스텝 나아갑니다(쌓인 몸·모양·캐릭터 만들기 → 정적·키네마틱 맞춤 → 발판 값 → 캐릭터 → Jolt 스텝 → 동적 쓰기 → 이벤트 →
+        /// 내려 통과 짝 풀기 → 디버그 그리기).
         /// 스텝 작업이 부르는 것과 같습니다(시험·스텝 수동).
         void step();
         /// 쌓인 몸·모양을 지금 만듭니다(질의 앞에서도 부름).
@@ -477,6 +619,11 @@ namespace yr {
         /// tick 누적을 지금 비웁니다(프레임 작업 없이 step() 을 직접 부르는 시험).
         void clearTickEvents() noexcept { pools->tickEvents.clear(); }
 
+        // ---- 발판(축 8)
+        /// body 노드(RigidBody3D 나 CharacterController3D)와 platform 노드의 oneWay 모양 사이 접촉을, 둘의 경계 상자가 떨어질 때까지 끕니다
+        /// (다음 스텝부터 — 몸은 깨움). 몸·모양이 없거나 아직 만들지 못했거나 발판이 oneWay 가 아니면 알리고 false. 이미 끈 짝이면 true.
+        bool passThrough(const Entity& body, const Entity& platform);
+
         // ---- 디버그 그리기(축 11)
         /// Jolt DebugRenderer → draw(만든 것이어야 함)의 선·삼각형으로 그립니다. 스텝마다(또는 debugDrawNow) draw 를 비우고 다시 모아
         /// commit 합니다(draw 는 이 맥락 전용으로 씀). flags 0 이나 draw nullptr 이면 끕니다. draw 는 맥락이 끄거나 사라질 때까지 살아 있어야 합니다.
@@ -503,6 +650,8 @@ namespace yr {
         bool buildShape(detail::PhysicsShape3DRec& s);
         /// 몸 없는 모양의 자기 정적 몸을 만들거나 모양을 바꿉니다.
         void buildOwnBody(detail::PhysicsShape3DRec& s);
+        /// 캐릭터의 Jolt CharacterVirtual(과 안쪽 몸)을 만듭니다. 실패하면 알리고 false.
+        bool buildCharacter(detail::PhysicsCharacter3DRec& c);
         void drawWorld(bool clear);
 
         SharedPtr<detail::PhysicsWorld3DPools> pools;
@@ -545,6 +694,9 @@ namespace yr::detail {
     };
     template<> struct ManagerFor<HeightFieldCollider3D, 0, 0, Reap::MarkCompact, Atomic::No> {
         using type = Manager<HeightFieldCollider3D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<CharacterController3D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<CharacterController3D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
     };
 }
 

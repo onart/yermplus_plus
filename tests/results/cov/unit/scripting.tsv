@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/scripting	tree=9dba9834e9c983e3e6dbcf4160e3d7fcbdf7df05	commit=00ebb1a2113fdecdd031889ca17dbbce7391b8d4
+# testrec_cov=1	test=unit/scripting	tree=86d4c875c1cb0965cee9b1d1fdd47631f5ce00d9	commit=cbe4dc1038381d3d048bdd8ee0b53848c34b198e
 # files=82
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -47,7 +47,7 @@ src/script/gen/yr_script_api_log.cpp	whole	a26b956ce468cef7c1f3d7f8db5a08cc2d63f
 src/script/gen/yr_script_api_math.cpp	whole	91c488b4dbe7f0cd9ed23548120dc42ca634e80f	-	-
 src/script/gen/yr_script_api_modules.cpp	whole	013aafa8afa378a046bb59dcada0e99a518a4c79	-	-
 src/script/gen/yr_script_api_physics2d.cpp	whole	08f128003a3bf6afaefbb5eaba3e3b13f109e258	-	-
-src/script/gen/yr_script_api_physics3d.cpp	whole	cc08c10f32d6426c86c609549cded8f7cecccd1b	-	-
+src/script/gen/yr_script_api_physics3d.cpp	whole	ccdd817d7a06501b9175edb153fc55b13f397e99	-	-
 src/script/gen/yr_script_api_scene.cpp	whole	1941a776393473c4addb0cfee1e323d695cb4a08	-	-
 src/script/gen/yr_script_api_time.cpp	whole	da98b7e386d37f981f733b595ef86871d96660b3	-	-
 src/script/yr_script_body.h	whole	3cbaac731d88c22a202a269eb83ff7e0ad9dddf7	-	-

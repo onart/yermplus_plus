@@ -779,7 +779,7 @@ node PHYSICS_WORLD2D
   work  PH
 
 node PHYSICS_WORLD3D
-  what  3D 물리 맥락(spec-59 PJ, YERM_PHYSICS3D) — PhysicsWorld3D(60 Hz 스텝 작업·충돌 스텝·질의 여섯·이벤트 두 보기·Jolt 디버그 렌더러 → DebugDraw3D, ObjectLayer 는 (category, mask, 정지) 표 번호·모양 단위는 SimShapeFilter, 모양 재질은 섞기 함수·접촉 설정), 장 부품 RigidBody3D·Sphere/Box/Capsule/Cylinder/ConvexHullCollider3D(PJ2 — 조상 몸의 모양 여럿은 StaticCompoundShape, 동기화 셋), MeshCollider3D(PJ3 — 메시 애셋 CPU 사본 → MeshShape, 동적 몸·convex 면 볼록 껍질)·HeightFieldCollider3D(장 칸 표본·구멍), Jolt 직접 길 헤더 yr_physics_world3d_jolt.h
+  what  3D 물리 맥락(spec-59 PJ, YERM_PHYSICS3D) — PhysicsWorld3D(60 Hz 스텝 작업·충돌 스텝·질의 여섯·이벤트 두 보기·Jolt 디버그 렌더러 → DebugDraw3D, ObjectLayer 는 (category, mask, 정지) 표 번호·모양 단위는 SimShapeFilter, 모양 재질은 섞기 함수·접촉 설정), 장 부품 RigidBody3D·Sphere/Box/Capsule/Cylinder/ConvexHullCollider3D(PJ2 — 조상 몸의 모양 여럿은 StaticCompoundShape, 동기화 셋), MeshCollider3D(PJ3 — 메시 애셋 CPU 사본 → MeshShape, 동적 몸·convex 면 볼록 껍질)·HeightFieldCollider3D(장 칸 표본·구멍), 발판(PJ4 — 모양 칸 oneWay 는 접촉 확인 콜백·oneWay 몸 짝 캐시 무효·지난 닿음 깊이 면제, passThrough(몸·캐릭터, 발판))·CharacterController3D(PJ4 — Jolt CharacterVirtual + 안쪽 키네마틱 몸, setWalk·jump·땅 상태, 캐릭터끼리 Simple), Jolt 직접 길 헤더 yr_physics_world3d_jolt.h
   needs JOLT LOG MESH_ASSET STAGE STAGE_SCENE TRANSFORM DEBUG_DRAW3D
   file  src/physics/yr_physics_world3d.h src/physics/yr_physics_world3d_jolt.h src/physics/yr_physics_world3d.cpp src/physics/yr_physics_parts3d.cpp
   test  unit/physics3d gpu/physics3d
