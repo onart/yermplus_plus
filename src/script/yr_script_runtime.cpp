@@ -37,6 +37,8 @@ namespace yr {
         static ScriptUnit*& running(ScriptUnit& u) { return u.runtime_->running_; }
         static Array<UniquePtr<Store>>& stores(ScriptUnit& u) { return u.stores_; }
         static Array<UniquePtr<Pending>>& pending(ScriptUnit& u) { return u.pending_; }
+        static Store*& batch(ScriptUnit& u) { return u.batch_; }
+        static Array<SoftManager*>& batchStores(ScriptUnit& u) { return u.batchStores_; }
         static ScriptBudget& budget(ScriptUnit& u) { return u.budget_; }
         static void settle(ScriptUnit& u, ScriptStatus s) { u.settle(s); }
     };
@@ -117,6 +119,8 @@ namespace yr {
 
         /// 훅 하나 부르기: self·(dt)·Entity 포인터 칸. VM 이 비어 있으면(바깥에서 들어옴) 단위의 저장소를 모두 잡고 부른 뒤, 그 사이 뗀
         /// 부품의 onDestroy 를 부르고 놓음. VM 이 부름 중이면 runHook 이 BAD_CALL 로 건너뜀(settle 이 알림).
+        /// update 한 번 안(batch — tickBegin 이 이미 잡음)이면 잡기는 건너뛰고, 끝에 미룬 일이 있는 저장소만 놓았다 다시 잡음 — 훅마다
+        /// 잡고 놓던 때와 같은 자리에서 미룬 소멸·셈이 치워짐(spec-57 JO1).
         void callHook(Store* s, uint32_t func, void* part, const float* dt, const Entity& e) {
             ScriptUnit& u = *s->unit;
             if (func == ~0u || u.demoted()) { return; }
@@ -126,8 +130,11 @@ namespace yr {
                 return;
             }
             Array<UniquePtr<Store>>& stores = ScriptRuntimeAccess::stores(u);
-            for (const UniquePtr<Store>& t : stores) {
-                if (t->store) { t->store->hold(); }
+            const bool held = ScriptRuntimeAccess::batch(u) != nullptr;
+            if (!held) {
+                for (const UniquePtr<Store>& t : stores) {
+                    if (t->store) { t->store->hold(); }
+                }
             }
             ScriptUnit*& running = ScriptRuntimeAccess::running(u);
             ScriptUnit* const outer = running;
@@ -142,9 +149,41 @@ namespace yr {
             }
             pending.clear();
             running = outer;
+            if (held) {
+                for (SoftManager* m : ScriptRuntimeAccess::batchStores(u)) {
+                    if (m->deferred()) {
+                        m->release();
+                        m->hold();
+                    }
+                }
+                return;
+            }
             for (const UniquePtr<Store>& t : stores) {
                 if (t->store) { t->store->release(); }   // 미룬 소멸(MarkCompact 다시 짓기·SwapPop 옮기기)
             }
+        }
+        /// update 한 번의 앞·뒤(SoftManager tickBegin·tickEnd): 단위의 저장소를 한 번 잡고 놓음. VM 이 부름 중이거나(훅 안에서 돈 update —
+        /// 그럴 일은 없지만) 이미 묶였거나 내려진 단위면 묶지 않음(훅마다 잡기로 돎).
+        void opTickBegin(void* user) {
+            Store* s = static_cast<Store*>(user);
+            ScriptUnit& u = *s->unit;
+            if (ScriptRuntimeAccess::batch(u) || u.demoted() || ScriptRuntimeAccess::vm(u).busy()) { return; }
+            Array<SoftManager*>& held = ScriptRuntimeAccess::batchStores(u);
+            held.clear();
+            for (const UniquePtr<Store>& t : ScriptRuntimeAccess::stores(u)) {
+                if (!t->store) { continue; }
+                t->store->hold();
+                held.pushBack(t->store.get());
+            }
+            ScriptRuntimeAccess::batch(u) = s;
+        }
+        void opTickEnd(void* user) {
+            Store* s = static_cast<Store*>(user);
+            ScriptUnit& u = *s->unit;
+            if (ScriptRuntimeAccess::batch(u) != s) { return; }
+            ScriptRuntimeAccess::batch(u) = nullptr;
+            for (SoftManager* m : ScriptRuntimeAccess::batchStores(u)) { m->release(); }
+            ScriptRuntimeAccess::batchStores(u).clear();
         }
         void runHook(Store* s, uint32_t func, void* part, const float* dt, const Entity& e) {
             ScriptUnit& u = *s->unit;
@@ -155,7 +194,7 @@ namespace yr {
             args[n++] = uint64_t(reinterpret_cast<uintptr_t>(&e));
             const ScriptStatus st = ScriptRuntimeAccess::vm(u).call(*s->module, func, args, n * 8u, nullptr, u.permissions().limits,
                                                                     &ScriptRuntimeAccess::budget(u));
-            ScriptRuntimeAccess::settle(u, st);
+            if (st != ScriptStatus::OK) { ScriptRuntimeAccess::settle(u, st); }
         }
         void opUpdate(void* user, void* part, size_t dt, const Entity& e) {
             Store* s = static_cast<Store*>(user);
@@ -600,6 +639,8 @@ namespace yr {
             ops.destroy = &opDestroy;
             ops.update = p.update != ~0u ? &opUpdate : nullptr;
             ops.onDestroy = p.onDestroy != ~0u ? &opOnDestroy : nullptr;
+            ops.tickBegin = &opTickBegin;
+            ops.tickEnd = &opTickEnd;
             store->store = makeUnique<SoftManager>(ops, periodMS, priority, reap);
 
             Store* before = nullptr;

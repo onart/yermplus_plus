@@ -152,6 +152,10 @@ namespace yr {
         /// 실은 모듈의 캐시 열쇠(saveCache 가 씀).
         uint64_t cacheKey_ = 0;
         Array<UniquePtr<Pending>> pending_;
+        /// update 한 번 동안 단위의 저장소를 잡아 둔 저장소(그 tickAll 의 tickBegin~tickEnd — spec-57 JO1). 없으면 nullptr.
+        Store* batch_ = nullptr;
+        /// 그 동안 잡은 저장소(이어진 포인터 — 훅마다 미룬 일을 볼 때 Store 를 거치지 않게).
+        Array<SoftManager*> batchStores_;
         /// 끝에(먼저 지워짐 — 저장소 소멸이 모듈·셈을 씀). 죽은 부품의 줄(저장소 없음)도 등록표 맥락이라 남음.
         Array<UniquePtr<Store>> stores_;
     };

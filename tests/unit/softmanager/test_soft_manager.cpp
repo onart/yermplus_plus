@@ -416,6 +416,76 @@ static void testPeriods() {
     for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
 }
 
+// tickBegin·tickEnd(spec-57 JO1): update 한 번에 루프 앞·뒤 한 번씩, update 는 그 사이. deferred 는 잡힌 동안 뗀 것이 있을 때만.
+struct TickBook {
+    int begins = 0;
+    int ends = 0;
+    int updates = 0;
+    bool order = true;   // update 가 늘 begin 뒤·end 앞
+};
+static void tickBookBegin(void* user) {
+    TickBook* b = static_cast<TickBook*>(user);
+    b->order = b->order && b->begins == b->ends;
+    ++b->begins;
+}
+static void tickBookEnd(void* user) {
+    TickBook* b = static_cast<TickBook*>(user);
+    b->order = b->order && b->begins == b->ends + 1;
+    ++b->ends;
+}
+static void tickBookUpdate(void* user, void*, size_t, const Entity&) {
+    TickBook* b = static_cast<TickBook*>(user);
+    b->order = b->order && b->begins == b->ends + 1;
+    ++b->updates;
+}
+
+static void testTickBeginEnd() {
+    TickBook b;
+    SoftManager::Ops o;
+    o.size = sizeof(SoftVal);
+    o.align = alignof(SoftVal);
+    o.user = &b;
+    o.construct = countConstruct;
+    o.moveConstruct = countMove;
+    o.destroy = countDestroy;
+    o.update = tickBookUpdate;
+    o.tickBegin = tickBookBegin;
+    o.tickEnd = tickBookEnd;
+    SoftManager* s = new SoftManager(o, 0, 0, Reap::SwapPop);
+    Entity e1, e2, e3;
+    s->add(e1); s->add(e2); s->add(e3);
+    for (int i = 0; i < 4; ++i) { Updator::update(Duration::ms(1)); }
+    CHECK(b.begins == 4);
+    CHECK(b.ends == 4);
+    CHECK(b.updates == 12);
+    CHECK(b.order);
+    // deferred: 잡힌 동안 뗀 것만(SwapPop 은 pending, MarkCompact 는 rebuildList)
+    CHECK(!s->deferred());
+    s->hold();
+    s->remove(e2);
+    CHECK(s->deferred());
+    s->release();
+    CHECK(!s->deferred());
+    delete s;
+    o.update = countUpdate;
+    CountBook cb;
+    o.user = &cb;
+    o.tickBegin = nullptr;
+    o.tickEnd = nullptr;
+    SoftManager* m = new SoftManager(o, 0, 0, Reap::MarkCompact);
+    m->add(e1); m->add(e3);
+    m->hold();
+    m->remove(e1);
+    CHECK(m->deferred());
+    m->release();
+    CHECK(!m->deferred());
+    Updator::update(Duration::ms(1));
+    CHECK(cb.calls == 1);
+    delete m;
+    e1.destroy(); e2.destroy(); e3.destroy();
+    for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
+}
+
 // ---------------------------------------------------------------- ③ 가장자리
 
 static void testBadOps() {
@@ -700,6 +770,7 @@ int main() {
         compareRun<Reap::Compact>(seeds[i], 4000);
     }
     testPeriods();
+    testTickBeginEnd();
     testBadOps();
     testPointerAfterDelete();
     testAlignAndPieces();

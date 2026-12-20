@@ -3,7 +3,8 @@
 // 부품마다(Orbit·Bob·Arith·Flow·Vecs·Strs·Life) 엔티티 N 개(Transform + 그 부품, 칸은 기본값)를 놓고 Updator::update(16 ms) 한 번의 시간을
 // 프레임마다 재어 중앙값 → 판(round) 일곱의 중앙값. 굽기·해석을 판마다 번갈아 돌림(열·주파수 쏠림을 나눔). 표: 엔티티 하나당 ns 와 해석/굽기 배수,
 // 끝에 배수의 기하 평균. 검사는 놓기·싣기가 되고 시간이 0 보다 큰지만(배수에 문턱 없음).
-//   인자: <units/diff 폴더>   환경: YR_PERF_N(엔티티 수, 기본 2000), YR_PERF_ROUNDS(기본 7), YR_PERF_OPS(계수 파일, 아래)
+//   인자: <units/diff 폴더>   환경: YR_PERF_N(엔티티 수, 기본 2000), YR_PERF_ROUNDS(기본 7), YR_PERF_OPS(계수 파일, 아래),
+//         YR_PERF_ONLY(쉼표로 이은 부품 이름 — 그 부품만 잼, 고치는 동안 어림용)
 // 분해(spec-57 JO0): 해석 쪽에만 빈 update 훅 부품 Empty(메모리 원본 — scriptdiff·scriptfuzz 말뭉치는 그대로)를 더해 훅 고정비를 잼.
 // 같은 소스를 YR_SCRIPT_OPSTATS=1 로 지은 계수 exe 는 시간 대신 부품마다 엔티티·update 하나당 실행 명령 수와 op 빈도 상위를 내고
 // YR_PERF_OPS 파일에 "부품 명령수 부름수" 줄로 씀. 시간 exe 는 그 파일이 있으면 표에 열을 더함: 훅(Empty 의 해석 ns), 몸 = 해석 − 훅,
@@ -214,6 +215,17 @@ int main(int argc, char** argv) {
         text += "] }";
     }
     const char* opsPath = std::getenv("YR_PERF_OPS");
+    const char* only = std::getenv("YR_PERF_ONLY");
+    bool measured[PART_COUNT];
+    for (int p = 0; p < PART_COUNT; ++p) {
+        measured[p] = !only;
+        for (const char* c = only; c && *c;) {
+            const char* end = std::strchr(c, ',');
+            const size_t len = end ? size_t(end - c) : std::strlen(c);
+            if (len == std::strlen(PARTS[p]) && std::strncmp(c, PARTS[p], len) == 0) { measured[p] = true; }
+            c = end ? end + 1 : c + len;
+        }
+    }
 #if YR_SCRIPT_OPSTATS
     // 계수 exe: 해석만 한 판, 시간은 보지 않음.
     FILE* out = opsPath ? std::fopen(opsPath, "wb") : nullptr;
@@ -221,6 +233,7 @@ int main(int argc, char** argv) {
     static uint64_t total[size_t(ScriptOpcode::COUNT_)] = {};
     const double perUpdate = double(n) * FRAMES;
     for (int p = 0; p < PART_COUNT; ++p) {
+        if (!measured[p]) { continue; }
         const int64_t s = runInterpreted(paths, texts, stageText[p]);
         CHECK(s > 0);
         uint64_t sum = 0;
@@ -279,6 +292,7 @@ int main(int argc, char** argv) {
     double logSum = 0;
     int logCount = 0;
     for (int p = 0; p < PART_COUNT; ++p) {
+        if (!measured[p]) { continue; }
         Array<int64_t> baked, interp;
         for (int r = 0; r < rounds; ++r) {
             const int64_t b = p == EMPTY_PART ? 1 : runBaked(stageText[p]);
@@ -298,6 +312,7 @@ int main(int argc, char** argv) {
     const double hook = interpOf[EMPTY_PART];
     std::printf("  %-6s %14s %14s %9s %9s %9s %9s %9s\n", "part", "baked ns/ent", "interp ns/ent", "ratio", "hook ns", "body ns", "ops/ent", "ns/op");
     for (int p = 0; p < PART_COUNT; ++p) {
+        if (!measured[p]) { continue; }
         const double ratio = bakedOf[p] > 0 ? interpOf[p] / bakedOf[p] : 0;
         const double body = p == EMPTY_PART ? interpOf[p] : interpOf[p] - hook;
         if (p == EMPTY_PART) { std::printf("  %-6s %14s %14.1f %9s %9.1f %9s", PARTS[p], "-", interpOf[p], "-", hook, "-"); }

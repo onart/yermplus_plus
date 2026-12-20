@@ -52,6 +52,10 @@ namespace yr {
             void (*update)(void* user, void* part, size_t dt, const Entity& e) = nullptr;
             /// 컴포넌트가 떨어질 때 한 번(제거든 엔티티 사망이든). 값 소멸 앞입니다.
             void (*onDestroy)(void* user, void* part, const Entity& e) = nullptr;
+            /// update 한 번(tickAll)의 엔티티 루프 앞·뒤에 한 번씩(없으면 nullptr). update 가 없으면 부르지 않습니다. 해석 런타임이 단위의
+            /// 저장소 잡기를 update 한 번에 한 번으로 묶음(spec-57 JO1).
+            void (*tickBegin)(void* user) = nullptr;
+            void (*tickEnd)(void* user) = nullptr;
         };
 
     private:
@@ -121,6 +125,8 @@ namespace yr {
             --busy;
             settle();
         }
+        /// 잡힌 동안 미룬 일(값 소멸·옮기기)이 있는지 — 있으면 마지막 release 가 치움.
+        bool deferred() const { return !rebuildList.empty() || !pending.empty(); }
         Stats stats() const { return Stats{ live, slots.size(), tombs }; }
 
     private:

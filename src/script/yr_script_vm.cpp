@@ -1127,7 +1127,8 @@ namespace yr {
             detail::logLine(report_.cStr(), LogLevel::FAILURE);
             return ScriptStatus::STACK_LIMIT;
         }
-        std::memset(stack_, 0, size_t(f.frameSlots) * 8);
+        // 훅 부름은 칸이 적어 CRT memset·memcpy 부름보다 칸 루프가 빠름(spec-57 JO1).
+        for (uint32_t i = 0, n = f.frameSlots; i < n; i++) { stack_[i] = 0; }
         if (argBytes) { std::memcpy(stack_, args, argBytes); }
         Frame top;
         top.func = func;

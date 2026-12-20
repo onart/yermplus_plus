@@ -1,5 +1,5 @@
 # testrec=1	test=unit/scriptjail	platform=win	suite=17bef2298763
-# own=8ef9e59ff7f3	tree=83318e1ef1f3cdfd9cc8423abd1a2505c808ca42	commit=0db6e69e8a8feb725491d23da5e6ec1338164ef7	dirty=0
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-19T21:50:45	mut=-
+# own=8ef9e59ff7f3	tree=488d9e3a59bb6e66397ca5ff9264673f55f600f5	commit=4d615b904ec05d177803abb51bb77c14ff513fbd	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-20T10:51:36	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	4225	83318e1ef1f3	0db6e69e8a8f	2026-12-19
+pass	0	18466	488d9e3a59bb	4d615b904ec0+	2026-12-20

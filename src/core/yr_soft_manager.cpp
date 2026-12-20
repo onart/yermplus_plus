@@ -234,10 +234,12 @@ namespace yr {
         const bool marks = policy == Reap::MarkCompact || policy == Reap::MarkOnly;
         const size_t n = slots.size();
         ++busy;
+        if (ops_.tickBegin) { ops_.tickBegin(ops_.user); }
         for (size_t i = 0; i < n; ++i) {
             if (marks && !slots[i].cell) { continue; }
             ops_.update(ops_.user, valueAt(i), step, slots[i].e);
         }
+        if (ops_.tickEnd) { ops_.tickEnd(ops_.user); }
         --busy;
         settle();
         if (live == 0) { retire(); }   // Manager 의 tickAll 끝 자멸 — 부른 Tick 이 지워지므로 뒤로는 멤버만
