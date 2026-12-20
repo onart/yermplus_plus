@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/gbuffer_tm	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=1761eddd675e	own=3451a6789d3f	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:15:27	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=1761eddd675e	own=7edfa4e17782	tree=787a81185a094e784af060bad98028efc240168d
+# commit=0ad78ffbbe787b4fff0344b514da1e08abf35859	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-20T14:45:59	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	gbuffer_tm_vulkan_f10	pass	0,0	149,150	0	same	aeb9bc5492695964	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-vulkan	gbuffer_tm_vulkan_f10_depth	pass	0,0	149,150	0	same	5a670a29a55d7d24	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	gbuffer_tm_d3d11_f10	pass	0,0	114,117	0	same	aeb9bc5492695964	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	gbuffer_tm_d3d11_f10_depth	pass	0,0	114,117	0	same	5a670a29a55d7d24	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	gbuffer_tm_d3d12_f10	pass	0,0	129,123	0	same	aeb9bc5492695964	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	gbuffer_tm_d3d12_f10_depth	pass	0,0	129,123	0	same	5a670a29a55d7d24	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	gbuffer_tm_opengl3_f10	pass	0,0	113,111	0	same	aeb9bc5492695964	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	gbuffer_tm_opengl3_f10_depth	pass	0,0	113,111	0	same	5a670a29a55d7d24	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	gbuffer_tm_vulkan_f10	pass	0,0	362,563	0	same	aeb9bc5492695964	ref	-	-	same	787a81185a09	0ad78ffbbe78	2026-12-20
+vulkan	gbuffer_tm_vulkan_f10_depth	pass	0,0	362,563	0	same	5a670a29a55d7d24	ref	-	-	same	787a81185a09	0ad78ffbbe78	2026-12-20
+d3d11	gbuffer_tm_d3d11_f10	pass	0,0	164,173	0	same	aeb9bc5492695964	same	0	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+d3d11	gbuffer_tm_d3d11_f10_depth	pass	0,0	164,173	0	same	5a670a29a55d7d24	same	0	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+d3d12	gbuffer_tm_d3d12_f10	pass	0,0	711,535	0	same	aeb9bc5492695964	same	0	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+d3d12	gbuffer_tm_d3d12_f10_depth	pass	0,0	711,535	0	same	5a670a29a55d7d24	same	0	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+gl3	gbuffer_tm_opengl3_f10	pass	0,0	630,421	0	same	aeb9bc5492695964	same	0	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+gl3	gbuffer_tm_opengl3_f10_depth	pass	0,0	630,421	0	same	5a670a29a55d7d24	same	0	0	same	787a81185a09	0ad78ffbbe78	2026-12-20

@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/deferred	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=3a30cf6b87e9	own=98603ee307c0	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:15:42	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=3a30cf6b87e9	own=66461dde53e3	tree=787a81185a094e784af060bad98028efc240168d
+# commit=0ad78ffbbe787b4fff0344b514da1e08abf35859	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-20T14:46:12	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	deferred_vulkan_f10	pass	0,0	179,130	0	same	e45b20f9a5628174	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	deferred_d3d11_f10	pass	0,0	95,96	0	same	207480e0a1676582	within	1	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	deferred_d3d12_f10	pass	0,0	134,131	0	same	95201f62eb0ae890	within	1	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	deferred_opengl3_f10	pass	0,0	108,107	0	same	9af3a1ab8cf2c141	within	1	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	deferred_vulkan_f10	pass	0,0	1194,136	0	same	e45b20f9a5628174	ref	-	-	same	787a81185a09	0ad78ffbbe78	2026-12-20
+d3d11	deferred_d3d11_f10	pass	0,0	117,99	0	same	207480e0a1676582	within	1	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+d3d12	deferred_d3d12_f10	pass	0,0	161,145	0	same	95201f62eb0ae890	within	1	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
+gl3	deferred_opengl3_f10	pass	0,0	311,723	0	same	9af3a1ab8cf2c141	within	1	0	same	787a81185a09	0ad78ffbbe78	2026-12-20
