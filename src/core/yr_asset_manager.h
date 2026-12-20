@@ -119,7 +119,8 @@ namespace yr {
         template<class T, bool MT> using AssetWeakOf = std::conditional_t<MT, WeakPtrMT<T>, WeakPtr<T>>;
 
         /// T 마다 다른 주소(로더·기록·핸들이 어느 T 의 것인지 가림). 한 타입에 로더가 여럿일 수 있어 타입만으로는 못 가립니다.
-        template<class T> struct LoaderKey { static constexpr char id = 0; };
+        /// 쓰기 가능한 변수입니다: 읽기 전용(constexpr)이면 같은 값이라 링커의 같은 자료 접기(MSVC /Gw + /OPT:ICF)가 T 들을 한 주소로 합칠 수 있음.
+        template<class T> struct LoaderKey { static inline char id = 0; };
 #if defined(YR_ENGINE_DLL)
         // 동적 꼴(spec-17 T5): 모듈마다 갈라지지 않게 엔진의 이름 표에서(typeId 와 같은 값 — 모듈마다 첫 호출 한 번)
         template<class T> inline const void* loaderKey() { return reinterpret_cast<const void*>(typeId<T>()); }

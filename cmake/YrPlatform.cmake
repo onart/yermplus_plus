@@ -64,6 +64,22 @@ else()
     target_compile_options(yr_common INTERFACE -Wall -Wno-nullability-completeness)
 endif()
 
+# 링커가 안 부르는 것을 버리게(spec-61 Z1a). 엔진 소스는 앱 타깃마다 컴파일되므로 앱에는 yr_common 으로, externals 는 디렉터리 범위로 붙입니다
+# (externals 를 add_subdirectory 하기 전인 여기서).
+#   MSVC     /Gw: 전역 자료도 항목마다 COMDAT 으로 — 없으면 obj 의 자료(셰이더 블롭·표)를 함수 하나만 불러도 통째로 끌어옴(Z0: min2d exe 6.12 → 3.19 MB).
+#            /OPT:ICF 가 같은 읽기 전용 자료를 한 주소로 접을 수 있으므로, 주소를 열쇠로 쓰는 정적 변수는 쓰기 가능하게 둡니다(yr_asset_manager.h LoaderKey).
+#   android  기호 숨김: .so 가 모든 기호를 내보내면 내보낸 것이 다 뿌리가 되어 --gc-sections 가 못 버림(Z0: min2d 에 glTF·UI·스크립트 컴파일러까지).
+#            내보낼 것은 JNIEXPORT(visibility default)를 단 JNI 진입점과 game-activity 의 GameActivity_onCreate(미리 지은 정적 라이브러리)뿐입니다.
+if(MSVC)
+    add_compile_options(/Gw)
+    target_compile_options(yr_common INTERFACE /Gw)
+elseif(YR_PLATFORM STREQUAL "android")
+    set(CMAKE_C_VISIBILITY_PRESET hidden)
+    set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+    set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+    target_compile_options(yr_common INTERFACE -fvisibility=hidden -fvisibility-inlines-hidden)
+endif()
+
 # 이 프로그램은 예외를 쓰지 않습니다(사용자 결정). 오류는 반환값으로 알리고, 있을 수 없는 상태는
 # 디버그에서 YR_DEBUG_ALERT 로 멈춥니다. 표준 라이브러리가 던질 자리(할당 실패 등)는 그대로 종료됩니다.
 # MSVC 는 CMake 가 CMAKE_CXX_FLAGS 에 기본으로 넣는 /EHsc 를 걷어 내야 /EHs-c- 와 부딪히지 않습니다(D9025).
