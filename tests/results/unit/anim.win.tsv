@@ -1,0 +1,5 @@
+# testrec=1	test=unit/anim	platform=win	suite=5ddfaaf1c8d7
+# own=8b6a4fbf60bf	tree=6cbd80e97e7b9836d2dcf37286cb67c8e7d389bf	commit=568265361f467daa7b65cbe111d205f3c5325b4e	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-20T11:42:47	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	13586	6cbd80e97e7b	568265361f46+	2026-12-20

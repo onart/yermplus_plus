@@ -78,6 +78,8 @@ namespace yr {
         const String& slotPath(uint32_t i) const noexcept { return slots_[i]; }
         uint32_t nodeCount() const noexcept { return uint32_t(nodes_.size()); }
         const ModelNode& node(uint32_t i) const noexcept { return nodes_[i]; }
+        uint32_t skinCount() const noexcept { return uint32_t(skins_.size()); }
+        const ModelSkin& skin(uint32_t i) const noexcept { return skins_[i]; }
 
     private:
         Array<ModelMesh> meshes_;

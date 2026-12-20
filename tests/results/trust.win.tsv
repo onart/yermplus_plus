@@ -1,222 +1,211 @@
-# testrec_trust=1	platform=win	tree=42db940107936ac9cb117e733dcf427cc37e1231	commit=1b3884320433671e2ef62796cda13a19fbf88b49
-# dirty=1	date=2026-12-20T14:53:02
+# testrec_trust=1	platform=win	tree=f755b39a881b8c38efa62c94b512b8a579dd9258	commit=568265361f467daa7b65cbe111d205f3c5325b4e
+# dirty=1	date=2026-12-20T11:54:50
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/sprite	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
-gpu/shape2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
-gpu/polyline2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/sprite	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/shape2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/polyline2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_spriteanim.cpp
-gpu/nineslice	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/nineslice	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
-gpu/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
-gpu/tileasset	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
-gpu/gradient2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
-gpu/scissor2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
-gpu/mask2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
-gpu/hl_lit	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/tileasset	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/gradient2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/scissor2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/mask2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/hl_lit	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/hl_shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
 gpu/hl_shadow_horizon	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
 gpu/hl_shadow_horizon_fragment	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
-gpu/hl_budget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
+gpu/hl_budget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/hlperf	excluded	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	기본 제외(perf)
-gpu/glyph	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
+gpu/glyph	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
+gpu/ktx2	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/gbuffer	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/gbuffer_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/lighting	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/deferred_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
+gpu/subpass	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/gbuffer	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/gbuffer_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/lighting	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/deferred_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/ui	stale	6f39a4d9e868	af8aecd69f3c	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_ui.cpp
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 14
-gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
+gpu/debugparam	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/textarea	stale	5ef232e6d150	94ec503b5921+	2026-12-10	-	suite 줄 바뀜
 gpu/textareainput	stale	5ef232e6d150	94ec503b5921+	2026-12-10	-	suite 줄 바뀜
-gpu/litreset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 6
-gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/rayquery	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/rtshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/rtmask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/rtmaskpath	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/rtmaskgi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/litreset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/rayquery	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/rtshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/rtmask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/rtmaskpath	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/rtmaskgi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/storagecopy	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/seedfill	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/seedfill_gather	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/seedfill_gauss	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/seedfill_fl	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/seedfill_pullpush	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
+gpu/storagearray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/storagecopy	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/seedfill	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/seedfill_gather	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/seedfill_gauss	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/seedfill_fl	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/seedfill_pullpush	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 0f25854c)
 gpu/linefillperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/linewarp	stale	-	-	-	-	기록 없음(줄 넣은 커밋 3d7561ee)
 gpu/lineaffine	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cdfdd039)
 gpu/seedfillperf	excluded	-	-	-	-	기본 제외(perf)
-gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/drawindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/dispatchindirect_samenode	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/indirectcull	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/indirectcull_fallback	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/texturetable	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/tableset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
+gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/drawindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/dispatchindirect_samenode	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/indirectcull	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/indirectcull_fallback	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/texturetable	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/tableset	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/indirectperf	excluded	caf4c8568330	b452e6cc4e3e	2026-11-29	-	기본 제외(perf)
-gpu/safearea	stale	16b908c65031	2357f78c4407	2026-12-15	-	구조에 안 붙은 시험
-gpu/pcmstream	stale	b66cddef4b50	81238002eaee	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 5
-gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/taa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/depthpyramid	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/texturetarget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
-gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/mipgen_draw	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
-gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/readbackorder	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssaolit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssaolit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssaolit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssaolit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssrlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/ssrlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssrlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssrlit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssrlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/ssrlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/contactshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/contactlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/contactlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/contactlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/contactlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/contactlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/contactlit_ao_ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/motionvec	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/reproject	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/screenmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/safearea	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/pcmstream	stale	b66cddef4b50	81238002eaee	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/taa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/depthpyramid	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/texturetarget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/mipgen_draw	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/readbackorder	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssaolit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssaolit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssaolit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssaolit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssrlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssrlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssrlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssrlit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssrlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/ssrlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactlit	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/contactlit_ao_ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/motionvec	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/reproject	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/screenmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
 gpu/mesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
-gpu/gltfimport	stale	e95fe9861ff9	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 6
-gpu/mesh_gltf	stale	4b79b809d378	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 6
-gpu/storage	stale	1a54a6b58454	7fedc629136d+	2026-12-20	-	감사: 구조는 믿음, 커버리지는 닿음 — A 없음
-gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
-gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
-gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
-gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
+gpu/gltfimport	ran	f755b39a881b	568265361f46+	2026-12-20	-	이 트리에서 돎
+gpu/mesh_gltf	stale	4b79b809d378	af0435696bdd+	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/storage	stale	f480f3c56782	3045a92bf1bc	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-gpu/stage2d	deferred	eb1c840cc78e	1fcdc8b081c2	2026-12-20	8d726d67566f+	BUILD 변경 ← src/script/sources.cmake (유예 커밋 8d726d67566f+)
+gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/stage2dfx	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	suite 줄 바뀜
-gpu/physics2d	ran	83024d0999b5	7fedc629136d+	2026-12-20	-	이 트리에서 돎
-gpu/physics2dreplay	ran	83024d0999b5	7fedc629136d+	2026-12-20	-	이 트리에서 돎
-gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
+gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-unit/storage	trusted	1a54a6b58454	7fedc629136d+	2026-12-20	-	닿는 노드 안 바뀜
-unit/settings	stale	ef814efcb149	df1948419870+	2026-12-19	-	노드 STORAGE ← src/platform/yr_storage.cpp 외 1
-unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 10
-unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
-unit/physics2d	ran	83024d0999b5	7fedc629136d+	2026-12-20	-	이 트리에서 돎
-unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
+unit/storage	stale	f480f3c56782	3045a92bf1bc	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/settings	stale	ef814efcb149	df1948419870+	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/bigint	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/seedfill	stale	b70ad07ad2b4	85c8e5a7a476	2026-12-06	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 unit/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 68ba6eb0)
-unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 10
-unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-unit/tilemap	deferred	a584fde16656	819579df82b2+	2026-12-20	7fedc629136d+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 7fedc629136d+)
-unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
-unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/random	deferred	f050739a3f97	f82f94757b58+	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/behavior	stale	f7c8cb849c39	9d45a7cbea2b	2026-12-19	-	노드 UPDATE ← src/core/yr_update_priority.h 외 1
-unit/timeline	stale	f7c8cb849c39	9d45a7cbea2b	2026-12-19	-	노드 UPDATE ← src/core/yr_update_priority.h 외 1
-unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 4
-unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_RUNTIME ← src/core/yr_scripting.h 외 3
-unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 21
-unit/export	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_RUNTIME ← src/core/yr_scripting.h 외 3
-unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
-unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/stage	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scripting	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPTING_TOOL ← src/yr_modules.json 외 7
+unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/bitflags	stale	192a6d04b3a8	ccf55340feff	2026-11-29	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/const_divisor	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/random	stale	f050739a3f97	f82f94757b58+	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/behavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/anim	stale	6cbd80e97e7b	568265361f46+	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/timeline	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/debugalert	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/framestats	stale	4fc4a3f68031	ca6953d925da+	2026-12-09	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/export	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/sharedptr	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/stage	stale	6cbd80e97e7b	568265361f46+	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scripting	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 unit/scripting_perf	excluded	abac62ab8ed0	31050b8e64a6+	2026-12-15	-	기본 제외(perf)
-unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-unit/indirectargs	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-unit/tableslots	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-unit/tableshader	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
-unit/tensor	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
-unit/containers	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/ownership	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/algorithm	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
-unit/function	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
-unit/time	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
-unit/bitscan	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
-unit/waitloop	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
-unit/mutex	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/published	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/mpscqueue	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/meta	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/log	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/shaderstrip	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 2
-unit/textconvert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/path	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/textmirror	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/syntax	deferred	33cc1cdbd87c	29386933b9ef+	2026-12-09	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
+unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/indirectargs	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/tableslots	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/tableshader	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/tensor	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/containers	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/ownership	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/algorithm	stale	192a6d04b3a8	ccf55340feff	2026-11-29	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/function	stale	192a6d04b3a8	ccf55340feff	2026-11-29	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/time	stale	192a6d04b3a8	ccf55340feff	2026-11-29	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/bitscan	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/waitloop	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/mutex	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/published	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/mpscqueue	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/meta	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/log	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/shaderstrip	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/textconvert	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/path	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/textmirror	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/syntax	stale	33cc1cdbd87c	29386933b9ef+	2026-12-09	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 unit/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	지난 기록이 통과 아님
-unit/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 3
-unit/inputbehavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 GENERIC_UPDATE ← src/core/yr_generic_update.cpp 외 4
-unit/debugparam	deferred	16b908c65031	2357f78c4407	2026-12-15	af0435696bdd+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 af0435696bdd+)
-unit/updateprofile	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
-unit/softmanager	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptvm	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptc	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptapi	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptunit	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptdiff	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptjail	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptfuzz	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/scriptperf	ran	42db94010793	1b3884320433+	2026-12-20	-	이 트리에서 돎
-unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
+unit/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/inputbehavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/debugparam	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/updateprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/softmanager	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptvm	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptc	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptapi	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptunit	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptdiff	stale	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptjail	stale	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptfuzz	stale	f1f3d3ce8745	0f648e797c56	2026-12-19	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+unit/scriptperf	excluded	83318e1ef1f3	0db6e69e8a8f	2026-12-19	-	기본 제외(perf)
+unit/vectrace	stale	63908adfbb86	784508c38ed4+	2026-12-06	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
-tool/hot_reload	stale	421f74fa6847	99c7c67b8dc7	2026-12-20	-	노드 SCRIPT_RUNTIME ← src/core/yr_scripting.h 외 3
-tool/cli_mcp	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_RUNTIME ← src/core/yr_scripting.h 외 3
-tool/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_RUNTIME ← src/core/yr_scripting.h 외 3
-tool/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_RUNTIME ← src/core/yr_scripting.h 외 3
-tool/export	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_COMPILER ← src/script/yr_script_compiler.cpp 외 6
+tool/hot_reload	stale	421f74fa6847	99c7c67b8dc7	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+tool/cli_mcp	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+tool/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+tool/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
+tool/export	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 없는 파일 src/scene/yr_animator3d.cpp(전부)
 tool/dynamic	excluded	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	기본 제외(manual)
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
-unit/softmanager	ran	488d9e3a59bb	4d615b904ec0+	2026-12-20	-	이 트리에서 돎
-unit/scriptvm	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPT_VM ← src/script/yr_script_vm.cpp 외 1
-unit/scriptc	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPT_FRONT ← src/script/yr_script_check.cpp 외 5
-unit/scriptapi	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPT_VM ← src/script/yr_script_vm.cpp 외 4
-unit/scriptunit	ran	488d9e3a59bb	4d615b904ec0+	2026-12-20	-	이 트리에서 돎
-unit/scriptdiff	ran	488d9e3a59bb	4d615b904ec0+	2026-12-20	-	이 트리에서 돎
-unit/scriptjail	ran	488d9e3a59bb	4d615b904ec0+	2026-12-20	-	이 트리에서 돎
-unit/scriptfuzz	stale	f1f3d3ce8745	0f648e797c56	2026-12-19	-	감사: 구조는 믿음, 커버리지는 닿음 — src/core/yr_soft_manager.h 바뀜
-unit/scriptperf	ran	488d9e3a59bb	4d615b904ec0+	2026-12-20	-	이 트리에서 돎

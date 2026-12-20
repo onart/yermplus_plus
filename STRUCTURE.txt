@@ -706,6 +706,12 @@ node TIMELINE
   file  src/scene/yr_timeline.h src/scene/yr_timeline.cpp
   test  unit/timeline
   work  TL
+node ANIM_CLIP
+  what  3D 애니메이션 클립·재생기(spec-58 AN2): AnimClipAsset(.yranim 열기·애셋 종류 ANIM_CLIP, 반복 꼴마다 Timeline)·AnimRig(모델 노드·골격)·AnimPlayer(TimelinePlayer 시각·사건, SoA 샘플링 nlerp·에르미트, 3x4 모델·관절 행렬, 열린 관절 expose READ/READ_WRITE, 바깥 타임라인 follow)
+  needs TIMELINE ANIM_FORMAT MODEL_ASSET ASSET_MANAGER CONTAINERS
+  file  src/scene/yr_anim_clip.h src/scene/yr_anim_clip.cpp
+  test  unit/anim
+  work  AN
 node TIMELINE_BEHAVIOR
   what  타임라인 ↔ 행동 트리(spec-41 TL3): 재생 잎 TimelineLeaf<&타임라인>·블랙보드 묶기 TimelineBoard(값 float·사건 세기 int32·클립 bool)
   needs TIMELINE BEHAVIOR
@@ -1027,7 +1033,7 @@ node GLTF_IMPORT
   what  glTF 변환(bakeGltf: cgltf 읽기·좌표·정점 꼴·접선·양자화·머티리얼 → 구운 꼴 바이트, 굽기 도구와 런타임이 같이 씀 — spec-54)
   needs MESH_FORMAT MODEL_FORMAT ANIM_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE CONTAINERS ALGORITHM
   file  src/scene/yr_gltf_import.h src/scene/yr_gltf_import.cpp
-  test  gpu/mesh gpu/gltfimport   # gltfimport: 런타임 굽기 바이트 = 도구 산출(GL2)
+  test  gpu/mesh gpu/gltfimport unit/anim   # gltfimport: 런타임 굽기 바이트 = 도구 산출(GL2), anim: 골격·클립 내기(AN1)
   work  GL AN
 
 node GLTF_IMPORTER
