@@ -93,7 +93,7 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<RigidBody2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<RigidBody2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
             p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
                 RigidBody2D& x = *static_cast<RigidBody2D*>(part);
                 if (!finiteV(x.linearVelocity) || !std::isfinite(x.angularVelocity) || !nonNegative(x.linearDamping) ||
@@ -144,7 +144,7 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<P, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<P, NEVER, 0, Reap::MarkCompact>().operator->(); };
             p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
                 P& x = *static_cast<P*>(part);
                 const Collider2DMaterial& m = x.material;
@@ -283,7 +283,7 @@ namespace yr {
                 }
                 return x;
             };
-            p.get = +[](const Entity& e) -> void* { return e.getComponent<TileCollisionKind2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<TileCollisionKind2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
             p.finish = +[](void*, void* part, const Entity&, const Entity&) -> bool {
                 TileCollisionKind2D& x = *static_cast<TileCollisionKind2D*>(part);
                 const Collider2DMaterial& m = x.material;
@@ -318,7 +318,7 @@ namespace yr {
                 return true;
             };
             // collider(@ 참조)는 마무리 훅 뒤에 풀림: 준비 훅에서 레코드에
-            p.ready = +[](void* part, const Entity&) {
+            p.ready = +[](void*, void* part, const Entity&) {
                 TileCollisionKind2D& x = *static_cast<TileCollisionKind2D*>(part);
                 detail::PhysicsTileKind2DRec& r = *x.rec;
                 if (!r.placed || r.collider == x.collider) { return; }
