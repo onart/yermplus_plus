@@ -784,6 +784,11 @@ namespace yr {
         /// 지금 생성은 이 둘을 보지 않습니다(인스턴스 데이터처럼 위치가 없는 메시도 기본값 그대로 만듦). 기본 0·FLOAT3.
         uint32_t positionOffset = 0;
         MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
+        /// 컴퓨트가 쓰는 메시(spec-58 AN4 스키닝 출력). 켜면 Graphics::meshStorage 가 같은 버퍼를 쓰는(writable) 저장 버퍼로도 내주고, 컴퓨트
+        /// 노드가 쓴 내용은 그 노드 끝에서 정점·인덱스 입력에 보입니다(노드 끝 장벽). 배치는 MeshByteLayout 그대로(정점 뒤 4 바이트로 올린 인덱스).
+        /// fixed 여야 하고(CPU 가 바꾸지 않음, 아니면 UNSUPPORTED·WRITABLE_UPDATE), vertices 는 nullptr 이면 0 으로 시작합니다(인덱스는 그대로 올림).
+        /// 컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)는 UNSUPPORTED·RESOURCE_TYPE. 크기가 저장 버퍼 한도를 넘으면 UNSUPPORTED·STORAGE_BUFFER_SIZE.
+        bool gpuWritable = false;
     };
 
     /// 메시 버퍼 한 벌의 바이트 배치(Mesh::byteLayout). 정점 [0, vertexStride × vertexCount), 그 뒤 4 바이트로 올린 indexOffset 부터 인덱스
@@ -863,7 +868,8 @@ namespace yr {
     // =====================================================================
 
     /// 준고급(GfxFeature::STORAGE_BUFFER). 셰이더의 STATIC_STORAGE·DYNAMIC_STORAGE 자리에 묶습니다.
-    /// 그래픽스 셰이더는 readonly 로만 읽습니다(정점 끌어오기 등). 정점·인덱스 입력으로 쓰기는 아직 없습니다.
+    /// 그래픽스 셰이더는 readonly 로만 읽습니다(정점 끌어오기 등). 정점·인덱스 입력으로 쓰려면 gpuWritable 메시를 만들고
+    /// Graphics::meshStorage 로 그 버퍼를 저장 버퍼로 받습니다(spec-58 AN4).
     /// CPU 로 읽어 오기는 Graphics::readback, GPU 위 복사는 TransferPass::copy 입니다(복사·읽기 절).
     struct StorageBufferCreationOptions {
         /// 칸 하나의 바이트 수(4 의 배수).
@@ -1277,6 +1283,9 @@ namespace yr {
         /// (first 부터 끝까지). 삼각형 수가 0 이거나 3 의 배수가 아니면 INVALID_ARGUMENT.
         uint32_t first = 0;
         uint32_t count = 0;
+        /// 모양이 바뀌는 메시(gpuWritable — 스키닝 출력, spec-58 AN4)의 BLAS. 켜면 갱신을 허용해(ALLOW_UPDATE·PREFER_FAST_BUILD) 만들고
+        /// ComputePass::refit 으로 메시의 지금 내용에 맞춰 고칩니다(삼각형 차례·수는 그대로, 위치만 바뀜). 끄면 지금처럼 한 번만 빌드합니다.
+        bool allowUpdate = false;
     };
 
     /// TLAS 하나.

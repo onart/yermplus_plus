@@ -15,6 +15,11 @@ namespace yr {
         return {};
     }
 
+    StorageBuffer Graphics::meshStorage(const Mesh&) {
+        detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+        return {};
+    }
+
     ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions&) {
         detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
         return {};

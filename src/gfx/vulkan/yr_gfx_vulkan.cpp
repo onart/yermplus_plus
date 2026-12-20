@@ -2906,11 +2906,19 @@ namespace yr {
     Mesh Graphics::createMesh(const MeshCreationOptions& o) {
         if(!deviceReady()) return {};
         collectRetired();
-        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
-        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+        const bool indexed = o.indices || ((!o.fixed || o.gpuWritable) && o.indexCount > 0);   // gpuWritable 은 컴퓨트가 인덱스를 써도 됨
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices && !o.gpuWritable)
             || (o.indices && o.indexCount == 0)
             || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.gpuWritable && !ctx->features.compute) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+            return {};
+        }
+        if(o.gpuWritable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
 
@@ -2925,6 +2933,18 @@ namespace yr {
         b->size = indexed ? b->indexOffset + VkDeviceSize(b->indexSize) * b->indexCapacity : vertexBytes;
         b->usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
             | (indexed ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+        if(o.gpuWritable) {
+            // 컴퓨트가 쓰는 메시(spec-58 AN4): 같은 버퍼가 쓰는 저장 칸 하나(Graphics::meshStorage). 크기는 4 의 배수로 올림.
+            b->size = alignUp(b->size, 4);
+            if(b->size > ctx->gfxLimits.maxStorageBufferBinding) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+                return {};
+            }
+            b->usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            b->writable = true;
+            b->elementSize = b->elementStride = uint32_t(b->size);
+            b->elementCount = 1;
+        }
         // ray query 장치의 고정 메시는 BLAS 입력이 될 수 있게(장치 주소). 메시 쪽에서는 알 수 없으므로 모두 켭니다.
         if(o.fixed && ctx->rq.enabled) {
             b->usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -2939,15 +2959,20 @@ namespace yr {
             return {};
         }
         b->copyCount = 1;
-        c.vertexCount = o.vertices ? o.vertexCount : 0;
-        c.indexCount = o.indices ? o.indexCount : 0;
+        c.vertexCount = o.vertices || o.gpuWritable ? o.vertexCount : 0;
+        c.indexCount = o.indices || (o.gpuWritable && indexed) ? o.indexCount : 0;   // gpuWritable 은 컴퓨트가 쓰니 가득으로 셈
 
         if(o.fixed) {
-            UploadRegion regions[2] = { { o.vertices, 0, vertexBytes }, { o.indices, b->indexOffset, VkDeviceSize(b->indexSize) * o.indexCount } };
+            // gpuWritable 이고 vertices 가 없으면 정점 자리는 0(컴퓨트가 채우기 전에 그려도 정해진 값)
+            // (인덱스도 없으면 버퍼 전체를 0 — 인덱스 자리도 정해진 값)
+            Array<uint8_t> zeros;
+            if(!o.vertices) zeros.assign(size_t(o.indices ? vertexBytes : b->size), 0);
+            UploadRegion regions[2] = { { o.vertices ? o.vertices : zeros.data(), 0, o.vertices || o.indices ? vertexBytes : b->size },
+                                        { o.indices, b->indexOffset, VkDeviceSize(b->indexSize) * o.indexCount } };
             r = recordUpload(b.get(), c.buffer, regions, o.indices ? 2 : 1);
             // R1: SNORM16X4 위치를 float3 로 풀어 BLAS 전용 버퍼에(createBottomLevel 이 이것을 FLOAT3 로 읽음). w 는 버림. 값은 SNORM 정의 max(c / 32767, −1).
             // 오프셋·간격이 맞지 않으면 만들지 않음(createBottomLevel 이 원래 검사로 거절).
-            if(r == VK_SUCCESS && ctx->rq.snormPositionCopy && o.positionFormat == MeshPositionFormat::SNORM16X4
+            if(r == VK_SUCCESS && !o.gpuWritable && ctx->rq.snormPositionCopy && o.positionFormat == MeshPositionFormat::SNORM16X4
                 && o.positionOffset + 8 <= o.vertexStride && o.positionOffset % 2 == 0 && o.vertexStride % 2 == 0) {
                 Array<float> positions(size_t(o.vertexCount) * 3);
                 const uint8_t* src = static_cast<const uint8_t*>(o.vertices) + o.positionOffset;
@@ -3238,6 +3263,18 @@ namespace yr {
     }
 
     void StorageBuffer::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    StorageBuffer Graphics::meshStorage(const Mesh& mesh) {
+        YR_GFX_TICK_ONLY({});
+        auto b = mesh ? static_cast<BufferObject*>(mesh.get()) : nullptr;
+        if(!b || !isCurrent(b) || !b->writable) {   // 메시의 writable 은 gpuWritable 일 때만 섬
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        ++b->refs;   // 같은 객체를 두 핸들이 함께 듦(놓기는 마지막 핸들이 disposeObject)
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b);
+    }
 
     bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         YR_GFX_TICK_ONLY(false);
@@ -4906,6 +4943,10 @@ namespace yr {
             VkDeviceSize buildScratch = 0;      // 빌드 스크래치
             bool built = false;                 // 빌드를 기록함
             uint64_t builtBatch = 0;            // 그 빌드의 묶음 번호(같은 묶음의 TLAS 가 읽으면 memoryBarrier 가 빠진 것)
+            // 갱신 허용 BLAS(spec-58 AN4): refit 이 묶음에 넣을 때 updateMode(갱신 — 아니면 처음부터)
+            bool allowUpdate = false;
+            bool updateMode = false;
+            VkDeviceSize updateScratch = 0;
             // BLAS
             Mesh mesh;
             VkDeviceAddress vertexAddress = 0;  // 범위의 첫 정점 위치
@@ -5044,10 +5085,12 @@ namespace yr {
         g.geometry.triangles.indexData.deviceAddress = a->indexAddress;
         VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
         info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.flags = o.allowUpdate ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                                   : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
         info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         info.geometryCount = 1;
         info.pGeometries = &g;
+        a->allowUpdate = o.allowUpdate;
         VkAccelerationStructureBuildSizesInfoKHR sizes{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
         ctx->rq.getBuildSizes(ctx->device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &a->primitiveCount, &sizes);
 
@@ -5075,6 +5118,7 @@ namespace yr {
         a->address = ctx->rq.getAccelerationStructureAddress(ctx->device, &adi);
         a->size = sizes.accelerationStructureSize;
         a->buildScratch = sizes.buildScratchSize;
+        a->updateScratch = sizes.updateScratchSize;
         a->destroy = destroyAccel;
         a->releaseGpu = releaseAccelGpu;
         a->generation = ctx->generation;
@@ -9419,7 +9463,7 @@ namespace yr {
                 VkDeviceSize total = 0;
                 for(size_t i = 0; i < n; ++i) {
                     offsets[i] = alignUp(total, align);
-                    total = offsets[i] + yr::max<VkDeviceSize>(builds[i]->buildScratch, 1);
+                    total = offsets[i] + yr::max<VkDeviceSize>(builds[i]->updateMode ? builds[i]->updateScratch : builds[i]->buildScratch, 1);
                 }
                 auto scratch = makeUnique<StagingObject>();
                 VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
@@ -9450,7 +9494,8 @@ namespace yr {
                     g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
                     VkAccelerationStructureBuildGeometryInfoKHR& info = infos[m];
                     info = VkAccelerationStructureBuildGeometryInfoKHR{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
-                    info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+                    info.mode = a->updateMode ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+                    info.srcAccelerationStructure = a->updateMode ? a->handle : VK_NULL_HANDLE;   // 갱신은 제자리
                     info.dstAccelerationStructure = a->handle;
                     info.geometryCount = 1;
                     info.pGeometries = &g;
@@ -9466,8 +9511,10 @@ namespace yr {
                         g.geometry.triangles.indexType = a->indexType;
                         g.geometry.triangles.indexData.deviceAddress = a->indexAddress;
                         info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-                        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+                        info.flags = a->allowUpdate ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                                                    : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
                         ranges[m].primitiveCount = a->primitiveCount;
+                        a->updateMode = false;
                         markUsed(static_cast<BufferObject*>(a->mesh.get())->graphicsUse);
                     }
                     else {
@@ -9777,7 +9824,13 @@ namespace yr {
             if(a->built) return;   // 모양이 바뀌지 않음(고정 메시)
         }
         else {
-            if(a->built && !a->dirty) return;
+            // 가리키는 BLAS 를 이 TLAS 빌드 뒤에 고쳤으면(refit, spec-58 AN4) 인스턴스가 그대로여도 다시 빌드(경계가 BLAS 에서 옴)
+            bool refitted = false;
+            for(const AccelerationStructure& r : a->refs) {
+                auto b = static_cast<const AccelObject*>(r.get());
+                refitted = refitted || (b->allowUpdate && b->builtBatch > a->builtBatch);
+            }
+            if(a->built && !a->dirty && !refitted) return;
             for(const AccelerationStructure& r : a->refs) {
                 auto b = static_cast<const AccelObject*>(r.get());
                 if(!b->built) { YR_DEBUG_ALERT("ComputePass::build: a top level instance's bottom level is not built yet; skipped"); return; }
@@ -9788,6 +9841,23 @@ namespace yr {
             }
             for(AccelObject* p : d->builds) if(p == a) return;   // 같은 묶음에 이미 있음
         }
+        a->built = true;
+        a->builtBatch = ctx->rq.batch;
+        d->builds.pushBack(a);
+    }
+
+    void ComputePass::refit(const AccelerationStructure& bottomLevel, bool rebuild) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::refit outside recording"); return; }
+        auto a = static_cast<AccelObject*>(bottomLevel.get());
+        if(!a || !isCurrent(a)) { YR_DEBUG_ALERT("empty or stale AccelerationStructure handle"); return; }
+        if(d->parallelJob) { YR_DEBUG_ALERT("ComputePass::refit in a parallel compute node; refit in a serial node"); return; }
+        if(a->kind != AccelerationStructureKind::BOTTOM_LEVEL || !a->allowUpdate) {
+            YR_DEBUG_ALERT("ComputePass::refit: not a bottom level created with allowUpdate; skipped");
+            return;
+        }
+        for(AccelObject* p : d->builds) if(p == a) return;   // 같은 묶음에 이미 있음
+        a->updateMode = a->built && !rebuild;
         a->built = true;
         a->builtBatch = ctx->rq.batch;
         d->builds.pushBack(a);
@@ -9894,14 +9964,16 @@ namespace yr {
                         | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &mb, 0, nullptr, 0, nullptr);
             }
 
-            // 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기와 간접 인자 읽기(그리기·디스패치, spec-34 IBa)에(쓰기 뒤 쓰기 포함)
+            // 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기와 간접 인자 읽기(그리기·디스패치, spec-34 IBa), 정점·인덱스 입력
+            // (gpuWritable 메시, spec-58 AN4)에(쓰기 뒤 쓰기 포함)
             if(d->wrote) {
                 VkMemoryBarrier mb{};
                 mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
                 mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-                mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+                mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+                    | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
                         | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     0, 1, &mb, 0, nullptr, 0, nullptr);
             }

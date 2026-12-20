@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/anim	tree=6cbd80e97e7b9836d2dcf37286cb67c8e7d389bf	commit=568265361f467daa7b65cbe111d205f3c5325b4e
+# testrec_cov=1	test=unit/anim	tree=9ec59bec2f272edcb5eac1acdb10fe7cc16624ff	commit=a029996470ad1e3aa7a0e031461e30c6e557aad5
 # files=42
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -33,8 +33,8 @@ src/core/yr_type_id.h	whole	ad86a3a1a29e8be7224acc599e6d4ab458302a1d	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 src/scene/yr_anim_clip.cpp	whole	2da9bd9a99acd56b3d60be862a4a4a23240b735b	-	-
-src/scene/yr_anim_clip.h	whole	3bc6b193a6e685b199f1b7e97bd2093ecaf07b50	-	-
-src/scene/yr_gltf_import.cpp	whole	26deabab388d836854886eba26d3a3bdcff299a4	-	-
+src/scene/yr_anim_clip.h	whole	8a49515cf50cdbe271b4281ae59ac697012a44f0	-	-
+src/scene/yr_gltf_import.cpp	whole	e0cc05d4d1b91534894d16d3efa7797c8c35950e	-	-
 src/scene/yr_gltf_import.h	whole	11b7d587efec3d23c303dcc7c1775bf1cbc60a44	-	-
 src/scene/yr_timeline.cpp	whole	978d8c5fad2a25d1a695f2b3c92b2243e88115ba	-	-
 src/scene/yr_timeline.h	whole	12da39ffaf45cb9dec51b4f7bb453f10a32f6fa1	-	-

@@ -587,11 +587,15 @@ namespace yr {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
         }
-        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
-        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+        const bool indexed = o.indices || ((!o.fixed || o.gpuWritable) && o.indexCount > 0);   // gpuWritable 은 컴퓨트가 인덱스를 써도 됨
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices && !o.gpuWritable)
             || (o.indices && o.indexCount == 0)
             || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.gpuWritable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
 
@@ -603,17 +607,35 @@ namespace yr {
         b->indexCapacity = indexed ? o.indexCount : 0;
         const size_t vertexBytes = size_t(o.vertexStride) * o.vertexCount;
         const size_t indexBytes = size_t(b->indexSize) * b->indexCapacity;
-        b->indexOffset = 0;
-        b->vertexOffset = static_cast<uint32_t>((indexBytes + 3) / 4 * 4);
-        const size_t size = b->vertexOffset + vertexBytes;
-        b->vertexCount = o.vertices ? o.vertexCount : 0;
-        b->indexCount = o.indices ? o.indexCount : 0;
+        size_t size = 0;
+        if(o.gpuWritable) {
+            // 컴퓨트가 쓰는 메시(spec-58 AN4): 셰이더가 MeshByteLayout 대로 쓰므로 정점 먼저, 그 뒤 4 바이트로 올린 인덱스(Graphics::meshStorage
+            // 가 같은 버퍼를 쓰는 저장 칸 하나로). 크기는 4 의 배수.
+            b->vertexOffset = 0;
+            b->indexOffset = static_cast<uint32_t>((vertexBytes + 3) / 4 * 4);
+            size = (b->indexOffset + indexBytes + 3) / 4 * 4;
+            if(size > ctx->gfxLimits.maxStorageBufferBinding) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+                return {};
+            }
+            b->storage = true;
+            b->writable = true;
+            b->elementSize = b->elementStride = b->bindSize = uint32_t(size);
+            b->elementCount = 1;
+        }
+        else {
+            b->indexOffset = 0;
+            b->vertexOffset = static_cast<uint32_t>((indexBytes + 3) / 4 * 4);
+            size = b->vertexOffset + vertexBytes;
+        }
+        b->vertexCount = o.vertices || o.gpuWritable ? o.vertexCount : 0;
+        b->indexCount = o.indices || (o.gpuWritable && indexed) ? o.indexCount : 0;   // gpuWritable 은 컴퓨트가 쓰니 가득으로 셈
 
-        // 처음 내용(고정이면 필수). 인덱스와 정점을 한 덩어리로 모읍니다(인덱스 먼저 — BufferObject 의 배치).
+        // 처음 내용(고정이면 필수). 인덱스와 정점을 한 덩어리로 모읍니다(보통은 인덱스 먼저 — BufferObject 의 배치).
         Array<uint8_t> bytes;
-        if(o.vertices) {
+        if(o.vertices || o.gpuWritable) {   // gpuWritable 이고 vertices 가 없으면 정점 자리는 0
             bytes.assign(size, 0);
-            std::memcpy(bytes.data() + b->vertexOffset, o.vertices, vertexBytes);
+            if(o.vertices) std::memcpy(bytes.data() + b->vertexOffset, o.vertices, vertexBytes);
             if(o.indices) std::memcpy(bytes.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
         }
         while(glGetError() != GL_NO_ERROR) {}
@@ -829,6 +851,17 @@ namespace yr {
     }
 
     void StorageBuffer::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    StorageBuffer Graphics::meshStorage(const Mesh& mesh) {
+        auto b = mesh ? static_cast<BufferObject*>(mesh.get()) : nullptr;
+        if(!b || !b->isCurrent() || !b->storage) {   // 메시의 storage 는 gpuWritable 일 때만 섬
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        ++b->refs;   // 같은 객체를 두 핸들이 함께 듦(놓기는 마지막 핸들)
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b);
+    }
 
     bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         auto b = static_cast<BufferObject*>(get());
@@ -4554,8 +4587,10 @@ namespace yr {
         }
         d.recording = false;
         // 노드 끝: 쓴 것을 뒤 노드의 읽기에(저장 버퍼·이미지, 텍스처 샘플링, 유니폼으로 읽기, 복사·읽기 절의 버퍼·텍스처 복사, 간접 인자 — spec-34 IBa)
+        // gpuWritable 메시(spec-58 AN4)를 정점·인덱스 입력으로 읽기도.
         if(d.wrote) glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT
-            | GL_BUFFER_UPDATE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
+            | GL_BUFFER_UPDATE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT | GL_COMMAND_BARRIER_BIT
+            | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT);
     }
 
     // =====================================================================

@@ -39,6 +39,7 @@ namespace yr {
     GfxResult Graphics::lastResult() { return GfxResult::OK; }
 
     void AccelerationStructure::disposeValue() {}
+    void ComputePipeline::disposeValue() {}
     void Pipeline::disposeValue() {}
     void RenderPass::disposeValue() {}
     void Sampler::disposeValue() {}
@@ -82,6 +83,7 @@ namespace yr {
     void ComputeGraph::execute() {}
     void ComputePass::memoryBarrier() {}
     void ComputePass::build(const AccelerationStructure&) {}
+    void ComputePass::refit(const AccelerationStructure&, bool) {}
     void ComputePass::copyMesh(const Mesh&, const StorageBuffer&, uint64_t) {}
 
     void AmbientOcclusion::update(const UniformBuffer&, uint32_t, bool) {}

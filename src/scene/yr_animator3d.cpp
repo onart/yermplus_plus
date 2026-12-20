@@ -1,13 +1,124 @@
 #include "yr_animator3d.h"
 
+#include "../core/yr_mesh_asset.h"
 #include "../core/yr_model_asset.h"
 #include "../core/yr_log.h"
 #include "../core/yr_stage.h"
+#include "yr_skinning.h"
 #include "yr_stage_scene.h"
 
 #include <cmath>
 
 namespace yr {
+
+    Animator3D::~Animator3D() { releaseSkinning(); }
+
+    Animator3D::Animator3D(Animator3D&& o) noexcept
+        : clip(std::move(o.clip)), loop(o.loop), speed(o.speed), play(o.play), expose(std::move(o.expose)), player(std::move(o.player)),
+          rig_(std::move(o.rig_)), targets_(std::move(o.targets_)), animated_(std::move(o.animated_)), skinning_(o.skinning_),
+          skinned_(std::move(o.skinned_)), paletteScratch_(std::move(o.paletteScratch_)) {
+        o.skinning_ = nullptr;
+        o.skinned_.clear();
+    }
+
+    Animator3D& Animator3D::operator=(Animator3D&& o) noexcept {
+        if (this == &o) { return *this; }
+        releaseSkinning();
+        clip = std::move(o.clip);
+        loop = o.loop;
+        speed = o.speed;
+        play = o.play;
+        expose = std::move(o.expose);
+        player = std::move(o.player);
+        rig_ = std::move(o.rig_);
+        targets_ = std::move(o.targets_);
+        animated_ = std::move(o.animated_);
+        skinning_ = o.skinning_;
+        skinned_ = std::move(o.skinned_);
+        paletteScratch_ = std::move(o.paletteScratch_);
+        o.skinning_ = nullptr;
+        o.skinned_.clear();
+        return *this;
+    }
+
+    void Animator3D::releaseSkinning() {
+        if (skinning_) {
+            for (const SkinnedNode& s : skinned_) { skinning_->remove(s.job); }
+        }
+        skinned_.clear();
+        skinning_ = nullptr;
+    }
+
+    uint32_t Animator3D::attachSkinning(Skinning* skinning, const ModelAsset& model, const Array<const MeshAsset*>& meshes, const Array<RenderItem3D<>*>& items) {
+        releaseSkinning();
+        if (!skinning || !rig_ || rig_->skinCount() != model.skinCount()) { return 0; }
+        skinning_ = skinning;
+        // 출력 꼴의 지문(Lit FLOAT 48 바이트, 디버그 대조용)
+        MeshVertexLayout outLayout;
+        outLayout.add(VertexSemantic::POSITION, VertexType::F32, 3, false, 0);
+        outLayout.add(VertexSemantic::NORMAL, VertexType::F32, 3, false, 12);
+        outLayout.add(VertexSemantic::TEXCOORD0, VertexType::F32, 2, false, 24);
+        outLayout.add(VertexSemantic::TANGENT, VertexType::F32, 4, false, 32);
+        outLayout.stride = uint16_t(SKIN_OUTPUT_STRIDE);
+        size_t item = 0;
+        for (uint32_t n = 0; n < model.nodeCount(); ++n) {
+            const ModelNode& node = model.node(n);
+            if (node.mesh == MODEL_FILE_NONE) { continue; }
+            const MeshAsset* m = node.mesh < meshes.size() ? meshes[node.mesh] : nullptr;
+            const uint32_t parts = m ? m->partCount() : 0;
+            const size_t first = item;
+            item += parts;
+            if (node.skin == MODEL_FILE_NONE || !m) { continue; }
+            if (item > items.size()) { LOGWARN("Animator: 스킨 메시 노드의 항목이 모자람", n); break; }
+            const MeshVertexAttribute* j = m->findAttribute(VertexSemantic::JOINTS0);
+            const MeshVertexAttribute* w = m->findAttribute(VertexSemantic::WEIGHTS0);
+            if (m->vertexStride() != SKIN_SOURCE_STRIDE || !j || !w || j->offset != 48 || w->offset != 56) {
+                LOGWARN("Animator: 스킨 원본 꼴(Lit FLOAT + 관절·가중치, 보폭 64)이 아니라 스킨하지 않음", model.node(n).name);
+                continue;
+            }
+            const uint32_t job = skinning->add(m->mesh(), m->vertexCount(), m->vertexStride(), m->indexCount(), m->indexSize(),
+                                               uint32_t(model.skin(node.skin).joints.size()));
+            if (job == Skinning::NONE) { continue; }
+            for (size_t i = first; i < item; ++i) {
+                SceneGeometry g = items[i]->getGeometry();
+                g.mesh = skinning->output(job);
+                g.vertexLayout = outLayout;
+                g.deforming = true;   // BLAS 는 실행마다 refit(SceneAccelBuilder)
+                items[i]->setGeometry(g);
+            }
+            skinned_.pushBack(SkinnedNode{ n, node.skin, job });
+        }
+        if (skinned_.empty()) { skinning_ = nullptr; }
+        return uint32_t(skinned_.size());
+    }
+
+    void Animator3D::uploadPalettes() {
+        // 관절 행렬(모델 공간)을 메시 노드 지역으로: inverse(노드 모델 행렬) · 관절 행렬. 3×4 행 우선.
+        for (const SkinnedNode& s : skinned_) {
+            const float* m = player.nodeMatrix(s.node);
+            // 아핀 역: A⁻¹ = adj(A)/det, t' = −A⁻¹ t
+            const float a00 = m[0], a01 = m[1], a02 = m[2], a10 = m[4], a11 = m[5], a12 = m[6], a20 = m[8], a21 = m[9], a22 = m[10];
+            const float c00 = a11 * a22 - a12 * a21, c01 = a02 * a21 - a01 * a22, c02 = a01 * a12 - a02 * a11;
+            const float c10 = a12 * a20 - a10 * a22, c11 = a00 * a22 - a02 * a20, c12 = a02 * a10 - a00 * a12;
+            const float c20 = a10 * a21 - a11 * a20, c21 = a01 * a20 - a00 * a21, c22 = a00 * a11 - a01 * a10;
+            const float det = a00 * c00 + a01 * c10 + a02 * c20;
+            const float k = det != 0.0f ? 1.0f / det : 0.0f;
+            float inv[12] = { c00 * k, c01 * k, c02 * k, 0, c10 * k, c11 * k, c12 * k, 0, c20 * k, c21 * k, c22 * k, 0 };
+            for (int r = 0; r < 3; ++r) { inv[r * 4 + 3] = -(inv[r * 4] * m[3] + inv[r * 4 + 1] * m[7] + inv[r * 4 + 2] * m[11]); }
+            const uint32_t count = uint32_t(rig_->skin(s.skin).joints.size());
+            paletteScratch_.resize(size_t(count) * 12);
+            const float* src = player.skinMatrices(s.skin);
+            for (uint32_t j = 0; j < count; ++j) {
+                const float* b = src + size_t(j) * 12;
+                float* o = paletteScratch_.data() + size_t(j) * 12;
+                for (int r = 0; r < 3; ++r) {
+                    const float* ir = inv + r * 4;
+                    for (int c = 0; c < 4; ++c) { o[r * 4 + c] = ir[0] * b[c] + ir[1] * b[4 + c] + ir[2] * b[8 + c] + (c == 3 ? ir[3] : 0.0f); }
+                }
+            }
+            skinning_->setPalette(s.job, paletteScratch_.data(), count);
+        }
+    }
 
     bool Animator3D::bind(const ModelAsset& model, const Array<Transform3D<>*>& targets) {
         if (targets.size() != model.nodeCount()) { return false; }
@@ -93,27 +204,50 @@ namespace yr {
         }
     }
 
-    void Animator3D::onReady(const Entity& e) {
+    void Animator3D::onReady(const Entity& e, Skinning* skinning) {
         const auto r = e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
         if (!r || !r->model || !r->model->model) { LOGWARN("Animator: 같은 노드에 모델 RenderItem 이 없어 잇지 않음"); return; }
         if (r->form != StageRenderItem::Form::FLAT) { LOGWARN("Animator: 장 파일의 EXPAND 모델은 받지 않음(펼친 노드는 bind 로)"); return; }
         if (!bind(*r->model->model, r->inner)) { LOGWARN("Animator: 모델 골격·노드로 리그를 짓지 못함"); return; }
+        if (skinning && r->model->model->skinCount()) {
+            Array<const MeshAsset*> meshes;
+            for (const AssetRef<MeshAsset>& m : r->model->meshes) { meshes.pushBack(m.get()); }
+            attachSkinning(skinning, *r->model->model, meshes, r->items);
+        }
         if (!applyExpose()) { LOGWARN("Animator: expose 에 모르는 관절·꼴이 있음: ", expose); }
         if (clip) { setClip(clip.get(), loop); }
         if (play && clip) { start(); }
         apply();
     }
 
-    bool Animator3D::registerPart(StageRegistry& registry) {
+    bool Animator3D::registerPart(StageRegistry& registry, Skinning* skinning) {
         static const StageEnumName LOOP_NAMES[] = { { "ONCE", int64_t(AnimLoop::ONCE) }, { "REPEAT", int64_t(AnimLoop::REPEAT) },
                                                     { "PINGPONG", int64_t(AnimLoop::PINGPONG) } };
-        return registry.registerPart<Animator3D, 0, ANIMATOR3D_PRIORITY>("Animator", {
+        // 손으로 채운 기술(registerPart 템플릿과 같은 add·get·remove·each, 준비 훅이 맥락 = Skinning 을 받음). 편집 표식이면 update·준비 훅 없음.
+        StageRegistry::Part p;
+        p.name = "Animator";
+        p.typeId = typeId<Animator3D>();
+        p.context = skinning;
+        p.fields = {
             StageRegistry::field<&Animator3D::clip>("clip"),
             StageRegistry::enumField<&Animator3D::loop>("loop", { LOOP_NAMES[0], LOOP_NAMES[1], LOOP_NAMES[2] }),
             StageRegistry::field<&Animator3D::speed>("speed"),
             StageRegistry::field<&Animator3D::play>("play"),
             StageRegistry::field<&Animator3D::expose>("expose"),
-        });
+        };
+        if (registry.editing()) {
+            p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<Animator3D, NEVER, ANIMATOR3D_PRIORITY, Reap::MarkCompact>().operator->(); };
+            p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<Animator3D, NEVER, ANIMATOR3D_PRIORITY, Reap::MarkCompact>().operator->(); };
+            p.remove = +[](void*, const Entity& e) { e.removeComponent<Animator3D, NEVER, ANIMATOR3D_PRIORITY, Reap::MarkCompact>(); };
+            p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<Animator3D, NEVER, ANIMATOR3D_PRIORITY, Reap::MarkCompact>::each(fn, user); };
+            return registry.registerPart(std::move(p));
+        }
+        p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>().operator->(); };
+        p.get = +[](void*, const Entity& e) -> void* { return e.getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>().operator->(); };
+        p.remove = +[](void*, const Entity& e) { e.removeComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>(); };
+        p.each = +[](void*, void (*fn)(void*, void*, const Entity&), void* user) { Manager<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>::each(fn, user); };
+        p.ready = +[](void* c, void* part, const Entity& e) { static_cast<Animator3D*>(part)->onReady(e, static_cast<Skinning*>(c)); };
+        return registry.registerPart(std::move(p));
     }
 
     void Animator3D::update(size_t dtNs, const Entity&) {
@@ -123,5 +257,6 @@ namespace yr {
         // 행렬(관절 행렬·붙임점·덮어쓰기)은 열린 관절이나 골격이 있을 때만 — 닫힌 노드 TRS 만이면 Transform 이 전역을 셈
         if (player.exposedCount() || rig_->skinCount()) { player.build(); }
         apply();
+        if (!skinned_.empty()) { uploadPalettes(); }
     }
 }

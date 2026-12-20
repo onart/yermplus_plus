@@ -462,7 +462,13 @@ namespace yr {
         /// 준비할 때 그 종류 머티리얼 조리법의 정점 꼴(Material::passOptions)과 대조하고, 읽히지 않으면 알립니다(YR_DEBUG_ALERT). 릴리스는
         /// 보지 않습니다. 기본 빔(대조 안 함 — 손으로 만든 메시).
         MeshVertexLayout vertexLayout;
+        /// mesh 가 프레임마다 GPU 로 다시 쓰이는 메시(gpuWritable — 스키닝 출력, spec-58 AN4)인가. 켜면 SceneAccelBuilder 가 이 항목의 BLAS 를
+        /// 갱신 허용으로 만들어 실행마다 refit 합니다(SCENE_DEFORM_REBUILD_FRAMES 번째마다 처음부터). 기본 false(한 번만 빌드).
+        bool deforming = false;
     };
+
+    /// 모양이 바뀌는 항목(SceneGeometry::deforming)의 BLAS 를 refit 대신 처음부터 다시 빌드하는 실행 간격.
+    constexpr uint32_t SCENE_DEFORM_REBUILD_FRAMES = 60;
 
     /// 씬 전체 인스턴스 저장 버퍼의 칸 하나(144B, Scene3DBase::instanceRecords, spec-09a RT1). 셰이더의 저장 버퍼 원소와 std430 으로
     /// 같은 꼴입니다. 광선 기법(가속 구조 인스턴스의 사용자 번호 = 이 버퍼의 칸 번호)과 프로브 GI 의 맞은 점 셰이딩이 읽습니다.
@@ -1492,6 +1498,8 @@ namespace yr {
             Mesh mesh;                     // 키의 메시를 쥠(주소가 다른 메시에 다시 쓰이지 않게)
             AccelerationStructure blas;    // 비었으면 만들지 못함(다시 시도하지 않음)
             bool used = false;
+            bool deforming = false;        // 갱신 허용 BLAS(SceneGeometry::deforming) — 실행마다 refit
+            uint32_t refits = 0;           // refit 횟수(SCENE_DEFORM_REBUILD_FRAMES 마다 처음부터)
         };
         /// 씬 갱신 끝(Scene3DBase::upload)에서 부름.
         void gather();
@@ -1500,6 +1508,7 @@ namespace yr {
         /// 칸은 힙에(다시 배치돼도 instances 가 가리키는 blas·mesh 자리가 그대로).
         HashMap<BottomKey, UniquePtr<Bottom>, BottomKeyHash> bottoms;
         Array<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
+        Array<Bottom*> deformingBottoms;              // 다음 실행에서 refit 할 BLAS(이번 갱신이 쓴 것, bottoms 칸)
         Array<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
         Array<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)
         Array<AccelerationInstance> lastInstances;    // TLAS 에 준 것(bottomLevel 은 따라가지 않음)

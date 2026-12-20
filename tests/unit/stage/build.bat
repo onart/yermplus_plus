@@ -72,7 +72,7 @@ if not exist "%OUT%\deps_scene\done.txt" (
     echo done> "%OUT%\deps_scene\done.txt"
 )
 if not exist "%OUT%\scene\" mkdir "%OUT%\scene"
-cl %SFLAGS% /MP /Fe:"%OUT%\scene\test_stage_scene.exe" /Fo:"%OUT%\scene\\" /Fd:"%OUT%\scene\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%SCENE_SRC%\yr_animator3d.cpp" "%SCENE_SRC%\yr_anim_clip.cpp" "%SCENE_SRC%\yr_timeline.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
+cl %SFLAGS% /MP /Fe:"%OUT%\scene\test_stage_scene.exe" /Fo:"%OUT%\scene\\" /Fd:"%OUT%\scene\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%SCENE_SRC%\yr_animator3d.cpp" "%~dp0fake_skinning.cpp" "%SCENE_SRC%\yr_anim_clip.cpp" "%SCENE_SRC%\yr_timeline.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
 "%OUT%\scene\test_stage_scene.exe" || set "FAILED=1"
 
 rem J2D-1/J2D-2 (spec-53): 2D built-in parts (Transform2D, draw parts, Camera2D, 2D material field and pair cache, mixed 2D/3D stage).

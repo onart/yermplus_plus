@@ -668,11 +668,15 @@ namespace yr {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
         }
-        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
-        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+        const bool indexed = o.indices || ((!o.fixed || o.gpuWritable) && o.indexCount > 0);   // gpuWritable 은 컴퓨트가 인덱스를 써도 됨
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices && !o.gpuWritable)
             || (o.indices && o.indexCount == 0)
             || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.gpuWritable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
 
@@ -684,24 +688,54 @@ namespace yr {
         b->indexCapacity = indexed ? o.indexCount : 0;
         const size_t vertexBytes = size_t(o.vertexStride) * o.vertexCount;
         b->indexOffset = static_cast<uint32_t>((vertexBytes + 3) / 4 * 4);
-        const size_t size = indexed ? b->indexOffset + size_t(b->indexSize) * b->indexCapacity : vertexBytes;
-        b->vertexCount = o.vertices ? o.vertexCount : 0;
-        b->indexCount = o.indices ? o.indexCount : 0;
+        size_t size = indexed ? b->indexOffset + size_t(b->indexSize) * b->indexCapacity : vertexBytes;
+        if(o.gpuWritable) {
+            // 컴퓨트가 쓰는 메시(spec-58 AN4): 같은 버퍼가 쓰는 원시 저장 칸 하나(Graphics::meshStorage). 크기는 4 의 배수로 올림.
+            size = (size + 3) / 4 * 4;
+            if(size > ctx->gfxLimits.maxStorageBufferBinding) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+                return {};
+            }
+            b->storage = true;
+            b->writable = true;
+            b->elementSize = b->elementStride = uint32_t(size);
+            b->elementCount = 1;
+        }
+        b->vertexCount = o.vertices || o.gpuWritable ? o.vertexCount : 0;
+        b->indexCount = o.indices || (o.gpuWritable && indexed) ? o.indexCount : 0;   // gpuWritable 은 컴퓨트가 쓰니 가득으로 셈
 
         // 처음 내용(고정이면 필수). 정점과 인덱스를 한 덩어리로 모읍니다.
         Array<uint8_t> bytes;
-        if(o.vertices) {
+        if(o.vertices || o.gpuWritable) {   // gpuWritable 이고 vertices 가 없으면 정점 자리는 0
             bytes.assign(size, 0);
-            std::memcpy(bytes.data(), o.vertices, vertexBytes);
+            if(o.vertices) std::memcpy(bytes.data(), o.vertices, vertexBytes);
             if(o.indices) std::memcpy(bytes.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
         }
         D3D11_BUFFER_DESC bd{};
         bd.ByteWidth = static_cast<UINT>(size);
-        bd.Usage = o.fixed ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
-        bd.BindFlags = D3D11_BIND_VERTEX_BUFFER | (indexed ? D3D11_BIND_INDEX_BUFFER : 0);
+        bd.Usage = o.gpuWritable ? D3D11_USAGE_DEFAULT : o.fixed ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
+        bd.BindFlags = D3D11_BIND_VERTEX_BUFFER | (indexed ? D3D11_BIND_INDEX_BUFFER : 0)
+            | (o.gpuWritable ? D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS : 0);
         bd.CPUAccessFlags = o.fixed ? 0 : D3D11_CPU_ACCESS_WRITE;
+        bd.MiscFlags = o.gpuWritable ? D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS : 0;
         const D3D11_SUBRESOURCE_DATA init{ bytes.data(), 0, 0 };
-        const HRESULT hr = ctx->device->CreateBuffer(&bd, bytes.empty() ? nullptr : &init, &b->buffer);
+        HRESULT hr = ctx->device->CreateBuffer(&bd, bytes.empty() ? nullptr : &init, &b->buffer);
+        if(SUCCEEDED(hr) && o.gpuWritable) {   // createStorageBuffer 의 정적 뷰와 같음(버퍼 전체)
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = DXGI_FORMAT_R32_TYPELESS;
+            sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+            sd.BufferEx.NumElements = UINT(size / 4);
+            sd.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+            hr = ctx->device->CreateShaderResourceView(b->buffer, &sd, &b->srv);
+            if(SUCCEEDED(hr)) {
+                D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = DXGI_FORMAT_R32_TYPELESS;
+                ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                ud.Buffer.NumElements = UINT(size / 4);
+                ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+                hr = ctx->device->CreateUnorderedAccessView(b->buffer, &ud, &b->uav);
+            }
+        }
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
             return {};
@@ -1000,6 +1034,17 @@ namespace yr {
     }
 
     void StorageBuffer::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    StorageBuffer Graphics::meshStorage(const Mesh& mesh) {
+        auto b = mesh ? static_cast<BufferObject*>(mesh.get()) : nullptr;
+        if(!b || !b->isCurrent() || !b->storage) {   // 메시의 storage 는 gpuWritable 일 때만 섬
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        ++b->refs;   // 같은 객체를 두 핸들이 함께 듦(놓기는 마지막 핸들)
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b);
+    }
 
     bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         auto b = static_cast<BufferObject*>(get());

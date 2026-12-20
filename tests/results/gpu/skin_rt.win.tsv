@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/skin_rt	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=3b7986339d79	own=d09b85859d5a	tree=9ec59bec2f272edcb5eac1acdb10fe7cc16624ff
+# commit=a029996470ad1e3aa7a0e031461e30c6e557aad5	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-20T13:46:52	build_s=msvc_vulkan:3,msvc_d3d11:3,msvc_d3d12:2,msvc_gl3:2	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	skin_vulkan_f10	pass	0,0	125,123	0	same	b2caadb16fe00e38	ref	-	-	new	9ec59bec2f27	a029996470ad+	2026-12-20
+d3d11	skin_d3d11_f10	pass	0,0	73,80	0	same	b90a2266d925cb77	skip:RAY_QUERY	255	9078	new	9ec59bec2f27	a029996470ad+	2026-12-20
+d3d12	skin_d3d12_f10	pass	0,0	239,234	0	same	29c67bb5f24737d1	noref:DIFF	64	8	new	9ec59bec2f27	a029996470ad+	2026-12-20
+gl3	skin_opengl3_f10	pass	0,0	78,77	0	same	b90a2266d925cb77	skip:RAY_QUERY	255	9078	new	9ec59bec2f27	a029996470ad+	2026-12-20

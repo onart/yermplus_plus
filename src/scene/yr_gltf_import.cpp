@@ -311,6 +311,8 @@ namespace yr {
         struct OutMesh {
             String name;
             Array<Instance> instances;
+            /// 골격 노드가 쓰는 메시(spec-58 AN4): 정점 꼴 뒤에 JOINTS0·WEIGHTS0 를 붙여 구움(기술 꼴에 없으면).
+            bool skinned = false;
         };
 
         /// cgltf 의 파일 걸이 → 앱 읽기 콜백. 바깥 버퍼(glTF 파일 기준 상대 경로, cgltf 가 퍼센트를 풂)만 이 길로 옵니다.
@@ -575,6 +577,7 @@ namespace yr {
                 OutMesh m;
                 m.name = outName(i, data->meshes[i].name);
                 for (size_t p = 0; p < data->meshes[i].primitives_count; ++p) { Instance inst; inst.prim = &data->meshes[i].primitives[p]; m.instances.pushBack(inst); }
+                for (size_t n = 0; n < data->nodes_count; ++n) { m.skinned = m.skinned || (data->nodes[n].skin && data->nodes[n].mesh == &data->meshes[i]); }
                 outMeshes.pushBack(std::move(m));
             }
         }
@@ -747,8 +750,18 @@ namespace yr {
             const uint32_t lods = uint32_t(lodErrors.size());
             if (lodParts.size() != size_t(lods) * partCount) { out->error = "메시 " + mesh.name + ": 걸이가 낸 LOD 부분 수가 맞지 않습니다"; return false; }
 
-            // ---- 정점 꼴
+            // ---- 정점 꼴. 스킨 메시는 기술 꼴 뒤에 JOINTS0(U16x4)·WEIGHTS0(정규화 U16x4) — 기술 꼴에 이미 있으면 그대로(spec-58 AN4:
+            // 앞부분이 기술 꼴 그대로라 스키닝 컴퓨트가 그 부분만 스킨해 기술 꼴 메시에 씀, 대체 길은 이 꼴 그대로 그림).
             Array<GltfVertexElement> layout = profile.clone();
+            if (mesh.skinned) {
+                bool hasJoints = false, hasWeights = false;
+                for (const GltfVertexElement& e : layout) {
+                    hasJoints = hasJoints || e.semantic == uint32_t(VertexSemantic::JOINTS0);
+                    hasWeights = hasWeights || e.semantic == uint32_t(VertexSemantic::WEIGHTS0);
+                }
+                if (!hasJoints) { layout.pushBack(GltfVertexElement{ uint32_t(VertexSemantic::JOINTS0), VT_U16, 4, false }); }
+                if (!hasWeights) { layout.pushBack(GltfVertexElement{ uint32_t(VertexSemantic::WEIGHTS0), VT_U16, 4, true }); }
+            }
             Array<uint32_t> offsets(layout.size());
             uint32_t stride = 0;
             if (!args.cpuOnly) {

@@ -221,6 +221,7 @@ yr_add_shaders(yr_scene_shaders
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/tonemap_input_ms.frag scene/tonemap_input_srgb_ms.frag scene/taa.frag
             scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
+            scene/skin.comp
             scene/seed_fill_init.comp scene/seed_fill_init_mask.comp scene/seed_fill_jfa.comp scene/seed_fill_gather.comp scene/seed_fill_resolve.comp
             scene/seed_fill_conv_init.comp scene/seed_fill_conv_init_mask.comp scene/seed_fill_conv_values.comp scene/seed_fill_pull.comp scene/seed_fill_push.comp scene/seed_fill_gauss_h.comp scene/seed_fill_gauss_v.comp scene/seed_fill_conv_out.comp
             scene/line_fill_clear.comp scene/line_fill_cut.comp scene/line_fill_assemble.comp scene/line_fill_smooth.comp scene/line_fill_restrict.comp scene/line_fill_prolong.comp scene/line_fill_coarse.comp scene/line_fill_copy.comp scene/line_fill_weights.comp scene/line_fill_galerkin.comp scene/line_fill_small.comp scene/line_warp_blend.vert scene/line_warp_blend.frag scene/line_warp_cover_clear.comp scene/line_warp_cover_cross.comp scene/line_warp_cover_scan.comp scene/line_warp_cover_jacobian.comp scene/line_warp_cover_blur.comp
@@ -316,6 +317,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
                 ssao_show.frag ssaolit_blit.frag ssr_fill.frag
                 drawindirect_null.vert drawindirect_mesh.vert drawindirect_inst.vert drawindirect.frag
                 dispatchindirect_args.comp dispatchindirect_mark.comp dispatchindirect_show.frag dispatchindirect_bar.vert
+                skin_dump.frag skin_mesh.vert skin_mesh.frag skin_rt.frag
                 indirectcull.comp indirectcull.vert
                 texturetable.vert texturetable.frag texturetable_fetch.comp texturetable_strip.vert tableset.vert tableset.frag
                 indirectperf_inst.vert indirectperf_tex.vert

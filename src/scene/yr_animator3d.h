@@ -1,7 +1,7 @@
 #ifndef YR_ANIMATOR3D_H_
 #define YR_ANIMATOR3D_H_
 
-// 3D 애니메이션 장 부품(spec-58 AN3): Animator3D 가 모델 노드에 클립을 재생해 노드 TRS 를 움직입니다(스키닝은 AN4).
+// 3D 애니메이션 장 부품(spec-58 AN3): Animator3D 가 모델 노드에 클립을 재생해 노드 TRS 를 움직입니다. 스킨 메시는 AN4 의 Skinning 으로.
 //
 //   장 파일   같은 노드에 RenderItem(model, form FLAT)과 Animator 를 둡니다. 칸:
 //             clip(애셋 경로 AnimClipAsset — 관리자에 addLoader<AnimClipAsset>() 가 있어야 함)·loop(ONCE·REPEAT·PINGPONG, 기본 REPEAT)·
@@ -16,6 +16,9 @@
 // 열린 관절(expose)은 AnimPlayer 의 열린 꼴 그대로: READ 는 read·modelMatrix(모델 공간 — 노드의 장 Transform 부모 밑), 붙임점은
 // attachPoint(이름)가 그 관절의 대상 Transform 을 줍니다(장 노드를 그 아래에 이음). READ_WRITE 는 write 가 샘플 값을 덮어씀.
 // 사건은 player.time().hits() 를 폴링합니다(타임라인과 같은 규칙).
+// 스킨(spec-58 AN4): Skinning 이 있으면(registerPart 의 맥락, 코드는 attachSkinning) 골격 번호가 있는 메시 노드마다 일감을 만들어 그 노드의
+// 항목 기하를 출력 메시로 바꾸고, 프레임마다 관절 행렬(그 노드 모델 행렬의 역 · 관절 행렬)을 올립니다. 스킨 원본 꼴이 아닌 메시·컴퓨트가 없는
+// 백엔드는 알리고 원본 그대로 둡니다(정점 셰이더 대체 길은 AN4d). Skinning 은 이 부품보다 오래 살아야 합니다.
 // 수명: 대상 Transform 은 장 풀 칸이라 부품이 떨어질 때까지 있어야 합니다(같은 노드·펼친 노드가 먼저 떨어지면 bind(…) 를 다시). 스레드: tick 전용.
 
 #include <cstdint>
@@ -29,7 +32,9 @@
 namespace yr {
 
     class Entity;
+    class MeshAsset;
     class ModelAsset;
+    class Skinning;
     class StageRegistry;
 
     /// Animator3D 의 Manager 우선순위(작을수록 먼저 — 씬 갱신보다 먼저 돌게 음수).
@@ -49,8 +54,9 @@ namespace yr {
         AnimPlayer player;
 
         Animator3D() = default;
-        Animator3D(Animator3D&&) noexcept = default;
-        Animator3D& operator=(Animator3D&&) noexcept = default;
+        ~Animator3D();
+        Animator3D(Animator3D&& o) noexcept;
+        Animator3D& operator=(Animator3D&& o) noexcept;
 
         /// 모델 노드 계층으로 리그를 짓고 대상(모델 노드 차례, nodeCount 개 — nullptr 은 쓰지 않음)을 잡습니다. 클립은 비웁니다.
         /// 모델의 골격이 리그로 맞지 않거나(AnimRig::fromModel) 대상 수가 다르면 false(그대로).
@@ -65,13 +71,22 @@ namespace yr {
         Transform3D<>* attachPoint(StringView jointName) const;
         /// 대상 Transform 에 지금 자세를 씁니다(update 가 부름, play·seek 뒤 손으로).
         void apply();
+        /// 스키닝을 잇습니다(bind 뒤). meshes 는 ModelAsset::mesh 차례의 메시 애셋(nullptr 은 건너뜀), items 는 메시가 있는 노드 차례 → 그 메시
+        /// LOD 0 부분 차례의 항목(StageRenderItem::items 와 같은 차례). 골격 번호가 있는 메시 노드마다 일감을 만들고 그 노드 항목의 기하를 출력
+        /// 메시로 바꿉니다. 만든 일감 수를 돌려줍니다(먼저 이은 것은 놓음). skinning 이 nullptr 이면 놓기만 합니다.
+        uint32_t attachSkinning(Skinning* skinning, const ModelAsset& model, const Array<const MeshAsset*>& meshes, const Array<RenderItem3D<>*>& items);
+        /// 스킨 일감 수.
+        uint32_t skinnedNodeCount() const noexcept { return uint32_t(skinned_.size()); }
+        /// 스킨 일감 i 의 Skinning 번호.
+        uint32_t skinJob(uint32_t i) const noexcept { return skinned_[i].job; }
         void update(size_t dtNs, const Entity&);
         /// 장이 놓은 뒤(준비 훅): 같은 노드의 RenderItem 모델(FLAT)로 bind → 칸의 clip·loop·expose → play 면 start.
         /// 잇지 못하면(RenderItem·모델이 없음, EXPAND, 골격이 맞지 않음, 모르는 expose) 알리고 그 몫만 건너뜁니다.
-        void onReady(const Entity& e);
+        void onReady(const Entity& e, Skinning* skinning = nullptr);
 
         /// 장 부품 "Animator" 를 등록합니다(Manager<Animator3D, 0, ANIMATOR3D_PRIORITY>). 관리자에 AnimClipAsset 로더가 있어야 clip 칸을 받습니다.
-        static bool registerPart(StageRegistry& registry);
+        /// skinning 이 있으면 놓을 때 스킨 메시 노드를 그것으로 스킨합니다(attachSkinning).
+        static bool registerPart(StageRegistry& registry, Skinning* skinning = nullptr);
 
         const AnimRig* rig() const noexcept { return rig_.get(); }
         uint32_t animatedNodeCount() const noexcept { return uint32_t(animated_.size()); }
@@ -82,6 +97,13 @@ namespace yr {
         Array<Transform3D<>*> targets_;
         /// 지금 클립 채널이 닿는 노드(오름차순, 겹침 없음).
         Array<uint32_t> animated_;
+        /// 스킨 일감: 메시 노드·골격·Skinning 번호.
+        struct SkinnedNode { uint32_t node; uint32_t skin; uint32_t job; };
+        Skinning* skinning_ = nullptr;
+        Array<SkinnedNode> skinned_;
+        Array<float> paletteScratch_;
+        void releaseSkinning();
+        void uploadPalettes();
     };
 }
 

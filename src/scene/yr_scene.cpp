@@ -2751,6 +2751,7 @@ namespace yr {
     void SceneAccelBuilder::gather() {
         if (!Graphics::supports(GfxFeature::RAY_QUERY)) { return; }
         for (auto& kv : bottoms) { kv.second->used = false; }
+        deformingBottoms.clear();
         instances.clear();
         instanceBlas.clear();
         instanceFirst.clear();
@@ -2767,11 +2768,13 @@ namespace yr {
                     auto owned = makeUnique<Bottom>();
                     Bottom& e = *owned;
                     e.mesh = g.mesh;
+                    e.deforming = g.deforming;
                     BottomLevelCreationOptions bo;
                     bo.first = g.first;
                     bo.count = g.count;
+                    bo.allowUpdate = g.deforming;
                     e.blas = Graphics::createBottomLevel(g.mesh, bo);
-                    if (e.blas) { fresh.pushBack(e.blas); }
+                    if (e.blas && !e.deforming) { fresh.pushBack(e.blas); }   // 모양이 바뀌는 것은 refit 이 처음 빌드도 함
                     // 갱신 가능 메시(UNSUPPORTED)는 머리말 "광선"대로 조용히 뺌
                     else if (Graphics::lastResult() != GfxResult::DEVICE_LOST && Graphics::lastResult() != GfxResult::UNSUPPORTED && !alerted) {
                         YR_DEBUG_ALERT("SceneAccelBuilder: BLAS 를 만들지 못함(그 메시는 넣지 않음)", static_cast<uint32_t>(Graphics::lastResult()));
@@ -2780,6 +2783,7 @@ namespace yr {
                     found = bottoms.tryEmplace(key, std::move(owned)).first;
                 }
                 Bottom& bottom = **found;
+                if (bottom.deforming && !bottom.used && bottom.blas) { deformingBottoms.pushBack(&bottom); }   // 같은 BLAS 의 인스턴스가 여럿이어도 한 번
                 bottom.used = true;
                 if (!bottom.blas) { continue; }
                 AccelerationInstance a;
@@ -2937,8 +2941,11 @@ namespace yr {
         }
         if (!tlas) { return; }
         for (const AccelerationStructure& b : fresh) { pass.build(b); }
-        if (!fresh.empty()) { pass.memoryBarrier(); }   // BLAS 쓰기 → TLAS 빌드의 읽기
+        // 모양이 바뀌는 BLAS(스키닝 출력, spec-58 AN4): 앞 노드(Skinning)가 쓴 메시로 refit, 간격마다 처음부터
+        for (Bottom* d : deformingBottoms) { pass.refit(d->blas, ++d->refits % SCENE_DEFORM_REBUILD_FRAMES == 0); }
+        if (!fresh.empty() || !deformingBottoms.empty()) { pass.memoryBarrier(); }   // BLAS 쓰기 → TLAS 빌드의 읽기
         fresh.clear();
+        deformingBottoms.clear();
         pass.build(tlas);
     }
 

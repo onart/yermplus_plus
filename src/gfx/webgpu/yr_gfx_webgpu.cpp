@@ -897,11 +897,15 @@ namespace yr {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
         }
-        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
-        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+        const bool indexed = o.indices || ((!o.fixed || o.gpuWritable) && o.indexCount > 0);   // gpuWritable 은 컴퓨트가 인덱스를 써도 됨
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices && !o.gpuWritable)
             || (o.indices && o.indexCount == 0)
             || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.gpuWritable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
 
@@ -919,6 +923,18 @@ namespace yr {
             return {};
         }
         b->usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst | (indexed ? WGPUBufferUsage_Index : WGPUBufferUsage_None);
+        if(o.gpuWritable) {
+            // 컴퓨트가 쓰는 메시(spec-58 AN4): 같은 버퍼가 쓰는 저장 칸 하나(Graphics::meshStorage). WebGPU 는 패스 사이 동기화를 스스로 함.
+            if(b->size > ctx->gfxLimits.maxStorageBufferBinding) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+                return {};
+            }
+            b->usage |= WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc;
+            b->storage = true;
+            b->writable = true;
+            b->elementSize = b->elementStride = b->bindSize = uint32_t(b->size);
+            b->elementCount = 1;
+        }
         BufferCopy& c = b->copies[0];
         if(!b->createCopy(&c)) {
             detail::setGfxResult(GfxResult::BACKEND_ERROR);
@@ -932,8 +948,8 @@ namespace yr {
             if(o.vertices) std::memcpy(b->shadow.data(), o.vertices, static_cast<size_t>(vertexBytes));
             if(o.indices) std::memcpy(b->shadow.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
         }
-        c.vertexCount = o.vertices ? o.vertexCount : 0;
-        c.indexCount = o.indices ? o.indexCount : 0;
+        c.vertexCount = o.vertices || o.gpuWritable ? o.vertexCount : 0;   // gpuWritable 은 WebGPU 버퍼가 0 으로 시작
+        c.indexCount = o.indices || (o.gpuWritable && indexed) ? o.indexCount : 0;   // gpuWritable 은 컴퓨트가 쓰니 가득으로 셈
 
         b->generation = ctx->generation;
         ctx->live.link(b.get());
@@ -1187,6 +1203,17 @@ namespace yr {
     }
 
     void StorageBuffer::disposeValue() { static_cast<WebGPUObject*>(get())->dispose(); }
+
+    StorageBuffer Graphics::meshStorage(const Mesh& mesh) {
+        auto b = mesh ? static_cast<BufferObject*>(mesh.get()) : nullptr;
+        if(!b || !b->isCurrent() || !b->storage) {   // 메시의 storage 는 gpuWritable 일 때만 섬
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        ++b->refs;   // 같은 객체를 두 핸들이 함께 듦(놓기는 마지막 핸들)
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b);
+    }
 
     bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         auto b = static_cast<BufferObject*>(get());

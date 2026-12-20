@@ -558,7 +558,8 @@ node COMPUTE
   file  src/gfx/yr_gfx_compute_none.cpp
   sym   src/core/yr_gfx_resource.h StorageBuffer StorageBufferCreationOptions ComputePipeline ComputePipelineCreationOptions
   sym   src/core/yr_gfx_pass.h ComputePass ComputeRecorder ComputeGraph
-  sym   src/gfx/*/yr_gfx_*.cpp ComputePass::* ComputeGraph::* ComputeData::* ComputePipeline::* StorageBuffer::* Graphics::createComputePipeline Graphics::createStorageBuffer *ComputePipeline*
+  sym   src/gfx/*/yr_gfx_*.cpp ComputePass::* ComputeGraph::* ComputeData::* ComputePipeline::* StorageBuffer::* Graphics::createComputePipeline Graphics::createStorageBuffer *ComputePipeline* Graphics::meshStorage
+  test  gpu/skin
   work  G
 
 node INDIRECT
@@ -594,8 +595,8 @@ node RAY_QUERY
   needs COMPUTE
   file  src/gfx/yr_gfx_accel_none.cpp
   sym   src/core/yr_gfx_resource.h AccelerationStructure BottomLevelCreationOptions TopLevelCreationOptions AccelerationInstance
-  sym   src/gfx/*/yr_gfx_*.cpp AccelerationStructure::* Graphics::createBottomLevel Graphics::createTopLevel ComputePass::build* ComputePass::copyMesh *Accel*
-  test  gpu/rayquery
+  sym   src/gfx/*/yr_gfx_*.cpp AccelerationStructure::* Graphics::createBottomLevel Graphics::createTopLevel ComputePass::build* ComputePass::refit ComputePass::copyMesh *Accel*
+  test  gpu/rayquery gpu/skin_rt
   work  RT
 
 node MSAA
@@ -714,9 +715,15 @@ node ANIM_CLIP
   work  AN
 node ANIMATOR3D
   what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY)
-  needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET LOG CONTAINERS
+  needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET MESH_ASSET SKINNING LOG CONTAINERS
   file  src/scene/yr_animator3d.h src/scene/yr_animator3d.cpp
   test  unit/stage
+  work  AN
+node SKINNING
+  what  컴퓨트 스키닝(spec-58 AN4): Skinning 노드(스킨 원본 64 B → gpuWritable 출력 메시 Lit 48 B, 관절 행렬 저장 버퍼, 첫 디스패치가 인덱스도 옮김) — Animator3D 가 붙임, BLAS 는 SceneGeometry::deforming 으로 refit
+  needs COMPUTE GFX LOG CONTAINERS
+  file  src/scene/yr_skinning.h src/scene/yr_skinning.cpp src/shaders/scene/skin.comp
+  test  gpu/skin gpu/skin_rt
   work  AN
 node TIMELINE_BEHAVIOR
   what  타임라인 ↔ 행동 트리(spec-41 TL3): 재생 잎 TimelineLeaf<&타임라인>·블랙보드 묶기 TimelineBoard(값 float·사건 세기 int32·클립 bool)
@@ -1412,8 +1419,8 @@ node WORKMAP
 
 node FAKE_GFX
   what  가짜 그래픽스 백엔드(CPU 단위 시험용, 그래픽스 앞면 함수를 가짜로 정의, 씬 기능 update 는 빈 정의)
-  needs GFX AMBIENT_OCCLUSION CONTACT_SHADOW PROBE_GI RAY_SHADOW_MASK SCREEN_REFLECTION
-  file  tests/unit/stage/fake_gfx.cpp
+  needs GFX AMBIENT_OCCLUSION CONTACT_SHADOW PROBE_GI RAY_SHADOW_MASK SCREEN_REFLECTION SKINNING
+  file  tests/unit/stage/fake_gfx.cpp tests/unit/stage/fake_skinning.cpp   # fake_skinning: 구운 셰이더가 없는 단위 시험용 Skinning(늘 거절, spec-58 AN4)
   test  unit/stage
   work  J J4
 

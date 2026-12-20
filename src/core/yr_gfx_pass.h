@@ -518,6 +518,11 @@ namespace yr {
         /// 바뀐 뒤 처음일 때만 빌드하고 그 밖에는 아무것도 하지 않습니다. 빌드를 기록한 노드는 끝에서 결과를 뒤 노드의 셰이더 읽기에 넘깁니다.
         /// TLAS 의 인스턴스가 가리키는 BLAS 는 이 노드의 앞쪽 build(뒤에 memoryBarrier)나 앞선 노드에서 빌드되어 있어야 합니다(아니면 알리고 건너뜀).
         void build(const AccelerationStructure& structure);
+        /// allowUpdate 로 만든 BLAS 를 메시의 지금 내용(앞 노드의 컴퓨트 쓰기 — 스키닝)에 맞춰 고칩니다(spec-58 AN4). 아직 빌드하지 않았거나
+        /// rebuild 면 처음부터 빌드하고, 아니면 갱신(refit — 빠르지만 자세가 많이 바뀌면 훑기가 느려지니 가끔 rebuild). 같은 노드의 TLAS
+        /// build 와 사이에 memoryBarrier 가 있어야 하고, 고친 BLAS 를 가리키는 TLAS 는 다음 build 가 다시 빌드합니다(인스턴스가 그대로여도).
+        /// allowUpdate 가 아닌 BLAS·TLAS 는 알리고 건너뜁니다.
+        void refit(const AccelerationStructure& bottomLevel, bool rebuild = false);
         /// 고정 메시 mesh 의 버퍼 한 벌(Mesh::byteLayout 배치, size 바이트)을 저장 버퍼 dst 의 [dstOffset, dstOffset + size) 로 옮깁니다
         /// (GPU 안 복사, spec-09b RT3b 기하 풀). dst 는 고정·정적(동적 아님) 저장 버퍼이고 dstOffset 은 4 의 배수입니다. 앞선 쓰기(메시 업로드·
         /// 앞 디스패치)를 복사가 보고, 복사 결과를 뒤 디스패치·빌드·뒤 노드의 셰이더 읽기가 봅니다(memoryBarrier 없이). 갱신 가능 메시·범위 밖은

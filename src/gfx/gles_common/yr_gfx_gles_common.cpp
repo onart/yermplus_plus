@@ -543,6 +543,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
         }
+        if(o.gpuWritable) {   // 컴퓨트가 쓰는 메시(spec-58 AN4) — 이 백엔드에는 컴퓨트가 없음(yr_gfx_compute_none.cpp 와 같은 원인)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+            return {};
+        }
         const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
         if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
             || (o.indices && o.indexCount == 0)

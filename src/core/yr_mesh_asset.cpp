@@ -176,6 +176,10 @@ namespace yr {
         o.fixed = true;
         o.positionOffset = positionOffset_;
         o.positionFormat = positionFormat_;
+        // 스킨 원본(관절·가중치가 있는 꼴, spec-58 AN4): 스키닝 컴퓨트가 저장 버퍼로 읽게(Graphics::meshStorage). 컴퓨트가 없으면 보통 메시
+        // (대체 길은 정점 셰이더가 이 꼴 그대로 읽음).
+        o.gpuWritable = findAttribute(VertexSemantic::JOINTS0) && findAttribute(VertexSemantic::WEIGHTS0)
+            && Graphics::supports(GfxFeature::COMPUTE) && Graphics::supports(GfxFeature::STORAGE_BUFFER);
         Mesh created = Graphics::createMesh(o);
         if (!created) { return Result::GRAPHICS; }
         mesh_ = std::move(created);

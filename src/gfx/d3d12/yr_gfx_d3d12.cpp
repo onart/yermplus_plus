@@ -1801,11 +1801,15 @@ namespace yr {
     Mesh Graphics::createMesh(const MeshCreationOptions& o) {
         if(!deviceReady()) return {};
         collectRetired();
-        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
-        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+        const bool indexed = o.indices || ((!o.fixed || o.gpuWritable) && o.indexCount > 0);   // gpuWritable 은 컴퓨트가 인덱스를 써도 됨
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices && !o.gpuWritable)
             || (o.indices && o.indexCount == 0)
             || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.gpuWritable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
 
@@ -1820,19 +1824,34 @@ namespace yr {
         b->size = indexed ? b->indexOffset + uint64_t(b->indexSize) * b->indexCapacity : vertexBytes;
         b->positionOffset = o.positionOffset;
         b->positionFormat = o.positionFormat;
+        if(o.gpuWritable) {
+            // 컴퓨트가 쓰는 메시(spec-58 AN4): 같은 버퍼가 쓰는 저장 칸 하나(Graphics::meshStorage, UAV 허용 — 노드 사이 COMMON 이고
+            // 컴퓨트 노드가 UAV 로 전이했다 되돌림, 그리기는 COMMON 에서 정점·인덱스로 암묵 승격). 크기는 4 의 배수로 올림.
+            b->size = alignUp(b->size, 4);
+            if(b->size > ctx->gfxLimits.maxStorageBufferBinding) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+                return {};
+            }
+            b->writable = true;
+            b->elementSize = b->elementStride = uint32_t(b->size);
+            b->elementCount = 1;
+        }
 
         BufferCopy& c = b->copies[0];
-        HRESULT hr = createBufferCopy(b->size, !o.fixed, &c);
+        HRESULT hr = createBufferCopy(b->size, !o.fixed, &c, o.gpuWritable);
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
             return {};
         }
         b->copyCount = 1;
-        c.vertexCount = o.vertices ? o.vertexCount : 0;
-        c.indexCount = o.indices ? o.indexCount : 0;
+        c.vertexCount = o.vertices || o.gpuWritable ? o.vertexCount : 0;
+        c.indexCount = o.indices || (o.gpuWritable && indexed) ? o.indexCount : 0;   // gpuWritable 은 컴퓨트가 쓰니 가득으로 셈
 
         if(o.fixed) {
-            UploadRegion regions[2] = { { o.vertices, 0, vertexBytes }, { o.indices, b->indexOffset, uint64_t(b->indexSize) * o.indexCount } };
+            Array<uint8_t> zeros;   // gpuWritable 이고 vertices 가 없으면 정점 자리는 0(인덱스도 없으면 버퍼 전체)
+            if(!o.vertices) zeros.assign(size_t(o.indices ? vertexBytes : b->size), 0);
+            UploadRegion regions[2] = { { o.vertices ? o.vertices : zeros.data(), 0, o.vertices || o.indices ? vertexBytes : b->size },
+                                        { o.indices, b->indexOffset, uint64_t(b->indexSize) * o.indexCount } };
             hr = recordUpload(b.get(), c.resource, regions, o.indices ? 2 : 1);
             if(SUCCEEDED(hr)) hr = finishCreationUpload();
             if(FAILED(hr)) {   // 기록하지 못했거나 실행되지 않음(번호 0). 만든 것은 b 의 소멸자가 놓음
@@ -2126,6 +2145,18 @@ namespace yr {
     }
 
     void StorageBuffer::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    StorageBuffer Graphics::meshStorage(const Mesh& mesh) {
+        YR_GFX_TICK_ONLY({});
+        auto b = mesh ? static_cast<BufferObject*>(mesh.get()) : nullptr;
+        if(!b || !b->isCurrent() || !b->writable) {   // 메시의 writable 은 gpuWritable 일 때만 섬
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        ++b->refs;   // 같은 객체를 두 핸들이 함께 듦(놓기는 마지막 핸들)
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b);
+    }
 
     bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         YR_GFX_TICK_ONLY(false);
@@ -3581,6 +3612,10 @@ namespace yr {
             uint64_t buildScratch = 0;             // 빌드 스크래치
             bool built = false;                    // 빌드를 기록함
             uint64_t builtBatch = 0;               // 그 빌드의 묶음 번호(같은 묶음의 TLAS 가 읽으면 memoryBarrier 가 빠진 것)
+            // 갱신 허용 BLAS(spec-58 AN4): refit 이 묶음에 넣을 때 updateMode(갱신 — 아니면 처음부터)
+            bool allowUpdate = false;
+            bool updateMode = false;
+            uint64_t updateScratch = 0;
             // BLAS
             Mesh mesh;
             D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC triangles{};
@@ -3676,7 +3711,8 @@ namespace yr {
         g.Triangles = t;
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
         in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        in.Flags = o.allowUpdate ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE
+                                 : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
         in.NumDescs = 1;
         in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
         in.pGeometryDescs = &g;
@@ -3703,6 +3739,8 @@ namespace yr {
         a->address = a->alloc->GetResource()->GetGPUVirtualAddress();
         a->size = info.ResultDataMaxSizeInBytes;
         a->buildScratch = info.ScratchDataSizeInBytes;
+        a->updateScratch = info.UpdateScratchDataSizeInBytes;
+        a->allowUpdate = o.allowUpdate;
         return AccelerationStructure(adopt(std::move(a)));
     }
 
@@ -7096,7 +7134,7 @@ namespace yr {
                 uint64_t total = 0;
                 for(size_t i = 0; i < n; ++i) {
                     offsets[i] = alignUp(total, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
-                    total = offsets[i] + yr::max<uint64_t>(builds[i]->buildScratch, 1);
+                    total = offsets[i] + yr::max<uint64_t>(builds[i]->updateMode ? builds[i]->updateScratch : builds[i]->buildScratch, 1);
                 }
                 auto scratch = makeUnique<StagingObject>();
                 D3D12_RESOURCE_DESC rd{};
@@ -7131,7 +7169,13 @@ namespace yr {
                         g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
                         g.Triangles = a->triangles;
                         desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-                        desc.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+                        desc.Inputs.Flags = a->allowUpdate ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE
+                                                           : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+                        if(a->updateMode) {   // 제자리 갱신(refit)
+                            desc.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+                            desc.SourceAccelerationStructureData = a->address;
+                        }
+                        a->updateMode = false;
                         desc.Inputs.NumDescs = 1;
                         desc.Inputs.pGeometryDescs = &g;
                         markUsed(static_cast<BufferObject*>(a->mesh.get())->graphicsUse);
@@ -7552,7 +7596,13 @@ namespace yr {
             if(a->built) return;   // 모양이 바뀌지 않음(고정 메시)
         }
         else {
-            if(a->built && !a->dirty) return;
+            // 가리키는 BLAS 를 이 TLAS 빌드 뒤에 고쳤으면(refit, spec-58 AN4) 인스턴스가 그대로여도 다시 빌드
+            bool refitted = false;
+            for(const AccelerationStructure& r : a->refs) {
+                auto b = static_cast<const AccelObject*>(r.get());
+                refitted = refitted || (b->allowUpdate && b->builtBatch > a->builtBatch);
+            }
+            if(a->built && !a->dirty && !refitted) return;
             for(const AccelerationStructure& r : a->refs) {
                 auto b = static_cast<const AccelObject*>(r.get());
                 if(!b->built) { YR_DEBUG_ALERT("ComputePass::build: a top level instance's bottom level is not built yet; skipped"); return; }
@@ -7563,6 +7613,23 @@ namespace yr {
             }
             for(AccelObject* p : d->builds) if(p == a) return;   // 같은 묶음에 이미 있음
         }
+        a->built = true;
+        a->builtBatch = ctx->rq.batch;
+        d->builds.pushBack(a);
+    }
+
+    void ComputePass::refit(const AccelerationStructure& bottomLevel, bool rebuild) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::refit outside recording"); return; }
+        auto a = static_cast<AccelObject*>(bottomLevel.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("empty or stale AccelerationStructure handle"); return; }
+        if(d->parallelJob) { YR_DEBUG_ALERT("ComputePass::refit in a parallel compute node; refit in a serial node"); return; }
+        if(a->kind != AccelerationStructureKind::BOTTOM_LEVEL || !a->allowUpdate) {
+            YR_DEBUG_ALERT("ComputePass::refit: not a bottom level created with allowUpdate; skipped");
+            return;
+        }
+        for(AccelObject* p : d->builds) if(p == a) return;   // 같은 묶음에 이미 있음
+        a->updateMode = a->built && !rebuild;
         a->built = true;
         a->builtBatch = ctx->rq.batch;
         d->builds.pushBack(a);

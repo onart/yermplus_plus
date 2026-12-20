@@ -75,6 +75,7 @@ namespace yr {
         /// 바이트를 맡아 검사하고 표·CPU 사본을 꺼냅니다. 아무 스레드에서나 됩니다. 실패하면 out 은 건드리지 않습니다.
         static Result open(Array<uint8_t>&& bytes, MeshAsset* out);
         /// GPU 판을 올립니다(고정 메시). tick 스레드. GPU 판이 없으면 아무것도 하지 않고 OK. 올리면 GPU 판 바이트를 버립니다.
+        /// JOINTS0·WEIGHTS0 가 있는 꼴(스킨 원본)은 컴퓨트가 있으면 gpuWritable 로 만들어 스키닝이 저장 버퍼로 읽습니다(spec-58 AN4).
         /// 실패하면 GRAPHICS 이고 바이트는 그대로 둡니다.
         Result createMesh();
 

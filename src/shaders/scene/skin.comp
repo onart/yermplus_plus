@@ -1,0 +1,52 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 스키닝 컴퓨트(Skinning, yr_skinning.h, spec-58 AN4): 스킨 원본 메시의 정점마다 관절 넷의 가중 합 행렬로 위치·법선·접선을 옮겨 출력
+// 메시(Lit FLOAT 꼴 48 바이트: 위치 F32x3 · 법선 F32x3 · uv F32x2 · 접선 F32x4)에 씁니다. 원본은 앞 48 바이트가 같은 꼴이고 그 뒤
+// JOINTS0(U16x4, 단어 12·13)·WEIGHTS0(정규화 U16x4, 단어 14·15)입니다. 첫 디스패치는 인덱스 영역도 그대로 옮깁니다.
+// 세트 0 = 원본(읽기), 세트 1 = 출력(쓰기), 세트 2 = 관절 행렬(3×4 행 우선 — 관절마다 vec4 셋). push:
+//   a.x = 정점 수, a.y = 원본 보폭(단어), a.z = 옮길 인덱스 단어 수(0 이면 옮기지 않음), a.w = 원본 인덱스 시작 단어
+//   b.x = 출력 인덱스 시작 단어, b.y = 관절 수
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Source { uint words[]; } src;
+layout(set = 1, binding = 0, std430) buffer Output { uint words[]; } dst;
+layout(set = 2, binding = 0, std430) readonly buffer Palette { vec4 rows[]; } pal;
+layout(push_constant) uniform Push { uvec4 a; uvec4 b; } pc;
+
+vec3 loadVec3(uint at) { return vec3(uintBitsToFloat(src.words[at]), uintBitsToFloat(src.words[at + 1u]), uintBitsToFloat(src.words[at + 2u])); }
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < pc.a.z) { dst.words[pc.b.x + i] = src.words[pc.a.w + i]; }
+    if (i >= pc.a.x) { return; }
+    uint s = i * pc.a.y;
+    uint jw0 = src.words[s + 12u], jw1 = src.words[s + 13u];
+    uint ww0 = src.words[s + 14u], ww1 = src.words[s + 15u];
+    uvec4 j = uvec4(jw0 & 0xFFFFu, jw0 >> 16u, jw1 & 0xFFFFu, jw1 >> 16u);
+    vec4 w = vec4(float(ww0 & 0xFFFFu), float(ww0 >> 16u), float(ww1 & 0xFFFFu), float(ww1 >> 16u)) / 65535.0;
+    float sum = w.x + w.y + w.z + w.w;
+    w = sum > 0.0 ? w / sum : vec4(1.0, 0.0, 0.0, 0.0);
+    j = min(j, uvec4(pc.b.y - 1u));
+    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        uint b = j[k] * 3u;
+        r0 += w[k] * pal.rows[b];
+        r1 += w[k] * pal.rows[b + 1u];
+        r2 += w[k] * pal.rows[b + 2u];
+    }
+    vec3 p = loadVec3(s);
+    vec3 n = loadVec3(s + 3u);
+    vec4 t = vec4(loadVec3(s + 8u), uintBitsToFloat(src.words[s + 11u]));
+    vec3 pp = vec3(dot(r0, vec4(p, 1.0)), dot(r1, vec4(p, 1.0)), dot(r2, vec4(p, 1.0)));
+    vec3 nn = vec3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
+    vec3 tt = vec3(dot(r0.xyz, t.xyz), dot(r1.xyz, t.xyz), dot(r2.xyz, t.xyz));
+    float nl = dot(nn, nn), tl = dot(tt, tt);
+    nn = nl > 0.0 ? nn * inversesqrt(nl) : n;
+    tt = tl > 0.0 ? tt * inversesqrt(tl) : t.xyz;
+    uint d = i * 12u;
+    dst.words[d] = floatBitsToUint(pp.x); dst.words[d + 1u] = floatBitsToUint(pp.y); dst.words[d + 2u] = floatBitsToUint(pp.z);
+    dst.words[d + 3u] = floatBitsToUint(nn.x); dst.words[d + 4u] = floatBitsToUint(nn.y); dst.words[d + 5u] = floatBitsToUint(nn.z);
+    dst.words[d + 6u] = src.words[s + 6u]; dst.words[d + 7u] = src.words[s + 7u];
+    dst.words[d + 8u] = floatBitsToUint(tt.x); dst.words[d + 9u] = floatBitsToUint(tt.y); dst.words[d + 10u] = floatBitsToUint(tt.z);
+    dst.words[d + 11u] = src.words[s + 11u];
+}

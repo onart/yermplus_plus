@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/rtshadow	platform=win	config=Debug
 # size=640x360	frames=10	tol=0.001	depth_tol=0
-# allow=0	suite=5803b0ef22f3	own=1e688fdd25a0	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:16:39	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=5803b0ef22f3	own=1e688fdd25a0	tree=9ec59bec2f272edcb5eac1acdb10fe7cc16624ff
+# commit=a029996470ad1e3aa7a0e031461e30c6e557aad5	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-20T13:46:43	build_s=msvc_vulkan:3,msvc_d3d11:3,msvc_d3d12:2,msvc_gl3:2	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rtshadow_vulkan_f10	pass	0,0	247,231	0	same	3dad042e7f6bbfa8	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	rtshadow_d3d11_f10	pass	0,0	138,135	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	163704	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	rtshadow_d3d12_f10	pass	0,0	309,295	0	same	f65730d55acd4657	within	0.000244140625	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	rtshadow_opengl3_f10	pass	0,0	134,128	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	163704	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	rtshadow_vulkan_f10	pass	0,0	235,203	0	same	3dad042e7f6bbfa8	ref	-	-	same	9ec59bec2f27	a029996470ad+	2026-12-20
+d3d11	rtshadow_d3d11_f10	pass	0,0	137,134	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	163704	same	9ec59bec2f27	a029996470ad+	2026-12-20
+d3d12	rtshadow_d3d12_f10	pass	0,0	356,309	0	same	f65730d55acd4657	within	0.000244140625	0	same	9ec59bec2f27	a029996470ad+	2026-12-20
+gl3	rtshadow_opengl3_f10	pass	0,0	149,135	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	163704	same	9ec59bec2f27	a029996470ad+	2026-12-20

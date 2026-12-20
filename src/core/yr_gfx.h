@@ -93,6 +93,10 @@ namespace yr {
         static UniformBuffer createUniformBuffer(const UniformBufferCreationOptions& opts);
         /// 준고급(GfxFeature::STORAGE_BUFFER).
         static StorageBuffer createStorageBuffer(const StorageBufferCreationOptions& opts);
+        /// gpuWritable 메시의 버퍼를 저장 버퍼로(spec-58 AN4): 같은 GPU 버퍼를 가리키는 핸들이고(메시와 함께 살아 있음), 정적·쓰는 칸 하나,
+        /// 크기는 MeshByteLayout::size. 컴퓨트 셰이더가 정점(과 인덱스)을 그 배치대로 씁니다. 빈 핸들·gpuWritable 이 아닌 메시는
+        /// INVALID_ARGUMENT, 컴퓨트가 없는 백엔드는 UNSUPPORTED·RESOURCE_TYPE.
+        static StorageBuffer meshStorage(const Mesh& mesh);
         static Texture createTexture(const TextureCreationOptions& opts);
         /// 같은 옵션이면 이미 있는 샘플러를 돌려줍니다.
         static Sampler createSampler(const SamplerCreationOptions& opts);
