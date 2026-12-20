@@ -336,6 +336,13 @@ node SCRIPT_BUNDLE
   test  unit/scriptunit unit/export unit/scriptfuzz unit/scriptperf
   work  JR
 
+node SCRIPT_POLICY
+  what  게임의 해석 단위 권한 정책(spec-51 「JR 남은 것」): ScriptPolicy — 프로젝트 파일 꼴 JSON(units.<이름>.permissions·scriptSigners)에서 단위별 ScriptPermissions(base delivered·modded + 덮어쓰기, signed 면 서명 공개 키), 내보낸 게임은 CMake 가 구운 yr::game::scriptPolicy()
+  needs CONTAINERS JSON SCRIPT_API SCRIPT_BUNDLE
+  file  src/script/yr_script_policy.h src/script/yr_script_policy.cpp
+  test  unit/scriptunit unit/export tool/export
+  work  JR
+
 node SCRIPT_UNIT
   what  해석 단위 싣기(spec-51 JR5): ScriptRuntime(VM 하나·엔진 API·등록표)·ScriptUnit(원본·권한·컴파일한 모듈·부품마다 SoftManager·단위 메모리·위반 셈·단위 내림) — 해석 부품을 StageRegistry 에 등록(칸은 byOffset), 수명 훅(update·onReady·onDestroy)을 VM 으로 부름
   needs CONTAINERS LOG SCRIPT_VM SCRIPT_COMPILER SCRIPT_BUNDLE SOFT_MANAGER STAGE GENERIC_UPDATE FILE STORAGE
@@ -1409,10 +1416,10 @@ node TOOL_EDIT
 
 node TOOL_PROJECT
   what  프로젝트·게임 DLL(열기·지켜보기·다시 읽기·동적 꼴, T4·T5)
-  needs TOOL_BASE ENGINE_DLL ASSET_MANAGER MUTEX MPSC_QUEUE ALGORITHM
+  needs TOOL_BASE ENGINE_DLL ASSET_MANAGER MUTEX MPSC_QUEUE ALGORITHM SCRIPT_POLICY
   file  tool/ouroboros/yr_tool_project.* tool/ouroboros/yr_tool_watch.* tool/ouroboros/yr_tool_game.* tool/ouroboros/yr_tool_nogame.cpp tool/ouroboros/yr_game_entry.cpp
   test  tool/hot_reload tool/dynamic
-  work  C
+  work  C JR
 
 node TOOL_AUTOMATION
   what  자동화(요청·파이프·MCP·CLI, T7)

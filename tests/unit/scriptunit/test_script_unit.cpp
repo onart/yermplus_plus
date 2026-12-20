@@ -20,10 +20,14 @@
 //   ⑩ 팩 도움 함수(JR6d): 메모리 팩(SCRIPT 셋 — 단위 묶음·깨진 묶음·서명 묶음)을 붙여 loadPackUnits — 이름은 ASCII 소문자로 팩 자리,
 //      실은 수·등록, 없는 단위·깨진 묶음은 그 단위만 건너뜀(FAILURE 로그), 캐시 폴더에 <이름>.yrscache 를 쓰고 새 런타임은 그 캐시로
 //      (fromCache), 캐시가 깨지면 조용히 다시 컴파일해 고쳐 씀, 빈 폴더 글이면 캐시 없이, signers 가 있으면 서명 묶음만.
+//   ⑪ 권한 정책(JR 남은 것 1·3 — ScriptPolicy): 프로젝트 파일 꼴 글에서 단위별 표 — base 위에 적은 칸만 덮어씀(modules 는 allModules 끔,
+//      timeMs → ns), 없는 단위·permissions 없는 단위는 modded, signed 단위만 scriptSigners 를 signers 로(그 표로 addSource 원본은 load 거부,
+//      서명 묶음은 실림), 다른 칸은 무시, 틀린 꼴(모르는 칸·base·음수·폭 넘침·hex·signed 인데 키 없음·객체 아님)은 parse 실패(out 그대로).
 // 엔진 API 는 core(Entity)와 이 시험의 손 모듈 probe(훅이 부른 것을 적음).
 
 #include "../../../src/script/yr_script_runtime.h"
 #include "../../../src/script/yr_script_bundle.h"
+#include "../../../src/script/yr_script_policy.h"
 #include "../../../src/core/yr_stage.h"
 #include "../../../src/core/yr_update.h"
 #include "../../../src/core/yr_log.h"
@@ -1220,6 +1224,86 @@ static void testPackUnits() {
     std::filesystem::remove_all(cacheFolder, ec);
 }
 
+// ---------------------------------------------------------------- ⑪ 권한 정책
+static void testPolicy() {
+    std::printf("policy\n");
+    // 시험 키: RFC 8032 시험 1 의 공개 키
+    const char* KEY = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const String text = String(R"({"version": 1, "name": "x", "units": {
+        "mods":  { "folder": "mods", "mode": "interpreted", "permissions": { "steps": 500, "depth": 7, "timeMs": 3, "memory": 4096, "strikes": 2, "removed": ["yr::log"] } },
+        "event": { "folder": "event", "mode": "interpreted", "permissions": { "base": "delivered", "signed": true, "modules": ["math", "time"] } },
+        "plain": { "folder": "plain", "mode": "interpreted" },
+        "hard":  { "folder": "code", "mode": "hard", "refs": ["engine"] } },
+      "parts": { "Spin": { "period": 0 } },
+      "scriptSigners": [")") + KEY + R"(", ")" + "D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A" + R"("] })";
+    ScriptPolicy policy;
+    String error;
+    CHECK(ScriptPolicy::parse(text.view(), &policy, &error));
+    if (!error.empty()) { std::printf("  %s\n", error.cStr()); }
+    CHECK(policy.signers().size() == 2 && policy.signers()[0] == policy.signers()[1] && policy.signers()[0].bytes[0] == 0xd7 && policy.signers()[0].bytes[31] == 0x1a);
+    const ScriptPermissions modded = ScriptPermissions::modded();
+    const ScriptPermissions mods = policy.permissionsFor("mods");
+    CHECK(mods.allModules && !mods.outside && mods.limits.steps == 500 && mods.limits.depth == 7 && mods.limits.timeNs == 3000000 && mods.memory == 4096 && mods.strikes == 2);
+    CHECK(mods.removed.size() == 1 && mods.removed[0].view() == "yr::log" && mods.signers.empty());
+    const ScriptPermissions event = policy.permissionsFor("event");
+    CHECK(!event.allModules && event.modules.size() == 2 && event.moduleOpen("math") && !event.moduleOpen("scene") && event.outside);
+    CHECK(event.limits.steps == 0 && event.memory == 0 && event.strikes == 0 && event.signers.size() == 2);
+    for (const char* name : { "plain", "hard", "missing" }) {
+        const ScriptPermissions q = policy.permissionsFor(name);
+        CHECK(q.allModules == modded.allModules && q.outside == modded.outside && q.limits.steps == modded.limits.steps && q.limits.depth == modded.limits.depth
+              && q.memory == modded.memory && q.strikes == modded.strikes && q.signers.empty() && q.removed.empty());
+    }
+    // signed 표: addSource 원본은 거부, 서명 묶음은 실림
+    {
+        uint8_t seed[32];
+        hexBytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", seed, 32);
+        StageRegistry reg;
+        ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
+        const char* SRC = "namespace pc;\npart PolicyCount {\n    int32_t n = 0;\n    void update(float dt, Entity self) { n += 1; }\n}\n";
+        ScriptUnit* raw = rt.addUnit("event", event);
+        raw->addSource("count.yrs", SRC);
+        CHECK(!rt.load(raw) && !reg.find("PolicyCount"));
+        ScriptBundle b;
+        b.add("count.yrs", SRC);
+        b.sign(seed);
+        Array<uint8_t> bytes;
+        b.write(&bytes);
+        ScriptUnit* signedUnit = rt.addUnit("event", policy.permissionsFor("event"));
+        CHECK(signedUnit->addBundle(bytes.data(), bytes.size()));
+        CHECK(rt.load(signedUnit) && reg.find("PolicyCount"));
+        printDiags(signedUnit);
+        reap();
+    }
+    // 다른 칸·빈 글 꼴
+    CHECK(ScriptPolicy::parse("{}", &policy, &error) && policy.signers().empty() && policy.permissionsFor("mods").limits.steps == modded.limits.steps);
+    // 틀린 꼴: out 은 그대로
+    CHECK(ScriptPolicy::parse(text.view(), &policy, &error));
+    const char* BAD[] = {
+        "[]",
+        "{ broken",
+        R"({"units": []})",
+        R"({"units": {"a": {"permissions": 3}}})",
+        R"({"units": {"a": {"permissions": {"base": "god"}}}})",
+        R"({"units": {"a": {"permissions": {"stepz": 1}}}})",
+        R"({"units": {"a": {"permissions": {"steps": -1}}}})",
+        R"({"units": {"a": {"permissions": {"steps": 1.5}}}})",
+        R"({"units": {"a": {"permissions": {"depth": 4294967296}}}})",
+        R"({"units": {"a": {"permissions": {"timeMs": 9223372036855}}}})",
+        R"({"units": {"a": {"permissions": {"outside": 1}}}})",
+        R"({"units": {"a": {"permissions": {"modules": "math"}}}})",
+        R"({"units": {"a": {"permissions": {"removed": [""]}}}})",
+        R"({"units": {"a": {"permissions": {"signed": true}}}})",
+        R"({"scriptSigners": "d75a"})",
+        R"({"scriptSigners": ["d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f70751"]})",
+        R"({"scriptSigners": ["g75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]})",
+    };
+    for (const char* bad : BAD) {
+        error.clear();
+        CHECK(!ScriptPolicy::parse(bad, &policy, &error) && !error.empty());
+        CHECK(policy.signers().size() == 2 && policy.permissionsFor("mods").limits.steps == 500);
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("unit/scriptunit\n");
@@ -1236,6 +1320,7 @@ int main() {
     testDelivery();
     testSigning();
     testPackUnits();
+    testPolicy();
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

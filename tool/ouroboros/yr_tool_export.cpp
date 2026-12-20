@@ -209,6 +209,22 @@ namespace yr::tool {
             }
             std::memcpy(seed, bytes.data(), sizeof(seed));
         }
+        // 서명 필수 단위(permissions.signed — spec-51 「JR 남은 것」): 씨앗이 있고 그 공개 키가 scriptSigners 에 있어야 함(아니면 내보낸
+        // 게임이 그 단위를 싣지 못함 — 키 어긋남을 여기서 잡음)
+        for (const Project::Unit& u : p.units) {
+            if (!u.interpreted || p.scriptPolicy.permissionsFor(u.name.view()).signers.empty()) { continue; }
+            if (!signing) {
+                *error = "interpreted unit '" + u.name + "' needs signed bundles but the tool setting scriptKey is empty";
+                return false;
+            }
+            const ScriptKey mine = ScriptBundle::publicKey(seed);
+            bool listed = false;
+            for (const ScriptKey& k : p.scriptPolicy.signers()) { listed = listed || k == mine; }
+            if (!listed) {
+                *error = "the public key of scriptKey is not in the project's scriptSigners (unit '" + u.name + "' needs signed bundles)";
+                return false;
+            }
+        }
         const fs::path root = fs::u8path(project.cStr()).parent_path();
         std::error_code ec;
         // 바이트 사전순(짧은 쪽이 앞) — 팩 항목 차례와 원본 차례

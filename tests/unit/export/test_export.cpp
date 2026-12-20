@@ -462,6 +462,51 @@ int main() {
         CHECK(!ExportChain::writeScriptPack(u8(proj / "project.yrproject"), u8(badOut), u8(dir / "keys/none.bin"), &log, &error) && !error.empty());
         CHECK(!fs::exists(badOut / ExportChain::SCRIPT_PACK, ec));
         CHECK(ExportChain::writeScriptPack(u8(plain / "project.yrproject"), u8(plainOut), u8(dir / "keys/none.bin"), &log, &error));
+
+        // 권한 정책(spec-51 「JR 남은 것」): permissions·scriptSigners 읽기·왕복·틀린 꼴, signed 단위는 scriptKey 의 공개 키가 목록에 있어야 내보냄
+        const yr::ScriptKey pub = yr::ScriptBundle::publicKey(seed);
+        std::string hex;
+        for (uint8_t b : pub.bytes) {
+            const char* digits = "0123456789abcdef";
+            hex.push_back(digits[b >> 4]);
+            hex.push_back(digits[b & 15]);
+        }
+        const std::string policyText = "{\"version\":1,\"scriptSigners\":[\"" + hex + "\"],\"units\":{"
+            "\"Mods\":{\"folder\":\"code/mods\",\"mode\":\"interpreted\",\"permissions\":{\"base\":\"delivered\",\"signed\":true,\"steps\":9}},"
+            "\"free\":{\"folder\":\"code/mods\",\"mode\":\"interpreted\"}}}";
+        why = String();
+        CHECK(Project::parse(StringView(policyText.data(), policyText.size()), StringView("g"), &p, &why) == Project::Result::OK);
+        if (!why.empty()) { std::printf("  %s\n", why.cStr()); }
+        {
+            const yr::ScriptPermissions mods = p.scriptPolicy.permissionsFor("Mods"), free = p.scriptPolicy.permissionsFor("free");
+            CHECK(mods.outside && mods.limits.steps == 9 && mods.signers.size() == 1 && mods.signers[0] == pub);
+            CHECK(!free.outside && free.signers.empty() && p.scriptSigners.size() == 1 && p.units.size() == 2 && !p.units[0].permissions.empty() && p.units[1].permissions.empty());
+            Project again;
+            CHECK(Project::parse(p.write().view(), StringView("g"), &again, &why) == Project::Result::OK && again.scriptSigners.size() == 1
+                  && again.scriptPolicy.permissionsFor("Mods").limits.steps == 9 && again.scriptPolicy.permissionsFor("Mods").signers.size() == 1);
+            CHECK(p.write().view().find(StringView("\"scriptSigners\"")) != String::NPOS && p.write().view().find(StringView("\"permissions\"")) != String::NPOS);
+        }
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"permissions\":{}}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);   // 굽기 단위
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":\"interpreted\",\"permissions\":[]}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":\"interpreted\",\"permissions\":{\"zip\":1}}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && !why.empty());
+        CHECK(Project::parse(StringView("{\"units\":{\"a\":{\"folder\":\"x\",\"mode\":\"interpreted\",\"permissions\":{\"signed\":true}}}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"scriptSigners\":\"x\"}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"scriptSigners\":[\"abcd\"]}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        const fs::path pol = dir / "policy";
+        put(pol / "project.yrproject", policyText);
+        put(pol / "code/mods/z.yrs", "namespace m;\npart Z { int32_t a = 1; }\n");
+        uint8_t otherSeed[32];
+        for (uint32_t i = 0; i < 32; i++) { otherSeed[i] = uint8_t(200 - i); }
+        put(dir / "keys/other.bin", std::string(reinterpret_cast<const char*>(otherSeed), 32));
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(pol / "project.yrproject"), u8(dir / "pol_a"), String(), &log, &error) && error.view().find(StringView("scriptKey")) != String::NPOS);
+        error = String();
+        CHECK(!ExportChain::writeScriptPack(u8(pol / "project.yrproject"), u8(dir / "pol_b"), u8(dir / "keys/other.bin"), &log, &error) && error.view().find(StringView("scriptSigners")) != String::NPOS);
+        CHECK(!fs::exists(dir / "pol_a" / ExportChain::SCRIPT_PACK, ec) && !fs::exists(dir / "pol_b" / ExportChain::SCRIPT_PACK, ec));
+        fs::create_directories(dir / "pol_c", ec);
+        error = String();
+        CHECK(ExportChain::writeScriptPack(u8(pol / "project.yrproject"), u8(dir / "pol_c"), u8(dir / "keys/seed.bin"), &log, &error));
+        if (!error.empty()) { std::printf("  %s\n", error.cStr()); }
     }
 
     fs::remove_all(dir, ec);

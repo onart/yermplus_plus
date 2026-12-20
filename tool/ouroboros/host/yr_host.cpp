@@ -24,6 +24,7 @@
 #include "../../../src/platform/yr_file.h"
 #include "../../../src/scene/yr_lit_asset.h"
 #include "../../../src/scene/yr_stage_scene2d.h"
+#include "../../../src/script/yr_script_policy.h"
 #include "../../../src/script/yr_script_runtime.h"
 #include "../../../src/platform/yr_storage.h"
 #include "../../../src/font/yr_font_asset.h"
@@ -49,6 +50,7 @@
 namespace yr::game {
     void registerParts(StageRegistry& registry);       // 게임 소스(링크 — 내보낸 꼴)
     void registerHardParts(StageRegistry& registry);   // 굽는 스크립트 부품(spec-37 JIa, tools/yr_scripting 이 만듦)
+    const char* scriptPolicy();                         // 해석 단위 권한 정책(spec-51 — cmake/YrScripting.cmake 가 프로젝트 파일에서 구움)
 }
 #endif
 
@@ -238,15 +240,26 @@ namespace yr::tool {
 #endif
                 // 해석 단위(spec-51 JR6d) — 장을 열기 전에 부품을 등록. 내보낸 꼴은 game.json "scripts" 의 이름으로 붙은 팩(setAssetsDir 가
                 // 붙인 assets/scripts.yrpack)에서(캐시는 앱 쓰기 폴더 CACHE), 툴의 실행은 프로젝트의 해석 단위 폴더 원본에서(Export 와 같은 차례).
-                // 권한: 견본 호스트는 모두 「모드」 표(게임마다 단위별로 정할 자리는 남은 것). 못 실은 단위는 진단을 로그에 남기고 장은 그대로 엶.
+                // 권한(spec-51 「JR 남은 것」): 프로젝트 파일 units.<이름>.permissions·scriptSigners(ScriptPolicy — 없으면 「모드」 표). 내보낸 꼴은
+                // 빌드가 exe 에 구운 판(yr::game::scriptPolicy — game.json 으로는 못 바꿈)이고 signed 단위는 서명 맞는 묶음만, 툴의 실행은 프로젝트
+                // 파일(열 때 읽음)이고 로컬 원본이라 signers 를 비움. 못 실은 단위는 진단을 로그에 남기고 장은 그대로 엶.
                 {
                     uint32_t moduleCount = 0;
                     const ScriptApiModule* const* modules = scriptApiModules(&moduleCount);
                     scripts = makeUnique<ScriptRuntime>(doc->registry(), modules, moduleCount);
-                    const ScriptPermissions perm = ScriptPermissions::modded();
 #ifdef YR_EXPORT_GAME
+                    ScriptPolicy policy;
+                    String why;
+                    if (!ScriptPolicy::parse(yr::game::scriptPolicy(), &policy, &why)) {
+                        // 빌드가 쓴 글이라 틀릴 일이 없음 — 틀리면 정책 없이(모두 「모드」 표) 가지 않고 해석 단위를 싣지 않음
+                        LOGERROR("[host] script policy", why);
+                        gArgs.scripts.clear();
+                    }
+                    Array<ScriptPermissions> perms;
+                    perms.reserve(gArgs.scripts.size());
+                    for (const String& n : gArgs.scripts) { perms.pushBack(policy.permissionsFor(n.view())); }
                     Array<ScriptPackUnit> units;
-                    for (const String& n : gArgs.scripts) { units.pushBack(ScriptPackUnit{ n.view(), &perm }); }
+                    for (size_t i = 0; i < gArgs.scripts.size(); i++) { units.pushBack(ScriptPackUnit{ gArgs.scripts[i].view(), &perms[i] }); }
                     const uint32_t loaded = scripts->loadPackUnits(units.data(), uint32_t(units.size()), storageFolder(StorageKind::CACHE).view());
                     if (!units.empty()) { LOGWITH("[host] script units", loaded, "of", units.size()); }
 #else
@@ -267,6 +280,8 @@ namespace yr::tool {
                         for (size_t i = 1; i < rels.size(); i++) {
                             for (size_t k = i; k > 0 && std::strcmp(rels[k].cStr(), rels[k - 1].cStr()) < 0; k--) { String t = std::move(rels[k]); rels[k] = std::move(rels[k - 1]); rels[k - 1] = std::move(t); }
                         }
+                        ScriptPermissions perm = project.scriptPolicy.permissionsFor(pu.name.view());
+                        perm.signers.clear();
                         ScriptUnit* u = scripts->addUnit(pu.name.view(), perm);
                         for (const String& rel : rels) {
                             std::ifstream in(folder / fs::u8path(rel.cStr()), std::ios::binary);

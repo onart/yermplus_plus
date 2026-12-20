@@ -5,6 +5,7 @@
 // 바뀐 경로를 모아 마지막 알림 뒤 QUIET_MS 동안 조용하면 한 묶음으로 내놓습니다. 메인 스레드가 프레임 맨 앞에서 drain 으로 꺼냅니다.
 //   packs     나타났거나 바뀐 *.yrpack(절대 경로, 겹침 없음). yr_pack 의 tmp → rename 은 rename 끝(새 이름이 나타남)이 바뀜입니다.
 //   later     이번 판에서 고쳐 쓰지 않는 낱개 파일(.yrstage·.yrsh·.yrpipe — assets 기준 상대 경로): 알림만.
+//   scripts   나타났거나 바뀐 *.yrs(절대 경로, 겹침 없음) — 해석 단위 폴더를 보는 감시(spec-51 「JR 남은 것」 2: 툴이 ScriptRuntime::reload).
 //   overflow  알림 버퍼가 넘침(ERROR_NOTIFY_ENUM_DIR·0 바이트) — 무엇이 바뀌었는지 모르므로 모든 팩을 바뀐 것으로 봅니다.
 
 #include <atomic>
@@ -23,6 +24,7 @@ namespace yr::tool {
         struct Batch {
             Array<String> packs;
             Array<String> later;
+            Array<String> scripts;
             bool overflow = false;
         };
 

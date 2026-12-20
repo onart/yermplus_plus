@@ -9,6 +9,7 @@
 #          (yr_scripting --stub, clang 은 YR_SCRIPTING_CLANG — 비면 vswhere 로 찾은 Visual Studio 의 LLVM clang-cl). 다시 만들기는 clang depfile.
 #   생성   yr_scripting --project --unit → <원본>.yrs.h·<단위>.yrs.h·<단위>.yrs.reg.cpp(registerHardParts_<단위>), 원본마다 몸체 <원본>.yrs.cpp. 모든 단위의 .yrs 를 읽음(이름 겹침 검사).
 # 대상마다 yrs/<대상>/hard_parts.cpp 가 yr::game::registerHardParts 하나로 단위 등록을 참조 차례(참조되는 단위 먼저)대로 부릅니다(들머리가 부름).
+# 같은 파일에 yr::game::scriptPolicy() — 프로젝트 파일의 units.<이름>.permissions·scriptSigners 만 뽑은 해석 단위 권한 정책 글(ScriptPolicy 꼴, 내보낸 게임이 읽음).
 #
 # 산출은 내용이 바뀔 때만 다시 써서, 몸체만 바뀐 스크립트는 그것을 쓰는 C++ 를 다시 짓지 않습니다(OUTPUT 은 표지 파일, 산출은 BYPRODUCTS).
 
@@ -58,6 +59,10 @@ function(_yr_hard_scripts name out_sources out_includes out_target)
     cmake_parse_arguments(A "" "PROJECT" "" ${ARGN})
     set(out "${CMAKE_CURRENT_BINARY_DIR}/yrs/${name}")
     set(units "")
+    # 해석 단위 권한 정책(spec-51 「JR 남은 것」 — ScriptPolicy): 프로젝트 파일의 units.<이름>.permissions 와 scriptSigners 만 뽑은 JSON 글을
+    # hard_parts.cpp 의 yr::game::scriptPolicy() 로 구움(내보낸 게임의 호스트가 읽음 — exe 옆 game.json 을 고쳐 권한을 올릴 수 없게).
+    set(policy_units "")
+    set(policy_signers "[]")
     if(A_PROJECT)
         get_filename_component(project "${A_PROJECT}" ABSOLUTE)
         if(NOT EXISTS "${project}")
@@ -65,6 +70,10 @@ function(_yr_hard_scripts name out_sources out_includes out_target)
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${project}")
         file(READ "${project}" project_text)
+        string(JSON signers_json ERROR_VARIABLE no_signers GET "${project_text}" scriptSigners)
+        if(NOT no_signers)
+            set(policy_signers "${signers_json}")
+        endif()
         string(JSON units_json ERROR_VARIABLE no_units GET "${project_text}" units)
         if(NOT no_units)
             string(JSON n LENGTH "${units_json}")
@@ -72,6 +81,13 @@ function(_yr_hard_scripts name out_sources out_includes out_target)
                 math(EXPR last "${n} - 1")
                 foreach(i RANGE ${last})
                     string(JSON u MEMBER "${units_json}" ${i})
+                    string(JSON perm ERROR_VARIABLE no_perm GET "${units_json}" ${u} permissions)
+                    if(NOT no_perm)
+                        if(policy_units)
+                            string(APPEND policy_units ", ")
+                        endif()
+                        string(APPEND policy_units "\"${u}\": {\"permissions\": ${perm}}")
+                    endif()
                     # 해석 단위(mode "interpreted", spec-51 JR5c)는 굽지 않음 — 내보내기가 원본 묶음을 팩에 넣고 앱이 ScriptRuntime 으로 실음
                     string(JSON mode ERROR_VARIABLE no_mode GET "${units_json}" ${u} mode)
                     if(NOT no_mode AND mode STREQUAL "interpreted")
@@ -82,6 +98,12 @@ function(_yr_hard_scripts name out_sources out_includes out_target)
             endif()
         endif()
     endif()
+    set(policy_cpp "
+    // 해석 단위 권한 정책(spec-51 — src/script/yr_script_policy.h 의 꼴, 프로젝트 파일에서 뽑음)
+    const char* scriptPolicy() {
+        return R\"yrpolicy({\"units\": {${policy_units}}, \"scriptSigners\": ${policy_signers}})yrpolicy\";
+    }
+")
     set(${out_target} "" PARENT_SCOPE)
     if(NOT units)
         # 굽기 단위 없음: 빈 등록(내용이 같으면 다시 쓰지 않음)
@@ -91,7 +113,7 @@ function(_yr_hard_scripts name out_sources out_includes out_target)
 
 namespace yr::game {
     void registerHardParts(StageRegistry&) {}
-}
+${policy_cpp}}
 ")
         set(${out_sources} "${out}/hard_parts.cpp" PARENT_SCOPE)
         set(${out_includes} "" PARENT_SCOPE)
@@ -266,7 +288,7 @@ namespace yr::game {
 ${decls}
     void registerHardParts(StageRegistry& registry) {
 ${calls}    }
-}
+${policy_cpp}}
 ")
     list(APPEND sources "${out}/hard_parts.cpp")
 

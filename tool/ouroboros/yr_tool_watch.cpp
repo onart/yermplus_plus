@@ -97,6 +97,12 @@ namespace yr::tool {
                             last = TimePoint::now();   // 볼 것만 조용한 창을 늘림(다른 파일은 묶음을 만들지 않음)
                             any = true;
                         }
+                        else if (ext == L".yrs") {
+                            String full((base / rel).u8string().c_str());
+                            if (yr::find(pending.scripts.begin(), pending.scripts.end(), full) == pending.scripts.end()) { pending.scripts.pushBack(std::move(full)); }
+                            last = TimePoint::now();
+                            any = true;
+                        }
                         else if (ext == L".yrstage" || ext == L".yrsh" || ext == L".yrpipe") {
                             String r(rel.generic_u8string().c_str());
                             if (yr::find(pending.later.begin(), pending.later.end(), r) == pending.later.end()) { pending.later.pushBack(std::move(r)); }
@@ -145,6 +151,9 @@ namespace yr::tool {
             }
             for (String& s : b.later) {
                 if (yr::find(out->later.begin(), out->later.end(), s) == out->later.end()) { out->later.pushBack(std::move(s)); }
+            }
+            for (String& s : b.scripts) {
+                if (yr::find(out->scripts.begin(), out->scripts.end(), s) == out->scripts.end()) { out->scripts.pushBack(std::move(s)); }
             }
             out->overflow = out->overflow || b.overflow;
         }

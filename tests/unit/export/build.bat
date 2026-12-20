@@ -33,7 +33,7 @@ if not exist "%OUT%\deps\monocypher-ed25519.obj" (
     cl /nologo /W0 /O2 /MT /c /Fo:"%OUT%\deps\\" "%ROOT%\externals\monocypher\monocypher.c" "%ROOT%\externals\monocypher\monocypher-ed25519.c" || exit /b 1
     cl %BASE% /W3 /MP /I"%ROOT%\externals" /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\script\yr_script_bundle.cpp" "%ROOT%\tool\ouroboros\yr_tool_game.cpp" || exit /b 1
 )
-cl %FLAGS% /Fe:"%OUT%\test_export.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_export.cpp" "%EXPORT_SRC%\yr_tool_export.cpp" "%EXPORT_SRC%\yr_tool_project.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /Fe:"%OUT%\test_export.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_export.cpp" "%EXPORT_SRC%\yr_tool_export.cpp" "%EXPORT_SRC%\yr_tool_project.cpp" "%ROOT%\src\script\yr_script_policy.cpp" "%ROOT%\src\script\yr_script_api.cpp" "%OUT%\deps\*.obj" || exit /b 1
 if "%MODE%"=="mut" exit /b 0
 "%OUT%\test_export.exe"
 exit /b %ERRORLEVEL%

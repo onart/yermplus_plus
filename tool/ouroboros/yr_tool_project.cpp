@@ -240,6 +240,14 @@ namespace yr::tool {
                                 unit.refs.pushBack(String(field.at(at).asString()));
                             }
                         }
+                        else if (uk == "permissions") {
+                            // 해석 단위 권한 표(spec-51 「JR 남은 것」) — 칸 검사는 다 읽은 뒤 ScriptPolicy::parse 가
+                            if (!field.isObject()) {
+                                *detail = "units." + String(unitName) + ".permissions";
+                                return Result::BAD_FIELD;
+                            }
+                            unit.permissions = field.dump();
+                        }
                         else {
                             *detail = "units." + String(unitName) + "." + String(uk);
                             return Result::UNKNOWN_FIELD;
@@ -249,7 +257,25 @@ namespace yr::tool {
                         *detail = "units." + String(unitName) + ".folder";
                         return Result::BAD_FIELD;
                     }
+                    if (!unit.permissions.empty() && !unit.interpreted) {
+                        *detail = "units." + String(unitName) + ".permissions (interpreted units only)";
+                        return Result::BAD_FIELD;
+                    }
                     p.units.pushBack(std::move(unit));
+                }
+            }
+            else if (key == "scriptSigners") {
+                // 글 배열(hex 검사는 ScriptPolicy::parse 가)
+                if (!v.isArray()) {
+                    *detail = "scriptSigners";
+                    return Result::BAD_FIELD;
+                }
+                for (size_t k = 0; k < v.size(); ++k) {
+                    if (!v.at(k).isString()) {
+                        *detail = "scriptSigners";
+                        return Result::BAD_FIELD;
+                    }
+                    p.scriptSigners.pushBack(String(v.at(k).asString()));
                 }
             }
             else if (key == "build") {
@@ -296,6 +322,14 @@ namespace yr::tool {
                     }
                 }
                 frontier = std::move(next);
+            }
+        }
+        // 해석 단위 권한 정책(같은 글을 내보낸 게임은 exe 에 구운 판으로 읽음 — cmake/YrScripting.cmake)
+        {
+            String why;
+            if (!ScriptPolicy::parse(text, &p.scriptPolicy, &why)) {
+                *detail = std::move(why);
+                return Result::BAD_FIELD;
             }
         }
         p.folder = out->folder.clone();
@@ -354,9 +388,15 @@ namespace yr::tool {
                 Json refs = Json::array();
                 for (const String& ref : u.refs) { refs.pushBack(ref.cStr()); }
                 one["refs"] = std::move(refs);
+                if (!u.permissions.empty()) { one["permissions"] = Json::parse(u.permissions.cStr(), u.permissions.size()); }
                 table[u.name.cStr()] = std::move(one);
             }
             j["units"] = std::move(table);
+        }
+        if (!scriptSigners.empty()) {
+            Json keys = Json::array();
+            for (const String& k : scriptSigners) { keys.pushBack(k.cStr()); }
+            j["scriptSigners"] = std::move(keys);
         }
         return j.dump(2) + "\n";
     }

@@ -27,8 +27,11 @@
 //                                 folder: 폴더 기준 상대 경로(그 아래 .yrs = 스크립트, .h = 단위 C++ 공개 헤더), mode: hard(굽기)·interpreted(해석 — spec-51 JR5c:
 //                                 굽지 않고 내보내기가 원본 묶음을 assets/scripts.yrpack 의 SCRIPT "scripts/<단위>.yrscript" 로 넣음, refs 는 engine 만,
 //                                 다른 단위가 참조하지 못함 — 앱이 ScriptRuntime 으로 실음),
-//                                 refs: 참조하는 단위 이름("engine" = 엔진 모듈). 모르는 이름·자기·순환은 열기 실패
-//     }
+//                                 refs: 참조하는 단위 이름("engine" = 엔진 모듈). 모르는 이름·자기·순환은 열기 실패,
+//                                 permissions: (선택, 해석 단위만) 권한 표 — base·modules·removed·outside·steps·depth·timeMs·memory·strikes·signed
+//                                 (src/script/yr_script_policy.h, spec-51 「JR 남은 것」). 없으면 「모드」 표
+//     },
+//     "scriptSigners": ["<공개 키 hex 64자>"]   (선택) permissions.signed 단위의 원본 묶음 서명 공개 키(내보낸 게임이 검증 — 툴·툴 실행은 원본에서 싣고 안 봄)
 //   parts 는 생성기(tools/yr_scripting)가 빌드 때 읽어 Manager<T, period, priority, reap> 별칭을 만듭니다. units 는 게임 CMake(cmake/YrScripting.cmake)가
 //   읽어 단위마다 생성기를 부릅니다. 툴은 둘 다 읽고 그대로 다시 씁니다.
 //
@@ -38,6 +41,7 @@
 #include <cstdint>
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
+#include "../../src/script/yr_script_policy.h"
 
 namespace yr::tool {
 
@@ -101,10 +105,16 @@ namespace yr::tool {
             Array<String> refs;
             /// mode "interpreted"(해석 단위 — 굽지 않음). 아니면 "hard".
             bool interpreted = false;
+            /// permissions 칸의 JSON 글(해석 단위만, 빈 글이면 칸 없음 — 그대로 다시 씀). 읽은 표는 Project::scriptPolicy.
+            String permissions;
         };
         static constexpr const char* ENGINE_UNIT = "engine";
         /// 파일에 적힌 차례 그대로. 이름은 겹치지 않고 "engine" 이 아니며, refs 는 있는 이름이고 순환이 없습니다(어기면 열기 실패).
         Array<Unit> units;
+        /// "scriptSigners"(파일 차례 그대로 다시 씀).
+        Array<String> scriptSigners;
+        /// 열 때 프로젝트 파일 글에서 읽은 해석 단위 권한 정책(ScriptPolicy::parse — 틀리면 열기 실패 BAD_FIELD).
+        ScriptPolicy scriptPolicy;
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
         static Result open(const String& path, Project* out, String* detail);

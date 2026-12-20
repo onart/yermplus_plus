@@ -9,6 +9,9 @@ On a copy of tests/tool/sample_game with a pack (assets/packs/t4.yrpack) holding
      tolerance 1 per channel) and differ from A
   4. a broken pack (tmp -> rename): the reload fails, capture D equals B (old content kept), the notice says "Reload failed"
   5. op.reload with nothing changed swaps nothing
+  6. interpreted unit mods (spec-51 "JR left-overs" 2): the tool registered its part Pulse (the pulser node shows it with its fields);
+     a new field in code/mods/pulse.yrs (tmp -> rename) -> the tool reloads the unit (notice "Script unit mods reloaded"), the node keeps
+     Pulse with the old field values and the new field at its initial value; a broken pulse.yrs -> notice "reload failed", Pulse stays
 The tool process is stopped at the end (its pipe must be gone).
 
   python tests/tool/hot_reload.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12 | --all]
@@ -244,6 +247,42 @@ def run_backend(exe, pack_tool, baked, backend):
         time.sleep(1.0)
         code, out = attach([{"id": 1, "op": "op.reload"}])
         check(code == 0 and out and out[0]["ok"] and len(out[0]["result"]["swapped"]) == 0, tag + "op.reload with no change: %s" % (out[0] if out else code))
+        # 6. interpreted unit: registered, reloaded on a .yrs change, the old version kept on a compile error
+        def pulse():
+            code, out = attach([{"id": 1, "op": "query.node", "args": {"path": "pulser"}}])
+            if code != 0 or not out or not out[0].get("ok"):
+                return None
+            for part in out[0]["result"]["parts"]:
+                if part["type"] == "Pulse":
+                    return {f["name"]: f["value"] for f in part["fields"]}
+            return None
+
+        def wait_notice(text, timeout=30):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                st = status() or {}
+                if text in st.get("notice", ""):
+                    return True
+                time.sleep(0.2)
+            return False
+
+        def write_script(text):
+            path = os.path.join(project, "code", "mods", "pulse.yrs")
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(path + ".tmp", path)
+
+        p0 = pulse()
+        check(p0 is not None and abs(p0.get("rate", 0) - 1.5) < 1e-6 and "extra" not in p0, tag + "editor registered the interpreted part Pulse: %s" % p0)
+        original = open(os.path.join(project, "code", "mods", "pulse.yrs"), encoding="utf-8").read()
+        write_script(original.replace("float depth = 0.35;", "float depth = 0.35;\n    float extra = 7;", 1))
+        check(wait_notice("Script unit mods reloaded"), tag + "script unit reloaded on a .yrs change: %s" % (status() or {}).get("notice"))
+        p1 = pulse()
+        check(p1 is not None and abs(p1.get("rate", 0) - 1.5) < 1e-6 and abs(p1.get("extra", 0) - 7) < 1e-6, tag + "fields after the reload: %s" % p1)
+        write_script(original.replace("part Pulse {", "part Pulse { broken", 1))
+        check(wait_notice("Script unit mods reload failed"), tag + "broken script reported: %s" % (status() or {}).get("notice"))
+        p2 = pulse()
+        check(p2 is not None and abs(p2.get("extra", 0) - 7) < 1e-6, tag + "old version kept after a broken script: %s" % p2)
         gui.terminate()
         try:
             gui.wait(timeout=30)

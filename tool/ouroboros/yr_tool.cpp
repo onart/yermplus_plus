@@ -37,6 +37,7 @@
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_lit_asset.h"
 #include "../../src/scene/yr_stage_scene2d.h"
+#include "../../src/script/yr_script_runtime.h"
 #include "../../src/ui/yr_ui_asset.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_draw_list.h"
@@ -135,6 +136,7 @@ namespace yr::tool {
                 // 파이프·감시·MCP 스레드를 먼저(요청이 장을 만지지 않게)
                 pipe.reset();
                 watcher.stop();
+                scriptWatchers.clear();
                 {
                     LockGuard g(local.mutex);
                     local.closing = true;
@@ -159,6 +161,7 @@ namespace yr::tool {
                 // 장(엔티티·등록표)을 먼저, 그다음 씬·보기
                 inspector.bind(nullptr, nullptr);
                 doc.reset();
+                scripts.reset();   // 해석 단위 저장소는 장·등록표 뒤(호스트와 같은 차례)
                 retired.clear();
                 view.reset();
                 logs.uninstall();
@@ -297,6 +300,13 @@ namespace yr::tool {
             TitleBar* titleBar = nullptr;
             // ---- 장 편집(spec-17 T2): 뷰포트 렌더러·편집 중 장·인스펙터. GPU 를 쓰므로 setup 에서 만듦 ----
             UniquePtr<StageView> view;
+            /// 해석 단위(spec-51 「JR 남은 것」 2): 프로젝트의 interpreted 단위를 doc 의 등록표에 올림(loadScripts). 등록표를 새로 지으면
+            /// (resetParts) 다시 실음. 프로젝트에 해석 단위가 없으면 비어 있음. doc 보다 오래 삶(소멸자가 doc 다음에 지움).
+            UniquePtr<ScriptRuntime> scripts;
+            /// 해석 단위 폴더마다 .yrs 감시(설정 hotReload, 숨기지 않은 툴) → ScriptRuntime::reload.
+            Array<UniquePtr<AssetWatcher>> scriptWatchers;
+            /// 감시가 내놓았는데 사람이 끄는 중이라 미룬 .yrs(절대 경로).
+            Array<String> scriptsPending;
             UniquePtr<StageDoc> doc;
             Inspector inspector;
             AssetRef<PipelineDescriptor> litDescriptor;
@@ -529,6 +539,20 @@ namespace yr::tool {
                         }
                         watchPending.overflow = watchPending.overflow || b.overflow;
                         watchWaiting = watchWaiting || !watchPending.packs.empty() || watchPending.overflow;
+                    }
+                    // 해석 단위 원본(spec-51 「JR 남은 것」 2): 바뀐 .yrs 가 든 단위마다 폴더 원본을 다시 읽어 reload(실패면 옛 판 + 알림)
+                    for (UniquePtr<AssetWatcher>& w : scriptWatchers) {
+                        AssetWatcher::Batch sb;
+                        if (!w->drain(&sb)) { continue; }
+                        if (sb.overflow && sb.scripts.empty()) { sb.scripts.pushBack(w->folder().clone()); }
+                        for (String& f : sb.scripts) {
+                            if (yr::find(scriptsPending.begin(), scriptsPending.end(), f) == scriptsPending.end()) { scriptsPending.pushBack(std::move(f)); }
+                        }
+                    }
+                    if (!scriptsPending.empty() && !humanEditing() && doc && scripts && !gameSwapping) {
+                        const Array<String> changed = std::move(scriptsPending);
+                        scriptsPending = Array<String>();
+                        reloadScripts(changed);
                     }
                     if (watchWaiting && !humanEditing() && doc) {
                         watchWaiting = false;
@@ -3261,6 +3285,7 @@ namespace yr::tool {
                             }
                         }
                         if (!doc->resetParts(game.parts())) { LOGERROR("[tool] stage registry after the game dll swap"); }
+                        loadScripts();   // 새 등록표에 해석 단위를 다시(장을 열기 전에)
                         if (!gameSwapStage.empty()) {
                             String error;
                             if (!doc->open(gameSwapStage, &error)) { LOGERROR("[tool] stage", gameSwapStage, error); }
@@ -3400,6 +3425,7 @@ namespace yr::tool {
                             std::error_code ec;
                             if (!std::filesystem::exists(std::filesystem::u8path(StageJournal::pathFor(abs).cStr()), ec)) { continue; }
                             if (doc->isOpen() && std::filesystem::u8path(doc->journalPath().cStr()).lexically_normal() == std::filesystem::u8path(StageJournal::pathFor(abs).cStr()).lexically_normal()) { continue; }
+                            UniquePtr<ScriptRuntime> scratchScripts;   // 해석 부품(장보다 오래 삶)
                             StageDoc scratch;
 #if defined(YR_ENGINE_DLL)
                             const GameParts parts = game.parts();
@@ -3410,7 +3436,8 @@ namespace yr::tool {
                             if (!scratch.create(&view->scene(), &view->scene2d(), &view->sprite(), assets.get(), parts)) { why = "stage registry"; }
                             else {
                                 scratch.setAssetsDir(project.assetsPath());
-                                if (scratch.open(f, &why) && scratch.consolidate(&why)) { ++consolidated; }
+                                loadScriptsInto(scratch.registry(), &scratchScripts, false, &why);
+                                if (why.empty() && scratch.open(f, &why) && scratch.consolidate(&why)) { ++consolidated; }
                             }
                             if (!why.empty()) { error = f + ": " + why; }
                         }
@@ -3515,6 +3542,103 @@ namespace yr::tool {
 
             /// 프로젝트를 열거나 만듭니다. 경로가 비면 폴더 고르기 대화상자부터(Q4 — 숨긴 툴은 알리고 그만), 취소면 NOT_FOUND 로 조용히.
             /// 실패는 로그와 알림 띠.
+            /// 프로젝트의 해석 단위(mode interpreted)를 doc 의 지금 등록표에 싣습니다(spec-51 「JR 남은 것」 2). 앞 런타임은 버림 — 등록표를
+            /// 새로 지은(resetParts) 뒤에 부릅니다. 권한은 프로젝트 파일의 정책(ScriptPolicy)이고 로컬 원본이라 signers 는 비움. 단위 폴더의
+            /// .yrs(하위 폴더까지, '/' 상대 경로·바이트 차례 — Export·호스트와 같은 원본 해시). 못 실은 단위는 진단을 로그·알림에.
+            /// 숨기지 않은 툴(설정 hotReload)은 단위 폴더마다 감시를 켬.
+            void loadScripts() {
+                scriptWatchers.clear();
+                scriptsPending.clear();
+                scripts.reset();
+                if (!doc || !hasProject) { return; }
+                loadScriptsInto(doc->registry(), &scripts, !headless && settings.hotReload, nullptr);
+            }
+
+            /// 해석 단위를 registry 에 싣는 한 길(loadScripts·내보내기 앞 장 정리의 임시 장). out 에 런타임(해석 단위가 없으면 빈 채),
+            /// watch 면 단위 폴더 감시를 켬, failed 가 있으면 첫 실패 까닭을 적음. 해석 단위 수를 돌려줌.
+            uint32_t loadScriptsInto(StageRegistry& registry, UniquePtr<ScriptRuntime>* out, bool watch, String* failed) {
+                uint32_t total = 0, loaded = 0;
+                UniquePtr<ScriptRuntime>& rt = *out;
+                for (const Project::Unit& pu : project.units) {
+                    if (!pu.interpreted) { continue; }
+                    if (!rt) {
+                        uint32_t moduleCount = 0;
+                        const ScriptApiModule* const* modules = scriptApiModules(&moduleCount);
+                        rt = makeUnique<ScriptRuntime>(registry, modules, moduleCount);
+                    }
+                    ++total;
+                    ScriptPermissions perm = project.scriptPolicy.permissionsFor(pu.name.view());
+                    perm.signers.clear();
+                    ScriptUnit* u = rt->addUnit(pu.name.view(), perm);
+                    const String folder((std::filesystem::u8path(project.folder.cStr()) / std::filesystem::u8path(pu.folder.cStr())).lexically_normal().u8string().c_str());
+                    readScriptSources(folder, u);
+                    if (rt->load(u)) { ++loaded; }
+                    else {
+                        for (const String& d : u->diagnostics()) { LOGERROR("[tool] script unit", pu.name, d); }
+                        noticeText = "Script unit " + pu.name + " did not load (see log)";
+                        if (failed && failed->empty()) { *failed = "script unit " + pu.name + " did not load"; }
+                    }
+                    if (watch) {
+                        auto w = makeUnique<AssetWatcher>();
+                        if (w->start(folder)) { scriptWatchers.pushBack(std::move(w)); }
+                    }
+                }
+                if (total) { LOGWITH("[tool] script units loaded", loaded, "of", total); }
+                return total;
+            }
+
+            /// 단위 폴더의 .yrs 를 unit 에 다시 담습니다(앞 원본은 비움).
+            static void readScriptSources(const String& folder, ScriptUnit* u) {
+                namespace fs = std::filesystem;
+                std::error_code ec;
+                const fs::path root = fs::u8path(folder.cStr());
+                Array<String> rels;
+                for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+                    if (it->is_regular_file(ec) && it->path().extension() == ".yrs") {
+                        rels.pushBack(String(it->path().lexically_relative(root).generic_u8string().c_str()));
+                    }
+                }
+                for (size_t i = 1; i < rels.size(); i++) {
+                    for (size_t k = i; k > 0 && std::strcmp(rels[k].cStr(), rels[k - 1].cStr()) < 0; k--) { String t = std::move(rels[k]); rels[k] = std::move(rels[k - 1]); rels[k - 1] = std::move(t); }
+                }
+                u->clearSources();
+                for (const String& rel : rels) {
+                    std::ifstream in(root / fs::u8path(rel.cStr()), std::ios::binary);
+                    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                    u->addSource(rel.view(), StringView(text.data(), text.size()));
+                }
+            }
+
+            /// 바뀐 .yrs(절대 경로 — 감시가 넘친 때는 단위 폴더)가 든 해석 단위를 다시 싣습니다(ScriptRuntime::reload — 산 부품 값은 칸 이름대로
+            /// 옮김, 실패면 옛 판 그대로 + 알림). 등록 줄은 그대로라 장은 다시 놓지 않고 나무·인스펙터만 새로.
+            void reloadScripts(const Array<String>& changed) {
+                namespace fs = std::filesystem;
+                for (uint32_t i = 0; i < scripts->unitCount(); i++) {
+                    ScriptUnit* u = scripts->unitAt(i);
+                    const Project::Unit* pu = nullptr;
+                    for (const Project::Unit& c : project.units) { if (c.interpreted && c.name.view() == u->name()) { pu = &c; } }
+                    if (!pu) { continue; }
+                    const fs::path folder = (fs::u8path(project.folder.cStr()) / fs::u8path(pu->folder.cStr())).lexically_normal();
+                    bool touched = false;
+                    for (const String& f : changed) {
+                        const fs::path rel = fs::u8path(f.cStr()).lexically_normal().lexically_relative(folder);
+                        touched = touched || (!rel.empty() && *rel.begin() != "..");
+                    }
+                    if (!touched) { continue; }
+                    readScriptSources(String(folder.u8string().c_str()), u);
+                    const bool ok = u->loaded() ? scripts->reload(u) : scripts->load(u);
+                    if (ok) {
+                        LOGWITH("[tool] script unit reloaded", pu->name);
+                        noticeText = "Script unit " + pu->name + " reloaded";
+                    }
+                    else {
+                        for (const String& d : u->diagnostics()) { LOGERROR("[tool] script unit", pu->name, d); }
+                        noticeText = "Script unit " + pu->name + " reload failed (see log)";
+                    }
+                    treeDirty = inspectorDirty = true;
+                }
+            }
+
             Project::Result openProject(const String& typed, bool create) {
                 String path = typed.clone();
 
@@ -3575,6 +3699,19 @@ namespace yr::tool {
 #else
                 if (project.build == Project::Build::DYNAMIC) { noticeText = "Game DLL not loaded: this tool is static (build the tool with YERM_ENGINE_DLL)"; }
 #endif
+                // 해석 단위(spec-51 「JR 남은 것」 2): 게임 DLL 을 바꾸는 중이면 그 끝(gameTick)에서, 아니면 지금 — 앞 프로젝트의 해석 부품이
+                // 등록표에 있으면 등록표를 새로 지은 뒤
+                if (doc && !gameSwapping) {
+                    if (scripts) {
+#if defined(YR_ENGINE_DLL)
+                        doc->resetParts(game.parts());
+#else
+                        doc->resetParts(+[](StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); });
+#endif
+                        treeDirty = inspectorDirty = true;
+                    }
+                    loadScripts();
+                }
                 // 고쳐 쓰기(spec-17 T4): 숨기지 않은 툴이 그 프로젝트의 assets/ 를 봄(설정 hotReload)
                 watcher.stop();
                 if (!headless && settings.hotReload) { watcher.start(project.assetsPath()); }

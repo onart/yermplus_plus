@@ -10,6 +10,6 @@
   },
   "units": {
     "game": { "folder": "code/game", "mode": "hard", "refs": ["engine"] },
-    "mods": { "folder": "code/mods", "mode": "interpreted", "refs": ["engine"] }
+    "mods": { "folder": "code/mods", "mode": "interpreted", "refs": ["engine"], "permissions": { "base": "modded", "steps": 2000000, "strikes": 5 } }
   }
 }

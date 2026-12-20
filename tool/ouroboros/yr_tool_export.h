@@ -17,7 +17,8 @@
 //                  경로·글자 차례)를 원본 묶음(ScriptBundle)으로 묶어 assets/scripts.yrpack(압축 없음)의 SCRIPT "scripts/<단위 — 소문자>.yrscript" 로.
 //                  해석 단위가 없으면 아무것도 안 씀. assets/ 에 이미 scripts.yrpack 이 있거나 소문자로 겹치는 단위 이름이면 실패. 앱이
 //                  readAsset(AssetType::SCRIPT, …) → ScriptUnit::addBundle 로 실음. 툴 설정 "scriptKey"(비밀 씨앗 파일 — yr_scripting --keygen)가
-//                  있으면 묶음마다 Ed25519 서명(JR5d, 씨앗 파일이 32 바이트가 아니면 실패), 없으면 서명 없이. 쓴 단위 이름은 game.json 의
+//                  있으면 묶음마다 Ed25519 서명(JR5d, 씨앗 파일이 32 바이트가 아니면 실패), 없으면 서명 없이. 프로젝트 파일에서 permissions.signed
+//                  인 단위가 있으면 씨앗이 있어야 하고 그 공개 키가 scriptSigners 에 있어야 함(아니면 실패 — 내보낸 게임이 못 싣는 팩을 막음). 쓴 단위 이름은 game.json 의
 //                  "scripts"(프로젝트 차례, 없으면 칸 없음 — JR6d)로: 내보낸 게임(호스트)이 그 이름으로 ScriptRuntime::loadPackUnits.
 //     오래됨(P5)  짝 ① source/a/b.* ↔ assets/a/b.*(확장자 뺀 같은 상대 경로) ② assets/x.yrpack ↔ x.yrpack.d(yr_pack --depfile)의 입력.
 //                  원본이 새로우면 경고 줄 "stale baked asset: <구운 것> older than <원본>"(내보내기는 계속). 굽기는 돌리지 않음.
