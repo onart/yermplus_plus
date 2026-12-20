@@ -21,6 +21,11 @@
 // 그에 더해 write 로 준 값이 build 에서 그 관절의 샘플 값을 덮어씁니다(release 까지 남음 — 시선 돌리기·IK·붙임점 덮어쓰기). 열지 않은
 // 관절에는 비용이 없고, 연 관절이 없으면 닫힌 꼴과 같은 길만 돕니다.
 //
+// 크로스페이드(spec-58 AN5): crossFade(새 클립, 반복, 길이)는 지금 클립을 "이전 층"으로 옮겨 자기 시각·속도로 계속 흐르게 하고, 새 클립을
+// 처음부터 재생합니다. sample 이 두 층을 샘플링해 무게 w = 경과 / 길이로 섞습니다(이동·크기 선형, 회전 nlerp 짧은 길). 섞는 동안 사건(hits)은
+// 새 클립 것만입니다. 길이가 지나면(advance) 이전 층을 버립니다. 섞는 도중에 또 부르면 지금 섞인 자세(마지막 sample)를 고정 출발점으로
+// 새로 섞습니다(클립이 없을 때도 지금 자세에서). setClip·setRig 는 섞기를 끊습니다. 열린 관절의 read·write 는 섞은 값 위에서입니다.
+//
 // 묶기: 채널의 대상 이름 id 가 리그 안에서 하나뿐이면 그 노드, 아니면(이름이 비었거나 겹침) 굽는 때의 노드 번호가 리그 안이면 그 번호,
 // 둘 다 아니면 그 채널은 건너뜁니다(boundChannels 로 셈).
 
@@ -188,6 +193,15 @@ namespace yr {
         /// (자세는 쉼 자세). 리그가 없으면 아무것도 하지 않습니다. 묶인 채널 수는 boundChannels.
         void setClip(const AnimClipAsset* clip, AnimLoop loop);
         void setClip(const AnimClipAsset* clip) { setClip(clip, clip ? clip->defaultLoop() : AnimLoop::REPEAT); }
+        /// 크로스페이드(머리말): 지금 속도로 clip 을 처음부터 재생하며 durationNs 동안 지금 클립(또는 섞인 자세)에서 넘어갑니다. 0 이면 setClip 뒤
+        /// 바로 재생(섞지 않음). clip 이 nullptr 이면 쉼 자세로 넘어갑니다. 리그가 없으면 아무것도 하지 않습니다.
+        void crossFade(const AnimClipAsset* clip, AnimLoop loop, uint64_t durationNs);
+        /// 섞는 중.
+        bool fading() const noexcept { return fadeLength_ != 0; }
+        /// 이전 층의 클립(고정 출발점이면 nullptr).
+        const AnimClipAsset* fadingClip() const noexcept { return fadeClip_; }
+        /// 이번 sample 의 섞는 무게(새 클립 몫, 섞지 않으면 1).
+        float fadeWeight() const noexcept { return fadeLength_ ? float(double(fadeElapsed_) / double(fadeLength_)) : 1.0f; }
         const AnimClipAsset* clip() const noexcept { return clip_; }
         uint32_t boundChannels() const noexcept { return bound_; }
         /// 채널 c 가 묶인 노드(묶이지 않았으면 NONE). c < 지금 클립의 채널 수.
@@ -251,6 +265,12 @@ namespace yr {
         Array<float> palette_;     // 관절마다 12
         Array<uint32_t> paletteAt_;
         Array<Exposed> exposed_;
+        // 크로스페이드의 이전 층: 살아 있는 클립(fadeClip_ — 시각·묶기·커서) 또는 고정 출발점(fadeClip_ 없음, fade* 자세만)
+        const AnimClipAsset* fadeClip_ = nullptr;
+        TimelinePlayer fadePlayer_;
+        Array<uint32_t> fadeTarget_, fadeCursor_;
+        Array<float> fadeT_, fadeR_, fadeS_;
+        uint64_t fadeElapsed_ = 0, fadeLength_ = 0;   // 길이 0 = 섞지 않음
     };
 }
 

@@ -23,6 +23,12 @@
 // 스레드에서 불리므로 앱 쪽에서 스레드 안전해야 합니다. 결과 핸들은 AssetRef(원자 아닌 카운터)라 관리자 스레드에서만 씁니다.
 // 가져오기는 그 스레드 하나에서만 부릅니다(애셋 관리자와 같음).
 // 펼치기: 받은 결과를 r.spawn(장 씬 맥락, 옵션, &엔티티) 로 씬에 놓습니다(모델 노드마다 엔티티, yr_stage_scene.h 의 spawnModel).
+// 애니메이션(spec-58 AN5): glTF animations 는 굽기가 낸 클립(.yranim)을 연 clips 에 듭니다(이름은 구운 파일 이름과 같은 "<번호>_<이름>" — 번호는 glTF
+//   animations 차례, 이름은 소문자로 바꾸고 [a-z0-9_.-] 밖은 '_', 이름이 없으면 번호만. 예: Fox 의 Run → "2_run". findClip 은 이 이름으로).
+//   r.spawnAnimated(맥락, 옵션, &엔티티, skinning) 은 spawn 뒤 뿌리 엔티티((*out)[0])에 Animator3D 를 붙여 펼친 노드로 잇고(bindSpawned —
+//   골격이 있으면 스킨, Skinning 이 없거나 컴퓨트가 없으면 정점 길), 클립이 있으면 첫 클립을 기본 반복으로 걸어 재생합니다. 바꾸기·
+//   크로스페이드는 그 엔티티의 Animator3D 로(getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>). skinning 은 엔티티보다
+//   오래 살아야 합니다.
 
 #include <cstdint>
 #include "../core/yr_array.h"
@@ -34,6 +40,7 @@
 #include "../core/yr_material_asset.h"
 #include "../core/yr_mesh_asset.h"
 #include "../core/yr_model_asset.h"
+#include "yr_anim_clip.h"
 #include "yr_gltf_import.h"
 #include "yr_lit.h"
 #include "yr_stage_scene.h"
@@ -41,6 +48,7 @@
 namespace yr {
 
     class PipelineDescriptor;
+    class Skinning;
 
     struct GltfImportOptions {
         /// 결과의 가상 경로 머리(앞뒤 '/' 없음). 모델 <path>, 메시 <path>/meshes/…, 머티리얼 <path>/materials/…, 텍스처 <path>/textures/….
@@ -76,6 +84,11 @@ namespace yr {
         /// GltfImportOptions::lit 을 줬을 때만.
         AssetRef<LitMaterial> lit;
     };
+    struct GltfImportedClip {
+        /// 가상 경로(<path>/anims/<이름>).
+        String path;
+        AssetRef<AnimClipAsset> clip;
+    };
     struct GltfImportedTexture {
         String path;
         /// 만들지 못했으면(WebP·풀기 실패 — warnings 에 까닭) 비어 있습니다.
@@ -107,6 +120,8 @@ namespace yr {
         Array<GltfImportedMaterial> materials;
         /// 텍스처(가상 경로 차례).
         Array<GltfImportedTexture> textures;
+        /// 애니메이션 클립(glTF animations 차례, spec-58 AN5).
+        Array<GltfImportedClip> clips;
         /// keepBaked 일 때 구운 꼴 바이트(GltfBakeResult::files 차례 — 머티리얼, 메시, 모델). 굽기가 된 뒤면 실패여도 남습니다.
         Array<GltfBakeFile> baked;
 
@@ -115,9 +130,13 @@ namespace yr {
         const GltfImportedMesh* findMesh(StringView path) const noexcept;
         const GltfImportedMaterial* findMaterial(StringView path) const noexcept;
         const GltfImportedTexture* findTexture(StringView path) const noexcept;
+        /// 클립을 이름(AnimClipAsset::name — 머리말 "애니메이션"의 "<번호>_<이름>")으로. 없으면 nullptr.
+        const GltfImportedClip* findClip(StringView name) const noexcept;
         /// 모델을 씬에 펼칩니다(StageSceneContext::spawnModel 에 메시·LitMaterial 을 모델 차례로 맞춰 넘김, spec-54 GL3). 성공한 결과이고
         /// LitMaterial 을 만들었을 때만(GltfImportOptions::lit) 됩니다 — 아니면 false. 여러 번 펼쳐도 됩니다(애셋은 공유). tick 전용.
         bool spawn(StageSceneContext& context, const ModelSpawnOptions& options, Array<Entity>* out) const;
+        /// spawn + 뿌리 엔티티에 Animator3D(머리말 "애니메이션"). spawn 이 되면 true(리그를 짓지 못하면 알리고 Animator 없이 — false 아님).
+        bool spawnAnimated(StageSceneContext& context, const ModelSpawnOptions& options, Array<Entity>* out, Skinning* skinning = nullptr) const;
     };
 
     /// 가져오기 번호. 0 은 없음입니다.

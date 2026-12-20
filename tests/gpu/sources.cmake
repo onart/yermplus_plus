@@ -109,4 +109,5 @@ set(YR_SOURCES
 # glTF 런타임 가져오기(spec-54 GL2) — 최상위 옵션 YERM_GLTF_IMPORT.
 if(YERM_GLTF_IMPORT)
     list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/block_gltfimport.cpp)
+    list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/block_animmodel.cpp)
 endif()

@@ -406,6 +406,8 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
                 "g none BLOB g/quadrant.png quadrant.png"
                 "g none BLOB g/gradient.png gradient.png"
                 "g none BLOB g/bumps.png bumps.png"
+                "g none BLOB g/CesiumMan.glb CesiumMan.glb"
+                "g none BLOB g/Fox.glb Fox.glb"
         )
     endif()
     # 장 블록(spec-12 J3): lighting·deferred·shadow 의 장면 배치(장 파일)와 시험 머티리얼 글, mesh_flat·mesh_expand 의 모델 장. J4: motionvec·ssr·ssao·probe 장면. android 는 파일 팩이 APK 에 없어 EMBED.

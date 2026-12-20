@@ -217,6 +217,42 @@ namespace yr {
         player.time().play();
     }
 
+    void Animator3D::crossFade(const AssetRef<AnimClipAsset>& c, AnimLoop l, uint64_t durationNs) {
+        if (!rig_) { return; }
+        clip = c;
+        loop = l;
+        // 닿는 노드 = 새 클립 채널 ∪ (섞으면) 지금 닿는 노드(이전 층·고정 출발점이 닿음)
+        Array<uint8_t> mark(rig_->nodeCount(), uint8_t(0));
+        if (durationNs) { for (uint32_t n : animated_) { mark[n] = 1; } }
+        player.crossFade(c.get(), l, durationNs);
+        if (c) {
+            for (uint32_t ch = 0; ch < uint32_t(c->channels().size()); ++ch) {
+                const uint32_t n = player.channelNode(ch);
+                if (n != AnimPlayer::NONE) { mark[n] = 1; }
+            }
+        }
+        animated_.clear();
+        for (uint32_t n = 0; n < rig_->nodeCount(); ++n) { if (mark[n]) { animated_.pushBack(n); } }
+    }
+
+    bool Animator3D::bindSpawned(const ModelAsset& model, const Array<const MeshAsset*>& meshes, const Array<Entity>& entities, Skinning* skinning) {
+        if (entities.size() != model.nodeCount()) { return false; }
+        Array<Transform3D<>*> targets;
+        Array<RenderItem3D<>*> items;   // 메시가 있는 노드 차례 → 그 노드 항목(FLAT 의 StageRenderItem::items 와 같은 차례)
+        targets.reserve(entities.size());
+        for (uint32_t n = 0; n < model.nodeCount(); ++n) {
+            const auto t = entities[n].getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+            if (!t || !t->transform) { return false; }
+            targets.pushBack(t->transform);
+            if (model.node(n).mesh == MODEL_FILE_NONE) { continue; }
+            const auto r = entities[n].getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+            if (r) { for (RenderItem3D<>* it : r->items) { items.pushBack(it); } }
+        }
+        if (!bind(model, targets)) { return false; }
+        if (model.skinCount()) { attachSkinning(skinning, model, meshes, items); }
+        return true;
+    }
+
     bool Animator3D::applyExpose() {
         if (!rig_) { return expose.empty(); }
         bool ok = true;

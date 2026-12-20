@@ -9965,17 +9965,18 @@ namespace yr {
             }
 
             // 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기와 간접 인자 읽기(그리기·디스패치, spec-34 IBa), 정점·인덱스 입력
-            // (gpuWritable 메시, spec-58 AN4)에(쓰기 뒤 쓰기 포함)
+            // (gpuWritable 메시, spec-58 AN4)에(쓰기 뒤 쓰기 포함). ray query 가 켜졌으면 뒤 노드의 가속 구조 빌드가 읽는 기하(스키닝 출력의
+            // 정점·인덱스 — 빌드의 기하 읽기는 빌드 단계의 SHADER_READ, spec-58 AN5)에도
             if(d->wrote) {
                 VkMemoryBarrier mb{};
                 mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
                 mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
                 mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT
                     | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-                        | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    0, 1, &mb, 0, nullptr, 0, nullptr);
+                VkPipelineStageFlags dst = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                    | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+                if(ctx->rq.enabled) dst |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, dst, 0, 1, &mb, 0, nullptr, 0, nullptr);
             }
 #if YR_GPU_PROFILE
             detail::gpuProfileLabelEnd(cmd);

@@ -9,7 +9,10 @@
 //             expose(열 관절 "이름:r" 또는 "이름:rw" 를 쉼표로 — spec-58 결정, 붙임점·덮어쓰기).
 //             놓을 때(마무리 훅) 그 노드 RenderItem 의 모델로 리그를 짓고, FLAT 의 안쪽 Transform(모델 노드 차례)을 대상으로 잡습니다.
 //             EXPAND 는 장 파일에서는 받지 않습니다(칸 오류) — 펼친 노드는 bind 로 잇습니다.
-//   코드      spawnModel 로 펼친 엔티티(모델 노드 차례)든 손으로 고른 Transform 들이든 bind(모델, 대상 Transform 들)로 잇고 setClip·play.
+//   코드      spawnModel 로 펼친 엔티티(모델 노드 차례)는 bindSpawned(모델, 메시들, 엔티티들, Skinning*)로(대상 = 엔티티의 StageTransform, 스킨까지 —
+//             런타임 glTF 는 GltfImportResult::spawnAnimated 가 이것을 부름), 손으로 고른 Transform 들은 bind(모델, 대상 Transform 들)로 잇고 setClip·play.
+//   바꾸기    crossFade(클립, 반복, 길이 ns)는 AnimPlayer::crossFade(지금 클립에서 섞어 넘어감, 사건은 새 클립 것만, 속도 그대로). 섞는 동안과
+//             그 뒤 다음 setClip 까지 이전 클립이 닿던 노드도 씁니다(넘어간 뒤 그 노드는 새 클립이 닿지 않으면 쉼 자세).
 //
 // 한 프레임(update, Manager<Animator3D, 0, ANIMATOR3D_PRIORITY>): player.update(dt) → 클립 채널이 닿는 노드만 대상 Transform 의 지역
 // 이동·회전·크기에 씀(나머지 노드는 건드리지 않음 — 장·코드가 놓은 값 그대로). 대상이 nullptr 인 노드는 건너뜁니다.
@@ -70,6 +73,11 @@ namespace yr {
         void setClip(const AnimClipAsset* c, AnimLoop l);
         /// 처음부터 재생(speed 칸을 16.16 으로).
         void start();
+        /// 크로스페이드(머리말 "바꾸기"). clip·loop 칸도 바꿉니다(clip 칸이 그 애셋을 쥠 — c 는 관리자 표의 것이든 가져오기 결과의 것이든).
+        void crossFade(const AssetRef<AnimClipAsset>& c, AnimLoop l, uint64_t durationNs);
+        /// spawnModel 로 펼친 엔티티(모델 노드 차례, StageTransform 이 있어야 함)로 bind, 모델에 골격이 있으면 attachSkinning(skinning — nullptr 이면
+        /// 정점 길). 엔티티 수가 노드 수와 다르거나 StageTransform 이 없거나 리그를 짓지 못하면 false(그대로).
+        bool bindSpawned(const ModelAsset& model, const Array<const MeshAsset*>& meshes, const Array<Entity>& entities, Skinning* skinning);
         /// expose 칸을 풀어 엽니다(모르는 이름·꼴은 false — 아는 것은 엽니다).
         bool applyExpose();
         /// 관절 이름의 대상 Transform(붙임점). 리그에 그 이름이 하나뿐이고 대상이 있어야 함, 아니면 nullptr.

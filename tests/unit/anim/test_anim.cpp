@@ -2,7 +2,7 @@
 // 본 것: 손으로 지은 .yranim 의 열기·거절, 샘플링(첫 키 앞·키 위·사이·마지막 뒤, 이동 선형·회전 nlerp 짧은 길·크기 계단·에르미트),
 // 계층 행렬(부모 · 지역)과 관절 행렬(모델 · 역바인드), 사건 열이 같은 사건의 Timeline + TimelinePlayer 와 같음(반복 꼴 셋·거꾸로·큰 dt),
 // 열린 꼴(READ·READ_WRITE 를 열어도 행렬이 닫힌 꼴과 비트까지 같음, 덮어쓰기가 자식까지, release 뒤 같음), 바깥 타임라인 하위 클립 따라가기,
-// 이름 묶기(겹치면 번호로), glTF 샘플(RiggedSimple·CesiumMan·Fox)을 bakeGltf 로 구워 모델 골격·클립이 cgltf 원본과 맞음.
+// 크로스페이드(AN5 — 시작·중간·끝·사건·고정 출발점·길이 0), 이름 묶기(겹치면 번호로), glTF 샘플(RiggedSimple·CesiumMan·Fox)을 bakeGltf 로 구워 모델 골격·클립이 cgltf 원본과 맞음.
 #include "../../../src/scene/yr_anim_clip.h"
 #include "../../../src/scene/yr_gltf_import.h"
 #include "../../../src/core/yr_model_asset.h"
@@ -308,6 +308,107 @@ namespace {
         expect(sawMid, "clip event appears in outer hits");
     }
 
+    // 크로스페이드(spec-58 AN5): 시작 = 이전 클립, 중간 = 따로 돌린 두 재생기를 손으로 섞은 값, 끝 = 새 클립 단독. 사건은 새 클립 것만.
+    // 도중에 다시 부르면 섞인 자세가 고정 출발점. 길이 0 = setClip + 재생.
+    void blendPose(const AnimPlayer& a, const AnimPlayer& b, float w, uint32_t nodes, float* t, float* r) {
+        for (uint32_t i = 0; i < nodes * 3; ++i) { t[i] = a.poseTranslation()[i] * (1 - w) + b.poseTranslation()[i] * w; }
+        for (uint32_t n = 0; n < nodes; ++n) {
+            const float* qa = a.poseRotation().data() + n * 4;
+            const float* qb = b.poseRotation().data() + n * 4;
+            const float d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+            for (int i = 0; i < 4; ++i) { r[n * 4 + i] = qa[i] * (1 - w) + qb[i] * (d < 0 ? -w : w); }
+            normalize4(r + n * 4);
+        }
+    }
+    bool samePose(const AnimPlayer& p, const float* t, const float* r, uint32_t nodes, float eps = 1e-6f) {
+        bool ok = true;
+        for (uint32_t i = 0; i < nodes * 3; ++i) { ok = ok && near(p.poseTranslation()[i], t[i], eps); }
+        for (uint32_t i = 0; i < nodes * 4; ++i) { ok = ok && near(p.poseRotation()[i], r[i], eps); }
+        return ok;
+    }
+    void testCrossFade() {
+        AnimRig rig; makeRig(&rig);
+        const uint32_t N = rig.nodeCount();
+        float qa[4] = { 0, 0, 0.6f, 0.8f }, qb[4] = { 0, 0.6f, 0, -0.8f };   // a·b 의 내적 < 0(짧은 길)
+        Array<ChanSpec> ca;
+        ca.pushBack(ChanSpec{ "arm", 1, AnimPath::TRANSLATION, AnimInterp::LINEAR, tm(0, 1000), fl(0, 0, 0, 10, 0, 0) });
+        ca.pushBack(ChanSpec{ "hand", 2, AnimPath::ROTATION, AnimInterp::LINEAR, tm(0, 1000), fl(0, 0, 0, 1, qa[0], qa[1], qa[2], qa[3]) });
+        Array<EventSpec> ea; ea.pushBack(EventSpec{ 500, "a" });
+        Array<ChanSpec> cb;
+        cb.pushBack(ChanSpec{ "arm", 1, AnimPath::TRANSLATION, AnimInterp::LINEAR, tm(0, 1000), fl(0, 5, 0, 0, 5, 10) });
+        cb.pushBack(ChanSpec{ "hand", 2, AnimPath::ROTATION, AnimInterp::LINEAR, tm(0, 1000), fl(qb[0], qb[1], qb[2], qb[3], 0, 0, 0, 1) });
+        Array<EventSpec> eb; eb.pushBack(EventSpec{ 150, "b" });
+        const Array<uint8_t> ba = writeClip(1000, AnimLoop::REPEAT, ca, ea), bb = writeClip(1000, AnimLoop::REPEAT, cb, eb);
+        AnimClipAsset A, B;
+        expect(AnimClipAsset::open(ba.data(), ba.size(), &A) == AnimClipAsset::Result::OK && AnimClipAsset::open(bb.data(), bb.size(), &B) == AnimClipAsset::Result::OK, "fade clips open");
+        AnimPlayer refA, refB;
+        refA.setRig(&rig); refA.setClip(&A); refA.time().play();
+        refB.setRig(&rig); refB.setClip(&B); refB.time().play();
+        float t[5 * 3], r[5 * 4];
+
+        AnimPlayer p; p.setRig(&rig); p.setClip(&A); p.time().play();
+        p.update(300);
+        p.crossFade(&B, AnimLoop::REPEAT, 400);
+        expect(p.fading() && p.fadingClip() == &A && p.clip() == &B && near(p.fadeWeight(), 0), "fade starts with the old clip as the live layer");
+        p.sample();
+        refA.update(300);
+        blendPose(refA, refB, 0, N, t, r);
+        expect(samePose(p, t, r, N), "fade w=0 == old clip");
+        p.advance(200);
+        bool onlyB = true, sawB = false;
+        for (const TimelineHit& h : p.time().hits()) {
+            if (h.kind != TimelineHit::Kind::EVENT) { continue; }
+            if (h.id == timelineId("b")) { sawB = true; } else { onlyB = false; }
+        }
+        expect(sawB && onlyB, "during the fade only the new clip's events");
+        p.sample();
+        refA.update(200); refB.update(200);
+        blendPose(refA, refB, 0.5f, N, t, r);
+        expect(near(p.fadeWeight(), 0.5f) && samePose(p, t, r, N), "fade mid == hand blend of the two players");
+        p.advance(200);
+        p.sample();
+        refB.update(200);
+        blendPose(refB, refB, 1, N, t, r);   // 새 클립 단독(섞기 손셈은 w = 1 에서 짧은 길 부호로 -q 가 될 수 있어 쓰지 않음)
+        expect(!p.fading() && !p.fadingClip() && samePose(p, t, r, N), "fade end == new clip alone");
+
+        // 도중에 다시: 고정 출발점
+        AnimPlayer q; q.setRig(&rig); q.setClip(&A); q.time().play();
+        q.update(300);
+        q.crossFade(&B, AnimLoop::REPEAT, 400);
+        q.update(100);
+        Array<float> heldT = q.poseTranslation().clone(), heldR = q.poseRotation().clone();
+        q.crossFade(&A, AnimLoop::REPEAT, 400);
+        expect(q.fading() && !q.fadingClip() && q.clip() == &A, "re-fade freezes the blended pose");
+        q.sample();
+        expect(samePose(q, heldT.data(), heldR.data(), N), "re-fade w=0 == held blend");
+        q.advance(200);
+        q.sample();
+        AnimPlayer ra; ra.setRig(&rig); ra.setClip(&A); ra.time().play(); ra.update(200);
+        AnimPlayer held; held.setRig(&rig);   // 섞을 값을 손으로: held 자세 → ra
+        for (uint32_t i = 0; i < N * 3; ++i) { t[i] = heldT[i] * 0.5f + ra.poseTranslation()[i] * 0.5f; }
+        for (uint32_t n = 0; n < N; ++n) {
+            const float* x = heldR.data() + n * 4;
+            const float* y = ra.poseRotation().data() + n * 4;
+            const float d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2] + x[3] * y[3];
+            for (int i = 0; i < 4; ++i) { r[n * 4 + i] = x[i] * 0.5f + y[i] * (d < 0 ? -0.5f : 0.5f); }
+            normalize4(r + n * 4);
+        }
+        expect(samePose(q, t, r, N), "re-fade mid == held pose blended with the new clip");
+
+        // 길이 0: setClip + 재생(섞지 않음), 속도는 그대로
+        AnimPlayer z; z.setRig(&rig); z.setClip(&A); z.time().setSpeed(2 * TimelinePlayer::SPEED_ONE); z.time().play();
+        z.update(100);
+        z.crossFade(&B, AnimLoop::REPEAT, 0);
+        z.update(100);
+        AnimPlayer rb; rb.setRig(&rig); rb.setClip(&B); rb.time().play(); rb.update(200);
+        blendPose(rb, rb, 1, N, t, r);
+        expect(!z.fading() && z.time().speed() == 2 * TimelinePlayer::SPEED_ONE && samePose(z, t, r, N), "duration 0 == setClip + play at the same speed");
+        // setClip 은 섞기를 끊음
+        z.crossFade(&A, AnimLoop::REPEAT, 1000);
+        z.setClip(&B);
+        expect(!z.fading() && !z.fadingClip(), "setClip cancels the fade");
+    }
+
     void testRestBuild() {
         // setRig 가 쉼 자세로 행렬을 지음(클립 없이도 붙임점·관절 행렬을 읽을 수 있음)
         AnimRig rig; makeRig(&rig);
@@ -457,6 +558,7 @@ int main(int argc, char** argv) {
     testEvents();
     testOpenClosed();
     testFollow();
+    testCrossFade();
     testRestBuild();
     testGltf(root, "RiggedSimple");
     testGltf(root, "CesiumMan");

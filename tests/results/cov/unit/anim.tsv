@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/anim	tree=a790c01ef461d2a010975bca17f55ae00ee750a2	commit=bdd6c477a390321336e0c3e478b31a0edbc461b4
+# testrec_cov=1	test=unit/anim	tree=5df07e6aec0cfc29b17b41e1b01e117468763d15	commit=2d8c2dea0e01b4ce2896edde584a1657c13a5c9f
 # files=42
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -32,8 +32,8 @@ src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/core/yr_type_id.h	whole	ad86a3a1a29e8be7224acc599e6d4ab458302a1d	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
-src/scene/yr_anim_clip.cpp	whole	2da9bd9a99acd56b3d60be862a4a4a23240b735b	-	-
-src/scene/yr_anim_clip.h	whole	8a49515cf50cdbe271b4281ae59ac697012a44f0	-	-
+src/scene/yr_anim_clip.cpp	whole	afc44d4ca31da091cd2810504a32d710f7c3180b	-	-
+src/scene/yr_anim_clip.h	whole	c6d4e139d6f213274ac436d76b449804a4c59282	-	-
 src/scene/yr_gltf_import.cpp	whole	e0cc05d4d1b91534894d16d3efa7797c8c35950e	-	-
 src/scene/yr_gltf_import.h	whole	11b7d587efec3d23c303dcc7c1775bf1cbc60a44	-	-
 src/scene/yr_timeline.cpp	whole	978d8c5fad2a25d1a695f2b3c92b2243e88115ba	-	-
@@ -42,4 +42,4 @@ tests/gpu/models/CesiumMan.glb	whole	8586c4e6a59bf8ef585c2a685c50a80d28503216	-	
 tests/gpu/models/Fox.glb	whole	1ef5c0d05658caea339680fe581aa2c8302b3365	-	-
 tests/gpu/models/RiggedSimple.glb	whole	d56b94eef74fb085d7e7856a29cbafd0428fbfdc	-	-
 tests/unit/anim/build.bat	whole	f07dfbaa870bff616096852248ba269ec2e0e398	-	-
-tests/unit/anim/test_anim.cpp	whole	66a1b48bf37e7481009c088eb97f24ff38bbb699	-	-
+tests/unit/anim/test_anim.cpp	whole	dcb6e6a8ae69d6b1692c9922cda90ce9f342a045	-	-

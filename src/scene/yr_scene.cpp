@@ -2774,7 +2774,7 @@ namespace yr {
                     bo.count = g.count;
                     bo.allowUpdate = g.deforming;
                     e.blas = Graphics::createBottomLevel(g.mesh, bo);
-                    if (e.blas && !e.deforming) { fresh.pushBack(e.blas); }   // 모양이 바뀌는 것은 refit 이 처음 빌드도 함
+                    if (e.blas) { if (!e.deforming) { fresh.pushBack(e.blas); } }   // 모양이 바뀌는 것은 refit 이 처음 빌드도 함
                     // 갱신 가능 메시(UNSUPPORTED)는 머리말 "광선"대로 조용히 뺌
                     else if (Graphics::lastResult() != GfxResult::DEVICE_LOST && Graphics::lastResult() != GfxResult::UNSUPPORTED && !alerted) {
                         YR_DEBUG_ALERT("SceneAccelBuilder: BLAS 를 만들지 못함(그 메시는 넣지 않음)", static_cast<uint32_t>(Graphics::lastResult()));

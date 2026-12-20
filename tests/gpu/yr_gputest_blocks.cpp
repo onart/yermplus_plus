@@ -73,6 +73,7 @@ namespace yr {
 #if defined(YR_GLTF_IMPORT)
     GpuTestBlock* createGltfImportBlock();
     GpuTestBlock* createMeshGltfBlock();
+    GpuTestBlock* createAnimModelBlock();
 #endif
     GpuTestBlock* createStorageCopyBlock();
     GpuTestBlock* createSeedFillBlock();
@@ -177,6 +178,7 @@ namespace yr {
         { "pcmstream", "E2 Audio::openPcmStream/PcmStream self-check on the real audio device: bad args, non-blocking fill to ring size, blocking writes track real time, pause/resume, flush, open-write-release on a worker thread, release while playing (440Hz tone); clear color only, skipped AUDIO without a device", createPcmStreamBlock },
 #if defined(YR_GLTF_IMPORT)
         { "gltfimport", "spec-54 GL2 GltfImporter self-check: runtime-baked bytes of mesh_sample equal the yr_gltf tool output (built-in lit and pack lit_quantized), textures made with the tool sizes and LitMaterials, bad input (truncated, unknown extensionsRequired, missing external buffer) fails, missing/broken PNG and WebP become warnings with empty textures, cancel and pumped completion; clear color only", createGltfImportBlock },
+        { "animmodel", "spec-58 AN5 runtime glTF animation end to end: CesiumMan and Fox .glb imported with GltfImporter (clip counts and names, findClip, spawnAnimated puts an Animator3D on the root), spawned four times and bound with bindSpawned; the left half is compute skinned (Skinning), the right half vertex skinned (skinned LitMaterial copies) shifted by exactly half the screen, both driven at a fixed 1/30 s; Fox crossfades Walk to Run at frame 20 over 0.5 s; the halves must match (lit, shadow map); YR_ANIM_RT=1 draws CesiumMan with RAY_QUERY shadows on a back wall and checks the shadow rows follow the posed model (deforming BLAS refit); size 640x360", createAnimModelBlock },
 #endif
         { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
         { "seedfill", "spec-47 SI scattered seed fill on the GPU (SeedFill TOPK_JFA; YR_SEEDFILL=gather NEIGHBOR_GATHER, gauss/fl/pullpush NORMALIZED_CONV kernels) against the CPU reference: 13 cases (densities, layouts, k, mask buffer, few/no seeds, JFA pass orders); seeds bit-exact, finite, convex hull, default value; error vs reference logged; capture 3 (COMPUTE backends; GLES/WebGL check the refusal)", createSeedFillBlock },

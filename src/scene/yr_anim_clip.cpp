@@ -175,6 +175,9 @@ namespace yr {
         target_.clear();
         cursor_.clear();
         exposed_.clear();
+        fadeClip_ = nullptr;
+        fadePlayer_.setTimeline(nullptr);
+        fadeLength_ = fadeElapsed_ = 0;
         if (!rig) { poseT_.clear(); poseR_.clear(); poseS_.clear(); model_.clear(); palette_.clear(); paletteAt_.clear(); return; }
         poseT_ = rig->restTranslation().clone();
         poseR_ = rig->restRotation().clone();
@@ -193,6 +196,9 @@ namespace yr {
         bound_ = 0;
         target_.clear();
         cursor_.clear();
+        fadeClip_ = nullptr;   // 섞기를 끊음(crossFade 는 이 뒤에 다시 놓음)
+        fadePlayer_.setTimeline(nullptr);
+        fadeLength_ = fadeElapsed_ = 0;
         if (!clip) { player_.setTimeline(nullptr); return; }
         player_.setTimeline(&clip->timeline(loop));
         const uint32_t n = uint32_t(clip->channels().size());
@@ -208,8 +214,59 @@ namespace yr {
         }
     }
 
+    void AnimPlayer::crossFade(const AnimClipAsset* clip, AnimLoop loop, uint64_t durationNs) {
+        if (!rig_) { return; }
+        const int32_t speed = player_.speed();
+        if (durationNs == 0) {
+            setClip(clip, loop);
+            player_.setSpeed(speed);
+            if (clip) { player_.play(); }
+            return;
+        }
+        // 이전 층: 섞는 중이거나 클립이 없으면 지금 자세를 고정 출발점으로, 아니면 지금 클립을 그대로(시각·속도·커서째) 옮김
+        const AnimClipAsset* fromClip = nullptr;
+        TimelinePlayer fromPlayer;
+        Array<uint32_t> fromTarget, fromCursor;
+        Array<float> fromT, fromR, fromS;
+        if (fadeLength_ || !clip_) {
+            fromT = poseT_.clone();
+            fromR = poseR_.clone();
+            fromS = poseS_.clone();
+        }
+        else {
+            fromClip = clip_;
+            fromPlayer = static_cast<TimelinePlayer&&>(player_);
+            fromTarget = static_cast<Array<uint32_t>&&>(target_);
+            fromCursor = static_cast<Array<uint32_t>&&>(cursor_);
+            fromT.resize(poseT_.size());
+            fromR.resize(poseR_.size());
+            fromS.resize(poseS_.size());
+        }
+        setClip(clip, loop);   // 섞기를 끊으므로 아래에서 다시 놓음
+        player_.setSpeed(speed);
+        if (clip) { player_.play(); }
+        fadeClip_ = fromClip;
+        fadePlayer_ = static_cast<TimelinePlayer&&>(fromPlayer);
+        fadeTarget_ = static_cast<Array<uint32_t>&&>(fromTarget);
+        fadeCursor_ = static_cast<Array<uint32_t>&&>(fromCursor);
+        fadeT_ = static_cast<Array<float>&&>(fromT);
+        fadeR_ = static_cast<Array<float>&&>(fromR);
+        fadeS_ = static_cast<Array<float>&&>(fromS);
+        fadeElapsed_ = 0;
+        fadeLength_ = durationNs;
+    }
+
     void AnimPlayer::advance(uint64_t dtNs) {
         if (!outer_) { player_.update(dtNs); }
+        if (fadeLength_) {
+            if (fadeClip_) { fadePlayer_.update(dtNs); }
+            fadeElapsed_ += dtNs;
+            if (fadeElapsed_ >= fadeLength_) {   // 다 넘어감: 이전 층을 버림
+                fadeClip_ = nullptr;
+                fadePlayer_.setTimeline(nullptr);
+                fadeLength_ = fadeElapsed_ = 0;
+            }
+        }
     }
 
     void AnimPlayer::sample() {
@@ -220,43 +277,52 @@ namespace yr {
         }
         else { t = player_.time(); }
         const size_t nodes = rig_->nodeCount();
-        std::memcpy(poseT_.data(), rig_->restTranslation().data(), nodes * 3 * sizeof(float));
-        std::memcpy(poseR_.data(), rig_->restRotation().data(), nodes * 4 * sizeof(float));
-        std::memcpy(poseS_.data(), rig_->restScale().data(), nodes * 3 * sizeof(float));
-        if (clip_) {
-            const uint64_t* const times = clip_->times().data();
-            const float* const values = clip_->values().data();
-            const AnimChannel* const chans = clip_->channels().data();
-            const uint32_t n = uint32_t(clip_->channels().size());
+        // 층 0 = 크로스페이드의 이전 클립(살아 있을 때만 — 고정 출발점이면 fade* 그대로), 층 1 = 지금 클립. 같은 샘플링을 층마다.
+        for (uint32_t layer = fadeClip_ ? 0u : 1u; layer < 2; ++layer) {
+            const AnimClipAsset* const lclip = layer ? clip_ : fadeClip_;
+            const uint64_t lt = layer ? t : fadePlayer_.time();
+            float* const LT = layer ? poseT_.data() : fadeT_.data();
+            float* const LR = layer ? poseR_.data() : fadeR_.data();
+            float* const LS = layer ? poseS_.data() : fadeS_.data();
+            const uint32_t* const ltarget = layer ? target_.data() : fadeTarget_.data();
+            uint32_t* const lcursor = layer ? cursor_.data() : fadeCursor_.data();
+            std::memcpy(LT, rig_->restTranslation().data(), nodes * 3 * sizeof(float));
+            std::memcpy(LR, rig_->restRotation().data(), nodes * 4 * sizeof(float));
+            std::memcpy(LS, rig_->restScale().data(), nodes * 3 * sizeof(float));
+            if (!lclip) { continue; }
+            const uint64_t* const times = lclip->times().data();
+            const float* const values = lclip->values().data();
+            const AnimChannel* const chans = lclip->channels().data();
+            const uint32_t n = uint32_t(lclip->channels().size());
             for (uint32_t c = 0; c < n; ++c) {
-                const uint32_t node = target_[c];
+                const uint32_t node = ltarget[c];
                 if (node == NONE) { continue; }
                 const AnimChannel& ch = chans[c];
                 const uint64_t* kt = times + ch.firstTime;
                 const uint32_t keys = ch.keyCount;
                 const uint32_t comps = ch.path == AnimPath::ROTATION ? 4u : 3u;
-                float* dst = ch.path == AnimPath::TRANSLATION ? poseT_.data() + size_t(node) * 3
-                           : ch.path == AnimPath::ROTATION ? poseR_.data() + size_t(node) * 4 : poseS_.data() + size_t(node) * 3;
+                float* dst = ch.path == AnimPath::TRANSLATION ? LT + size_t(node) * 3
+                           : ch.path == AnimPath::ROTATION ? LR + size_t(node) * 4 : LS + size_t(node) * 3;
                 const bool cubic = ch.interp == AnimInterp::CUBIC;
                 const uint32_t stride = cubic ? comps * 3 : comps;
                 const float* kv = values + ch.firstValue + (cubic ? comps : 0);   // 키 k 의 값 = kv + k * stride
                 // 키 찾기: 지난 키부터 앞으로(재생은 보통 몇 키 안), 뒤로 갔거나 멀면 이분
-                uint32_t k = cursor_[c];
-                if (k >= keys || t < kt[k] || (k + 4 < keys && kt[k + 4] <= t)) {
-                    uint32_t lo = 0, hi = keys;   // 첫 kt[i] > t 의 i
-                    while (lo < hi) { const uint32_t mid = (lo + hi) >> 1; if (kt[mid] <= t) { lo = mid + 1; } else { hi = mid; } }
+                uint32_t k = lcursor[c];
+                if (k >= keys || lt < kt[k] || (k + 4 < keys && kt[k + 4] <= lt)) {
+                    uint32_t lo = 0, hi = keys;   // 첫 kt[i] > lt 의 i
+                    while (lo < hi) { const uint32_t mid = (lo + hi) >> 1; if (kt[mid] <= lt) { lo = mid + 1; } else { hi = mid; } }
                     k = lo ? lo - 1 : 0;
                 }
-                else { while (k + 1 < keys && kt[k + 1] <= t) { ++k; } }
-                cursor_[c] = k;
+                else { while (k + 1 < keys && kt[k + 1] <= lt) { ++k; } }
+                lcursor[c] = k;
                 const float* a = kv + size_t(k) * stride;
-                if (t <= kt[0] || k + 1 >= keys || ch.interp == AnimInterp::STEP) {
+                if (lt <= kt[0] || k + 1 >= keys || ch.interp == AnimInterp::STEP) {
                     for (uint32_t i = 0; i < comps; ++i) { dst[i] = a[i]; }
                     continue;
                 }
                 const float* b = a + stride;
                 const uint64_t span = kt[k + 1] - kt[k];
-                const float u = float(double(t - kt[k]) / double(span));
+                const float u = float(double(lt - kt[k]) / double(span));
                 if (!cubic) {
                     if (comps == 4) {
                         // nlerp(짧은 길)
@@ -285,6 +351,29 @@ namespace yr {
                     const float inv = len > 0.0f ? 1.0f / std::sqrt(len) : 0.0f;
                     for (int i = 0; i < 4; ++i) { dst[i] *= inv; }
                 }
+            }
+        }
+        if (fadeLength_) {   // 섞기: 이전 층 → 지금, 무게 w(이동·크기 선형, 회전 nlerp 짧은 길)
+            const float w = float(double(fadeElapsed_) / double(fadeLength_)), v = 1.0f - w;
+            float* const pt = poseT_.data();
+            float* const pr = poseR_.data();
+            float* const ps = poseS_.data();
+            const float* const ft = fadeT_.data();
+            const float* const fr = fadeR_.data();
+            const float* const fs = fadeS_.data();
+            for (size_t i = 0; i < nodes * 3; ++i) {
+                pt[i] = ft[i] * v + pt[i] * w;
+                ps[i] = fs[i] * v + ps[i] * w;
+            }
+            for (size_t n = 0; n < nodes; ++n) {
+                const float* a = fr + n * 4;
+                float* b = pr + n * 4;
+                const float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+                const float sb = d < 0.0f ? -w : w;
+                float q[4], len = 0.0f;
+                for (int i = 0; i < 4; ++i) { q[i] = a[i] * v + b[i] * sb; len += q[i] * q[i]; }
+                const float inv = len > 0.0f ? 1.0f / std::sqrt(len) : 0.0f;
+                for (int i = 0; i < 4; ++i) { b[i] = q[i] * inv; }
             }
         }
         for (Exposed& e : exposed_) {

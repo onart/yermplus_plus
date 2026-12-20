@@ -708,16 +708,16 @@ node TIMELINE
   test  unit/timeline
   work  TL
 node ANIM_CLIP
-  what  3D 애니메이션 클립·재생기(spec-58 AN2): AnimClipAsset(.yranim 열기·애셋 종류 ANIM_CLIP, 반복 꼴마다 Timeline)·AnimRig(모델 노드·골격)·AnimPlayer(TimelinePlayer 시각·사건, SoA 샘플링 nlerp·에르미트, 3x4 모델·관절 행렬, 열린 관절 expose READ/READ_WRITE, 바깥 타임라인 follow)
+  what  3D 애니메이션 클립·재생기(spec-58 AN2): AnimClipAsset(.yranim 열기·애셋 종류 ANIM_CLIP, 반복 꼴마다 Timeline)·AnimRig(모델 노드·골격)·AnimPlayer(TimelinePlayer 시각·사건, SoA 샘플링 nlerp·에르미트, 3x4 모델·관절 행렬, 열린 관절 expose READ/READ_WRITE, 바깥 타임라인 follow, crossFade 두 층 섞기 — AN5)
   needs TIMELINE ANIM_FORMAT MODEL_ASSET ASSET_MANAGER CONTAINERS
   file  src/scene/yr_anim_clip.h src/scene/yr_anim_clip.cpp
   test  unit/anim
   work  AN
 node ANIMATOR3D
-  what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY), 스킨은 컴퓨트(Skinning) 또는 정점 길(AN4d — 노드마다 관절 텍스처, 항목 머티리얼을 스킨 판 사본으로)
+  what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY), 스킨은 컴퓨트(Skinning) 또는 정점 길(AN4d — 노드마다 관절 텍스처, 항목 머티리얼을 스킨 판 사본으로), crossFade·bindSpawned(spawnModel 엔티티, AN5)
   needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET MESH_ASSET SKINNING LIT LOG CONTAINERS
   file  src/scene/yr_animator3d.h src/scene/yr_animator3d.cpp
-  test  unit/stage
+  test  unit/stage gpu/animmodel gpu/animmodel_rt
   work  AN
 node SKINNING
   what  컴퓨트 스키닝(spec-58 AN4): Skinning 노드(스킨 원본 64 B → gpuWritable 출력 메시 Lit 48 B, 관절 행렬 저장 버퍼, 첫 디스패치가 인덱스도 옮김) — Animator3D 가 붙임, BLAS 는 SceneGeometry::deforming 으로 refit
@@ -1050,11 +1050,11 @@ node GLTF_IMPORT
   work  GL AN
 
 node GLTF_IMPORTER
-  what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2, 펼치기 GltfImportResult::spawn — GL3)
-  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESC THREAD_POOL UPDATE STB STAGE_SCENE CONTAINERS
+  what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2, 펼치기 GltfImportResult::spawn — GL3, 클립 clips·findClip·spawnAnimated — spec-58 AN5)
+  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESC THREAD_POOL UPDATE STB STAGE_SCENE ANIM_CLIP ANIMATOR3D CONTAINERS
   file  src/scene/yr_gltf_importer.h src/scene/yr_gltf_importer.cpp
-  test  gpu/gltfimport gpu/mesh_gltf
-  work  GL
+  test  gpu/gltfimport gpu/mesh_gltf gpu/animmodel
+  work  GL AN
 
 node PACK_FORMAT
   what  팩 형식(목차·압축 종류)

@@ -1,4 +1,5 @@
 #include "yr_gltf_importer.h"
+#include "yr_animator3d.h"
 #include "yr_lit_asset.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_ktx2.h"
@@ -94,6 +95,8 @@ namespace yr {
             Array<Array<AssetId>> litDeps;
             Array<StagedImage> images;
             Array<GltfBakeFile> baked;
+            Array<AnimClipAsset> clips;
+            Array<String> clipPaths;
         };
 
         class Pump final : public Updatee {
@@ -191,6 +194,16 @@ namespace yr {
                     }
                     job->tables.pushBack(std::move(table));
                     job->materialPaths.pushBack(std::move(f.path));
+                }
+                else if (f.kind == GltfBakeKind::ANIM_CLIP) {
+                    AnimClipAsset clip;
+                    const AnimClipAsset::Result r = AnimClipAsset::open(f.bytes.data(), f.bytes.size(), &clip);
+                    if (r != AnimClipAsset::Result::OK) {
+                        job->status = GltfImportResult::Status::OPEN; job->detail = uint32_t(r); job->error = "구운 클립을 열지 못함: " + f.path;
+                        return;
+                    }
+                    job->clips.pushBack(std::move(clip));
+                    job->clipPaths.pushBack(std::move(f.path));
                 }
                 // SLOTS 는 noModel 일 때만 나옴(런타임은 늘 모델)
             }
@@ -327,6 +340,13 @@ namespace yr {
                 if (r.status == GltfImportResult::Status::OK) {
                     r.model = makeShared<ModelAsset, true>();
                     *r.model = std::move(job->model);
+                    for (size_t i = 0; i < job->clips.size(); ++i) {
+                        GltfImportedClip c;
+                        c.path = std::move(job->clipPaths[i]);
+                        c.clip = makeShared<AnimClipAsset, true>();
+                        *c.clip = std::move(job->clips[i]);
+                        r.clips.pushBack(std::move(c));
+                    }
                 }
                 else {
                     r.meshes.clear();
@@ -443,6 +463,29 @@ namespace yr {
             mats.pushBack(f->lit);
         }
         return context.spawnModel<LitMaterial>(model, m, mats, options, out);
+    }
+
+    bool GltfImportResult::spawnAnimated(StageSceneContext& context, const ModelSpawnOptions& options, Array<Entity>* out, Skinning* skinning) const {
+        if (!spawn(context, options, out)) { return false; }
+        if (out->empty()) { return true; }
+        Array<const MeshAsset*> m;
+        m.reserve(model->meshCount());
+        for (uint32_t i = 0; i < model->meshCount(); ++i) { m.pushBack(findMesh(model->mesh(i).path)->mesh.get()); }   // spawn 이 찾았음
+        Animator3D* a = (*out)[0].addComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>().operator->();
+        if (!a->bindSpawned(*model, m, *out, skinning)) { LOGWARN("GltfImportResult::spawnAnimated: 모델 골격·노드로 리그를 짓지 못함(Animator 만 붙음)"); return true; }
+        if (!clips.empty()) {
+            a->clip = clips[0].clip;
+            a->loop = clips[0].clip->defaultLoop();
+            a->setClip(a->clip.get(), a->loop);
+            a->start();
+        }
+        a->apply();
+        return true;
+    }
+
+    const GltfImportedClip* GltfImportResult::findClip(StringView name) const noexcept {
+        for (const GltfImportedClip& c : clips) { if (StringView(c.clip->name()) == name) { return &c; } }
+        return nullptr;
     }
 
     const GltfImportedMesh* GltfImportResult::findMesh(StringView path) const noexcept {
