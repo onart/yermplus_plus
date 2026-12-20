@@ -3,6 +3,8 @@
 //   정적 옮김), 조상 몸 찾기(Transform2D 사슬)·조상 없는 모양의 정적 몸, 스케일 바뀜 다시 만들기, 모양 다섯(체인 한 면 포함),
 //   이벤트(접촉 시작·hit·센서 들어옴/나감, 두 보기, 지운 모양 무효), 질의(레이·모든 레이·겹침·경계·모양 던지기·걸러내기),
 //   칸 오류, 같은 입력 두 번 자세·이벤트 해시, 스텝 작업(Updator)·tick 누적 비움·편집 표식, 디버그 그리기 켜고 끄기.
+//   PH3 발판: oneWay(위에서 내려앉음·빠른 낙하·아래서 뚫고 올라와 얹힘·옆 통과·돌린 발판·키네마틱 발판에 실려 감·체인 조각 사전 풀이),
+//   재활용 끔 표시, passThrough(내려 떨어져 아래 바닥에 닿음·짝 풀림·거절·지울 때 짝 사라짐), tangentSpeed(컨베이어 양방향).
 // GPU 가 없으므로 그래픽스 앞면은 tests/unit/stage 의 가짜(fake_gfx·fake_sprite·fake_draw2d)를 씁니다.
 
 #include "../../../src/physics/yr_physics_world2d_box2d.h"
@@ -485,6 +487,135 @@ static void testUpdator() {
 
 // ---------------------------------------------------------------- 디버그 그리기
 
+// ---------------------------------------------------------------- 발판(PH3)
+
+static const char* PLATFORM = R"({ "stage": 1, "nodes": [
+    { "key": "plat", "parts": [ { "type": "Transform2D", "position": [0, 200] }, { "type": "BoxCollider2D", "size": [100, 8], "oneWay": [0, -1] } ] },
+    { "key": "floor", "parts": [ { "type": "Transform2D", "position": [0, 400] }, { "type": "BoxCollider2D", "size": [400, 8] } ] },
+    { "key": "ball", "parts": [ { "type": "Transform2D", "position": [0, 100] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 8 } ] }
+] })";
+
+static void testOneWayFromAbove() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(PLATFORM), rig.reg) && s.failures() == 0);
+    rig.physics.flush();
+    const b2ShapeId plat = shapeIdOf(*collider<BoxCollider2D>(s, "plat"));
+    CHECK(b2Shape_ArePreSolveEventsEnabled(plat) && !b2Body_IsContactRecyclingEnabled(b2Shape_GetBody(plat)));   // oneWay 몸만 재활용 끔
+    const b2ShapeId floor = shapeIdOf(*collider<BoxCollider2D>(s, "floor"));
+    CHECK(!b2Shape_ArePreSolveEventsEnabled(floor) && b2Body_IsContactRecyclingEnabled(b2Shape_GetBody(floor)));
+    for (int i = 0; i < 120; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(s, "ball")).y, 188.0f, 0.5f));   // 윗면 196 − 반지름 8
+    // 빠른 낙하(약 600 px/s — 한 스텝 10 px, 고정 투기 거리만이면 뚫음)
+    b2Body_SetTransform(bodyIdOf(*body(s, "ball")), b2Vec2{ 0, 100 }, b2Rot{ 1, 0 });
+    b2Body_SetLinearVelocity(bodyIdOf(*body(s, "ball")), b2Vec2{ 0, 600 });
+    for (int i = 0; i < 120; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(s, "ball")).y, 188.0f, 0.5f));
+}
+
+static void testOneWayFromBelow() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "plat", "parts": [ { "type": "Transform2D", "position": [0, 200] }, { "type": "BoxCollider2D", "size": [100, 8], "oneWay": [0, -1] } ] },
+        { "key": "ball", "parts": [ { "type": "Transform2D", "position": [0, 300] }, { "type": "RigidBody2D", "linearVelocity": [0, -450] },
+                                    { "type": "CircleCollider2D", "radius": 8 } ] },
+        { "key": "side", "parts": [ { "type": "Transform2D", "position": [-150, 200] }, { "type": "RigidBody2D", "gravityScale": 0, "linearVelocity": [300, 0] },
+                                    { "type": "CircleCollider2D", "radius": 3 } ] }
+    ] })"), rig.reg) && s.failures() == 0);
+    float minY = 1e9f;
+    for (int i = 0; i < 240; ++i) {   // 올라 −23 근처까지 약 1.4 초, 188 로 떨어지기 약 1.2 초
+        rig.physics.step();
+        minY = std::fmin(minY, globalPos(t2(s, "ball")).y);
+    }
+    CHECK(minY < 180.0f);                                     // 발판을 뚫고 올라감
+    CHECK(near(globalPos(t2(s, "ball")).y, 188.0f, 0.5f));   // 떨어지며 위에 얹힘
+    CHECK(globalPos(t2(s, "side")).x > 100.0f);               // 옆에서 오면 지나감(법선이 45° 밖)
+}
+
+static void testOneWayRotatedAndMoving() {
+    Rig rig;
+    Stage s;
+    // 돌린 발판(π/2): 법선 (0, −1) → (1, 0). 오른쪽에서 오면 막고 왼쪽에서 오면 지나감
+    CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "wall", "parts": [ { "type": "Transform2D", "position": [0, 0], "rotation": 1.5707964 },
+                                    { "type": "BoxCollider2D", "size": [100, 8], "oneWay": [0, -1] } ] },
+        { "key": "fromRight", "parts": [ { "type": "Transform2D", "position": [60, -20] }, { "type": "RigidBody2D", "gravityScale": 0, "linearVelocity": [-200, 0] },
+                                         { "type": "CircleCollider2D", "radius": 5 } ] },
+        { "key": "fromLeft", "parts": [ { "type": "Transform2D", "position": [-60, 20] }, { "type": "RigidBody2D", "gravityScale": 0, "linearVelocity": [200, 0] },
+                                        { "type": "CircleCollider2D", "radius": 5 } ] },
+        { "key": "lift", "parts": [ { "type": "Transform2D", "position": [300, 200] }, { "type": "RigidBody2D", "kind": "KINEMATIC" },
+                                    { "type": "BoxCollider2D", "size": [80, 8], "oneWay": [0, -1] } ] },
+        { "key": "rider", "parts": [ { "type": "Transform2D", "position": [300, 188] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [16, 16] } ] }
+    ] })"), rig.reg) && s.failures() == 0);
+    for (int i = 0; i < 30; ++i) { rig.physics.step(); }   // 얹힘
+    Transform2D<>* lt = t2(s, "lift");
+    for (int i = 1; i <= 60; ++i) {
+        lt->setLocalPosition(vec2(300, 200.0f - float(i) * 2.0f));   // 2 px/스텝 올라감
+        rig.physics.step();
+        if (i == 30) { CHECK(near(globalPos(t2(s, "rider")).y, 140.0f - 4.0f - 8.0f, 3.0f)); }   // 실려 감(한 스텝 이동 안쪽)
+    }
+    for (int i = 0; i < 120; ++i) { rig.physics.step(); }   // 발판이 멈추면 올라가던 속도로 떴다가(약 0.8 초) 위에서 다시 얹힘
+    CHECK(globalPos(t2(s, "fromRight")).x > 0.0f && globalPos(t2(s, "fromRight")).x < 12.0f);   // 벽 오른면(4) + 반지름 근처에서 멈춤
+    CHECK(globalPos(t2(s, "fromLeft")).x > 100.0f);
+    CHECK(near(globalPos(t2(s, "rider")).y, 80.0f - 4.0f - 8.0f, 1.0f));   // 발판 80 의 윗면 − 반 크기
+    // 체인 oneWay: 조각마다 사전 풀이
+    Stage c;
+    CHECK(c.place(parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "rail", "parts": [ { "type": "ChainCollider2D", "points": [[0, 500], [50, 500], [100, 500]], "oneWay": [0, -1] } ] } ] })"), rig.reg));
+    rig.physics.flush();
+    b2ShapeId seg[2];
+    CHECK(b2Chain_GetSegments(chainIdOf(*collider<ChainCollider2D>(c, "rail")), seg, 2) == 2);
+    CHECK(b2Shape_ArePreSolveEventsEnabled(seg[0]) && b2Shape_ArePreSolveEventsEnabled(seg[1]));
+}
+
+static void testPassThrough() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(PLATFORM), rig.reg) && s.failures() == 0);
+    for (int i = 0; i < 120; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(s, "ball")).y, 188.0f, 0.5f));
+    const Entity ball = s.find(StageKey("ball")), plat = s.find(StageKey("plat")), floor = s.find(StageKey("floor"));
+    CHECK(!rig.physics.passThrough(ball, floor));   // oneWay 아님
+    CHECK(!rig.physics.passThrough(plat, plat));    // 몸 없음
+    CHECK(!rig.physics.passThrough(Entity(nullptr), plat));
+    CHECK(b2Body_IsAwake(bodyIdOf(*body(s, "ball"))) == false);   // 얹혀 잠듦 — passThrough 가 깨워야 함
+    CHECK(rig.physics.passThrough(ball, plat) && rig.physics.passThrough(ball, plat) && rig.physics.stats().passPairs == 1);
+    bool released = false;
+    for (int i = 0; i < 120; ++i) {
+        rig.physics.step();
+        if (!released && rig.physics.stats().passPairs == 0) {
+            released = true;
+            CHECK(globalPos(t2(s, "ball")).y > 204.0f - 1.0f);   // AABB 가 떨어진 뒤에야 풂(아랫면 204 + 반지름 밖)
+        }
+    }
+    CHECK(released);
+    CHECK(near(globalPos(t2(s, "ball")).y, 388.0f, 0.5f));   // 아래 바닥(윗면 396)
+    // 지울 때 짝이 사라짐
+    Stage again;
+    CHECK(again.place(parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "b2", "parts": [ { "type": "Transform2D", "position": [0, 150] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 8 } ] } ] })"), rig.reg));
+    rig.physics.flush();
+    CHECK(rig.physics.passThrough(again.find(StageKey("b2")), plat) && rig.physics.stats().passPairs == 1);
+    again.unload();
+    reap();
+    CHECK(rig.physics.stats().passPairs == 0);
+}
+
+static void testConveyor() {
+    Rig rig;
+    Stage s;
+    CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "beltR", "parts": [ { "type": "Transform2D", "position": [0, 200] }, { "type": "BoxCollider2D", "size": [400, 8], "tangentSpeed": 60 } ] },
+        { "key": "beltL", "parts": [ { "type": "Transform2D", "position": [0, 400] }, { "type": "BoxCollider2D", "size": [400, 8], "tangentSpeed": -60 } ] },
+        { "key": "a", "parts": [ { "type": "Transform2D", "position": [0, 186] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [16, 16] } ] },
+        { "key": "b", "parts": [ { "type": "Transform2D", "position": [0, 386] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [16, 16] } ] }
+    ] })"), rig.reg) && s.failures() == 0);
+    for (int i = 0; i < 120; ++i) { rig.physics.step(); }
+    const float va = b2Body_GetLinearVelocity(bodyIdOf(*body(s, "a"))).x, vb = b2Body_GetLinearVelocity(bodyIdOf(*body(s, "b"))).x;
+    CHECK(near(va, -60.0f, 3.0f) && near(vb, -va, 1e-3f));   // 표면 속도로 실려 감(Box2D 부호 그대로 — 위에 얹힌 몸은 + 면 −x), 반대 부호면 반대로
+}
+
 static void testDebugDraw() {
     Rig rig;
     Stage s;
@@ -514,6 +645,11 @@ int main() {
     testDeterminism();
     testUpdator();
     testDebugDraw();
+    testOneWayFromAbove();
+    testOneWayFromBelow();
+    testOneWayRotatedAndMoving();
+    testPassThrough();
+    testConveyor();
     reap();
     std::printf("physics2d: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

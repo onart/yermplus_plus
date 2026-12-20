@@ -26,7 +26,7 @@
 //                 linearDamping·angularDamping·gravityScale(기본 1)·fixedRotation·bullet·allowSleep(기본 켬)·awake(기본 켬).
 //   모양 공통     friction(기본 0.6)·restitution·density(기본 1, px² 당)·sensor·category(기본 1)·mask(기본 전부, 32 비트)·
 //                 contactEvents(기본 켬)·hitEvents(기본 끔)·sensorEvents(기본 켬 — 센서가 이 모양을 감지하려면 켜져 있어야 함, Box2D 는
-//                 센서 쪽과 상대 쪽이 다 켜야 감지)·oneWay·tangentSpeed(PH3 몫 — 칸만 있고 아직 쓰지 않음).
+//                 센서 쪽과 상대 쪽이 다 켜야 감지)·oneWay(한 방향 통과 지역 법선, 0 = 끔)·tangentSpeed(표면 속도 px/s, 컨베이어).
 //   CircleCollider2D   center·radius(기본 16).
 //   CapsuleCollider2D  center1·center2·radius.
 //   BoxCollider2D      size(기본 32×32)·center·angle(라디안, 인스펙터는 도)·radius(모서리 둥글림).
@@ -42,6 +42,21 @@
 //                근사). 키네마틱: 스텝 앞 Transform2D 전역 → 목표 자세(b2Body_SetTargetTransform, 목표 속도). 정적: 만들 때 한 번,
 //                Transform2D 가 바뀌면 스텝 앞에서 옮김.
 //   칸 고침     모든 칸이 놓을 때만 듣는 칸입니다(편집 setField 는 노드를 다시 놓음). 실행 중 바꿈은 Box2D 핸들로 합니다.
+//
+// 발판(축 6, PH3):
+//   실려 가기   키네마틱 발판의 목표 속도 + 마찰(따로 없음).
+//   한 방향     oneWay 가 0 이 아닌 모양은 상대가 그 법선(모양 노드의 변환으로 돌린 것 — 몸과 함께 돎) 앞쪽에서 올 때만 막습니다:
+//               접촉 법선(발판 → 상대)이 법선과 45° 안이고 침투가 얕을 때(Box2D 투기 거리 + 두 몸의 스텝 앞 속력 합 × dt 안 —
+//               빨리 떨어지는 몸이 처음 닿는 스텝에 이미 박힌 만큼)만 받습니다. 지난 스텝 끝에 이미 닿아 있던 상대는 깊이를 보지 않습니다
+//               (얹혀 있다 잠긴 만큼을 부드러운 접촉이 밀어내는 동안 — 상자끼리 접점 번호는 스텝마다 바뀔 수 있어 접점 단위가 아니라
+//               상대 모양 단위로 셈). 빠른 몸의 연속 충돌도 같은
+//               각으로 거릅니다. 맥락이 사전 풀이 콜백을 월드에 걸고 oneWay 모양만 사전 풀이를 켭니다. 그 모양이 붙은 몸(자기 정적 몸
+//               포함)은 접촉 재활용을 끕니다(재활용된 접촉엔 콜백이 불리지 않음 — 그 몸의 다른 모양 접촉도 재활용하지 않음).
+//               콜백은 ECS 를 만지지 않고 레코드에 넣어 둔 값만 읽습니다(스텝 앞에 월드 법선을 계산해 둠).
+//   내려 통과   passThrough(몸 노드, 발판 노드) — 그 몸의 모든 모양과 그 발판(oneWay 모양만) 사이 접촉을, 둘의 AABB 가 떨어질 때까지
+//               끕니다. 스텝 끝에 떨어진 짝을 풉니다. 몸·모양을 지우면 그 짝도 사라집니다.
+//   컨베이어    tangentSpeed(Box2D 표면 재질 값 그대로 — 두 모양의 합, 부호도 그대로: y 가 아래로 느는 화면에서 위에 얹힌 몸은
+//               + 면 −x 쪽으로 실려 감).
 //
 // 이벤트(축 8): 스텝마다 Box2D 이벤트를 우리 꼴(PhysicsEvent2D)로 옮겨 쌓습니다. 차례는 Box2D 의 것(결정적) — 접촉 시작 → 끝 → hit →
 //   센서 시작 → 끝. 두 보기 — stepEvents(마지막 스텝 몫, 같은 주기 로직이 물리 뒤 우선순위에서 읽음)와 tickEvents(이번 tick 의
@@ -85,9 +100,9 @@ namespace yr {
         bool hitEvents = false;
         /// 센서가 이 모양을 감지하려면 켜져 있어야 합니다(센서 모양 자신도 켜야 이벤트가 남).
         bool sensorEvents = true;
-        /// 한 방향 통과 지역 법선(0 = 끔). PH3 몫.
+        /// 한 방향 통과 지역 법선(0 = 끔, 길이는 쓰지 않음). 모양 노드의 변환으로 돌립니다.
         vec2 oneWay{ 0, 0 };
-        /// 표면 속도(px/s, 컨베이어). PH3 몫.
+        /// 표면 속도(px/s, 컨베이어 — 감김 방향).
         float tangentSpeed = 0.0f;
     };
 
@@ -120,6 +135,8 @@ namespace yr {
             complex rotation;
             /// 붙은 모양(만든 것).
             Array<PhysicsShape2DRec*> shapes;
+            /// 이번 스텝의 이동 어림(스텝 앞 속력 × dt, px — oneWay 의 침투 허용에 씀).
+            float stepTravel = 0.0f;
 
             PhysicsBody2DRec() = default;
             ~PhysicsBody2DRec();
@@ -151,6 +168,10 @@ namespace yr {
             uint64_t id = 0;
             /// 만들 때의 몸 틀 견준 변환(열 둘 + 이동, 2×3). 스케일 바뀜 감지.
             float rel[6] = { 1, 0, 0, 1, 0, 0 };
+            /// oneWay 의 월드 단위 법선(스텝 앞에 계산, 사전 풀이 콜백이 읽음). oneWay 가 0 이면 0.
+            vec2 oneWayWorld{ 0, 0 };
+            /// oneWay 모양이 지난 스텝 끝에 닿아 있던 상대 모양(Box2D 모양 id 날값 — 사전 풀이가 읽기만 함).
+            Array<uint64_t> touching;
 
             PhysicsShape2DRec() = default;
             ~PhysicsShape2DRec();
@@ -280,9 +301,17 @@ namespace yr {
             uint32_t world = 0;
             Array<PhysicsEvent2D> stepEvents;
             Array<PhysicsEvent2D> tickEvents;
+            /// passThrough 로 접촉을 끈 짝(몸, 발판 모양). 사전 풀이 콜백이 읽고 스텝 끝에 떨어진 것을 풂.
+            struct PassPair {
+                PhysicsBody2DRec* body = nullptr;
+                PhysicsShape2DRec* platform = nullptr;
+            };
+            Array<PassPair> passPairs;
 
             /// 그 노드의 모양을 가리키는 이벤트를 무효로(모양을 지울 때 — 노드 하나에 모양 하나).
             void invalidateEvents(const Entity& node);
+            /// 그 몸 또는 그 모양이 든 통과 짝을 뺌(nullptr 은 맞추지 않음).
+            void dropPassPairs(const PhysicsBody2DRec* body, const PhysicsShape2DRec* shape);
         };
     }
 
@@ -310,6 +339,8 @@ namespace yr {
             uint64_t steps = 0;
             /// 만들기에 실패한 모양 수(놓기 훅이 걸러내지 못한 것 — 볼록 껍질이 안 나옴 등).
             uint32_t failures = 0;
+            /// passThrough 로 끈 짝 수.
+            uint32_t passPairs = 0;
         };
 
         /// 월드를 만들고(첫 월드면 길이 단위를 잠금) 스텝 작업을 등록합니다.
@@ -359,6 +390,11 @@ namespace yr {
         /// 모양(overlap 과 같은 꼴)을 translation 만큼 던져 가장 먼저 맞는 것. 없으면 false.
         bool shapeCast(const vec2* points, uint32_t count, float radius, const vec2& translation, PhysicsHit2D* out,
                        const PhysicsQueryFilter2D& filter = {});
+
+        // ---- 발판(축 6-3)
+        /// body 노드의 RigidBody2D 의 모든 모양과 platform 노드의 oneWay 모양 사이 접촉을, 둘의 AABB 가 떨어질 때까지 끕니다
+        /// (다음 스텝부터). 몸·모양이 없거나 아직 만들지 못했거나 발판이 oneWay 가 아니면 알리고 false. 이미 끈 짝이면 true.
+        bool passThrough(const Entity& body, const Entity& platform);
 
         // ---- 이벤트(축 8-2)
         /// 마지막 스텝 몫.

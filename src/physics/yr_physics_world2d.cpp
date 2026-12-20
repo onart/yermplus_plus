@@ -183,10 +183,72 @@ namespace yr {
         }
     }
 
+    void detail::PhysicsWorld2DPools::dropPassPairs(const PhysicsBody2DRec* body, const PhysicsShape2DRec* shape) {
+        for (size_t i = 0; i < passPairs.size();) {
+            const PassPair& p = passPairs[i];
+            if ((body && p.body == body) || (shape && p.platform == shape)) { passPairs.erase(&passPairs[i]); }
+            else { ++i; }
+        }
+    }
+
+    namespace {
+        /// oneWay 앞쪽 판정(45°).
+        constexpr float ONE_WAY_COS = 0.70710678f;
+
+        /// platform(oneWay 모양)이 other 와의 접촉을 버려야 하는지. normal 은 발판 → 상대, deepest 는 가장 깊은 침투(음수면 박힘 —
+        /// 지난 스텝 끝에 닿아 있던 상대면 보지 않음).
+        bool oneWayDrops(const detail::PhysicsWorld2DPools& pools, const detail::PhysicsShape2DRec* platform, const detail::PhysicsShape2DRec* other,
+                         uint64_t otherId, const vec2& normal, float deepest) {
+            const detail::PhysicsBody2DRec* otherBody = other ? other->body : nullptr;
+            if (otherBody) {
+                for (const detail::PhysicsWorld2DPools::PassPair& p : pools.passPairs) {
+                    if (p.platform == platform && p.body == otherBody) { return true; }
+                }
+            }
+            const vec2 n = platform->oneWayWorld;
+            if (normal.x * n.x + normal.y * n.y < ONE_WAY_COS) { return true; }
+            for (const uint64_t id : platform->touching) {
+                if (id == otherId) { return false; }
+            }
+            if (deepest < 0.0f) {
+                const float travel = (otherBody ? otherBody->stepTravel : 0.0f) + (platform->body ? platform->body->stepTravel : 0.0f);
+                if (-deepest > B2_SPECULATIVE_DISTANCE + travel) { return true; }
+            }
+            return false;
+        }
+
+        bool hasOneWay(const detail::PhysicsShape2DRec* s) { return s && (s->oneWayWorld.x != 0.0f || s->oneWayWorld.y != 0.0f); }
+
+        /// 사전 풀이 콜백(작업 스레드일 수 있음 — 레코드 값만 읽음). 버릴 접촉은 점 수를 0 으로.
+        void preSolve(b2ShapeId shapeA, b2ShapeId shapeB, b2Manifold* manifold, void* context) {
+            const auto& pools = *static_cast<const detail::PhysicsWorld2DPools*>(context);
+            const auto* a = static_cast<const detail::PhysicsShape2DRec*>(b2Shape_GetUserData(shapeA));
+            const auto* b = static_cast<const detail::PhysicsShape2DRec*>(b2Shape_GetUserData(shapeB));
+            float deepest = 0.0f;
+            for (int i = 0; i < manifold->pointCount; ++i) { deepest = manifold->points[i].separation < deepest ? manifold->points[i].separation : deepest; }
+            const vec2 n = fromB2(manifold->normal);   // A → B
+            bool drop = hasOneWay(a) && oneWayDrops(pools, a, b, rawOf(shapeB), n, deepest);
+            drop = drop || (hasOneWay(b) && oneWayDrops(pools, b, a, rawOf(shapeA), vec2(-n.x, -n.y), deepest));
+            if (drop) { manifold->pointCount = 0; }
+        }
+
+        /// 연속 충돌 콜백: false 면 그 충돌 시각을 버림(침투 검사 없이 각·통과 짝만).
+        bool preContinuous(b2ShapeId shapeA, b2ShapeId shapeB, b2Pos, b2Vec2 normal, void* context) {
+            const auto& pools = *static_cast<const detail::PhysicsWorld2DPools*>(context);
+            const auto* a = static_cast<const detail::PhysicsShape2DRec*>(b2Shape_GetUserData(shapeA));
+            const auto* b = static_cast<const detail::PhysicsShape2DRec*>(b2Shape_GetUserData(shapeB));
+            const vec2 n = fromB2(normal);   // A → B
+            if (hasOneWay(a) && oneWayDrops(pools, a, b, rawOf(shapeB), n, 0.0f)) { return false; }
+            if (hasOneWay(b) && oneWayDrops(pools, b, a, rawOf(shapeA), vec2(-n.x, -n.y), 0.0f)) { return false; }
+            return true;
+        }
+    }
+
     detail::PhysicsShape2DRec::~PhysicsShape2DRec() {
         if (!pools) { return; }
         if (pending) { eraseFrom(pools->pendingShapes, this); }
         pools->invalidateEvents(node);
+        pools->dropPassPairs(nullptr, this);
         if (pools->world) {
             if (id) {
                 if (kind == Collider2DKind::CHAIN) {
@@ -209,6 +271,7 @@ namespace yr {
     detail::PhysicsBody2DRec::~PhysicsBody2DRec() {
         if (!pools) { return; }
         if (pending) { eraseFrom(pools->pendingBodies, this); }
+        pools->dropPassPairs(this, nullptr);
         if (transform) {
             PhysicsBody2DRec** f = pools->bodyByTransform.find(transformKey(transform));
             if (f && *f == this) { pools->bodyByTransform.erase(transformKey(transform)); }
@@ -365,6 +428,8 @@ namespace yr {
         def.gravity = toB2(gravity_);
         def.workerCount = 1;   // 작업 콜백 없이 단일 스레드(축 9-1)
         pools->world = rawOf(b2CreateWorld(&def));
+        // oneWay 모양만 사전 풀이를 켬(축 6-2). 풀 주소는 맥락이 사는 동안 그대로.
+        b2World_SetPreSolveCallback(worldIdOf(pools->world), &preSolve, &preContinuous, pools.get());
         impl_->stepper = makeUnique<Impl::Stepper>(this, period_);
         impl_->tickEnd = makeUnique<Impl::TickEnd>(this);
     }
@@ -449,6 +514,7 @@ namespace yr {
         s.pending = uint32_t(pools->pendingBodies.size() + pools->pendingShapes.size());
         s.steps = steps_;
         s.failures = failures_;
+        s.passPairs = uint32_t(pools->passPairs.size());
         return s;
     }
 
@@ -540,6 +606,10 @@ namespace yr {
         b2SurfaceMaterial surface = b2DefaultSurfaceMaterial();
         surface.friction = m.friction;
         surface.restitution = m.restitution;
+        surface.tangentSpeed = m.tangentSpeed;
+        const bool oneWay = m.oneWay.x != 0.0f || m.oneWay.y != 0.0f;
+        // 재활용된 접촉엔 사전 풀이가 불리지 않음: oneWay 모양의 몸은 재활용을 끔(접촉이 생길 때 읽힘 — 이 모양의 접촉은 아직 없음)
+        if (oneWay) { b2Body_EnableContactRecycling(bodyId, false); }
         b2Filter filter = b2DefaultFilter();
         filter.categoryBits = m.category;
         filter.maskBits = m.mask;
@@ -553,6 +623,7 @@ namespace yr {
         def.enableSensorEvents = m.sensorEvents;
         def.enableContactEvents = m.contactEvents;
         def.enableHitEvents = m.hitEvents;
+        def.enablePreSolveEvents = oneWay;
 
         b2ShapeId shape = b2_nullShapeId;
         switch (s.kind) {
@@ -618,6 +689,13 @@ namespace yr {
             }
             const b2ChainId chain = b2CreateChain(bodyId, &cd);
             if (b2Chain_IsValid(chain)) {
+                if (oneWay) {   // 체인 정의엔 사전 풀이 칸이 없음: 조각마다(접촉은 다음 스텝에 생김)
+                    const int count = b2Chain_GetSegmentCount(chain);
+                    Array<b2ShapeId> segments;
+                    segments.resize(size_t(count));
+                    b2Chain_GetSegments(chain, segments.data(), count);
+                    for (const b2ShapeId& g : segments) { b2Shape_EnablePreSolveEvents(g, true); }
+                }
                 s.id = rawOf(chain);
                 return true;
             }
@@ -678,6 +756,25 @@ namespace yr {
             else { b2DestroyShape(shapeIdOf(s.id), true); }
             s.id = 0;
             if (!buildShape(s)) { ++failures_; }
+        });
+
+        // 발판 값(사전 풀이 콜백이 읽음): 몸의 스텝 이동 어림, oneWay 의 월드 법선(몸 틀 견준 변환의 역전치 → 몸 회전)
+        pools->bodies.forEach([&](detail::PhysicsBody2DRec& b) {
+            if (!b.id) { b.stepTravel = 0.0f; return; }
+            const b2Vec2 v = b2Body_GetLinearVelocity(bodyIdOf(b.id));
+            b.stepTravel = std::sqrt(v.x * v.x + v.y * v.y) * dt;
+        });
+        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+            const vec2 o = s.material.oneWay;
+            s.oneWayWorld = vec2(0, 0);
+            if (!s.id || (o.x == 0.0f && o.y == 0.0f)) { return; }
+            const float* r = s.rel;
+            const float sign = r[0] * r[3] - r[1] * r[2] < 0.0f ? -1.0f : 1.0f;
+            const vec2 local(sign * (r[3] * o.x - r[1] * o.y), sign * (-r[2] * o.x + r[0] * o.y));
+            const b2BodyId body = s.body ? bodyIdOf(s.body->id) : bodyIdOf(s.ownBody);
+            const vec2 w = fromB2(b2Body_GetRotation(body)).rotate(local);
+            const float len = std::sqrt(w.x * w.x + w.y * w.y);
+            if (len > 0.0f && std::isfinite(len)) { s.oneWayWorld = vec2(w.x / len, w.y / len); }
         });
 
         // 3. 스텝
@@ -757,8 +854,88 @@ namespace yr {
         }
         for (const PhysicsEvent2D& e : out) { pools->tickEvents.pushBack(e); }
 
-        // 6. 디버그 그리기
+        // 발판이 닿아 있는 상대(다음 스텝 사전 풀이가 읽음)
+        Array<b2ContactData> touchData;
+        Array<b2ShapeId> segments;
+        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+            s.touching.clear();
+            if (!s.id || (s.oneWayWorld.x == 0.0f && s.oneWayWorld.y == 0.0f)) { return; }
+            segments.clear();
+            if (s.kind == Collider2DKind::CHAIN) {
+                const int count = b2Chain_GetSegmentCount(chainIdOf(s.id));
+                segments.resize(size_t(count));
+                b2Chain_GetSegments(chainIdOf(s.id), segments.data(), count);
+            }
+            else { segments.pushBack(shapeIdOf(s.id)); }
+            for (const b2ShapeId& g : segments) {
+                touchData.resize(size_t(b2Shape_GetContactCapacity(g)));
+                const int n = b2Shape_GetContactData(g, touchData.data(), int(touchData.size()));
+                for (int k = 0; k < n; ++k) {
+                    const b2ContactData& c = touchData[size_t(k)];
+                    if (c.manifold.pointCount == 0) { continue; }
+                    s.touching.pushBack(rawOf(B2_ID_EQUALS(c.shapeIdA, g) ? c.shapeIdB : c.shapeIdA));
+                }
+            }
+        });
+
+        // 6. 내려 통과 짝: 몸과 발판의 AABB 가 떨어졌으면 풂(끈 접촉은 닿음으로 치지 않아 끝 이벤트가 없음)
+        for (size_t i = 0; i < pools->passPairs.size();) {
+            const detail::PhysicsWorld2DPools::PassPair& p = pools->passPairs[i];
+            bool apart = false;
+            if (p.body->id && p.platform->id) {
+                const b2AABB bb = b2Body_ComputeBounds(bodyIdOf(p.body->id));
+                b2AABB pb;
+                if (p.platform->kind == Collider2DKind::CHAIN) {
+                    const b2ChainId chain = chainIdOf(p.platform->id);
+                    const int count = b2Chain_GetSegmentCount(chain);
+                    Array<b2ShapeId> segments;
+                    segments.resize(size_t(count));
+                    b2Chain_GetSegments(chain, segments.data(), count);
+                    pb = b2Shape_GetBounds(segments[0]);
+                    for (int k = 1; k < count; ++k) { pb = b2AABB_Union(pb, b2Shape_GetBounds(segments[size_t(k)])); }
+                }
+                else { pb = b2Shape_GetBounds(shapeIdOf(p.platform->id)); }
+                apart = !b2AABB_Overlaps(bb, pb);
+            }
+            if (apart) { pools->passPairs.erase(&pools->passPairs[i]); }
+            else { ++i; }
+        }
+
+        // 7. 디버그 그리기
         if (drawFlags_) { debugDrawNow(); }
+    }
+
+    // ---------------------------------------------------------------- 발판
+
+    bool PhysicsWorld2D::passThrough(const Entity& body, const Entity& platform) {
+        flush();
+        detail::PhysicsBody2DRec* rec = nullptr;
+        if (!detail::EntityInternal::isEmpty(body)) {
+            if (const auto rb = body.getComponent<RigidBody2D, NEVER, 0, Reap::MarkCompact>()) { rec = rb->rec; }
+        }
+        detail::PhysicsShape2DRec* shape = nullptr;
+        if (!detail::EntityInternal::isEmpty(platform)) {
+            if (const auto c = platform.getComponent<CircleCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c->rec; }
+            else if (const auto c2 = platform.getComponent<CapsuleCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c2->rec; }
+            else if (const auto c3 = platform.getComponent<BoxCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c3->rec; }
+            else if (const auto c4 = platform.getComponent<PolygonCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c4->rec; }
+            else if (const auto c5 = platform.getComponent<ChainCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c5->rec; }
+        }
+        if (!rec || !rec->id || !shape || !shape->id || rec->pools != pools.get() || shape->pools != pools.get()) {
+            YR_DEBUG_ALERT("PhysicsWorld2D::passThrough: 이 맥락의 만든 RigidBody2D·모양이 아님");
+            return false;
+        }
+        if (shape->material.oneWay.x == 0.0f && shape->material.oneWay.y == 0.0f) {
+            YR_DEBUG_ALERT("PhysicsWorld2D::passThrough: 발판이 oneWay 모양이 아님");
+            return false;
+        }
+        // 잠든 몸의 접촉은 갱신되지 않아 사전 풀이가 불리지 않음(발판에 얹혀 쉬던 몸)
+        b2Body_SetAwake(bodyIdOf(rec->id), true);
+        for (const detail::PhysicsWorld2DPools::PassPair& p : pools->passPairs) {
+            if (p.body == rec && p.platform == shape) { return true; }
+        }
+        pools->passPairs.pushBack({ rec, shape });
+        return true;
     }
 
     // ---------------------------------------------------------------- 질의
