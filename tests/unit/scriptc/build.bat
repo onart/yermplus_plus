@@ -52,6 +52,6 @@ if exist "%OUT%\gen\" rmdir /s /q "%OUT%\gen"
 
 rem 2) test: baked C++ + compiler + VM
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_compiler.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPT_SRC%" /I"%OUT%\gen" "%~dp0test_script_compiler.cpp" "%OUT%\gen\ops.yrs.cpp" "%COMPILER_SRC%\yr_script_compiler.cpp" "%SCRIPT_SRC%\yr_script_front.cpp" "%SCRIPT_SRC%\yr_script_check.cpp" "%SCRIPT_SRC%\yr_script_vm.cpp" "%SCRIPT_SRC%\yr_script_api.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_compiler.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPT_SRC%" /I"%OUT%\gen" "%~dp0test_script_compiler.cpp" "%OUT%\gen\ops.yrs.cpp" "%COMPILER_SRC%\yr_script_compiler.cpp" "%SCRIPT_SRC%\yr_script_front.cpp" "%SCRIPT_SRC%\yr_script_check.cpp" "%SCRIPT_SRC%\yr_script_vm.cpp" "%SCRIPT_SRC%\yr_script_vm_run.cpp" "%SCRIPT_SRC%\yr_script_api.cpp" "%OUT%\deps\*.obj" || exit /b 1
 "%OUT%\test\test_script_compiler.exe" "%~dp0calc\ops.yrs"
 exit /b %ERRORLEVEL%

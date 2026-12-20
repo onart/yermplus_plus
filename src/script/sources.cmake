@@ -4,6 +4,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_compiler.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_front.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_vm.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_script_vm_run.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_api.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_api_core.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_script_runtime.cpp

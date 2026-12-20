@@ -3,6 +3,7 @@ setlocal
 rem Bake vs interpret speed (spec-51 JR6e, measure only: no target). Calls MSVC directly, separate from the engine targets.
 rem   build.bat           NDEBUG build, then run
 rem   build.bat asan      same with /fsanitize=address (only to see it runs clean: times mean nothing)
+rem   build.bat clang     clang-cl from the VS install for engine, interpreter and baked unit (computed goto dispatch, spec-57 JO4), then run
 rem   build.bat ndk       Android NDK clang++ aarch64: build only (the generator still runs on this PC). Run on the device with adb
 rem                       under yr_gpulock --lock-name yerm_gpu_android_<serial>: push test_script_perf and units\diff as units to /data/local/tmp/yr_scriptperf/, run it there
 rem   build.bat web       emscripten em++ (EMSDK) to a node script (-sNODERAWFS: reads the host files), then run it with emsdk's node
@@ -39,6 +40,12 @@ if "%MODE%"=="release" (
     set "FLAGS=%FLAGS% /O2 /MT"
     set "CFLAGS=%CFLAGS% /O2 /MT"
 )
+set "CC=cl"
+if "%MODE%"=="clang" (
+    set "CC=%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe"
+    set "FLAGS=%FLAGS% /O2 /MT"
+    set "CFLAGS=%CFLAGS% /O2 /MT"
+)
 if "%MODE%"=="asan" (
     set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
     set "CFLAGS=%CFLAGS% /O1 /MT /Zi /fsanitize=address"
@@ -48,8 +55,8 @@ set DEPC="%ROOT%\externals\zstd\common\*.c" "%ROOT%\externals\zstd\decompress\*.
 set DEPCPP="%ROOT%\src\core\yr_generic_update.cpp" "%ROOT%\src\core\yr_update.cpp" "%ROOT%\src\core\yr_frame_stats.cpp" "%ROOT%\src\core\yr_soft_manager.cpp" "%ROOT%\src\core\yr_asset_manager.cpp" "%ROOT%\src\core\yr_thread_pool.cpp" "%ROOT%\src\core\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_system.cpp" "%ROOT%\src\platform\yr_file.cpp" "%ROOT%\src\platform\yr_file_std.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_deque.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_stage_record.cpp" "%ROOT%\src\core\yr_stage.cpp" "%ROOT%\src\scene\yr_stage_scene.cpp" "%ROOT%\src\scene\yr_scene.cpp" "%ROOT%\src\scene\yr_material.cpp" "%ROOT%\src\scene\yr_occlusion.cpp" "%ROOT%\src\scene\yr_cluster.cpp" "%ROOT%\src\core\yr_exec_graph.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_mesh_asset.cpp" "%ROOT%\src\core\yr_vertex_layout.cpp" "%ROOT%\src\core\yr_model_asset.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_projection.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\tests\unit\stage\fake_gfx.cpp" "%ROOT%\tests\unit\stage\fake_sprite.cpp" "%ROOT%\tests\unit\stage\fake_draw2d.cpp" "%ROOT%\src\scene\yr_stage_scene2d.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\scene\yr_sprite_anim.cpp" "%ROOT%\src\scene\yr_sprite_anim_renderer.cpp" "%ROOT%\src\scene\yr_tile_map_data.cpp" "%ROOT%\src\scene\yr_camera_rig2d.cpp" "%ROOT%\src\scene\yr_gradient2d.cpp" "%ROOT%\src\scene\yr_mask2d.cpp" "%ROOT%\src\font\yr_text_layout.cpp" "%ROOT%\src\scene\yr_material2d_asset.cpp"
 if not defined CROSS if not exist "%OUT%\deps\done.txt" (
     if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
-    cl %CFLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" %DEPC% || exit /b 1
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" %DEPCPP% || exit /b 1
+    "%CC%" %CFLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" %DEPC% || exit /b 1
+    "%CC%" %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" %DEPCPP% || exit /b 1
     echo done> "%OUT%\deps\done.txt"
 )
 
@@ -80,16 +87,16 @@ if exist "%UOUT%\" rmdir /s /q "%UOUT%"
 rem 2) the test: the baked unit + the interpreter (FRONT_SRC) + tables
 set "GENSRC=%UOUT%\diff\*.yrs.reg.cpp"
 set "BODYSRC=%UOUT%\diff\*.yrs.cpp"
-set SCRIPTSRC="%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp"
+set SCRIPTSRC="%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_vm_run.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp"
 set TESTSRC="%~dp0test_script_perf.cpp" %SCRIPTSRC%
 set "TESTINC=/I"%ROOT%\src" /I"%ROOT%\src\core" /I"%~dp0..\scriptdiff" /I"%FRONT_SRC%" /I"%UOUT%\diff""
 if defined CROSS goto :cross
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
 if not exist "%OUT%\stats\" mkdir "%OUT%\stats"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_perf.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
+"%CC%" %FLAGS% /MP /Fe:"%OUT%\test\test_script_perf.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
 rem Counting exe (spec-57 JO0): same sources with YR_SCRIPT_OPSTATS=1. Runs first and writes ops per update to YR_PERF_OPS;
 rem the timing exe reads it and adds columns (hook, body, ops/ent, ns/op).
-cl %FLAGS% /DYR_SCRIPT_OPSTATS=1 /MP /Fe:"%OUT%\stats\test_script_perf_stats.exe" /Fo:"%OUT%\stats\\" /Fd:"%OUT%\stats\\" %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
+"%CC%" %FLAGS% /DYR_SCRIPT_OPSTATS=1 /MP /Fe:"%OUT%\stats\test_script_perf_stats.exe" /Fo:"%OUT%\stats\\" /Fd:"%OUT%\stats\\" %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
 rem YR_NO_RUN: build only
 if defined YR_NO_RUN exit /b 0
 set "YR_PERF_OPS=%OUT%\stats\ops.txt"

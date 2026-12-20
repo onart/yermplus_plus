@@ -44,6 +44,6 @@ if not exist "%OUT%\deps\done-2.txt" (
 )
 
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_unit.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPT_SRC%" "%~dp0test_script_unit.cpp" "%SCRIPT_SRC%\yr_script_runtime.cpp" "%SCRIPT_SRC%\yr_script_pack_units.cpp" "%ROOT%\src\platform\yr_storage.cpp" "%ROOT%\src\core\yr_text_convert.cpp" "%SCRIPT_SRC%\yr_script_bundle.cpp" "%SCRIPT_SRC%\yr_script_policy.cpp" "%SCRIPT_SRC%\yr_script_compiler.cpp" "%SCRIPT_SRC%\yr_script_front.cpp" "%SCRIPT_SRC%\yr_script_check.cpp" "%SCRIPT_SRC%\yr_script_vm.cpp" "%SCRIPT_SRC%\yr_script_api.cpp" "%SCRIPT_SRC%\yr_script_api_core.cpp" "%OUT%\deps\*.obj" shell32.lib ole32.lib || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_unit.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%SCRIPT_SRC%" "%~dp0test_script_unit.cpp" "%SCRIPT_SRC%\yr_script_runtime.cpp" "%SCRIPT_SRC%\yr_script_pack_units.cpp" "%ROOT%\src\platform\yr_storage.cpp" "%ROOT%\src\core\yr_text_convert.cpp" "%SCRIPT_SRC%\yr_script_bundle.cpp" "%SCRIPT_SRC%\yr_script_policy.cpp" "%SCRIPT_SRC%\yr_script_compiler.cpp" "%SCRIPT_SRC%\yr_script_front.cpp" "%SCRIPT_SRC%\yr_script_check.cpp" "%SCRIPT_SRC%\yr_script_vm.cpp" "%SCRIPT_SRC%\yr_script_vm_run.cpp" "%SCRIPT_SRC%\yr_script_api.cpp" "%SCRIPT_SRC%\yr_script_api_core.cpp" "%OUT%\deps\*.obj" shell32.lib ole32.lib || exit /b 1
 "%OUT%\test\test_script_unit.exe"
 exit /b %ERRORLEVEL%

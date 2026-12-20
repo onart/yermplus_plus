@@ -81,7 +81,7 @@ if exist "%UOUT%\" rmdir /s /q "%UOUT%"
 rem 2) the test: the baked unit + the interpreter (FRONT_SRC) + tables
 set "GENSRC=%UOUT%\diff\*.yrs.reg.cpp"
 set "BODYSRC=%UOUT%\diff\*.yrs.cpp"
-set SCRIPTSRC="%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp"
+set SCRIPTSRC="%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_vm_run.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp"
 set TESTSRC="%~dp0test_script_diff.cpp" %SCRIPTSRC%
 set "TESTINC=/I"%ROOT%\src" /I"%ROOT%\src\core" /I"%~dp0." /I"%FRONT_SRC%" /I"%UOUT%\diff""
 if defined CROSS goto :cross

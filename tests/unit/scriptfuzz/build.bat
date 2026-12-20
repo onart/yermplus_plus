@@ -43,7 +43,7 @@ if not exist "%OUT%\deps\done.txt" (
 
 
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_fuzz.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /DYR_SCRIPT_RELOAD=1 /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%FRONT_SRC%" "%~dp0test_script_fuzz.cpp" "%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_fuzz.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /DYR_SCRIPT_RELOAD=1 /I"%ROOT%\src" /I"%ROOT%\src\core" /I"%FRONT_SRC%" "%~dp0test_script_fuzz.cpp" "%FRONT_SRC%\yr_script_runtime.cpp" "%FRONT_SRC%\yr_script_bundle.cpp" "%FRONT_SRC%\yr_script_compiler.cpp" "%FRONT_SRC%\yr_script_front.cpp" "%FRONT_SRC%\yr_script_check.cpp" "%FRONT_SRC%\yr_script_vm.cpp" "%FRONT_SRC%\yr_script_vm_run.cpp" "%FRONT_SRC%\yr_script_api.cpp" "%FRONT_SRC%\yr_script_api_core.cpp" "%SCRIPT_SRC%\gen\yr_script_api_time.cpp" "%SCRIPT_SRC%\gen\yr_script_api_math.cpp" "%SCRIPT_SRC%\gen\yr_script_api_log.cpp" "%SCRIPT_SRC%\gen\yr_script_api_scene.cpp" "%OUT%\deps\*.obj" || exit /b 1
 if defined YR_NO_RUN exit /b 0
 rem Engine log lines go to stdout by the thousands (diagnostics, limit-break call traces); the test writes its own lines to stderr.
 "%OUT%\test\test_script_fuzz.exe" "%ROOT%\tests\unit\scriptdiff\units\diff" >nul

@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/scriptvm	tree=b9688c4f6f12474519c0461a1c12d726c68768f9	commit=fd40b00b908a8ba7b58a24e00c1111539214d090
-# files=49
+# testrec_cov=1	test=unit/scriptvm	tree=09828a312bca81f2e728e8e54ea87d70f17ea32f	commit=8d726d67566f2140e543463d5be009cafe3cb446
+# files=50
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -46,7 +46,8 @@ src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/script/yr_script_api.cpp	whole	71e98a7500b6fa7f8b12454a0e4cf695ee3a2d29	-	-
 src/script/yr_script_api.h	whole	dbcb91786e2e7f2b023d4dac06f4640eaf3371d6	-	-
 src/script/yr_script_bundle.h	whole	5a64635f9928bf4a77b657fbf14c17b83b1c4253	-	-
-src/script/yr_script_vm.cpp	whole	d7d2fe2cf16bb7a5666b38dacced8bbbc2c58dad	-	-
+src/script/yr_script_vm.cpp	whole	e0f1922d5ce92c44c40e731143d18faefc4a1582	-	-
 src/script/yr_script_vm.h	whole	9ed3557b7f56a5cc5fe3853695187b34e34018d1	-	-
-tests/unit/scriptvm/build.bat	whole	c9b8c6f7fdf32de6233376b69dc0520e19d29233	-	-
+src/script/yr_script_vm_run.cpp	whole	fa4e7e2f10f7547e158d89c8d90f42b2be8d0226	-	-
+tests/unit/scriptvm/build.bat	whole	a2fff2570fc1af574db232f1b970df00b04eed82	-	-
 tests/unit/scriptvm/test_script_vm.cpp	whole	e0f2ec5b54af4c00f3f30fd4a12985d19adf9436	-	-

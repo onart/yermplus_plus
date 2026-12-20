@@ -5,6 +5,7 @@ rem   build.bat           NDEBUG build, then run
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat mut       like release; used by the mutation runner with VM_SRC set
 rem   build.bat debug     /MTd /D_DEBUG (debug iterators); NDEBUG stays so alerts do not break
+rem   build.bat clang     clang-cl from the VS install, /O2 /MT (computed goto dispatch, spec-57 JO4)
 rem Engine dependency objs (log, time, containers, math) are built once into build\unit\scriptvm\MODE\deps
 rem and reused. yr_script_vm.cpp and the test are rebuilt every time.
 rem Set VM_SRC to compile yr_script_vm.cpp from another directory (mutation copies).
@@ -25,6 +26,9 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\externals"
+set "CC=cl"
+if "%MODE%"=="clang" set "CC=%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe"
+if "%MODE%"=="clang" set "MODE_FLAGS=release"
 if "%MODE%"=="mut" set "MODE_FLAGS=release"
 if "%MODE%"=="release" set "MODE_FLAGS=release"
 if "%MODE_FLAGS%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
@@ -33,11 +37,11 @@ if "%MODE%"=="debug" set "FLAGS=%FLAGS% /Od /MTd /D_DEBUG /D_ITERATOR_DEBUG_LEVE
 
 if not exist "%OUT%\deps\done.txt" (
     if not exist "%OUT%\deps\" mkdir "%OUT%\deps"
-    cl %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\math\yr_math.cpp" || exit /b 1
+    "%CC%" %FLAGS% /MP /c /Fo:"%OUT%\deps\\" /Fd:"%OUT%\deps\\" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_mutex.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\math\yr_math.cpp" || exit /b 1
     echo done> "%OUT%\deps\done.txt"
 )
 
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
-cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_vm.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src\core" "%~dp0test_script_vm.cpp" "%VM_SRC%\yr_script_vm.cpp" "%ROOT%\src\script\yr_script_api.cpp" "%OUT%\deps\*.obj" || exit /b 1
+"%CC%" %FLAGS% /MP /Fe:"%OUT%\test\test_script_vm.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" /I"%ROOT%\src\core" "%~dp0test_script_vm.cpp" "%VM_SRC%\yr_script_vm.cpp" "%VM_SRC%\yr_script_vm_run.cpp" "%ROOT%\src\script\yr_script_api.cpp" "%OUT%\deps\*.obj" || exit /b 1
 "%OUT%\test\test_script_vm.exe"
 exit /b %ERRORLEVEL%
