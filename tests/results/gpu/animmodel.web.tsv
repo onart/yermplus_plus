@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/animmodel	platform=web	config=Debug
+# size=640x360	frames=1,15,30,45	tol=3	depth_tol=1e-06
+# allow=0	suite=e5f0bae03458	own=2637536667c0	tree=2c58e8720ea2df1b2a7635b6f377603fbf9f1ccf
+# commit=8111688aef82309e1dc1ed53f64346d825b922aa	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-20T15:40:53	build_s=msvc_vulkan:0,web_webgl:97,web_webgpu:100	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	animmodel_webgl_f1	pass	0,0	1483,1455	2	same	dfa57c078e69270e	vulkan:within	2	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgl	animmodel_webgl_f15	pass	0,0	1483,1455	2	same	2dad5cd01e3edf61	vulkan:within	2	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgl	animmodel_webgl_f30	pass	0,0	1483,1455	2	same	65a83ebd1f762eea	vulkan:within	2	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgl	animmodel_webgl_f45	pass	0,0	1483,1455	2	same	1bd81931510e9ec5	vulkan:within	3	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgpu	animmodel_webgpu_f1	pass	0,0	2340,1952	2	same	7a0833dff1f093c7	vulkan:within	2	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgpu	animmodel_webgpu_f15	pass	0,0	2340,1952	2	same	8356e16be8818a12	vulkan:within	2	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgpu	animmodel_webgpu_f30	pass	0,0	2340,1952	2	same	9ffdf8e2fc94e0a9	vulkan:within	2	0	new	2c58e8720ea2	8111688aef82	2026-12-20
+webgpu	animmodel_webgpu_f45	pass	0,0	2340,1952	2	same	ec73a4c59b0cce30	vulkan:within	3	0	new	2c58e8720ea2	8111688aef82	2026-12-20
