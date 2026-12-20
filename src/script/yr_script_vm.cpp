@@ -233,7 +233,7 @@ namespace yr {
 
     namespace {
         constexpr uint32_t CACHE_MAGIC = 0x42535259u;   // "YRSB"
-        constexpr uint32_t CACHE_FORMAT = 4;   // 4: spec-57 JO2 최적화(옛 캐시는 다시 컴파일)
+        constexpr uint32_t CACHE_FORMAT = 5;   // 4: spec-57 JO2 최적화, 5: JO3 합친 명령(옛 캐시는 다시 컴파일)
         /// 머리 4 낱말 뒤 체크섬 자리(바이트).
         constexpr size_t CACHE_SUM_AT = 16;
 
@@ -884,8 +884,19 @@ namespace yr {
             failReason_ = "patch of missing jump";
             return;
         }
-        const uint32_t rel = uint32_t(int32_t(target) - int32_t(pc + 1));
+        const int32_t d = int32_t(target) - int32_t(pc + 1);
+        const uint32_t rel = uint32_t(d);
         ScriptOp& o = m_.functions_[func].code[pc];
+        if (o.op >= uint16_t(Op::JLT_I32) && o.op <= uint16_t(Op::JNEI_I32)) {
+            // 합친 점프(JO3): 거리는 c 하나(부호 있는 16비트)
+            if (d < -32768 || d > 32767) {
+                failed_ = true;
+                failReason_ = "short jump out of range";
+                return;
+            }
+            o.c = uint16_t(int16_t(d));
+            return;
+        }
         o.b = uint16_t(rel);
         o.c = uint16_t(rel >> 16);
     }
@@ -978,6 +989,24 @@ namespace yr {
 
     /// 최적화가 모듈 안쪽(함수·연결 함수·타입 표)을 읽는 길(ScriptModule 의 friend).
     namespace {
+        /// 거리를 c 하나(부호 있는 16비트)에 담는 합친 점프(JO3).
+        inline bool isShortJump(uint16_t op) { return op >= uint16_t(Op::JLT_I32) && op <= uint16_t(Op::JNEI_I32); }
+        inline bool isJump(uint16_t op) { return op == uint16_t(Op::JMP) || op == uint16_t(Op::JT) || op == uint16_t(Op::JF) || isShortJump(op); }
+        inline int32_t jumpRel(const ScriptOp& o) {
+            return isShortJump(o.op) ? int32_t(int16_t(o.c)) : int32_t(uint32_t(o.b) | (uint32_t(o.c) << 16));
+        }
+        /// 거리 쓰기 — 짧은 점프에 안 들면 false(그대로 둠).
+        inline bool setJumpRel(ScriptOp* o, int64_t rel) {
+            if (isShortJump(o->op)) {
+                if (rel < -32768 || rel > 32767) { return false; }
+                o->c = uint16_t(int16_t(rel));
+                return true;
+            }
+            const uint32_t r = uint32_t(int32_t(rel));
+            o->b = uint16_t(r);
+            o->c = uint16_t(r >> 16);
+            return true;
+        }
         inline bool bitAt(const uint64_t* set, uint32_t s) { return (set[s >> 6] >> (s & 63)) & 1; }
         inline void setBit(uint64_t* set, uint32_t s) { set[s >> 6] |= uint64_t(1) << (s & 63); }
         inline void clearBit(uint64_t* set, uint32_t s) { set[s >> 6] &= ~(uint64_t(1) << (s & 63)); }
@@ -1086,8 +1115,19 @@ namespace yr {
                     e.falls = false;
                     break;
                 case Op::JT: case Op::JF:
+                case Op::JLTI_I32: case Op::JLEI_I32: case Op::JGTI_I32: case Op::JGEI_I32: case Op::JEQI_I32: case Op::JNEI_I32:
                     useOf(&e, 1, o.a, 1);
                     e.jump = true;
+                    break;
+                case Op::JLT_I32: case Op::JLE_I32: case Op::JEQ_I32: case Op::JNE_I32:
+                    useOf(&e, 1, o.a, 1);
+                    useOf(&e, 2, o.b, 1);
+                    e.jump = true;
+                    break;
+                case Op::ADDI_I32:
+                    useOf(&e, 2, o.b, 1);
+                    defOf(&e, o.a, 1);
+                    e.pure = true;
                     break;
                 case Op::RET:
                     if (fn.retType != ScriptModuleBuilder::VOID && fn.retType < types.size()) { useOf(&e, 0, o.a, slotsOf(types[fn.retType].size)); }
@@ -1169,6 +1209,8 @@ namespace yr {
                                 break;
                             case Op::PGET: case Op::PHAS: case Op::PATTACH: case Op::PREMOVE: need = entitySlots; break;
                             case Op::PCHECK: case Op::JT: case Op::JF: break;   // 값만 봄
+                            case Op::JLT_I32: case Op::JLE_I32: case Op::JEQ_I32: case Op::JNE_I32: case Op::JLTI_I32: case Op::JLEI_I32:
+                            case Op::JGTI_I32: case Op::JGEI_I32: case Op::JEQI_I32: case Op::JNEI_I32: break;
                             case Op::PADD:
                                 if (count < 8) { ptrs[count++] = Ptr{ o.a, p.offset + o.c, j + 1 }; }
                                 else { unknown = true; }
@@ -1209,8 +1251,7 @@ namespace yr {
                         for (uint32_t w = 0; w < words; w++) { out[w] |= in[size_t(i + 1) * words + w]; }
                     }
                     if (e.jump) {
-                        const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
-                        const int64_t t = int64_t(i) + 1 + rel;
+                        const int64_t t = int64_t(i) + 1 + jumpRel(f.code[i]);
                         if (t >= 0 && t <= int64_t(n)) {
                             for (uint32_t w = 0; w < words; w++) { out[w] |= in[size_t(t) * words + w]; }
                         }
@@ -1259,8 +1300,7 @@ namespace yr {
             for (uint32_t i = 0; i < n; i++) {
                 effects.pushBack(effectOf(m, f, f.code[i]));
                 if (effects[i].jump) {
-                    const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
-                    const int64_t t = int64_t(i) + 1 + rel;
+                    const int64_t t = int64_t(i) + 1 + jumpRel(f.code[i]);
                     if (t >= 0 && t <= int64_t(n)) { target[size_t(t)] = 1; }
                 }
             }
@@ -1361,6 +1401,8 @@ namespace yr {
                             case Op::PGET: case Op::PHAS: if (o.b == p.slot) { add(0, 0, entitySlots * 8); } break;
                             case Op::PATTACH: case Op::PREMOVE: if (o.a == p.slot) { add(0, 0, entitySlots * 8); } break;
                             case Op::PCHECK: case Op::JT: case Op::JF: break;   // 값만 봄
+                            case Op::JLT_I32: case Op::JLE_I32: case Op::JEQ_I32: case Op::JNE_I32: case Op::JLTI_I32: case Op::JLEI_I32:
+                            case Op::JGTI_I32: case Op::JGEI_I32: case Op::JEQI_I32: case Op::JNEI_I32: break;
                             case Op::PADD:
                                 if (bornCount < 8) { born[bornCount++] = Ptr{ o.a, p.offset + o.c }; }
                                 else { escape = true; }
@@ -1368,7 +1410,7 @@ namespace yr {
                             default: escape = true; break;
                         }
                         if (escape) { break; }
-                        if (picks == 0 && op != Op::PADD && op != Op::PCHECK && op != Op::JT && op != Op::JF) { escape = true; }   // 다른 자리 쓰임
+                        if (picks == 0 && op != Op::PADD && op != Op::PCHECK && !isJump(o.op)) { escape = true; }   // 다른 자리 쓰임
                         for (uint32_t c = 0; c < picks && !escape; c++) {
                             if (bytes[c] == 0 || recCount == 32) {
                                 escape = true;
@@ -1487,7 +1529,7 @@ namespace yr {
                 // 효과·점프 도착 자리·포인터 쓰임
                 ScriptOptimizer::analyze(m_, f, widest, words, &effects, &target, &liveOut, &in, &pinnedAll, &memx);
                 bool changed = false;
-                for (int pass = 0; pass < 3; pass++) {
+                for (int pass = 0; pass < 4; pass++) {
                     if (pass > 0) { ScriptOptimizer::liveness(f, effects, words, &liveOut, &in); }
                     bool step = false;
                     if (pass == 0) {
@@ -1564,7 +1606,7 @@ namespace yr {
                             }
                         }
                     }
-                    else {
+                    else if (pass == 2) {
                         // 죽은 쓰기(칸만 쓰는 명령의 결과를 아무도 안 읽음)·제자리 MOV
                         for (uint32_t i = 0; i < n; i++) {
                             const OpEffect& e = effects[i];
@@ -1584,6 +1626,120 @@ namespace yr {
                             step = true;
                         }
                     }
+                    else {
+                        // 합친 명령(spec-57 JO3): [LOADI k] + 비교 + JT/JF → J*_I32 / J*I_I32, LOADI k + ADD/SUB → ADDI_I32.
+                        // 합친 명령은 마지막 명령(점프·덧셈) 자리에 앉고 앞 것은 빈 명령 — 사이에 빈 명령만 있고 도착 자리가 없을 때,
+                        // 중간 칸(비교 결과·k)이 그 뒤 죽고 막히지 않았을 때, 즉치·거리가 16비트에 들 때.
+                        const auto prevOf = [&](uint32_t at, uint32_t* out) {
+                            // at 앞의 빈 명령이 아닌 명령(사이 자리·at 에 도착 없음)
+                            if (target[at]) { return false; }
+                            for (uint32_t q = at; q-- > 0;) {
+                                if (Op(f.code[q].op) != Op::NOP) {
+                                    *out = q;
+                                    return true;
+                                }
+                                if (target[q]) { return false; }
+                            }
+                            return false;
+                        };
+                        const auto fits16 = [](int64_t v) { return v >= -32768 && v <= 32767; };
+                        for (uint32_t j = 0; j < n; j++) {
+                            ScriptOp& jo = f.code[j];
+                            const Op jop = Op(jo.op);
+                            if (jop == Op::JT || jop == Op::JF) {
+                                uint32_t ci = 0;
+                                if (!prevOf(j, &ci)) { continue; }
+                                const ScriptOp cm = f.code[ci];
+                                const Op cop = Op(cm.op);
+                                if (cop != Op::LT_I32 && cop != Op::LE_I32 && cop != Op::EQ_I32 && cop != Op::NE_I32) { continue; }
+                                if (cm.a != jo.a || cm.a >= frame || pinnedAt(cm.a, ci, j) || bitAt(liveOut.data() + size_t(j) * words, cm.a)) { continue; }
+                                const int64_t rel = jumpRel(jo);
+                                if (!fits16(rel)) { continue; }
+                                const bool onTrue = jop == Op::JT;
+                                // 즉치 꼴: 바로 앞 LOADI k 가 피연산자 하나이고 비교 뒤 죽음
+                                uint32_t qi = 0;
+                                bool imm = false;
+                                int32_t kv = 0;
+                                bool kRight = false;
+                                if (cm.b != cm.c && prevOf(ci, &qi) && Op(f.code[qi].op) == Op::LOADI) {
+                                    const ScriptOp q = f.code[qi];
+                                    kv = int32_t(uint32_t(q.b) | (uint32_t(q.c) << 16));
+                                    if ((q.a == cm.b || q.a == cm.c) && q.a < frame && fits16(kv) && !pinnedAt(q.a, qi, j) &&
+                                        !bitAt(liveOut.data() + size_t(ci) * words, q.a)) {
+                                        imm = true;
+                                        kRight = q.a == cm.c;
+                                    }
+                                }
+                                ScriptOp nj;
+                                if (imm) {
+                                    // r ? k (kRight) 또는 k ? r
+                                    Op op = Op::NOP;
+                                    if (cop == Op::LT_I32) { op = kRight ? (onTrue ? Op::JLTI_I32 : Op::JGEI_I32) : (onTrue ? Op::JGTI_I32 : Op::JLEI_I32); }
+                                    else if (cop == Op::LE_I32) { op = kRight ? (onTrue ? Op::JLEI_I32 : Op::JGTI_I32) : (onTrue ? Op::JGEI_I32 : Op::JLTI_I32); }
+                                    else if (cop == Op::EQ_I32) { op = onTrue ? Op::JEQI_I32 : Op::JNEI_I32; }
+                                    else { op = onTrue ? Op::JNEI_I32 : Op::JEQI_I32; }
+                                    nj.op = uint16_t(op);
+                                    nj.a = kRight ? cm.b : cm.c;
+                                    nj.b = uint16_t(int16_t(kv));
+                                }
+                                else {
+                                    // !(x < y) == y <= x, !(x <= y) == y < x (정수라 뒤집어도 같음)
+                                    Op op = Op::NOP;
+                                    uint16_t x = cm.b, y = cm.c;
+                                    if (cop == Op::LT_I32) {
+                                        op = onTrue ? Op::JLT_I32 : Op::JLE_I32;
+                                        if (!onTrue) { x = cm.c; y = cm.b; }
+                                    }
+                                    else if (cop == Op::LE_I32) {
+                                        op = onTrue ? Op::JLE_I32 : Op::JLT_I32;
+                                        if (!onTrue) { x = cm.c; y = cm.b; }
+                                    }
+                                    else if (cop == Op::EQ_I32) { op = onTrue ? Op::JEQ_I32 : Op::JNE_I32; }
+                                    else { op = onTrue ? Op::JNE_I32 : Op::JEQ_I32; }
+                                    nj.op = uint16_t(op);
+                                    nj.a = x;
+                                    nj.b = y;
+                                }
+                                nj.c = uint16_t(int16_t(rel));
+                                jo = nj;
+                                effects[j] = ScriptOptimizer::effectOf(m_, f, jo);
+                                f.code[ci] = ScriptOp();
+                                effects[ci] = OpEffect();
+                                effects[ci].pure = true;
+                                if (imm) {
+                                    f.code[qi] = ScriptOp();
+                                    effects[qi] = OpEffect();
+                                    effects[qi].pure = true;
+                                }
+                                step = true;
+                            }
+                            else if (jop == Op::ADD_I32 || jop == Op::SUB_I32) {
+                                uint32_t qi = 0;
+                                if (!prevOf(j, &qi) || Op(f.code[qi].op) != Op::LOADI) { continue; }
+                                const ScriptOp q = f.code[qi];
+                                const uint16_t k = q.a;
+                                if (jo.b == jo.c || k >= frame || pinnedAt(k, qi, j)) { continue; }
+                                if (jop == Op::SUB_I32 && jo.c != k) { continue; }
+                                if (jop == Op::ADD_I32 && jo.b != k && jo.c != k) { continue; }
+                                int64_t v = int32_t(uint32_t(q.b) | (uint32_t(q.c) << 16));
+                                if (jop == Op::SUB_I32) { v = -v; }
+                                if (!fits16(v)) { continue; }
+                                // k 가 뒤에서 읽히면 안 됨(덧셈이 k 를 다시 쓰면 그 값은 새 값)
+                                if (jo.a != k && bitAt(liveOut.data() + size_t(j) * words, k)) { continue; }
+                                ScriptOp na;
+                                na.op = uint16_t(Op::ADDI_I32);
+                                na.a = jo.a;
+                                na.b = jo.b == k ? jo.c : jo.b;
+                                na.c = uint16_t(int16_t(v));
+                                jo = na;
+                                effects[j] = ScriptOptimizer::effectOf(m_, f, jo);
+                                f.code[qi] = ScriptOp();
+                                effects[qi] = OpEffect();
+                                effects[qi].pure = true;
+                                step = true;
+                            }
+                        }
+                    }
                     changed = changed || step;
                 }
                 if (!changed) { break; }
@@ -1601,14 +1757,10 @@ namespace yr {
                 for (uint32_t i = 0; i < n; i++) {
                     ScriptOp o = f.code[i];
                     if (Op(o.op) == Op::NOP) { continue; }
-                    if (Op(o.op) == Op::JMP || Op(o.op) == Op::JT || Op(o.op) == Op::JF) {
-                        const int32_t rel = int32_t(uint32_t(o.b) | (uint32_t(o.c) << 16));
-                        const int64_t t = int64_t(i) + 1 + rel;
-                        if (t >= 0 && t <= int64_t(n)) {
-                            const uint32_t nrel = uint32_t(int32_t(map[size_t(t)]) - int32_t(map[i] + 1));
-                            o.b = uint16_t(nrel);
-                            o.c = uint16_t(nrel >> 16);
-                        }
+                    if (isJump(o.op)) {
+                        const int64_t t = int64_t(i) + 1 + jumpRel(o);
+                        // 빈 명령만 빠지므로 거리는 줄기만 함 — 짧은 점프에도 듦
+                        if (t >= 0 && t <= int64_t(n)) { setJumpRel(&o, int64_t(map[size_t(t)]) - int64_t(map[i] + 1)); }
                     }
                     code.pushBack(o);
                 }
@@ -1656,8 +1808,7 @@ namespace yr {
                 bool moved = false;
                 for (uint32_t j = 0; j < n && !moved; j++) {
                     if (!effects[j].jump) { continue; }
-                    const int32_t relJ = int32_t(uint32_t(f.code[j].b) | (uint32_t(f.code[j].c) << 16));
-                    const int64_t tt = int64_t(j) + 1 + relJ;
+                    const int64_t tt = int64_t(j) + 1 + jumpRel(f.code[j]);
                     if (tt < 0 || tt > int64_t(j)) { continue; }
                     const uint32_t t = uint32_t(tt);
                     // 몸: 읽기·점프·순수만, 밖에서 몸 가운데로 들어오는 점프 없음
@@ -1667,14 +1818,15 @@ namespace yr {
                             case Op::LD_I8: case Op::LD_U8: case Op::LD_I16: case Op::LD_U16: case Op::LD_32: case Op::LD_64: case Op::LDB:
                             case Op::NFIELD: case Op::PGET: case Op::PHAS: case Op::STR_LEN: case Op::STR_EQ: case Op::PCHECK:
                             case Op::JMP: case Op::JT: case Op::JF: case Op::RET:
+                            case Op::JLT_I32: case Op::JLE_I32: case Op::JEQ_I32: case Op::JNE_I32: case Op::JLTI_I32: case Op::JLEI_I32:
+                            case Op::JGTI_I32: case Op::JGEI_I32: case Op::JEQI_I32: case Op::JNEI_I32:
                                 break;
                             default: clean = effects[k].pure; break;
                         }
                     }
                     for (uint32_t k = 0; clean && k < n; k++) {
                         if (!effects[k].jump || (k >= t && k <= j)) { continue; }
-                        const int32_t rel = int32_t(uint32_t(f.code[k].b) | (uint32_t(f.code[k].c) << 16));
-                        const int64_t tk = int64_t(k) + 1 + rel;
+                        const int64_t tk = int64_t(k) + 1 + jumpRel(f.code[k]);
                         if (tk > int64_t(t) && tk <= int64_t(j)) { clean = false; }
                     }
                     if (!clean) { continue; }
@@ -1693,6 +1845,15 @@ namespace yr {
                             for (uint32_t k = t; ok && k <= j; k++) {
                                 ok = !overlaps(effects[k].def, e.uses[u]) && !overlaps(effects[k].def2, e.uses[u]) && !overlaps(effects[k].clobber, e.uses[u]);
                             }
+                        }
+                        // 옮기면 늘어나는 짧은 점프 거리가 16비트에 드는지
+                        for (uint32_t k = 0; ok && k < n; k++) {
+                            if (!isShortJump(f.code[k].op)) { continue; }
+                            const int64_t tk = int64_t(k) + 1 + jumpRel(f.code[k]);
+                            const bool inside = k >= t && k <= j;
+                            const int64_t nt = tk == int64_t(t) ? (inside ? t + 1 : t) : (tk > int64_t(t) && tk <= int64_t(i) ? tk + 1 : tk);
+                            const int64_t nk = k >= t && k < i ? k + 1 : k;
+                            ok = nt - (nk + 1) >= -32768 && nt - (nk + 1) <= 32767;
                         }
                         if (!ok) { continue; }
                         // 쓰는 칸: 몸에서 i 만 쓰고 t 에서 살아 있지 않으면 그대로
@@ -1749,17 +1910,13 @@ namespace yr {
                         }
                         // i 를 t 로: [t, i) 는 한 칸 뒤로. 점프는 옛 자리로 셈 — t 로 가는 몸 안 점프는 t + 1, 밖은 t, (t, i] 는 + 1
                         for (uint32_t k = 0; k < n; k++) {
-                            const Op kop = Op(f.code[k].op);
-                            if (kop != Op::JMP && kop != Op::JT && kop != Op::JF) { continue; }
-                            const int32_t rel = int32_t(uint32_t(f.code[k].b) | (uint32_t(f.code[k].c) << 16));
-                            const int64_t tk = int64_t(k) + 1 + rel;
+                            if (!isJump(f.code[k].op)) { continue; }
+                            const int64_t tk = int64_t(k) + 1 + jumpRel(f.code[k]);
                             if (tk < 0 || tk > int64_t(n)) { continue; }
                             const bool inside = k >= t && k <= j;
                             const int64_t nt = tk == int64_t(t) ? (inside ? t + 1 : t) : (tk > int64_t(t) && tk <= int64_t(i) ? tk + 1 : tk);
                             const int64_t nk = k >= t && k < i ? k + 1 : k;
-                            const uint32_t nrel = uint32_t(int32_t(nt - (nk + 1)));
-                            f.code[k].b = uint16_t(nrel);
-                            f.code[k].c = uint16_t(nrel >> 16);
+                            setJumpRel(&f.code[k], nt - (nk + 1));   // 들어가는지는 앞에서 봄
                         }
                         // 줄: pc 마다 줄로 펴서 같이 옮기고(옮긴 명령은 t 의 줄) 다시 묶음
                         Array<uint32_t> lineAt;
@@ -1875,6 +2032,17 @@ namespace yr {
                     case Op::STR_LEN: ok = in(o.a, 1) && in(o.b, 1); break;
                     case Op::JMP: ok = target >= 0 && target < int64_t(size); break;
                     case Op::JT: case Op::JF: ok = in(o.a, 1) && target >= 0 && target < int64_t(size); break;
+                    case Op::JLT_I32: case Op::JLE_I32: case Op::JEQ_I32: case Op::JNE_I32: {
+                        const int64_t t2 = int64_t(pc) + 1 + int16_t(o.c);
+                        ok = in(o.a, 1) && in(o.b, 1) && t2 >= 0 && t2 < int64_t(size);
+                        break;
+                    }
+                    case Op::JLTI_I32: case Op::JLEI_I32: case Op::JGTI_I32: case Op::JGEI_I32: case Op::JEQI_I32: case Op::JNEI_I32: {
+                        const int64_t t2 = int64_t(pc) + 1 + int16_t(o.c);
+                        ok = in(o.a, 1) && t2 >= 0 && t2 < int64_t(size);
+                        break;
+                    }
+                    case Op::ADDI_I32: ok = in(o.a, 1) && in(o.b, 1); break;
                     case Op::CALL: {
                         if (o.b >= funcCount) {
                             ok = false;
@@ -1980,6 +2148,7 @@ namespace yr {
             "ADDR", "PADD", "LD_I8", "LD_U8", "LD_I16", "LD_U16", "LD_32", "LD_64", "ST_8", "ST_16", "ST_32", "ST_64", "LDB", "STB",
             "VCONSTRUCT", "VCOPY", "VMOVE", "VCOPY_ASSIGN", "VMOVE_ASSIGN", "VDESTROY", "STR_K", "STR_CAT", "STR_EQ", "STR_LEN", "JMP",
             "JT", "JF", "CALL", "RET", "NCALL", "NFIELD", "PCHECK", "PGET", "PHAS", "PATTACH", "PREMOVE",
+            "JLT_I32", "JLE_I32", "JEQ_I32", "JNE_I32", "JLTI_I32", "JLEI_I32", "JGTI_I32", "JGEI_I32", "JEQI_I32", "JNEI_I32", "ADDI_I32",
         };
         static_assert(sizeof(OP_NAMES) / sizeof(OP_NAMES[0]) == size_t(Op::COUNT_), "OP_NAMES must follow ScriptOpcode");
     }
@@ -2422,6 +2591,26 @@ namespace yr {
                     }
                     break;
                 }
+#define YR_JUMP_IF(COND) \
+                    if (COND) { \
+                        const int32_t rel = int32_t(int16_t(ins.c)); \
+                        if (rel < 0) { YR_COUNT_STEP(); } \
+                        pc = uint32_t(int32_t(pc) + 1 + rel); \
+                        continue; \
+                    } \
+                    break;
+                case Op::JLT_I32: YR_JUMP_IF(rdI32(fp, ins.a) < rdI32(fp, ins.b))
+                case Op::JLE_I32: YR_JUMP_IF(rdI32(fp, ins.a) <= rdI32(fp, ins.b))
+                case Op::JEQ_I32: YR_JUMP_IF(rdU32(fp, ins.a) == rdU32(fp, ins.b))
+                case Op::JNE_I32: YR_JUMP_IF(rdU32(fp, ins.a) != rdU32(fp, ins.b))
+                case Op::JLTI_I32: YR_JUMP_IF(rdI32(fp, ins.a) < int32_t(int16_t(ins.b)))
+                case Op::JLEI_I32: YR_JUMP_IF(rdI32(fp, ins.a) <= int32_t(int16_t(ins.b)))
+                case Op::JGTI_I32: YR_JUMP_IF(rdI32(fp, ins.a) > int32_t(int16_t(ins.b)))
+                case Op::JGEI_I32: YR_JUMP_IF(rdI32(fp, ins.a) >= int32_t(int16_t(ins.b)))
+                case Op::JEQI_I32: YR_JUMP_IF(rdI32(fp, ins.a) == int32_t(int16_t(ins.b)))
+                case Op::JNEI_I32: YR_JUMP_IF(rdI32(fp, ins.a) != int32_t(int16_t(ins.b)))
+#undef YR_JUMP_IF
+                case Op::ADDI_I32: wrU32(fp, ins.a, rdU32(fp, ins.b) + uint32_t(int32_t(int16_t(ins.c)))); break;
                 case Op::CALL: {
                     YR_COUNT_STEP();
                     const ScriptModule::Function& callee = m.functions_[ins.b];

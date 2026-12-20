@@ -162,6 +162,14 @@ namespace yr {
         /// 부품 표 c 의 부품을 Entity *p[a] 에 붙임(있으면 그대로 — 빈 엔티티·죽은 부품이면 아무것도 안 함) / 뗌(없으면 아무것도 안 함). JR5b-2.
         PATTACH, PREMOVE,
 
+        // 합친 명령(spec-57 JO3 — 최적화 패스가 짓습니다). 거리 c 는 다음 명령에서 잰 부호 있는 16비트, 뒤로 가면 단계 하나.
+        /// s[a] ? s[b](i32 부호 있게) 가 참이면 점프 c
+        JLT_I32, JLE_I32, JEQ_I32, JNE_I32,
+        /// s[a] ? b(부호 있는 16비트 즉치) 가 참이면 점프 c
+        JLTI_I32, JLEI_I32, JGTI_I32, JGEI_I32, JEQI_I32, JNEI_I32,
+        /// s[a] = s[b] + c(부호 있는 16비트 즉치, 2^32 로 감김)
+        ADDI_I32,
+
         COUNT_,
     };
 

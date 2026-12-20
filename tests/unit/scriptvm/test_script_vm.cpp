@@ -2029,14 +2029,17 @@ static void testHoist() {
         buildHoistCase(kind, false, &plain, &fp);
         buildHoistCase(kind, true, &opt, &fo);
         if (kind == 0) {
-            // 루프 앞: LD_32 새 칸(9) ← p[1], LOADI 5 ← 1 — 그다음 머리 LT
+            // 루프 앞: LD_32 5 ← p[1], 그다음 머리. JO3 부터 i += 1 이 ADDI_I32 3 3 1 로 합쳐져 칸 5 를 몸에서 한 번만 써서 이름을
+            // 안 바꿈(JO2b 는 새 칸 9), 머리 LT + JF 는 JLE_I32 1 3
             Array<uint8_t> bytes;
             CHECK(opt.save(&bytes));
-            ScriptOp want[3];
-            want[0].op = uint16_t(Op::LD_32); want[0].a = 9; want[0].b = 0; want[0].c = 4;
-            want[1].op = uint16_t(Op::LOADI); want[1].a = 5; want[1].b = 1; want[1].c = 0;
-            want[2].op = uint16_t(Op::LT_I32); want[2].a = 4; want[2].b = 3; want[2].c = 1;
-            CHECK(hasOps(bytes, want, 3));
+            ScriptOp want[2];
+            want[0].op = uint16_t(Op::LD_32); want[0].a = 5; want[0].b = 0; want[0].c = 4;
+            want[1].op = uint16_t(Op::JLE_I32); want[1].a = 1; want[1].b = 3; want[1].c = 3;
+            CHECK(hasOps(bytes, want, 2));
+            ScriptOp inc;
+            inc.op = uint16_t(Op::ADDI_I32); inc.a = 3; inc.b = 3; inc.c = 1;
+            CHECK(hasOps(bytes, &inc, 1));
         }
         for (int32_t n = 0; n <= 12; ++n) {
             int32_t cellsP[2] = { 3, 5 }, cellsO[2] = { 3, 5 };
@@ -2191,6 +2194,165 @@ static void testPinRanges() {
     setLogSink(prev, prevUser);
 }
 
+// ---------------------------------------------------------------- 합친 명령(spec-57 JO3)
+
+/// (x, y) → 점프했으면 1 아니면 0. op 이 즉치 꼴이면 y 대신 imm.
+static uint32_t fusedJumpFn(B& b, uint32_t file, Op op, bool immForm, int16_t imm) {
+    const uint32_t f = b.function("fj", file, 2, 3, B::I32);
+    b.emit(f, op, 0, immForm ? uint16_t(imm) : 1, 2, 1);   // 맞으면 LOADI 2 1 로
+    b.emitImm(f, Op::LOADI, 2, 0, 2);
+    b.emit(f, Op::RET, 2, 0, 0, 2);
+    b.emitImm(f, Op::LOADI, 2, 1, 3);
+    b.emit(f, Op::RET, 2, 0, 0, 3);
+    return f;
+}
+
+static void testFusedOps() {
+    std::printf("  fused ops\n");
+    const Op regOps[4] = { Op::JLT_I32, Op::JLE_I32, Op::JEQ_I32, Op::JNE_I32 };
+    const Op immOps[6] = { Op::JLTI_I32, Op::JLEI_I32, Op::JGTI_I32, Op::JGEI_I32, Op::JEQI_I32, Op::JNEI_I32 };
+    const int16_t imms[] = { -32768, -32767, -2, -1, 0, 1, 2, 7, 32766, 32767 };
+    const int nImm = int(sizeof(imms) / sizeof(imms[0]));
+    const int32_t xs[] = { INT32_MIN, INT32_MIN + 1, -32769, -32768, -32767, -2, -1, 0, 1, 2, 7, 32766, 32767, 32768, INT32_MAX - 1, INT32_MAX };
+    const int nX = int(sizeof(xs) / sizeof(xs[0]));
+    B b;
+    const uint32_t file = b.file("fused.yrs");
+    uint32_t regF[4], immF[6][16], addF[16];
+    for (int o = 0; o < 4; ++o) { regF[o] = fusedJumpFn(b, file, regOps[o], false, 0); }
+    for (int o = 0; o < 6; ++o) {
+        for (int k = 0; k < nImm; ++k) { immF[o][k] = fusedJumpFn(b, file, immOps[o], true, imms[k]); }
+    }
+    for (int k = 0; k < nImm; ++k) {
+        addF[k] = b.function("addi", file, 1, 2, B::I32);
+        b.emit(addF[k], Op::ADDI_I32, 1, 0, uint16_t(imms[k]), 1);
+        b.emit(addF[k], Op::RET, 1, 0, 0, 1);
+    }
+    // 뒤로 가는 합친 점프: i = 0; do { i += 1 } while (i < 100) — 단계 99
+    const uint32_t loop = b.function("floop", file, 0, 2, B::I32);
+    b.emitImm(loop, Op::LOADI, 0, 0, 10);
+    const uint32_t top = b.emit(loop, Op::ADDI_I32, 0, 0, 1, 11);
+    const uint32_t back = b.emit(loop, Op::JLTI_I32, 0, 100, 0, 12);
+    b.patchJump(loop, back, top);
+    b.emit(loop, Op::RET, 0, 0, 0, 13);
+    ScriptModule m;
+    CHECK(build(b, &m));
+    ScriptVm vm(4096);
+    for (int i = 0; i < nX; ++i) {
+        for (int j = 0; j < nX; ++j) {
+            const int32_t x = xs[i], y = xs[j];
+            const bool want[4] = { x < y, x <= y, x == y, x != y };
+            for (int o = 0; o < 4; ++o) {
+                uint64_t args[2] = { uint32_t(x), uint32_t(y) };
+                int32_t r = -1;
+                CHECK(vm.call(m, regF[o], args, 16, &r, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+                CHECK(r == (want[o] ? 1 : 0));
+            }
+        }
+        for (int k = 0; k < nImm; ++k) {
+            const int32_t x = xs[i], y = imms[k];
+            const bool want[6] = { x < y, x <= y, x > y, x >= y, x == y, x != y };
+            for (int o = 0; o < 6; ++o) {
+                uint64_t args[2] = { uint32_t(x), 0x5555 };
+                int32_t r = -1;
+                CHECK(vm.call(m, immF[o][k], args, 16, &r, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+                CHECK(r == (want[o] ? 1 : 0));
+            }
+            uint64_t arg = uint32_t(x);
+            uint32_t r = 0;
+            CHECK(vm.call(m, addF[k], &arg, 8, &r, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            CHECK(r == uint32_t(x) + uint32_t(int32_t(y)));
+        }
+    }
+    int32_t r = 0;
+    CHECK(vm.call(m, loop, nullptr, 0, &r, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+    CHECK(r == 100 && vm.lastSteps() == 99);
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+    ScriptLimits lim;
+    lim.steps = 10;
+    CHECK(vm.call(m, loop, nullptr, 0, &r, lim, nullptr) == ScriptStatus::STEP_LIMIT);
+    CHECK(vm.lastSteps() == 11);
+    CHECK(contains(vm.lastReport(), "at floop (fused.yrs:12)"));
+    setLogSink(prev, prevUser);
+    // 검사 거부: 프레임 밖 칸·범위 밖 점프
+    for (int bad = 0; bad < 4; ++bad) {
+        B bb;
+        const uint32_t fb = bb.function("bad", bb.file("bad.yrs"), 0, 2, B::VOID);
+        if (bad == 0) { bb.emit(fb, Op::JLT_I32, 0, 2, 0, 1); }        // b 가 프레임 밖
+        if (bad == 1) { bb.emit(fb, Op::JGEI_I32, 2, 0, 0, 1); }       // a 가 프레임 밖
+        if (bad == 2) { bb.emit(fb, Op::JNE_I32, 0, 1, 5, 1); }        // 점프가 끝 밖
+        if (bad == 3) { bb.emit(fb, Op::ADDI_I32, 2, 0, 1, 1); }       // a 가 프레임 밖
+        bb.emit(fb, Op::RET, 0, 0, 0, 1);
+        ScriptModule mb;
+        String err;
+        CHECK(!bb.finish(&mb, &err));
+        CHECK(contains(err, "bad operands"));
+    }
+}
+
+/// 합치기 꼴: f(n) = (n < 2 ? 10 : 20) + (n - 3) + 1. live 면 비교 결과가 뒤에서 읽혀 합치면 안 됨(결과에 bool 을 더함).
+static void buildFuseCase(bool live, bool optimize, ScriptModule* m, uint32_t* fnOut) {
+    B b;
+    const uint32_t file = b.file("fuse.yrs");
+    const uint32_t f = b.function("fz", file, 1, 8, B::I32);
+    b.emitImm(f, Op::LOADI, 1, 2, 1);
+    b.emit(f, Op::LT_I32, 2, 0, 1, 1);
+    const uint32_t jf = b.emitImm(f, Op::JF, 2, 0, 1);
+    b.emitImm(f, Op::LOADI, 3, 10, 2);
+    const uint32_t jmp = b.emitImm(f, Op::JMP, 0, 0, 2);
+    const uint32_t other = b.emitImm(f, Op::LOADI, 3, 20, 3);
+    b.patchJump(f, jf, other);
+    const uint32_t join = b.emitImm(f, Op::LOADI, 4, 3, 4);
+    b.patchJump(f, jmp, join);
+    b.emit(f, Op::SUB_I32, 5, 0, 4, 4);          // n - 3
+    b.emit(f, Op::ADD_I32, 3, 3, 5, 4);
+    b.emitImm(f, Op::LOADI, 6, 1, 5);
+    b.emit(f, Op::ADD_I32, 3, 6, 3, 5);          // 1 + …(k 가 왼쪽)
+    if (live) { b.emit(f, Op::ADD_I32, 3, 3, 2, 6); }   // + (n < 2)
+    b.emit(f, Op::RET, 3, 0, 0, 6);
+    if (optimize) { b.optimize(f); }
+    CHECK(build(b, m));
+    *fnOut = f;
+}
+
+static void testFuse() {
+    std::printf("  fuse\n");
+    ScriptVm vm(4096);
+    for (int live = 0; live < 2; ++live) {
+        ScriptModule plain, opt;
+        uint32_t fp = 0, fo = 0;
+        buildFuseCase(live != 0, false, &plain, &fp);
+        buildFuseCase(live != 0, true, &opt, &fo);
+        Array<uint8_t> bytes;
+        CHECK(opt.save(&bytes));
+        ScriptOp j;
+        j.op = uint16_t(Op::JGEI_I32);
+        j.a = 0;
+        j.b = 2;
+        j.c = 2;   // LOADI 3 10; JMP 를 건너
+        ScriptOp sub;
+        sub.op = uint16_t(Op::ADDI_I32);
+        sub.a = 5;
+        sub.b = 0;
+        sub.c = uint16_t(int16_t(-3));
+        ScriptOp inc;
+        inc.op = uint16_t(Op::ADDI_I32);
+        inc.a = 3;
+        inc.b = 3;
+        inc.c = 1;
+        CHECK(hasOps(bytes, &j, 1) == (live == 0));
+        CHECK(hasOps(bytes, &sub, 1));
+        CHECK(hasOps(bytes, &inc, 1));
+        for (int32_t n = -5; n <= 5; ++n) {
+            int32_t rp = -1, ro = -2;
+            CHECK(vm.call(plain, fp, &n, 4, &rp, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            CHECK(vm.call(opt, fo, &n, 4, &ro, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            CHECK(rp == (n < 2 ? 10 : 20) + (n - 3) + 1 + (live && n < 2 ? 1 : 0));
+            CHECK(ro == rp);
+        }
+    }
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -2209,6 +2371,8 @@ int main() {
     testOptimize();
     testHoist();
     testPinRanges();
+    testFusedOps();
+    testFuse();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
