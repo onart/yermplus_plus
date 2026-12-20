@@ -61,7 +61,7 @@ namespace yr {
         if (const Cell* c = owning.find(key)) { return Pointer(owner, *c, this); }
         // Manager::instance() 가 다시 만들어지는 자리: 스케줄러·수거 목록 끝에 오름(이미 있으면 그대로)
         joinManagers();
-        if (!tick && periodMS_ != NEVER && ops_.update) { tick = new Tick(this, periodMS_, priority_); }
+        if (!tick && periodMS_ != NEVER && (ops_.update || ops_.updateAll)) { tick = new Tick(this, periodMS_, priority_); }
 
         uint32_t pos;
         Slot* s;
@@ -235,9 +235,15 @@ namespace yr {
         const size_t n = slots.size();
         ++busy;
         if (ops_.tickBegin) { ops_.tickBegin(ops_.user); }
-        for (size_t i = 0; i < n; ++i) {
-            if (marks && !slots[i].cell) { continue; }
-            ops_.update(ops_.user, valueAt(i), step, slots[i].e);
+        if (ops_.updateAll) {
+            Cursor c(this, n, marks);
+            ops_.updateAll(ops_.user, c, step);
+        }
+        else {
+            for (size_t i = 0; i < n; ++i) {
+                if (marks && !slots[i].cell) { continue; }
+                ops_.update(ops_.user, valueAt(i), step, slots[i].e);
+            }
         }
         if (ops_.tickEnd) { ops_.tickEnd(ops_.user); }
         --busy;

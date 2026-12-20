@@ -233,6 +233,12 @@ static void softUpdate(void* user, void* part, size_t dt, const Entity& e) {
 static void softOnDestroy(void* user, void* part, const Entity& e) {
     onDestroyCommon(static_cast<SoftSide*>(user), static_cast<int*>(part), e);
 }
+/// updateAll(spec-57 JO4b) 꼴: Cursor 로 받은 차례마다 같은 update — Manager 와 맞대면 차례·묘비 건너뛰기·도는 중 붙인 것이 같아야 함.
+static void softUpdateAll(void* user, SoftManager::Cursor& c, size_t dt) {
+    void* part = nullptr;
+    const Entity* e = nullptr;
+    while (c.next(&part, &e)) { onUpdateCommon(static_cast<SoftSide*>(user), static_cast<int*>(part), dt, *e); }
+}
 
 static SoftManager::Ops softOps(SoftSide* side) {
     SoftManager::Ops o;
@@ -271,11 +277,16 @@ static const char* reapName(Reap r) {
 }
 
 template<Reap R>
-static void compareRun(uint64_t seed, int steps) {
+static void compareRun(uint64_t seed, int steps, bool all = false) {
     HardSide<R>* hard = new HardSide<R>;
     SoftSide* soft = new SoftSide;
     g_hard<R> = hard;
-    soft->store = new SoftManager(softOps(soft), 0, 0, R);
+    SoftManager::Ops ops = softOps(soft);
+    if (all) {
+        ops.update = nullptr;
+        ops.updateAll = softUpdateAll;
+    }
+    soft->store = new SoftManager(ops, 0, 0, R);
     CHECK(soft->store->valid());
     Side* sides[2] = { hard, soft };
 
@@ -324,7 +335,7 @@ static void compareRun(uint64_t seed, int steps) {
     // 의미 있는 수열이었는지(옮김·기록이 실제로 일어남)
     CHECK(soft->w.traceLen > 1000);
     if (R == Reap::SwapPop || R == Reap::Compact || R == Reap::MarkCompact) { CHECK(soft->book.moves > 0); }
-    std::printf("  %s: %d steps, trace %d, constructs %d, moves %d\n", reapName(R), steps, soft->w.traceLen,
+    std::printf("  %s%s: %d steps, trace %d, constructs %d, moves %d\n", reapName(R), all ? " updateAll" : "", steps, soft->w.traceLen,
                 soft->book.constructs, soft->book.moves);
 
     // 정리: 모두 죽이고 수거하면 Manager 는 자멸, SoftManager 는 빈 채 남음
@@ -439,6 +450,16 @@ static void tickBookUpdate(void* user, void*, size_t, const Entity&) {
     ++b->updates;
 }
 
+static void tickBookAll(void* user, SoftManager::Cursor& c, size_t) {
+    TickBook* b = static_cast<TickBook*>(user);
+    void* part = nullptr;
+    const Entity* e = nullptr;
+    while (c.next(&part, &e)) {
+        b->order = b->order && b->begins == b->ends + 1 && e->isAlive();
+        ++b->updates;
+    }
+}
+
 static void testTickBeginEnd() {
     TickBook b;
     SoftManager::Ops o;
@@ -459,6 +480,20 @@ static void testTickBeginEnd() {
     CHECK(b.ends == 4);
     CHECK(b.updates == 12);
     CHECK(b.order);
+    {
+        // updateAll: update 대신 한 번, tickBegin·tickEnd 사이에서 엔티티마다 차례
+        TickBook a;
+        SoftManager::Ops oa = o;
+        oa.user = &a;
+        oa.update = nullptr;
+        oa.updateAll = tickBookAll;
+        SoftManager* sa = new SoftManager(oa, 0, 0, Reap::MarkCompact);
+        Entity f1, f2, f3;
+        sa->add(f1); sa->add(f2); sa->add(f3);
+        for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
+        CHECK(a.begins == 3 && a.ends == 3 && a.updates == 9 && a.order);
+        delete sa;
+    }
     // deferred: 잡힌 동안 뗀 것만(SwapPop 은 pending, MarkCompact 는 rebuildList)
     CHECK(!s->deferred());
     s->hold();
@@ -768,6 +803,10 @@ int main() {
         compareRun<Reap::MarkCompact>(seeds[i], 4000);
         compareRun<Reap::MarkOnly>(seeds[i], 4000);
         compareRun<Reap::Compact>(seeds[i], 4000);
+        compareRun<Reap::SwapPop>(seeds[i], 4000, true);
+        compareRun<Reap::MarkCompact>(seeds[i], 4000, true);
+        compareRun<Reap::MarkOnly>(seeds[i], 4000, true);
+        compareRun<Reap::Compact>(seeds[i], 4000, true);
     }
     testPeriods();
     testTickBeginEnd();

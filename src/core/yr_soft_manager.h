@@ -36,6 +36,7 @@ namespace yr {
 
     class SoftManager final : ManagedManager {
     public:
+        class Cursor;
         /// 타입 기술. user 를 모든 함수에 넘깁니다(해석 런타임의 타입 기술 등). size·align·construct·moveConstruct·destroy 는 있어야 하고,
         /// update·onDestroy 는 없으면 nullptr 입니다.
         struct Ops {
@@ -56,6 +57,9 @@ namespace yr {
             /// 저장소 잡기를 update 한 번에 한 번으로 묶음(spec-57 JO1).
             void (*tickBegin)(void* user) = nullptr;
             void (*tickEnd)(void* user) = nullptr;
+            /// 있으면 update 대신 update 한 번에 한 번 불림: c.next 로 update 와 같은 차례·같은 규칙(그 자리에서 묘비를 건너뜀)으로 엔티티를
+            /// 받아 돕니다. tickBegin·tickEnd 는 그 앞·뒤. 해석 런타임이 VM 에 update 한 번에 한 번 들어감(spec-57 JO4b).
+            void (*updateAll)(void* user, Cursor& c, size_t dt) = nullptr;
         };
 
     private:
@@ -71,6 +75,31 @@ namespace yr {
         };
 
     public:
+        /// updateAll 에 넘기는 차례. tickAll 의 루프와 같음 — 루프 앞 원소 수까지(그 동안 붙은 것은 다음 update 부터), 뗀 자리(묘비)는
+        /// 부를 때 건너뜀. updateAll 안에서만 씁니다.
+        class Cursor {
+        public:
+            /// 다음 엔티티의 값 자리와 엔티티(슬롯의 것 — 핸들 복사 없이, update 의 const Entity& 와 같은 수명). 끝이면 false.
+            bool next(void** part, const Entity** e) {
+                while (i_ < n_) {
+                    const size_t i = i_++;
+                    if (marks_ && !m_->slots[i].cell) { continue; }
+                    *part = m_->valueAt(i);
+                    *e = &m_->slots[i].e;
+                    return true;
+                }
+                return false;
+            }
+
+        private:
+            friend class SoftManager;
+            Cursor(SoftManager* m, size_t n, bool marks) : m_(m), n_(n), marks_(marks) {}
+            SoftManager* m_;
+            size_t i_ = 0;
+            size_t n_;
+            bool marks_;
+        };
+
         /// 컴포넌트 참조. Manager::Pointer 와 같음 — 역참조는 tick 스레드에서만, 주소는 다음 dense 변경 전까지.
         /// 저장소가 지워졌으면 빈 것으로 답합니다(지울 때 칸을 모두 무효로 돌림).
         class Pointer {

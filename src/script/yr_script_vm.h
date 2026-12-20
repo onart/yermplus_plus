@@ -510,6 +510,10 @@ namespace yr {
     const char* scriptOpcodeName(ScriptOpcode op);
 #endif
 
+    /// ScriptVm::callEach 의 차례(spec-57 JO4b): 앞 부름의 뒤처리를 하고, 다음 부름의 인자를 args(8칸 = 64 바이트까지)에 채워
+    /// argBytes 에 적습니다. 끝이면 false. 부르는 동안 VM 은 부름 중이 아니라(busy false) 안에서 다른 call 을 해도 됩니다.
+    using ScriptNext = bool (*)(void* user, uint64_t* args, uint32_t* argBytes);
+
     class ScriptVm {
     public:
         /// stackBytes 만큼의 스택을 미리 잡습니다(자라지 않음 — 넘으면 STACK_LIMIT).
@@ -524,6 +528,12 @@ namespace yr {
         /// (비싼 타입은 이동 생성 — 부수는 것은 부른 쪽). 실패면 result 는 건드리지 않습니다. budget 은 nullptr 이면 메모리 상한 없음.
         ScriptStatus call(const ScriptModule& module, uint32_t func, const void* args, uint32_t argBytes, void* result,
                           const ScriptLimits& limits, ScriptBudget* budget);
+
+        /// 반환값 없는 함수 func 을 next 가 주는 인자마다 차례로 부릅니다 — VM 에 한 번 들어가 부름마다 프레임만 다시 지음(훅 고정 비용).
+        /// 부름마다 call 과 같음: 단계·시간 상한은 부름마다 새로 세고, 멈추면 그 부름만 풀고(보고·파괴) 그 까닭으로 돌아옵니다.
+        /// 남은 것은 다시 callEach 로 이어 돕니다(next 가 이어 줌). 모두 OK 면 OK.
+        ScriptStatus callEach(const ScriptModule& module, uint32_t func, ScriptNext next, void* user, const ScriptLimits& limits,
+                              ScriptBudget* budget);
 
         void setBreakHook(ScriptBreakHook hook, void* user);
         /// 마지막 중단 보고(까닭·파일:줄·콜 스택). OK 면 그대로 둠.
@@ -549,6 +559,9 @@ namespace yr {
         uint64_t steps_ = 0;
         ScriptBreakHook hook_ = nullptr;
         void* hookUser_ = nullptr;
+        /// callEach 동안만(run 의 바깥 RET 이 다음 부름으로 이어 감).
+        ScriptNext eachNext_ = nullptr;
+        void* eachUser_ = nullptr;
         bool running_ = false;
     };
 

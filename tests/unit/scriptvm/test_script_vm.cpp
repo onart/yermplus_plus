@@ -2353,6 +2353,109 @@ static void testFuse() {
     }
 }
 
+// ---------------------------------------------------------------- callEach(spec-57 JO4b)
+
+struct EachState {
+    ScriptVm* vm = nullptr;
+    const ScriptModule* m = nullptr;
+    uint32_t sum = 0;
+    int idx = 0;
+    int count = 0;
+    int32_t ns[6] = {};
+    int32_t rec[6] = {};
+    int nextCalls = 0;
+    int nested = 0;
+    bool busyInNext = false;
+};
+static bool eachNext(void* user, uint64_t* args, uint32_t* argBytes) {
+    EachState& st = *static_cast<EachState*>(user);
+    st.nextCalls++;
+    st.busyInNext = st.busyInNext || st.vm->busy();
+    // next 안에서 다른 부름(앞 부름의 뒤처리 자리 — 해석 런타임의 onDestroy 훅)
+    int32_t n = 10, r = 0;
+    if (st.vm->call(*st.m, st.sum, &n, 4, &r, ScriptLimits{}, nullptr) == ScriptStatus::OK && r == 55) { st.nested++; }
+    if (st.idx >= st.count) { return false; }
+    const int k = st.idx++;
+    args[0] = 0;
+    void* p = &st.rec[k];
+    std::memcpy(&args[0], &p, sizeof(p));
+    args[1] = uint32_t(st.ns[k]);
+    *argBytes = 16;
+    return true;
+}
+
+static void testCallEach() {
+    std::printf("  callEach\n");
+    B b;
+    const uint32_t file = b.file("each.yrs");
+    const uint16_t T = b.nativeType("Tracked", sizeof(Tracked), alignof(Tracked), &TRACKED_OPS, nullptr);
+    // work(p, n): Tracked 하나 쥐고 i 를 n 까지 세며(뒤로 가는 점프 n - 1 번), *p = n.
+    const uint32_t work = b.function("work", file, 2, 6, B::VOID);
+    b.emit(work, Op::ADDR, 4, 2, 0, 1);                   // 0
+    b.emit(work, Op::VCONSTRUCT, 4, 0, T, 1);             // 1
+    b.emitImm(work, Op::LOADI, 5, 0, 2);                  // 2
+    const uint32_t top = b.emit(work, Op::ADDI_I32, 5, 5, 1, 3);   // 3
+    const uint32_t back = b.emit(work, Op::JLT_I32, 5, 1, 0, 4);   // 4
+    b.patchJump(work, back, top);
+    b.emit(work, Op::ST_32, 0, 1, 0, 5);                  // 5
+    b.emit(work, Op::VDESTROY, 4, 0, T, 6);               // 6
+    b.emit(work, Op::RET, 0, 0, 0, 6);                    // 7
+    b.live(work, 2, T, 2, 6);
+    const uint32_t sum = sumFn(b, file);
+    const uint32_t ret = b.function("ret", file, 0, 1, B::I32);
+    b.emit(ret, Op::RET, 0, 0, 0, 9);
+    ScriptModule m;
+    CHECK(build(b, &m));
+    ScriptVm vm(4096);
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+    ScriptLimits lim;
+    lim.steps = 5;
+
+    // 다섯 부름 각 단계 2 — 합은 상한을 넘지만 부름마다 새로 셈
+    EachState a;
+    a.vm = &vm;
+    a.m = &m;
+    a.sum = sum;
+    a.count = 5;
+    for (int k = 0; k < 5; ++k) { a.ns[k] = 3; }
+    resetEvents();
+    CHECK(vm.callEach(m, work, eachNext, &a, lim, nullptr) == ScriptStatus::OK);
+    CHECK(a.nextCalls == 6 && a.nested == 6 && !a.busyInNext && !vm.busy());
+    for (int k = 0; k < 5; ++k) { CHECK(a.rec[k] == 3); }
+    CHECK(g_live == 0 && g_nextId == 6);
+    // (lastSteps 는 마지막 next 안의 sum 부름 것 — 부름마다 새로 셈)
+
+    // 가운데(셋째) 부름이 상한에 걸림: 그 부름만 풀리고(보고·파괴) 돌아옴, 다시 부르면 넷째부터 이어 감
+    EachState c;
+    c.vm = &vm;
+    c.m = &m;
+    c.sum = sum;
+    c.count = 5;
+    const int32_t ns[5] = { 3, 4, 100, 2, 5 };
+    for (int k = 0; k < 5; ++k) { c.ns[k] = ns[k]; }
+    resetEvents();
+    CHECK(vm.callEach(m, work, eachNext, &c, lim, nullptr) == ScriptStatus::STEP_LIMIT);
+    CHECK(c.idx == 3 && c.rec[0] == 3 && c.rec[1] == 4 && c.rec[2] == 0);
+    CHECK(vm.lastSteps() == 6);
+    CHECK(contains(vm.lastReport(), "step limit") && contains(vm.lastReport(), "at work (each.yrs:4)"));
+    CHECK(g_live == 0 && g_nextId == 4);
+    CHECK(!vm.busy());
+    CHECK(vm.callEach(m, work, eachNext, &c, lim, nullptr) == ScriptStatus::OK);
+    CHECK(c.rec[3] == 2 && c.rec[4] == 5 && c.idx == 5);
+    CHECK(g_live == 0 && g_nextId == 6);
+
+    // 빈 차례·반환값 있는 함수·부름 중
+    EachState e;
+    e.vm = &vm;
+    e.m = &m;
+    e.sum = sum;
+    CHECK(vm.callEach(m, work, eachNext, &e, lim, nullptr) == ScriptStatus::OK && e.nextCalls == 1);
+    CHECK(vm.callEach(m, ret, eachNext, &e, lim, nullptr) == ScriptStatus::BAD_CALL);
+    CHECK(vm.callEach(m, work, nullptr, &e, lim, nullptr) == ScriptStatus::BAD_CALL);
+    setLogSink(prev, prevUser);
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -2373,6 +2476,7 @@ int main() {
     testPinRanges();
     testFusedOps();
     testFuse();
+    testCallEach();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

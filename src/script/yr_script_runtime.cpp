@@ -117,6 +117,25 @@ namespace yr {
         }
         void runHook(Store* s, uint32_t func, void* part, const float* dt, const Entity& e);
 
+        /// 훅 하나 뒤(callHook·callEach 의 엔티티 사이): 훅 안에서 뗀 부품의 onDestroy — 값은 잡혀 있어 아직 그 자리, 그 훅이 또 떼면
+        /// 뒤에 붙음. update 한 번 안(held)이면 미룬 일이 있는 저장소만 놓았다 다시 잡음 — 훅마다 잡고 놓던 때와 같은 자리에서 치워짐.
+        void afterHook(ScriptUnit& u, bool held) {
+            Array<UniquePtr<ScriptRuntimeAccess::Pending>>& pending = ScriptRuntimeAccess::pending(u);
+            for (size_t k = 0; k < pending.size(); k++) {
+                ScriptRuntimeAccess::Pending& p = *pending[k];
+                const uint32_t f = p.store->module->partInfo(p.store->index).onDestroy;
+                if (f != ~0u && !u.demoted()) { runHook(p.store, f, p.part, nullptr, p.e); }
+            }
+            pending.clear();
+            if (!held) { return; }
+            for (SoftManager* m : ScriptRuntimeAccess::batchStores(u)) {
+                if (m->deferred()) {
+                    m->release();
+                    m->hold();
+                }
+            }
+        }
+
         /// 훅 하나 부르기: self·(dt)·Entity 포인터 칸. VM 이 비어 있으면(바깥에서 들어옴) 단위의 저장소를 모두 잡고 부른 뒤, 그 사이 뗀
         /// 부품의 onDestroy 를 부르고 놓음. VM 이 부름 중이면 runHook 이 BAD_CALL 로 건너뜀(settle 이 알림).
         /// update 한 번 안(batch — tickBegin 이 이미 잡음)이면 잡기는 건너뛰고, 끝에 미룬 일이 있는 저장소만 놓았다 다시 잡음 — 훅마다
@@ -140,24 +159,9 @@ namespace yr {
             ScriptUnit* const outer = running;
             running = &u;
             runHook(s, func, part, dt, e);
-            // 훅 안에서 뗀 부품의 onDestroy — 값은 잡혀 있어 아직 그 자리. 그 훅이 또 떼면 뒤에 붙음
-            Array<UniquePtr<ScriptRuntimeAccess::Pending>>& pending = ScriptRuntimeAccess::pending(u);
-            for (size_t k = 0; k < pending.size(); k++) {
-                ScriptRuntimeAccess::Pending& p = *pending[k];
-                const uint32_t f = p.store->module->partInfo(p.store->index).onDestroy;
-                if (f != ~0u && !u.demoted()) { runHook(p.store, f, p.part, nullptr, p.e); }
-            }
-            pending.clear();
+            afterHook(u, held);
             running = outer;
-            if (held) {
-                for (SoftManager* m : ScriptRuntimeAccess::batchStores(u)) {
-                    if (m->deferred()) {
-                        m->release();
-                        m->hold();
-                    }
-                }
-                return;
-            }
+            if (held) { return; }
             for (const UniquePtr<Store>& t : stores) {
                 if (t->store) { t->store->release(); }   // 미룬 소멸(MarkCompact 다시 짓기·SwapPop 옮기기)
             }
@@ -200,6 +204,65 @@ namespace yr {
             Store* s = static_cast<Store*>(user);
             const float seconds = float(double(dt) * 1e-9);
             callHook(s, s->module->partInfo(s->index).update, part, &seconds, e);
+        }
+        /// update 한 번을 VM 한 번으로(spec-57 JO4b): callEach 의 next 가 앞 훅의 뒤처리(afterHook)를 하고 다음 엔티티를 줌.
+        struct EachHook {
+            Store* store = nullptr;
+            SoftManager::Cursor* cursor = nullptr;
+            float seconds = 0;
+            uint32_t calls = 0;
+            bool started = false;
+        };
+        bool nextHook(void* user, uint64_t* args, uint32_t* argBytes) {
+            EachHook& h = *static_cast<EachHook*>(user);
+            ScriptUnit& u = *h.store->unit;
+            if (h.started) { afterHook(u, true); }
+            if (u.demoted()) { return false; }
+            void* part = nullptr;
+            const Entity* e = nullptr;
+            if (!h.cursor->next(&part, &e)) { return false; }
+            h.started = true;
+            h.calls++;
+            args[0] = uint64_t(reinterpret_cast<uintptr_t>(part));
+            args[1] = 0;
+            std::memcpy(&args[1], &h.seconds, sizeof(float));
+            args[2] = uint64_t(reinterpret_cast<uintptr_t>(e));
+            *argBytes = 24;
+            return true;
+        }
+        void opUpdateAll(void* user, SoftManager::Cursor& c, size_t dt) {
+            Store* s = static_cast<Store*>(user);
+            ScriptUnit& u = *s->unit;
+            const uint32_t func = s->module->partInfo(s->index).update;
+            const float seconds = float(double(dt) * 1e-9);
+            ScriptVm& vm = ScriptRuntimeAccess::vm(u);
+            void* part = nullptr;
+            const Entity* e = nullptr;
+            if (ScriptRuntimeAccess::batch(u) != s || vm.busy()) {
+                // 묶이지 않음(tickBegin 이 안 잡음) — 엔티티마다 callHook
+                while (c.next(&part, &e)) { callHook(s, func, part, &seconds, *e); }
+                return;
+            }
+            ScriptUnit*& running = ScriptRuntimeAccess::running(u);
+            ScriptUnit* const outer = running;
+            running = &u;
+            EachHook h;
+            h.store = s;
+            h.cursor = &c;
+            h.seconds = seconds;
+            for (;;) {
+                const uint32_t before = h.calls;
+                const ScriptStatus st = vm.callEach(*s->module, func, &nextHook, &h, u.permissions().limits, &ScriptRuntimeAccess::budget(u));
+                if (st == ScriptStatus::OK) { break; }
+                if (h.calls == before) {
+                    // 부르기 전에 막힘(그럴 일은 없음) — 남은 것은 엔티티마다 callHook(같은 settle)
+                    running = outer;
+                    while (c.next(&part, &e)) { callHook(s, func, part, &seconds, *e); }
+                    return;
+                }
+                ScriptRuntimeAccess::settle(u, st);   // 멈춘 훅 하나 — 다음 callEach 의 next 가 그 뒤처리부터 이어 감
+            }
+            running = outer;
         }
         void opOnDestroy(void* user, void* part, const Entity& e) {
             Store* s = static_cast<Store*>(user);
@@ -638,6 +701,7 @@ namespace yr {
             ops.moveConstruct = &opMove;
             ops.destroy = &opDestroy;
             ops.update = p.update != ~0u ? &opUpdate : nullptr;
+            ops.updateAll = p.update != ~0u ? &opUpdateAll : nullptr;
             ops.onDestroy = p.onDestroy != ~0u ? &opOnDestroy : nullptr;
             ops.tickBegin = &opTickBegin;
             ops.tickEnd = &opTickEnd;

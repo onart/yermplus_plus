@@ -414,6 +414,57 @@ static int64_t heapOf(const ScriptUnit* u, const StageRegistry::Part* p, const E
     return sum;
 }
 
+/// 엔티티 여럿 중 하나만 상한에 걸림(spec-57 JO4b — update 한 번을 VM 한 번으로 돌아도 훅마다 부르던 때와 같아야 함).
+static const char* const MIXED =
+    "namespace t;\n"
+    "part Mixed {\n"
+    "    int32_t n = 1;\n"
+    "    int32_t ticks = 0;\n"
+    "    void update(float dt, Entity self) {\n"
+    "        int32_t i = 0;\n"
+    "        while (i < n) { i += 1; }\n"
+    "        ticks += 1;\n"
+    "    }\n"
+    "}\n";
+
+static void testDemoteMany(ScriptRuntime& rt, StageRegistry& reg) {
+    std::printf("  demote many\n");
+    ScriptPermissions perm = ScriptPermissions::modded();
+    perm.limits.steps = 1000;
+    perm.strikes = 1;
+    ScriptUnit* u = rt.addUnit("mixed", perm);
+    u->addSource("mixed.yrs", MIXED);
+    const bool ok = rt.load(u);
+    printDiags(u);
+    CHECK(ok);
+    if (!ok) { return; }
+    const StageRegistry::Part* p = reg.find("Mixed");
+    CHECK(p != nullptr);
+    if (!p) { return; }
+    StageRecord r;
+    uint32_t line = 0;
+    const char* text = R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Mixed" } ] },
+        { "key": "b", "parts": [ { "type": "Mixed", "n": 100000 } ] }, { "key": "c", "parts": [ { "type": "Mixed", "n": 5 } ] } ] })";
+    CHECK(StageRecord::parse(text, std::strlen(text), &r, &line) == StageRecord::Result::OK);
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        const Entity a = s.find(StageKey("a")), b = s.find(StageKey("b")), c = s.find(StageKey("c"));
+        // 첫 update: b 만 멈춤(위반 1), 앞뒤 a·c 는 돎 — 멈춘 뒤에도 차례가 이어짐
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(p, a, "ticks") == 1 && at<int32_t>(p, b, "ticks") == 0 && at<int32_t>(p, c, "ticks") == 1);
+        CHECK(u->strikes() == 1 && !u->demoted());
+        // 둘째: b 가 또 멈춰 내림(strikes 1 을 넘음) — 그 뒤 c 는 안 부름, a 는 앞이라 돎
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(p, a, "ticks") == 2 && at<int32_t>(p, b, "ticks") == 0 && at<int32_t>(p, c, "ticks") == 1);
+        CHECK(u->strikes() == 2 && u->demoted());
+        Updator::update(Duration::ms(16));
+        CHECK(at<int32_t>(p, a, "ticks") == 2 && at<int32_t>(p, c, "ticks") == 1);
+    }
+    reap();
+    CHECK(u->budget().used == 0);
+}
+
 static void testReload(ScriptRuntime& rt, StageRegistry& reg) {
     std::printf("  reload\n");
     ScriptUnit* u = rt.addUnit("live", ScriptPermissions::modded());
@@ -1312,6 +1363,7 @@ int main() {
         ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
         testLoad(rt, reg);
         testDemote(rt, reg);
+        testDemoteMany(rt, reg);
         testRejects(rt, reg);
         testReload(rt, reg);
         testHandles(rt, reg);

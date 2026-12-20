@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/softmanager	tree=488d9e3a59bb6e66397ca5ff9264673f55f600f5	commit=4d615b904ec05d177803abb51bb77c14ff513fbd
+# testrec_cov=1	test=unit/softmanager	tree=42db940107936ac9cb117e733dcf427cc37e1231	commit=1b3884320433671e2ef62796cda13a19fbf88b49
 # files=50
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -33,8 +33,8 @@ src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
 src/core/yr_shared.h	whole	0acb76a65ce73d082b997a246ef060a81d731870	-	-
 src/core/yr_shared_ptr.cpp	whole	79b61cc70e2518f753a309d1f5142a3a5e75c935	-	-
 src/core/yr_shared_ptr.h	whole	e0baaf45b46d6a630311f71c9b5806e81607501c	-	-
-src/core/yr_soft_manager.cpp	whole	53193832c759bb69dbe81437604778c6f90cdd79	-	-
-src/core/yr_soft_manager.h	whole	463c40561a531897a49091d05cff7c9ad3836f22	-	-
+src/core/yr_soft_manager.cpp	whole	c68fb726cb0d15a820eed8685fc73be7aac6f9e1	-	-
+src/core/yr_soft_manager.h	whole	1162a889eec427aace9039f6e6327dab7da1316b	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_system.cpp	whole	039353590ffe1a40af7f16f6f8125d9b614274c8	-	-
@@ -50,4 +50,4 @@ src/core/yr_update.h	whole	9ea43966b378b7ce5dff470a0e192579214b1f9a	-	-
 src/core/yr_update_priority.h	whole	604f116109454e8fe46ebdb63b4598f297a907a4	-	-
 src/core/yr_update_profile.h	whole	a0d1460d62f216efed7a0e105991f064dc1f6ee7	-	-
 tests/unit/softmanager/build.bat	whole	c485a10211351149321b11a0b0b92168d3d23a9d	-	-
-tests/unit/softmanager/test_soft_manager.cpp	whole	adab6afe30f85631d3ce1710266c8fda3087a372	-	-
+tests/unit/softmanager/test_soft_manager.cpp	whole	474c7e1226f7a2e17ab0914a2ce40c49eaf833ec	-	-

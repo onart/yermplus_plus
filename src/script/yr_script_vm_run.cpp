@@ -267,10 +267,45 @@ namespace yr {
         return s;
     }
 
+    ScriptStatus ScriptVm::callEach(const ScriptModule& module, uint32_t func, ScriptNext next, void* user, const ScriptLimits& limits,
+                                    ScriptBudget* budget) {
+        if (running_ || !module.valid_ || func >= module.functions_.size() || !next) { return ScriptStatus::BAD_CALL; }
+        const ScriptModule::Function& f = module.functions_[func];
+        if (f.retType != VOID_TYPE) { return ScriptStatus::BAD_CALL; }
+        // 첫 부름은 여기서, 그다음은 run 의 바깥 RET 이 이어 감(같은 시작)
+        uint64_t args[8];
+        uint32_t argBytes = 0;
+        if (!next(user, args, &argBytes)) { return ScriptStatus::OK; }
+        if (argBytes > uint32_t(f.paramSlots) * 8 || argBytes > sizeof(args)) { return ScriptStatus::BAD_CALL; }
+        steps_ = 0;
+#if YR_SCRIPT_OPSTATS
+        g_opStats.calls++;
+#endif
+        if (f.frameSlots > stackSlots_) {
+            report_ = String("script: stack limit\n  at ") + f.name.view() + "\n";
+            detail::logLine(report_.cStr(), LogLevel::FAILURE);
+            return ScriptStatus::STACK_LIMIT;
+        }
+        for (uint32_t i = 0, n = f.frameSlots; i < n; i++) { stack_[i] = 0; }
+        if (argBytes) { std::memcpy(stack_, args, argBytes); }
+        Frame top;
+        top.func = func;
+        frames_.clear();
+        frames_.pushBack(top);
+        eachNext_ = next;
+        eachUser_ = user;
+        running_ = true;
+        const ScriptStatus s = run(module, limits, budget);
+        running_ = false;
+        eachNext_ = nullptr;
+        return s;
+    }
+
     ScriptStatus ScriptVm::run(const ScriptModule& m, const ScriptLimits& limits, ScriptBudget* budget) {
         const ScriptValues values(m);
-        const TimePoint start = limits.timeNs > 0 ? TimePoint::now() : TimePoint();
+        TimePoint start = limits.timeNs > 0 ? TimePoint::now() : TimePoint();
         Frame* fr = &frames_.back();
+        const uint32_t topFunc = fr->func;
         const ScriptModule::Function* fn = &m.functions_[fr->func];
         const ScriptOp* code = fn->code.data();
         uint64_t* fp = stack_ + fr->base;
@@ -385,11 +420,13 @@ namespace yr {
             ins = code[pc]; \
             goto* OP_TABLE[ins.op]; \
         } while (false)
+    enter:
         {
 #else
 #define YR_OP(X) case Op::X
 #define YR_NEXT break
 #define YR_DISPATCH continue
+    enter:
         for (;;) {
 #endif
             ScriptOp ins = code[pc];
@@ -757,6 +794,7 @@ namespace yr {
                         }
                         else { std::memmove(fp, fp + ins.a, m.types_[type].size); }
                     }
+                    if (frames_.size() == 1 && eachNext_) { goto nextEach; }   // callEach — 다음 부름은 루프 밖에서(아래)
                     frames_.popBack();
                     if (frames_.size() == 0) { return ScriptStatus::OK; }
                     fr = &frames_.back();
@@ -835,6 +873,46 @@ namespace yr {
             }
         }
 #endif
+
+    nextEach: {
+        // callEach: 다음 부름 — call 과 같은 시작(단계·시간 새로 셈, 프레임 0 채움, 인자). next 동안은 부름 중이 아님.
+        const ScriptNext next = eachNext_;
+        eachNext_ = nullptr;
+        running_ = false;
+        uint64_t args[8];
+        uint32_t argBytes = 0;
+        const bool more = next(eachUser_, args, &argBytes);
+        running_ = true;
+        eachNext_ = next;
+        if (!more) {
+            frames_.popBack();
+            return ScriptStatus::OK;
+        }
+        fn = &m.functions_[topFunc];
+        if (argBytes > uint32_t(fn->paramSlots) * 8 || argBytes > sizeof(args)) { return ScriptStatus::BAD_CALL; }
+        steps_ = 0;
+#if YR_SCRIPT_OPSTATS
+        g_opStats.calls++;
+#endif
+        if (limits.timeNs > 0) { start = TimePoint::now(); }
+        // 인자 칸 + 나머지 0(바깥 프레임 칸은 그대로 다시 씀 — next 안의 부름이 frames_ 를 비웠으면 다시 놓음)
+        const uint32_t argSlots = (argBytes + 7) / 8;
+        for (uint32_t i = 0; i < argSlots; i++) { stack_[i] = args[i]; }
+        if (argBytes & 7) { stack_[argSlots - 1] &= ~0ull >> (64 - 8 * (argBytes & 7)); }
+        for (uint32_t i = argSlots, n = fn->frameSlots; i < n; i++) { stack_[i] = 0; }
+        if (frames_.size() != 1) {
+            Frame top;
+            top.func = topFunc;
+            frames_.clear();
+            frames_.pushBack(top);
+        }
+        fr = &frames_.back();
+        fr->pc = 0;
+        code = fn->code.data();
+        fp = stack_;
+        pc = 0;
+        goto enter;
+    }
 
 #undef YR_CHARGE_BEGIN
 #undef YR_CHARGE_END
