@@ -1,0 +1,88 @@
+#ifndef YR_ANIMATOR3D_H_
+#define YR_ANIMATOR3D_H_
+
+// 3D 애니메이션 장 부품(spec-58 AN3): Animator3D 가 모델 노드에 클립을 재생해 노드 TRS 를 움직입니다(스키닝은 AN4).
+//
+//   장 파일   같은 노드에 RenderItem(model, form FLAT)과 Animator 를 둡니다. 칸:
+//             clip(애셋 경로 AnimClipAsset — 관리자에 addLoader<AnimClipAsset>() 가 있어야 함)·loop(ONCE·REPEAT·PINGPONG, 기본 REPEAT)·
+//             speed(배, 기본 1 — 16.16 고정소수로 바꿔 TimelinePlayer 에)·play(놓자마자 재생, 기본 true)·
+//             expose(열 관절 "이름:r" 또는 "이름:rw" 를 쉼표로 — spec-58 결정, 붙임점·덮어쓰기).
+//             놓을 때(마무리 훅) 그 노드 RenderItem 의 모델로 리그를 짓고, FLAT 의 안쪽 Transform(모델 노드 차례)을 대상으로 잡습니다.
+//             EXPAND 는 장 파일에서는 받지 않습니다(칸 오류) — 펼친 노드는 bind 로 잇습니다.
+//   코드      spawnModel 로 펼친 엔티티(모델 노드 차례)든 손으로 고른 Transform 들이든 bind(모델, 대상 Transform 들)로 잇고 setClip·play.
+//
+// 한 프레임(update, Manager<Animator3D, 0, ANIMATOR3D_PRIORITY>): player.update(dt) → 클립 채널이 닿는 노드만 대상 Transform 의 지역
+// 이동·회전·크기에 씀(나머지 노드는 건드리지 않음 — 장·코드가 놓은 값 그대로). 대상이 nullptr 인 노드는 건너뜁니다.
+// 열린 관절(expose)은 AnimPlayer 의 열린 꼴 그대로: READ 는 read·modelMatrix(모델 공간 — 노드의 장 Transform 부모 밑), 붙임점은
+// attachPoint(이름)가 그 관절의 대상 Transform 을 줍니다(장 노드를 그 아래에 이음). READ_WRITE 는 write 가 샘플 값을 덮어씀.
+// 사건은 player.time().hits() 를 폴링합니다(타임라인과 같은 규칙).
+// 수명: 대상 Transform 은 장 풀 칸이라 부품이 떨어질 때까지 있어야 합니다(같은 노드·펼친 노드가 먼저 떨어지면 bind(…) 를 다시). 스레드: tick 전용.
+
+#include <cstdint>
+#include "../core/yr_array.h"
+#include "../core/yr_string.h"
+#include "../core/yr_unique_ptr.h"
+#include "../core/yr_asset_manager.h"
+#include "yr_anim_clip.h"
+#include "yr_scene.h"
+
+namespace yr {
+
+    class Entity;
+    class ModelAsset;
+    class StageRegistry;
+
+    /// Animator3D 의 Manager 우선순위(작을수록 먼저 — 씬 갱신보다 먼저 돌게 음수).
+    constexpr int ANIMATOR3D_PRIORITY = -64;
+
+    class Animator3D {
+    public:
+        // ---- 장 칸
+        AssetRef<AnimClipAsset> clip;
+        AnimLoop loop = AnimLoop::REPEAT;
+        float speed = 1.0f;
+        bool play = true;
+        String expose;
+
+        // ---- 재생
+        /// 시각·사건·열린 관절(AnimPlayer 그대로). 리그는 bind 가 지은 것.
+        AnimPlayer player;
+
+        Animator3D() = default;
+        Animator3D(Animator3D&&) noexcept = default;
+        Animator3D& operator=(Animator3D&&) noexcept = default;
+
+        /// 모델 노드 계층으로 리그를 짓고 대상(모델 노드 차례, nodeCount 개 — nullptr 은 쓰지 않음)을 잡습니다. 클립은 비웁니다.
+        /// 모델의 골격이 리그로 맞지 않거나(AnimRig::fromModel) 대상 수가 다르면 false(그대로).
+        bool bind(const ModelAsset& model, const Array<Transform3D<>*>& targets);
+        /// 클립을 겁니다(재생은 play — loop·speed 칸은 이 부름의 인자가 이김). nullptr 이면 뗌.
+        void setClip(const AnimClipAsset* c, AnimLoop l);
+        /// 처음부터 재생(speed 칸을 16.16 으로).
+        void start();
+        /// expose 칸을 풀어 엽니다(모르는 이름·꼴은 false — 아는 것은 엽니다).
+        bool applyExpose();
+        /// 관절 이름의 대상 Transform(붙임점). 리그에 그 이름이 하나뿐이고 대상이 있어야 함, 아니면 nullptr.
+        Transform3D<>* attachPoint(StringView jointName) const;
+        /// 대상 Transform 에 지금 자세를 씁니다(update 가 부름, play·seek 뒤 손으로).
+        void apply();
+        void update(size_t dtNs, const Entity&);
+        /// 장이 놓은 뒤(준비 훅): 같은 노드의 RenderItem 모델(FLAT)로 bind → 칸의 clip·loop·expose → play 면 start.
+        /// 잇지 못하면(RenderItem·모델이 없음, EXPAND, 골격이 맞지 않음, 모르는 expose) 알리고 그 몫만 건너뜁니다.
+        void onReady(const Entity& e);
+
+        /// 장 부품 "Animator" 를 등록합니다(Manager<Animator3D, 0, ANIMATOR3D_PRIORITY>). 관리자에 AnimClipAsset 로더가 있어야 clip 칸을 받습니다.
+        static bool registerPart(StageRegistry& registry);
+
+        const AnimRig* rig() const noexcept { return rig_.get(); }
+        uint32_t animatedNodeCount() const noexcept { return uint32_t(animated_.size()); }
+
+    private:
+        /// 힙(부품이 Manager 안에서 옮겨져도 player 가 가리키는 자리가 그대로).
+        UniquePtr<AnimRig> rig_;
+        Array<Transform3D<>*> targets_;
+        /// 지금 클립 채널이 닿는 노드(오름차순, 겹침 없음).
+        Array<uint32_t> animated_;
+    };
+}
+
+#endif

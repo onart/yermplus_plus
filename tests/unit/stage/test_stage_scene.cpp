@@ -1,11 +1,15 @@
 // 초기화의 장 빌트인 부품(spec-12 J2) CPU 단위 시험. tests/unit/stage/build.bat 이 test_stage 와 함께 빌드합니다.
 //   풀 칸·씬 등록 수(내리면 0), Transform 부모 잇기, 빌트인 칸 왕복(write → 다시 놓기), 기본 도형 바이트(GPU 블록의 makeQuads 사본과 대조),
-//   메시·머티리얼 애셋 기다림·실패(부품만 빔), setter 거절·마무리 실패, 기본 도형 캐시.
+//   메시·머티리얼 애셋 기다림·실패(부품만 빔), setter 거절·마무리 실패, 기본 도형 캐시,
+//   Animator(spec-58 AN3): FLAT 모델 안쪽 Transform 에 노드 TRS(Manager 길·비트까지 재생기 자세·닿지 않는 노드 그대로·사건), expose rw 쓰기,
+//   attachPoint, bind 코드 길, RenderItem 없음·EXPAND 는 잇지 않음, write 왕복.
 // GPU 가 없으므로 그래픽스 앞면 함수는 fake_gfx.cpp 의 가짜가 정의합니다(메시는 가짜 핸들, 그 밖은 빈 핸들).
 
 #include "../../../src/scene/yr_stage_scene.h"
 #include "../../../src/core/yr_mesh_format.h"
 #include "../../../src/core/yr_model_format.h"
+#include "../../../src/core/yr_anim_format.h"
+#include "../../../src/scene/yr_animator3d.h"
 #include "../../../src/core/yr_pack_format.h"
 #include "../../../src/core/yr_update.h"
 #include "../../../src/platform/yr_file.h"
@@ -998,6 +1002,159 @@ static void testReplaceFields() {
     CHECK(ctx.stats().items == 0 && ctx.stats().lights == 0);
 }
 
+// ---------------------------------------------------------------- Animator(spec-58 AN3)
+
+/// 손 .yranim: 채널 (대상 이름, 노드 번호, 경로, 키 시각 ns, 값) — 보간은 LINEAR, 사건 하나.
+struct AnimChanSpec { const char* target; uint32_t node; AnimPath path; Array<uint64_t> times; Array<float> values; };
+static String handClip(uint64_t length, const Array<AnimChanSpec>& chans, uint64_t eventAt, const char* eventName) {
+    String strings;
+    auto add = [&](const char* s, uint32_t* off, uint32_t* len) { *off = uint32_t(strings.size()); *len = uint32_t(std::strlen(s)); strings += s; };
+    Array<AnimFileChannel> fc;
+    Array<AnimFileTime> ft;
+    Array<float> fv;
+    for (const AnimChanSpec& c : chans) {
+        AnimFileChannel f{};
+        add(c.target, &f.targetNameOffset, &f.targetNameLength);
+        f.targetId = animNameId(c.target, uint32_t(std::strlen(c.target)));
+        f.targetNode = c.node; f.path = uint32_t(c.path); f.interp = uint32_t(AnimInterp::LINEAR);
+        f.keyCount = uint32_t(c.times.size()); f.firstTime = uint32_t(ft.size()); f.firstValue = uint32_t(fv.size());
+        for (uint64_t t : c.times) { ft.pushBack(AnimFileTime{ uint32_t(t), uint32_t(t >> 32) }); }
+        for (float v : c.values) { fv.pushBack(v); }
+        fc.pushBack(f);
+    }
+    AnimFileEvent fe{};
+    fe.time = AnimFileTime{ uint32_t(eventAt), uint32_t(eventAt >> 32) };
+    fe.id = animNameId(eventName, uint32_t(std::strlen(eventName)));
+    add(eventName, &fe.nameOffset, &fe.nameLength);
+    AnimFileHeader h{};
+    h.magic = ANIM_FILE_MAGIC; h.version = ANIM_FILE_VERSION;
+    h.length = AnimFileTime{ uint32_t(length), uint32_t(length >> 32) };
+    h.loop = uint32_t(AnimLoop::REPEAT);
+    h.channelCount = uint32_t(fc.size()); h.eventCount = 1; h.timeCount = uint32_t(ft.size()); h.valueCount = uint32_t(fv.size());
+    add("walk", &h.nameOffset, &h.nameLength);
+    h.stringBytes = uint32_t(strings.size());
+    String out;
+    out.append(reinterpret_cast<const char*>(&h), sizeof(h));
+    out.append(reinterpret_cast<const char*>(fc.data()), fc.size() * sizeof(AnimFileChannel));
+    out.append(reinterpret_cast<const char*>(&fe), sizeof(fe));
+    out.append(reinterpret_cast<const char*>(ft.data()), ft.size() * sizeof(AnimFileTime));
+    out.append(reinterpret_cast<const char*>(fv.data()), fv.size() * sizeof(float));
+    out += strings;
+    while (out.size() % 4) { out.pushBack('\0'); }
+    return out;
+}
+
+/// 모델 models/m(root·a·b·a·"")에 거는 클립: root 이동 (0,1,0)→(4,1,0), b 회전 항등→Y 90°, 겹친 a(노드 3, 번호로) 크기 0.5→1.5. 길이 1 초.
+static String walkClip() {
+    const float s = 0.70710678f;
+    Array<AnimChanSpec> ch;
+    Array<uint64_t> t01; t01.pushBack(0); t01.pushBack(1000000000ull);
+    Array<float> v0; for (float x : { 0.0f, 1.0f, 0.0f, 4.0f, 1.0f, 0.0f }) { v0.pushBack(x); }
+    Array<float> v1; for (float x : { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, s, 0.0f, s }) { v1.pushBack(x); }
+    Array<float> v2; for (float x : { 0.5f, 0.5f, 0.5f, 1.5f, 1.5f, 1.5f }) { v2.pushBack(x); }
+    ch.pushBack(AnimChanSpec{ "root", 0, AnimPath::TRANSLATION, t01.clone(), static_cast<Array<float>&&>(v0) });
+    ch.pushBack(AnimChanSpec{ "b", 2, AnimPath::ROTATION, t01.clone(), static_cast<Array<float>&&>(v1) });
+    ch.pushBack(AnimChanSpec{ "a", 3, AnimPath::SCALE, t01.clone(), static_cast<Array<float>&&>(v2) });
+    return handClip(1000000000ull, ch, 500000000ull, "step");
+}
+
+static bool localIsPose(const Transform3D<>& t, const AnimPlayer& p, uint32_t n) {
+    const vec3 a = t.getLocalPosition(), c = t.getLocalScale();
+    const quat b = t.getLocalRotation();
+    const float* T = p.poseTranslation().data() + n * 3;
+    const float* R = p.poseRotation().data() + n * 4;
+    const float* S = p.poseScale().data() + n * 3;
+    return a.x == T[0] && a.y == T[1] && a.z == T[2] && b.x == R[0] && b.y == R[1] && b.z == R[2] && b.w == R[3] && c.x == S[0] && c.y == S[1] && c.z == S[2];
+}
+
+static void testAnimator(AssetManager& assets, const StageRegistry& reg, StageSceneContext& ctx) {
+    AssetRef<ModelAsset> model;
+    {
+        AssetReceipt<ModelAsset> rc;
+        assets.order<ModelAsset>("models/m", &rc);
+        assets.wait(rc.order());
+        model = rc.ref();
+    }
+    CHECK(model);
+    if (!model) { return; }
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "anim.yrstage", reg));
+        CHECK(s.state() == Stage::State::READY);
+        const Entity e = s.find(StageKey("flat"));
+        const auto r = e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        auto an = e.getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>();
+        CHECK(r && an && r->inner.size() == 5);
+        if (!r || !an || r->inner.size() != 5) { return; }
+        CHECK(an->rig() && an->rig()->nodeCount() == 5 && an->clip && an->player.boundChannels() == 3 && an->animatedNodeCount() == 3);
+        CHECK(an->player.exposedCount() == 1 && an->player.exposedNode(0) == 2);   // expose "b:rw"
+        CHECK(an->attachPoint("b") == r->inner[2] && an->attachPoint("a") == nullptr && an->attachPoint("zz") == nullptr);
+        // 놓은 직후(시각 0): root 이동 = 첫 키, 닿지 않는 a(노드 1)는 모델 값
+        CHECK(near(r->inner[0]->getLocalPosition().x, 0.0f) && near(r->inner[0]->getLocalPosition().y, 1.0f));
+        CHECK(near(r->inner[1]->getLocalPosition().x, 1.0f) && near(r->inner[1]->getLocalScale().x, 1.0f));
+        // 프레임 몇 번(Manager 길): 안쪽 Transform 지역 = 재생기 자세(비트까지), 시각에 맞는 값
+        bool same = true, sawStep = false;
+        for (int i = 0; i < 6; ++i) {
+            Updator::update(Duration::ms(100));
+            an = e.getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>();
+            for (uint32_t n : { 0u, 2u, 3u }) { same = same && localIsPose(*r->inner[n], an->player, n); }
+            for (const TimelineHit& h : an->player.time().hits()) { if (h.kind == TimelineHit::Kind::EVENT && h.id == timelineId("step")) { sawStep = true; } }
+        }
+        CHECK(same);
+        CHECK(sawStep);
+        const float tSec = float(double(an->player.time().time()) * 1e-9);
+        CHECK(tSec > 0.0f && near(r->inner[0]->getLocalPosition().x, 4.0f * tSec));
+        CHECK(near(r->inner[3]->getLocalScale().x, 0.5f + tSec));
+        CHECK(near(r->inner[1]->getLocalPosition().x, 1.0f) && near(r->inner[1]->getLocalScale().x, 1.0f));   // 닿지 않음
+        // 전역: 노드 Transform(5,0,0) 밑 b 의 전역 위치 = 5 + 재생기 모델 행렬의 이동(노드 Transform 은 회전·크기 없음)
+        {
+            const vec3 g = r->inner[2]->getGlobalPosition();
+            const float* m = an->player.nodeMatrix(2);
+            CHECK(std::fabs(g.x - (5.0f + m[3])) < 1e-4f && std::fabs(g.y - m[7]) < 1e-4f && std::fabs(g.z - m[11]) < 1e-4f);
+        }
+        // 열린 쓰기(rw): b 회전을 항등으로 덮어쓰면 Transform 까지
+        AnimJointValue v = an->player.read(0);
+        v.rotation[0] = 0; v.rotation[1] = 0; v.rotation[2] = 0; v.rotation[3] = 1;
+        CHECK(an->player.write(0, v, AnimPlayer::WRITE_ROTATION));
+        Updator::update(Duration::ms(50));
+        an = e.getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>();
+        CHECK(r->inner[2]->getLocalRotation().w == 1.0f && r->inner[2]->getLocalRotation().y == 0.0f);
+        CHECK(an->player.read(0).rotation[1] != 0.0f);   // read 는 샘플 값
+        // 코드 길: 손 사슬에 bind 하면 같은 dt 열로 같은 지역 값
+        {
+            UniquePtr<Transform3D<>[]> hand;
+            handChain(*model, nullptr, &hand);
+            Array<Transform3D<>*> targets;
+            for (uint32_t i = 0; i < 5; ++i) { targets.pushBack(&hand[i]); }
+            Animator3D a;
+            CHECK(a.bind(*model, targets));
+            a.setClip(an->clip.get(), AnimLoop::REPEAT);
+            a.start();
+            a.apply();
+            bool ok = true;
+            AnimPlayer ref;
+            ref.setRig(a.rig());
+            ref.setClip(an->clip.get(), AnimLoop::REPEAT);
+            ref.time().play();
+            for (uint64_t dt : { 130000000ull, 270000000ull, 900000000ull }) {
+                a.update(dt, Entity());
+                ref.update(dt);
+                for (uint32_t n : { 0u, 2u, 3u }) { ok = ok && localIsPose(hand[n], ref, n); }
+            }
+            CHECK(ok);
+            CHECK(!a.bind(*model, Array<Transform3D<>*>()));   // 대상 수가 다름
+        }
+        // 이어 붙지 못한 Animator: RenderItem 없음·EXPAND 는 리그가 없음(장은 READY)
+        const auto lone = s.find(StageKey("lone")).getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>();
+        const auto ex = s.find(StageKey("ex")).getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>();
+        CHECK(lone && !lone->rig() && ex && !ex->rig());
+        // write: 칸 그대로
+        const String w = s.write(reg);
+        CHECK(w.find("\"clip\": \"anims/walk\"") != String::NPOS && w.find("\"expose\": \"b:rw\"") != String::NPOS && w.find("\"loop\": \"REPEAT\"") != String::NPOS);
+    }
+    reap();
+}
+
 int main() {
     MemoryPack pack;
     pack.add(AssetType::STAGE, "scene.yrstage", SCENE);
@@ -1024,6 +1181,13 @@ int main() {
         { "key": "both", "parts": [ { "type": "RenderItem", "model": "models/m", "mesh": "yr:box 1 1 1" } ] },
         { "key": "short", "parts": [ { "type": "RenderItem", "model": "models/short" } ] },
         { "key": "shortx", "parts": [ { "type": "RenderItem", "model": "models/short", "form": "EXPAND" } ] } ] })");
+    pack.add(AssetType::STAGE, "anim.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "flat", "parts": [ { "type": "Transform", "position": [5, 0, 0] },
+                                    { "type": "Animator", "clip": "anims/walk", "loop": "REPEAT", "expose": "b:rw" },
+                                    { "type": "RenderItem", "model": "models/m", "motion": "DYNAMIC" } ] },
+        { "key": "lone", "parts": [ { "type": "Animator", "clip": "anims/walk" } ] },
+        { "key": "ex", "parts": [ { "type": "RenderItem", "model": "models/m", "form": "EXPAND" }, { "type": "Animator", "clip": "anims/walk" } ] } ] })");
+    pack.add(AssetType::ANIM_CLIP, "anims/walk", walkClip());
     pack.add(AssetType::MODEL, "models/m", sampleModel("meshes/tri", "meshes/two"));
     pack.add(AssetType::MODEL, "models/broken", sampleModel("meshes/tri", "meshes/none"));
     // 메시의 부분 칸(둘)이 모델이 준 칸 수(하나)를 넘음
@@ -1049,12 +1213,14 @@ int main() {
         StageSceneContext ctx(&scene);
         StageRegistry reg;
         CHECK(ctx.registerParts<TestMaterial>(reg));
+        CHECK(Animator3D::registerPart(reg));
         {
             AssetManager assets(2);
             assets.addLoader<StageRecord>();
             assets.addLoader<MeshAsset>();
             assets.addLoader<TestMaterial>();
             assets.addLoader<ModelAsset>();
+            assets.addLoader<AnimClipAsset>();
             testRegistry(ctx);
             testPlaceAndUnload(assets, reg, ctx, scene);
             testAssetFailures(assets, reg, ctx);
@@ -1062,6 +1228,7 @@ int main() {
             testRoundtrip(reg, ctx);
             testAsync(assets, reg, ctx);
             testModel(assets, reg, ctx, scene);
+            testAnimator(assets, reg, ctx);
         }
         reap();
         CHECK(ctx.stats().transforms == 0 && ctx.stats().items == 0);

@@ -712,6 +712,12 @@ node ANIM_CLIP
   file  src/scene/yr_anim_clip.h src/scene/yr_anim_clip.cpp
   test  unit/anim
   work  AN
+node ANIMATOR3D
+  what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY)
+  needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET LOG CONTAINERS
+  file  src/scene/yr_animator3d.h src/scene/yr_animator3d.cpp
+  test  unit/stage
+  work  AN
 node TIMELINE_BEHAVIOR
   what  타임라인 ↔ 행동 트리(spec-41 TL3): 재생 잎 TimelineLeaf<&타임라인>·블랙보드 묶기 TimelineBoard(값 float·사건 세기 int32·클립 bool)
   needs TIMELINE BEHAVIOR

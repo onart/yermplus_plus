@@ -30,6 +30,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_triangulate.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tile_map.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_anim_clip.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_animator3d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_timeline.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_timeline_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_input_replay.cpp

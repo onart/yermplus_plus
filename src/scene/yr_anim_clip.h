@@ -190,6 +190,8 @@ namespace yr {
         void setClip(const AnimClipAsset* clip) { setClip(clip, clip ? clip->defaultLoop() : AnimLoop::REPEAT); }
         const AnimClipAsset* clip() const noexcept { return clip_; }
         uint32_t boundChannels() const noexcept { return bound_; }
+        /// 채널 c 가 묶인 노드(묶이지 않았으면 NONE). c < 지금 클립의 채널 수.
+        uint32_t channelNode(uint32_t c) const noexcept { return target_[c]; }
 
         /// 시각·사건(TimelinePlayer 그대로 — play·seek·pause·resume·setSpeed·hits·finished·time).
         TimelinePlayer& time() noexcept { return player_; }
