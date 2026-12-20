@@ -103,7 +103,7 @@ namespace yr::tool {
         uint32_t line = 0;
         const StageRecord::Result r = StageRecord::parse(text.data(), text.size(), out, &line);
         if (r != StageRecord::Result::OK) {
-            *error = "parse result " + String::number(unsigned(r)) + " line " + String::number(line);
+            *error = String("does not parse: ") + StageRecord::resultName(r) + (line ? " at line " + String::number(line) : String());
             return false;
         }
         // 품기: assets 의 낱개 파일(경로마다 한 번 읽고 기록을 나눠 씀). 돌고 도는 품기는 놓을 때 장이 막습니다(CYCLE).
@@ -127,7 +127,7 @@ namespace yr::tool {
                     StageRecord parsed;
                     const StageRecord::Result ir = StageRecord::parse(inner.data(), inner.size(), &parsed, &line);
                     if (ir != StageRecord::Result::OK) {
-                        *error = "embedded stage " + path + ": parse result " + String::number(unsigned(ir)) + " line " + String::number(line);
+                        *error = "embedded stage " + path + ": does not parse: " + StageRecord::resultName(ir) + " at line " + String::number(line);
                         return false;
                     }
                     it = embedded_.tryEmplace(path.clone(), makeShared<StageRecord, true>(std::move(parsed))).first;

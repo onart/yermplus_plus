@@ -31,6 +31,7 @@ namespace yr::tool {
         const uint32_t at = s.findId(0, node);
         if (at == Stage::NONE) {
             LOGWARN("[tool] setField: node not found", node);
+            why = "node not found (ids come from query.tree)";
             return false;
         }
         StageValue v = after;
@@ -41,6 +42,7 @@ namespace yr::tool {
                 const uint32_t t = s.findId(afterScope, afterTarget);
                 if (t == Stage::NONE) {
                     LOGWARN("[tool] setField: reference target not found", afterTarget);
+                    why = "reference target node not found";
                     return false;
                 }
                 v.entity = s.nodeView(t).entity;
@@ -50,6 +52,8 @@ namespace yr::tool {
         doc.assignIds();   // 애셋 칸은 노드를 다시 놓음(품은 안쪽 노드 번호)
         if (!ok) {
             LOGWARN("[tool] setField failed", part, field, "reason", unsigned(s.lastReason()));
+            why = "setField " + part + "." + field + " failed: " + Stage::reasonName(s.lastReason())
+                  + " (part and field names and value kinds come from query.node or query.parts)";
             return false;
         }
         return true;
@@ -134,6 +138,8 @@ namespace yr::tool {
         const uint32_t at = doc.stage().findId(0, node);
         if (at == Stage::NONE || !doc.stage().setKey(at, after)) {
             LOGWARN("[tool] key rejected (empty node, '/' or '@', or already used in the stage):", after);
+            why = at == Stage::NONE ? String("node not found (ids come from query.tree)")
+                                    : "key '" + after + "' rejected (empty, has '/' or '@', or already used next to it)";
             return false;
         }
         return true;
@@ -180,7 +186,10 @@ namespace yr::tool {
         if (removing) {
             // 빼기: 자리(부모 번호·차례)와 조각·참조를 적어 둠
             const uint32_t at = s.findId(0, node);
-            if (at == Stage::NONE) { return false; }
+            if (at == Stage::NONE) {
+                why = "node not found (ids come from query.tree)";
+                return false;
+            }
             const Stage::NodeView v = s.nodeView(at);
             parent = v.parent == Stage::NONE ? 0 : s.nodeView(v.parent).id;
             position = 0;
@@ -189,7 +198,10 @@ namespace yr::tool {
                 if (o.parent == v.parent && o.editable()) { ++position; }
             }
             StageCut cut;
-            if (!s.remove(at, doc.registry(), &cut)) { return false; }
+            if (!s.remove(at, doc.registry(), &cut)) {
+                why = String("remove failed: ") + Stage::reasonName(s.lastReason()) + " (read-only node?)";
+                return false;
+            }
             fragment = std::move(cut.fragment);
             links = std::move(cut.links);
             return true;
@@ -198,12 +210,17 @@ namespace yr::tool {
         String error;
         if (!doc.parseBound(fragment, &record, &error)) {
             LOGERROR("[tool] insert: fragment", error);
+            why = "insert: fragment " + error;
             return false;
         }
         const uint32_t p = parent ? s.findId(0, parent) : Stage::NONE;
-        if (parent && p == Stage::NONE) { return false; }
+        if (parent && p == Stage::NONE) {
+            why = "parent node not found (ids come from query.tree, '' = top)";
+            return false;
+        }
         if (s.insert(p, position, record, doc.registry(), doc.assets(), &links) == Stage::NONE) {
             LOGERROR("[tool] insert failed, reason", unsigned(s.lastReason()));
+            why = String("insert failed: ") + Stage::reasonName(s.lastReason()) + " (key already used next to it, or the parent is read-only?)";
             return false;
         }
         doc.assignIds();
@@ -259,9 +276,13 @@ namespace yr::tool {
         Stage& s = doc.stage();
         const uint32_t at = s.findId(0, node);
         const uint32_t p = toParent ? s.findId(0, toParent) : Stage::NONE;
-        if (at == Stage::NONE || (toParent && p == Stage::NONE)) { return false; }
+        if (at == Stage::NONE || (toParent && p == Stage::NONE)) {
+            why = at == Stage::NONE ? "node not found (ids come from query.tree)" : "toParent node not found (ids come from query.tree, '' = top)";
+            return false;
+        }
         if (s.move(at, p, toPosition, doc.registry(), doc.assets()) == Stage::NONE) {
             LOGWARN("[tool] move failed (under itself or not editable), reason", unsigned(s.lastReason()));
+            why = String("move failed: ") + Stage::reasonName(s.lastReason()) + " (under itself, or not editable)";
             return false;
         }
         doc.assignIds();
@@ -300,11 +321,15 @@ namespace yr::tool {
     bool ReplaceCommand::apply(StageDoc& doc) {
         Stage& s = doc.stage();
         const uint32_t at = s.findId(0, node);
-        if (at == Stage::NONE) { return false; }
+        if (at == Stage::NONE) {
+            why = "node not found (ids come from query.tree)";
+            return false;
+        }
         StageRecord record;
         String error;
         if (!doc.parseBound(after, &record, &error)) {
             LOGERROR("[tool] replace: fragment", error);
+            why = "replace: fragment " + error;
             return false;
         }
         const Stage::NodeView v = s.nodeView(at);
@@ -316,9 +341,13 @@ namespace yr::tool {
         }
         // 부모는 노드보다 앞이라 빼도 칸 번호가 그대로
         StageCut cut;
-        if (!s.remove(at, doc.registry(), &cut)) { return false; }
+        if (!s.remove(at, doc.registry(), &cut)) {
+            why = String("replace failed: ") + Stage::reasonName(s.lastReason()) + " (read-only node?)";
+            return false;
+        }
         if (s.insert(parentSlot, position, record, doc.registry(), doc.assets(), &cut.links) == Stage::NONE) {
             LOGERROR("[tool] replace failed, reason", unsigned(s.lastReason()), "- restoring");
+            why = String("replace failed: ") + Stage::reasonName(s.lastReason());
             StageRecord old;
             if (doc.parseBound(cut.fragment, &old, &error)) { s.insert(parentSlot, position, old, doc.registry(), doc.assets(), &cut.links); }
             doc.assignIds();
@@ -354,6 +383,7 @@ namespace yr::tool {
             if (commands[i]->prepare(doc) && commands[i]->apply(doc)) { continue; }
             // 중간 실패: 앞의 것을 거꾸로 되돌림(묶음은 전부 아니면 없음 — 축 12-2)
             failedAt = i;
+            why = commands[i]->why.clone();
             for (size_t k = i; k-- > 0;) { commands[k]->revert(doc); }
             return false;
         }
@@ -387,6 +417,7 @@ namespace yr::tool {
         const uint32_t at = s.findId(0, node);
         if (at == Stage::NONE) {
             LOGWARN("[tool] setField: node not found", node);
+            why = "node not found (ids come from query.tree)";
             return false;
         }
         if (afterByPath) {
@@ -400,6 +431,7 @@ namespace yr::tool {
                 }
                 if (t == Stage::NONE || !s.nodeView(t).id) {
                     LOGWARN("[tool] setField: reference target not found (or has no id)", afterPath);
+                    why = "reference target '@" + afterPath + "' not found (or has no id)";
                     return false;
                 }
                 afterScope = s.nodeView(t).scope;
@@ -411,6 +443,7 @@ namespace yr::tool {
             StageValue v;
             if (!s.getField(at, part, field, &v)) {
                 LOGWARN("[tool] setField: no such field", part, field);
+                why = "the node has no field " + part + "." + field + " (see query.node for its parts and fields)";
                 return false;
             }
             if (isReference) {
@@ -436,7 +469,10 @@ namespace yr::tool {
     bool SetKeyCommand::prepare(StageDoc& doc) {
         if (hasBefore) { return true; }
         const uint32_t at = doc.stage().findId(0, node);
-        if (at == Stage::NONE) { return false; }
+        if (at == Stage::NONE) {
+            why = "node not found (ids come from query.tree)";
+            return false;
+        }
         before = String(doc.stage().nodeView(at).key);
         hasBefore = true;
         return true;
@@ -446,14 +482,33 @@ namespace yr::tool {
         if (removing) { return true; }
         // 뿌리 하나인 조각인지 보고, 뿌리 번호가 없으면 node(없으면 새 번호)를 조각에 씀. 뿌리 번호와 node 가 다르면 틀림
         StageRecord record;
-        if (StageRecord::parse(fragment.data(), fragment.size(), &record) != StageRecord::Result::OK) {
+        uint32_t line = 0;
+        const StageRecord::Result parsed = StageRecord::parse(fragment.data(), fragment.size(), &record, &line);
+        if (parsed != StageRecord::Result::OK) {
             LOGWARN("[tool] insert: fragment does not parse");
+            // 까닭 + 흔한 실수의 바른 꼴(앱 요청 E18 — 작은 모델이 query.parts 답을 따라 {type, fields:{…}} 로 씀)
+            why = String("insert: fragment does not parse: ") + StageRecord::resultName(parsed);
+            if (line) { why += " at line " + String::number(line); }
+            if (parsed == StageRecord::Result::BAD_VALUE) {
+                why += ". Field values are a number, [numbers], [[numbers], ...] (vec arrays), bool or string, written straight on the part object: "
+                       "{type:'Shape', color:[1,0,0,1]} - no 'fields' object";
+            }
+            else if (parsed == StageRecord::Result::UNKNOWN_MEMBER) {
+                why += ". The fragment top has only 'stage' and 'nodes'; part fields go on the part object, not on the node";
+            }
+            else if (parsed == StageRecord::Result::BAD_PART) {
+                why += ". A part is an object with a non-empty 'type': {type:'Transform2D', position:[0,0]}";
+            }
+            else if (parsed == StageRecord::Result::NOT_OBJECT || parsed == StageRecord::Result::NO_VERSION) {
+                why += ". The fragment is {stage:1, nodes:[{key, parts:[...], children?:[...]}]}";
+            }
             return false;
         }
         uint32_t roots = 0;
         for (const StageNodeRecord& n : record.nodes) { roots += n.parent < 0 ? 1u : 0u; }
         if (roots != 1) {
             LOGWARN("[tool] insert: the fragment needs exactly one root node, got", roots);
+            why = "insert: the fragment needs exactly one root node in 'nodes', got " + String::number(roots) + " (use one insert per node, or children)";
             return false;
         }
         if (record.nodes[0].id == 0) {
@@ -462,10 +517,12 @@ namespace yr::tool {
         }
         if (node && record.nodes[0].id != node) {
             LOGWARN("[tool] insert: node differs from the fragment root id", node, record.nodes[0].id);
+            why = "insert: 'node' differs from the fragment root id (leave both out for a fresh id)";
             return false;
         }
         if (doc.stage().findId(0, record.nodes[0].id) != Stage::NONE) {
             LOGWARN("[tool] insert: the id is already in the stage", record.nodes[0].id);
+            why = "insert: the root id is already in the stage (leave 'id' out for a fresh one)";
             return false;
         }
         node = record.nodes[0].id;
@@ -476,7 +533,10 @@ namespace yr::tool {
         if (hasFrom) { return true; }
         const Stage& s = doc.stage();
         const uint32_t at = s.findId(0, node);
-        if (at == Stage::NONE) { return false; }
+        if (at == Stage::NONE) {
+            why = "node not found (ids come from query.tree)";
+            return false;
+        }
         const Stage::NodeView v = s.nodeView(at);
         fromParent = v.parent == Stage::NONE ? 0 : s.nodeView(v.parent).id;
         fromPosition = 0;
@@ -489,12 +549,38 @@ namespace yr::tool {
     }
 
     bool ReplaceCommand::prepare(StageDoc& doc) {
-        if (hasBefore) { return true; }
+        if (hasBefore && partToAdd.empty()) { return true; }
         const uint32_t at = doc.stage().findId(0, node);
-        if (at == Stage::NONE) { return false; }
+        if (at == Stage::NONE) {
+            why = "node not found (ids come from query.tree)";
+            return false;
+        }
         before = doc.stage().write(doc.registry(), at);
-        if (before.empty()) { return false; }
+        if (before.empty()) {
+            why = "replace: the node cannot be written (read-only?)";
+            return false;
+        }
         hasBefore = true;
+        if (!partToAdd.empty()) {
+            // addPart(E19): 지금 갈래의 뿌리 부품 목록 끝에 더함
+            Json frag = Json::parse(before.data(), before.size(), true);
+            const Json part = Json::parse(partToAdd.data(), partToAdd.size());
+            if (frag.isDiscarded() || !frag.contains("nodes") || !frag["nodes"].isArray() || frag["nodes"].size() == 0 || part.isDiscarded()) {
+                why = "addPart: could not read the node";
+                return false;
+            }
+            Json& root = frag["nodes"].at(0);
+            if (!root.contains("parts")) { root["parts"] = Json::array(); }
+            for (size_t i = 0; i < root["parts"].size(); ++i) {
+                if (root["parts"].at(i).isObject() && root["parts"].at(i).contains("type") && root["parts"].at(i)["type"] == part["type"]) {
+                    why = String("addPart: the node already has ") + part["type"].asString() + " (use setField to change it)";
+                    return false;
+                }
+            }
+            root["parts"].pushBack(part);
+            after = frag.dump();
+            partToAdd = String();
+        }
         return true;
     }
 
@@ -756,6 +842,42 @@ namespace yr::tool {
             if (!hexId("node", true, false, &node) || !text("before", false, &before) || !text("after", true, &after)) { return nullptr; }
             auto c = makeUnique<SetKeyCommand>(node, std::move(before), std::move(after));
             c->hasBefore = j.contains("before");
+            return c;
+        }
+        if (cmd == "addNode") {
+            // E19: 조각 {stage:1, nodes:[{key?, parts, children?}]} 을 만들어 insert 로(새 번호)
+            uint64_t parent = 0;
+            uint32_t pos = 0;
+            String key;
+            if (!hexId("parent", false, true, &parent) || !position("position", &pos) || !text("key", false, &key)) { return nullptr; }
+            if (!j.contains("parts") || !j["parts"].isArray()) {
+                *error = "addNode: \"parts\" must be an array of part objects like {type:'Transform2D', position:[0,0]}";
+                return nullptr;
+            }
+            if (j.contains("children") && !j["children"].isArray()) {
+                *error = "addNode: \"children\" must be an array of nodes {key?, parts, children?}";
+                return nullptr;
+            }
+            Json n = Json::object();
+            if (!key.empty()) { n["key"] = key.cStr(); }
+            n["parts"] = j["parts"];
+            if (j.contains("children")) { n["children"] = j["children"]; }
+            Json frag = Json::object();
+            frag["stage"] = 1;
+            frag["nodes"] = Json::array({ std::move(n) });
+            return InsertCommand::insert(parent, pos, String(frag.dump()), 0);
+        }
+        if (cmd == "addPart") {
+            // E19: 지금 갈래에 부품 하나를 더한 replace(prepare 가 before·after 를 채움)
+            if (!hexId("node", true, false, &node)) { return nullptr; }
+            if (!j.contains("part") || !j["part"].isObject() || !j["part"].contains("type") || !j["part"]["type"].isString()
+                || j["part"]["type"].asString()[0] == '\0') {
+                *error = "addPart: \"part\" must be a part object like {type:'Shape', color:[1,0,0,1]}";
+                return nullptr;
+            }
+            auto c = makeUnique<ReplaceCommand>(node, String("addPart ") + j["part"]["type"].asString(), String(), String());
+            c->hasBefore = false;
+            c->partToAdd = String(j["part"].dump());
             return c;
         }
         if (cmd == "insert") {

@@ -90,10 +90,23 @@ function(yr_add_game_dll name)
 endfunction()
 ]=])
     set(YERM_ENGINE_DIR ${_ex_engine})
-    add_subdirectory(${YERM_EXPORT_CODE} ${CMAKE_BINARY_DIR}/export_code)
+    if(EXISTS "${YERM_EXPORT_CODE}/CMakeLists.txt")
+        add_subdirectory(${YERM_EXPORT_CODE} ${CMAKE_BINARY_DIR}/export_code)
+    endif()
     get_property(_ex_sources GLOBAL PROPERTY YR_EXPORT_GAME_SOURCES)
     if(NOT _ex_sources)
-        message(FATAL_ERROR "YERM_EXPORT_CODE: no yr_add_game_dll in ${YERM_EXPORT_CODE}/CMakeLists.txt")
+        # 코드 없는 프로젝트(앱 요청 E21): code/ 가 없거나 yr_add_game_dll 이 없으면 엔진 기본 부품만 — 빈 등록 하나로 짓습니다
+        message(STATUS "YERM_EXPORT_CODE: no yr_add_game_dll in ${YERM_EXPORT_CODE} - building with no game parts")
+        set(_ex_empty "${CMAKE_BINARY_DIR}/export_empty/yr_no_game_parts.cpp")
+        file(CONFIGURE OUTPUT "${_ex_empty}" CONTENT [=[
+// 게임 부품 없음(앱 요청 E21): 프로젝트에 code/ 의 yr_add_game_dll 이 없어 엔진 기본 부품만 씁니다. 엔진 빌드가 쓴 파일입니다.
+#include "core/yr_stage.h"
+
+namespace yr::game {
+    void registerParts(StageRegistry&) {}
+}
+]=])
+        set(_ex_sources "${_ex_empty}")
     endif()
     get_property(_ex_project GLOBAL PROPERTY YR_EXPORT_PROJECT)
     if(NOT _ex_project)
@@ -161,8 +174,9 @@ function(yr_add_ouroboros name)
         endif()
         get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
         target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
-        # 엔진 리포 자리(내보내기 판이 구성하는 곳 — T8 P2). 해석 단위 핫 리로드는 툴이면 Release 도(spec-51 「JR 남은 것」 2 — 편집기가 .yrs 바뀜을 다시 실음)
-        target_compile_definitions(${app} PRIVATE YR_TOOL "YR_ENGINE_SOURCE_ROOT=\"${YERM_ROOT}\"" YR_SCRIPT_RELOAD=1)
+        # 엔진 리포 자리(내보내기 판이 구성하는 곳 — T8 P2)와 이 구성이 찾은 팩 도구(내보내기 팩 단계 — <엔진>/build/tools 에 없을 때, 앱 요청 E22).
+        # 해석 단위 핫 리로드는 툴이면 Release 도(spec-51 「JR 남은 것」 2 — 편집기가 .yrs 바뀜을 다시 실음)
+        target_compile_definitions(${app} PRIVATE YR_TOOL "YR_ENGINE_SOURCE_ROOT=\"${YERM_ROOT}\"" "YR_PACK_TOOL_PATH=\"${YR_PACK_TOOL}\"" YR_SCRIPT_RELOAD=1)
         target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
         # 게임 소스는 엔진 헤더를 src 기준으로 넣음(#include "core/yr_stage.h" — 동적 꼴의 yr_add_game_dll 과 같은 길)
         target_include_directories(${app} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${yrs_includes})
@@ -202,7 +216,7 @@ if(YR_ENGINE_DYNAMIC)
         add_executable(${app} ${_ob_main} ${_ob_sources} ${_ob_headers})
         target_link_libraries(${app} PRIVATE yerm_engine_${b})
         # 해석 단위 핫 리로드는 툴이면 Release 도(spec-51 「JR 남은 것」 2) — 짓는 쪽(엔진 DLL)과 부르는 쪽(툴) 모두
-        target_compile_definitions(${app} PRIVATE YR_TOOL "YR_ENGINE_SOURCE_ROOT=\"${YERM_ROOT}\"" YR_SCRIPT_RELOAD=1)
+        target_compile_definitions(${app} PRIVATE YR_TOOL "YR_ENGINE_SOURCE_ROOT=\"${YERM_ROOT}\"" "YR_PACK_TOOL_PATH=\"${YR_PACK_TOOL}\"" YR_SCRIPT_RELOAD=1)
         target_compile_definitions(yerm_engine_${b} PRIVATE YR_SCRIPT_RELOAD=1)
         target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
         set_target_properties(${app} PROPERTIES FOLDER "tool")

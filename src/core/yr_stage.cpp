@@ -1160,6 +1160,28 @@ namespace yr {
         return v;
     }
 
+    const char* Stage::reasonName(Reason r) {
+        switch (r) {
+            case Reason::NONE: return "NONE";
+            case Reason::LOAD: return "LOAD";
+            case Reason::CYCLE: return "CYCLE";
+            case Reason::EMBED_MISSING: return "EMBED_MISSING";
+            case Reason::DUPLICATE_KEY: return "DUPLICATE_KEY";
+            case Reason::KEY_COLLISION: return "KEY_COLLISION";
+            case Reason::UNKNOWN_PART: return "UNKNOWN_PART";
+            case Reason::UNKNOWN_FIELD: return "UNKNOWN_FIELD";
+            case Reason::BAD_VALUE: return "BAD_VALUE";
+            case Reason::REF_NOT_FOUND: return "REF_NOT_FOUND";
+            case Reason::REF_CONFLICT: return "REF_CONFLICT";
+            case Reason::OVERRIDE_TARGET: return "OVERRIDE_TARGET";
+            case Reason::BUSY: return "BUSY";
+            case Reason::ASSET_FAILED: return "ASSET_FAILED";
+            case Reason::EXPAND_KEY: return "EXPAND_KEY";
+            case Reason::EDIT: return "EDIT";
+        }
+        return "?";
+    }
+
     uint32_t Stage::findId(uint64_t scope, uint64_t id) const {
         if (id == 0) { return NONE; }
         for (uint32_t i = 0; i < nodes.size(); ++i) {

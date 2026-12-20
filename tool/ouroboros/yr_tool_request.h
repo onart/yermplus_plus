@@ -26,6 +26,8 @@
 //     op.drag2d {"from": [x, y], "to": [x, y], "ctrl"?, "shift"?, "snap"?, "mode"?: "move"·"rotate"·"scale"} — 2D 보기에서 누르고 끌어
 //     놓기(기즈모·몸·피벗 끌기는 명령 하나, 아니면 고르기만, mode 는 W·E·R 처럼 기즈모 꼴을 바꾸고 남김). 답 {"handle": "none"·"x"·"y"·"center"·"ring"·"body"·"pivot"}
 //     op.reload {"paths"?: [팩 경로…]}(assets 기준 또는 프로젝트 안 절대, 비우면 붙인 팩 모두) — 고쳐 쓰기(spec-17 T4, 감시를 끈 때·MCP 용)
+//     op.export {"target"?: "windows", "backend"?: "vulkan"·"d3d12"·"d3d11"} — 게임 내보내기(CLI --export 와 같은 사슬, 앱 요청 E20). 끝날 때까지
+//     답을 미루고(몇 분) 답 {"result", "steps": [{"step", "result", "detail"}…], "exportDir"}, 실패면 command_failed 와 실패한 단계·까닭
 //   신호(파이프만): notify.changed {"stage", "nodes": [번호…], "settings"?, "assets"?: [팩 경로…]} — 따로 돈 CLI 가 저장한 뒤(P5).
 //                   assets 는 고쳐 쓰기 길로(감시가 이미 잡았으면 다시 붙여도 바뀐 것이 없어 한 번만)
 //
@@ -179,6 +181,9 @@ namespace yr::tool {
         /// 이 프로세스가 프로젝트 파이프의 주인이 아닐 때(헤드리스 --batch·스스로 도는 --mcp), 파이프의 열린 툴이 stage 를 열고 있으면
         /// true(저장·정리 거절 — spec-17 T6, 사용자 2026-11-18 "그게 맞다"). 파이프가 없으면 false.
         virtual bool stageOpenElsewhere(const String& stage) = 0;
+        /// 게임 내보내기(windows, backend 가 비면 프로젝트·툴 기본 — 앱 요청 E20). 끝나면 done(성공, 결과 {"result", "steps", "exportDir"},
+        /// 실패 까닭) — 뒤의 프레임에서(정리는 다음 프레임, 빌드는 몇 분).
+        virtual void exportGame(const String& backend, Function<void(bool, Json, const String&)> done) = 0;
     };
 
     /// 메인 스레드 처리기.

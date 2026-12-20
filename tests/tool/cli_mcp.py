@@ -11,6 +11,8 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) on a copy of tests/
        --mcp bridges stdio to the open tool: initialize (version negotiation), tools/list, tools/call (query, capture image),
        the stateless 2026-07-28 form; then the tool is stopped and the pipe is gone (--attach exit 3).
   E  --mcp with no tool open serves by itself (hidden window): status says headless, op.open, capture, stdin close -> exit 0.
+  F  (same MCP) easy inserts (app requests E18·E19): the stage_command description shows the fragment form, a failed command says why
+     (fields under 'fields' -> BAD_VALUE and the right form; missing node), addNode with a child, addPart (value, child kept, twice refused, undo).
 Every tool process this script starts is stopped at the end.
 
   python tests/tool/cli_mcp.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12]
@@ -262,6 +264,48 @@ def main():
         check(img.get("type") == "image" and base64.b64decode(img.get("data", ""))[:4] == b"\x89PNG", "E mcp capture image")
         r = m.call("tools/call", {"name": "stage_operate", "arguments": {"op": "op.capture", "args": {"path": "../outside.png"}}})
         check(r and r["result"]["isError"] is True and "outside_project" in r["result"]["content"][0]["text"], "E path outside the project refused")
+
+        # ---- F: MCP 로 넣기 쉽게(앱 요청 E18·E19). stage_command 설명에 조각 꼴 예, 실패 결과에 까닭과 바른 꼴, 얕은 addNode·addPart
+        r = m.call("tools/list")
+        desc = [t["description"] for t in r["result"]["tools"] if t["name"] == "stage_command"][0] if r else ""
+        check("no 'fields' object" in desc and "id may be left out" in desc and "addNode" in desc and "addPart" in desc, "F stage_command description shows the fragment form")
+
+        def command(cmds):
+            res = m.call("tools/call", {"name": "stage_command", "arguments": {"commands": cmds}})
+            return res["result"]["isError"], res["result"]["content"][0]["text"]
+
+        bad = {"stage": 1, "nodes": [{"key": "e18", "parts": [{"type": "Transform", "fields": {"position": [1, 2, 3]}}]}]}
+        err_, text = command([{"cmd": "insert", "parent": "", "fragment": bad}])
+        check(err_ and "command 0 (insert) failed" in text and "BAD_VALUE" in text and "no 'fields' object" in text, "F E18 failure says why: %s" % text[:300])
+        err_, text = command([{"cmd": "setKey", "node": "00000000000fffff", "after": "x"}])
+        check(err_ and "node not found" in text, "F E18 missing node says why: %s" % text[:300])
+        err_, text = command([{"cmd": "addNode", "parent": "", "key": "e19box", "parts": [{"type": "Transform", "position": [1, 2, 3]}],
+                               "children": [{"key": "kid", "parts": [{"type": "Transform", "position": [0, 1, 0]}]}]}])
+        check(not err_, "F E19 addNode with a child: %s" % text[:300])
+        r = m.call("tools/call", {"name": "stage_query", "arguments": {"op": "query.tree"}})
+        nodes = json.loads(r["result"]["content"][0]["text"])["nodes"] if r else []
+        box = [i for i, n in enumerate(nodes) if n["key"] == "e19box"]
+        kid = [n for n in nodes if n["key"] == "kid"]
+        check(box and kid and kid[0]["parent"] == box[0] and nodes[box[0]]["id"], "F E19 addNode placed the node and its child")
+        if box:
+            bid = nodes[box[0]]["id"]
+            err_, text = command([{"cmd": "addPart", "node": bid, "part": {"type": "Spin", "speed": 3}}])
+            check(not err_, "F E19 addPart: %s" % text[:300])
+            r = m.call("tools/call", {"name": "stage_query", "arguments": {"op": "query.node", "args": {"id": bid}}})
+            parts = json.loads(r["result"]["content"][0]["text"])["parts"] if r else []
+            spin = [p for p in parts if p["type"] == "Spin"]
+            tr = [p for p in parts if p["type"] == "Transform"]
+            check(spin and [f for f in spin[0]["fields"] if f["name"] == "speed"][0]["value"] == 3, "F E19 addPart field value")
+            check(tr and [f for f in tr[0]["fields"] if f["name"] == "position"][0]["value"] == [1, 2, 3], "F E19 addNode field value kept")
+            r = m.call("tools/call", {"name": "stage_query", "arguments": {"op": "query.tree"}})
+            nodes2 = json.loads(r["result"]["content"][0]["text"])["nodes"] if r else []
+            check([n["key"] for n in nodes2 if n["key"] == "kid"] == ["kid"], "F E19 addPart kept the child")
+            err_, text = command([{"cmd": "addPart", "node": bid, "part": {"type": "Spin", "speed": 4}}])
+            check(err_ and "already has Spin" in text, "F E19 addPart twice says why: %s" % text[:300])
+            r = m.call("tools/call", {"name": "stage_operate", "arguments": {"op": "op.undo"}})
+            r = m.call("tools/call", {"name": "stage_query", "arguments": {"op": "query.node", "args": {"id": bid}}})
+            parts = json.loads(r["result"]["content"][0]["text"])["parts"] if r else []
+            check(not [p for p in parts if p["type"] == "Spin"], "F E19 undo removes the added part")
         code, err = m.close()
         check(code == 0, "E mcp exit on stdin close (got %s)" % code)
     finally:

@@ -20,6 +20,9 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) headless with --exp
      packSteps [] -> "no copy step"; no first stage (firstStage removed, no --stage) -> consolidate failed; exe untouched
   F  placeholder targets: --export android / web -> exit 1, one "done" line, error not_implemented or tools_missing
   G  a hidden tool holding the project -> --export is refused (exit 1, error project_open); bad arguments -> exit 2
+  H  a project with no code/ (app request E21: engine parts only) exports and its exe runs (--hidden --frames 3 -> 0); the same project
+     exported again through MCP stage_operate op.export (E20): the call waits, returns every step ok and exportDir, writes the exe;
+     op.export target android is refused
 Every tool and game process this script starts is stopped at the end. The first export builds the engine in Release
 (build/export-vulkan in the project copy — minutes); the later ones reuse it.
 
@@ -123,6 +126,7 @@ def main():
     work = tempfile.mkdtemp(prefix="t8export_")
     settings = os.path.join(work, "settings.json")
     procs = []
+    mcp_err = None
     b = args.backend
 
     def read(path):
@@ -335,11 +339,60 @@ def main():
         for bad in (["--export", "linux"], ["--export", "windows", "--backend", "gl9"], ["--backend", "vulkan"], ["--export", "windows", "--batch", req]):
             r = subprocess.run([exe, "--project", p, "--settings", settings] + bad, capture_output=True, timeout=60, env=env)
             check(r.returncode == 2, "G bad arguments %s -> exit %d" % (bad, r.returncode))
+
+        # ---- H: 코드 없는 프로젝트(앱 요청 E21 — code/ 없음, 엔진 기본 부품만)를 CLI 로, 다시 MCP op.export(E20)로
+        bare = os.path.join(work, "bare")
+        os.makedirs(os.path.join(bare, "assets", "stages"))
+        with open(os.path.join(bare, "project.yrproject"), "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "name": "Bare", "assets": "assets", "source": "source", "code": "code", "build": "static",
+                       "firstStage": "stages/bare.yrstage"}, f, indent=2)
+        with open(os.path.join(bare, "assets", "stages", "bare.yrstage"), "w", encoding="utf-8") as f:
+            json.dump({"stage": 1, "nodes": [{"key": "ground", "parts": [{"type": "Transform", "position": [0, 0, 0]},
+                                                                       {"type": "RenderItem", "mesh": "yr:plane 4 4"}]}]}, f, indent=2)
+        bare_exe = os.path.join(bare, "export", "windows-" + b, "Bare.exe")
+        code, out, err = run_export(bare)
+        check(code == 0 and steps(out) == want, "H code-less export exit %d lines %s %s" % (code, steps(out), err[-1500:] if code else ""))
+        check(os.path.isfile(bare_exe), "H Bare.exe")
+        if os.path.isfile(bare_exe):
+            g = subprocess.run([bare_exe, "--hidden", "--frames", "3"], capture_output=True, timeout=120, env=env)
+            check(g.returncode == 0, "H exported code-less exe exit %d" % g.returncode)
+            os.remove(bare_exe)
+        # stderr 는 파일로(빌드 로그가 파이프를 채우면 툴이 쓰다 멈추고 답이 안 옴)
+        mcp_err = open(os.path.join(work, "mcp_err.log"), "wb")
+        m = subprocess.Popen([exe, "--mcp", "--project", bare, "--settings", settings], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=mcp_err, env=env)
+        procs.append(m)
+        def mcp(n, method, params):
+            m.stdin.write((json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n").encode("utf-8"))
+            m.stdin.flush()
+            line = m.stdout.readline()
+            return json.loads(line) if line else None
+        mcp(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t8", "version": "1"}})
+        r = mcp(2, "tools/list", {})
+        ops = [t for t in r["result"]["tools"] if t["name"] == "stage_operate"][0]["inputSchema"]["properties"]["op"]["enum"] if r else []
+        check("op.export" in ops, "H stage_operate lists op.export")
+        t = time.time()
+        r = mcp(3, "tools/call", {"name": "stage_operate", "arguments": {"op": "op.export", "args": {"target": "windows", "backend": b}}})
+        print("  mcp op.export: %.0f s" % (time.time() - t), flush=True)
+        res = json.loads(r["result"]["content"][0]["text"]) if r and not r["result"]["isError"] else {}
+        check(res.get("result") == "ok" and [(x["step"], x["result"]) for x in res.get("steps", [])] == [(w[1], w[2]) for w in want]
+              and os.path.normcase(os.path.normpath(res.get("exportDir", ""))) == os.path.normcase(os.path.join(bare, "export")),
+              "H mcp op.export result %s" % (r["result"]["content"][0]["text"][:600] if r else None))
+        check(os.path.isfile(bare_exe), "H mcp op.export wrote Bare.exe")
+        r = mcp(4, "tools/call", {"name": "stage_operate", "arguments": {"op": "op.export", "args": {"target": "android"}}})
+        check(r and r["result"]["isError"] and "not supported" in r["result"]["content"][0]["text"], "H mcp op.export android refused")
+        m.stdin.close()
+        try:
+            check(m.wait(timeout=60) == 0, "H mcp exit")
+        except subprocess.TimeoutExpired:
+            check(False, "H mcp exit (timeout)")
     finally:
         for q in procs:
             if q.poll() is None:
                 q.kill()
                 q.wait(timeout=30)
+        if mcp_err:
+            mcp_err.close()
         if args.keep:
             print("kept", work)
         else:

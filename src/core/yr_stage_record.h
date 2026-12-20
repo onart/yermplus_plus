@@ -191,6 +191,8 @@ namespace yr {
 
         /// 텍스트(JSON, 주석 허용)를 해석합니다. 실패하면 out 은 비고, line 에 문법 오류 줄(모르면 0)을 씁니다.
         static Result parse(const char* text, size_t size, StageRecord* out, uint32_t* line = nullptr);
+        /// Result 의 이름("BAD_VALUE" 등 — 툴의 실패 까닭 글).
+        static const char* resultName(Result r);
         /// 기록을 텍스트로 씁니다(들여쓰기 2). 칸 이름·판은 읽은 그대로입니다. ENTITY 값은 쓸 수 없어 빈 참조 "@" 로 씁니다.
         String write() const;
 

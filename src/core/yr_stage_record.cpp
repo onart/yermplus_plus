@@ -25,6 +25,26 @@ namespace yr {
 
     StageRecord::~StageRecord() = default;
 
+    const char* StageRecord::resultName(Result r) {
+        switch (r) {
+            case Result::OK: return "OK";
+            case Result::SYNTAX: return "SYNTAX";
+            case Result::NOT_OBJECT: return "NOT_OBJECT";
+            case Result::NO_VERSION: return "NO_VERSION";
+            case Result::BAD_VERSION: return "BAD_VERSION";
+            case Result::BAD_NODE: return "BAD_NODE";
+            case Result::BAD_KEY: return "BAD_KEY";
+            case Result::DUPLICATE_KEY: return "DUPLICATE_KEY";
+            case Result::BAD_PART: return "BAD_PART";
+            case Result::BAD_VALUE: return "BAD_VALUE";
+            case Result::BAD_OVERRIDE: return "BAD_OVERRIDE";
+            case Result::UNKNOWN_MEMBER: return "UNKNOWN_MEMBER";
+            case Result::BAD_EMBED: return "BAD_EMBED";
+            case Result::BAD_ID: return "BAD_ID";
+        }
+        return "?";
+    }
+
     StageRecord::Result StageRecord::parse(const char* text, size_t size, StageRecord* out, uint32_t* line) {
         *out = StageRecord{};
         if (line) { *line = 0; }

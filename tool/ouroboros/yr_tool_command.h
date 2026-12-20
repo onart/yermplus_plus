@@ -16,6 +16,8 @@
 // 읽기(T7, 축 12-2): fromJson 이 toJson 꼴을 그대로 읽습니다(T6 저널도 같은 꼴). 외부 요청은 "전" 값(before·from)을 빼고 보내도 되고,
 // 그러면 prepare 가 하기 바로 앞에 지금 값으로 채웁니다(넣기의 뿌리 번호가 없으면 새 번호). 노드 참조 칸의 값은 toJson 꼴("범위/번호"
 // 16진, 빈 글자 = 빈 참조) 또는 "@장 안 경로"(prepare 가 번호로 바꿈)입니다. touches 는 명령이 바꾸는 노드 번호(바뀜 범위 — P5)입니다.
+// 얕은 외부 명령(앱 요청 E19 — 작은 모델이 깊은 조각 JSON 을 자주 깨뜨림): addNode {parent?, position?, key?, parts, children?} 는 조각을 만들어
+// insert 로, addPart {node, part} 는 prepare 가 지금 갈래에 부품을 더한 replace 로 읽습니다(toJson·저널은 insert·replace 꼴 그대로).
 
 #include <cstdint>
 #include "../../src/core/yr_unique_ptr.h"
@@ -58,6 +60,9 @@ namespace yr::tool {
         /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
         static UniquePtr<Command> fromJson(const String& line, const StageRegistry& registry, String* error);
         static UniquePtr<Command> fromJson(const Json& j, const StageRegistry& registry, String* error);
+
+        /// 마지막 실패 까닭(영어 한 줄 — 외부 요청의 결과 글, 앱 요청 E18). prepare·apply 가 false 를 낼 때 씁니다(묶음은 실패한 명령의 것).
+        String why;
     };
 
     class SetFieldCommand final : public Command {
@@ -148,6 +153,8 @@ namespace yr::tool {
         uint64_t node;
         String what, before, after;
         bool hasBefore = true;
+        /// 외부 addPart(앱 요청 E19): 더할 부품 객체(장 파일 꼴 JSON). prepare 가 지금 갈래(before)에 이 부품을 더해 after 를 만듭니다.
+        String partToAdd;
     };
 
     class GroupCommand final : public Command {

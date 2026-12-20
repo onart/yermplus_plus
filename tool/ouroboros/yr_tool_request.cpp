@@ -100,7 +100,7 @@ namespace yr::tool {
 
     bool Request::waitsForHuman() const {
         return op == "command.apply" || op == "op.undo" || op == "op.redo" || op == "op.open" || op == "op.new" || op == "op.save" || op == "op.consolidate" || op == "notify.changed"
-            || op == "op.reload" || op == "op.drag2d";
+            || op == "op.reload" || op == "op.drag2d" || op == "op.export";
     }
 
     // ---------------------------------------------------------------- ProjectPaths
@@ -441,7 +441,8 @@ namespace yr::tool {
                     const String line = group->commands[at]->toJson();
                     const Json c = Json::parse(line.data(), line.size());
                     fail(RequestError::COMMAND_FAILED, "command " + String::number(at) + " (" + (c.isObject() && c.contains("cmd") ? c["cmd"].asString() : String("?"))
-                                                           + ") failed; nothing was applied (see query.log)");
+                                                           + ") failed: " + (group->why.empty() ? String("see query.log") : group->why.clone())
+                                                           + "; nothing was applied");
                     host_.changed();
                     continue;
                 }
@@ -813,6 +814,36 @@ namespace yr::tool {
                     continue;
                 }
                 ok(Json{ { "handle", handle.cStr() } });
+            }
+            else if (r.op == "op.export") {
+                // 게임 내보내기(앱 요청 E20): CLI --export 와 같은 사슬. 끝날 때까지 답을 미룸(몇 분 — 처음엔 엔진 Release 빌드)
+                String target = "windows", backend;
+                if (a.contains("target")) {
+                    if (!a["target"].isString()) {
+                        fail(RequestError::BAD_ARGS, "\"target\" must be a string (windows)");
+                        continue;
+                    }
+                    target = a["target"].asString();
+                }
+                if (target != "windows") {
+                    fail(RequestError::BAD_ARGS, "target " + target + " is not supported yet (windows)");
+                    continue;
+                }
+                if (a.contains("backend")) {
+                    if (!a["backend"].isString()) {
+                        fail(RequestError::BAD_ARGS, "\"backend\" must be a string (vulkan, d3d12 or d3d11)");
+                        continue;
+                    }
+                    backend = a["backend"].asString();
+                }
+                SharedPtrMT<bool> alive = alive_;
+                const Json id = r.id;
+                busy_ = true;
+                host_.exportGame(backend, [this, alive, id, done](bool ok, Json res, const String& error) {
+                    if (!*alive) { return; }
+                    busy_ = false;
+                    done(ok ? Reply::success(id, std::move(res)) : Reply::failure(id, RequestError::COMMAND_FAILED, error.clone()));
+                });
             }
             else if (r.op == "op.reload") {
                 if (!doc) {

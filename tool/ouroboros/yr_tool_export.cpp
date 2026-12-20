@@ -539,7 +539,11 @@ namespace yr::tool {
         {
             String error;
             Array<String> log;
-            const String packTool = String((fs::u8path(plan.engineSource.cStr()) / "build" / "tools" / "yr_pack" / "bin" / "yr_pack.exe").u8string().c_str());
+            String packTool = String((fs::u8path(plan.engineSource.cStr()) / "build" / "tools" / "yr_pack" / "bin" / "yr_pack.exe").u8string().c_str());
+#ifdef YR_PACK_TOOL_PATH
+            // <엔진>/build/tools 에 없으면 툴을 지은 구성이 찾은 팩 도구(전역 폴더의 맞는 판일 수 있음 — 앱 요청 E22)
+            if (!fs::is_regular_file(fs::u8path(packTool.cStr()), ec) && YR_PACK_TOOL_PATH[0]) { packTool = YR_PACK_TOOL_PATH; }
+#endif
             const String outAssets((temp / "out" / "assets").u8string().c_str());
             bool ok = runPackSteps(plan.packSteps, plan.assets, outAssets, plan.backend, packTool, &log, &error);
             ok = ok && writeScriptPack(plan.project, outAssets, plan.scriptKey, &log, &error, &scriptUnits);

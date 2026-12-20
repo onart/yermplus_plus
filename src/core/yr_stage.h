@@ -457,6 +457,8 @@ namespace yr {
         State state() const { return state_; }
         /// 마지막 칸 오류·로드 오류의 원인.
         Reason lastReason() const { return reason_; }
+        /// Reason 의 이름("UNKNOWN_FIELD" 등 — 툴의 실패 까닭 글).
+        static const char* reasonName(Reason r);
         /// 칸 오류 수(로드 오류는 세지 않음).
         uint32_t failures() const { return failures_; }
         /// 장 파일 애셋의 결과(Reason::LOAD 일 때).

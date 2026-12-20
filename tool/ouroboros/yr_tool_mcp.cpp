@@ -44,8 +44,8 @@ namespace yr::tool {
         };
         const char* instructions =
             "Ouroboros stage editor. Read with stage_query (query.tree, query.node, query.parts, query.selection, query.history, query.log, "
-            "query.status), edit with stage_command (command JSON: setField/setKey/insert/remove/move/replace/group — one call = one undo step, "
-            "all or nothing), operate with stage_operate (op.open/new/save/undo/redo/select/pick/capture/camera), look with viewport_capture. "
+            "query.status), edit with stage_command (command JSON: setField/setKey/addNode/addPart/insert/remove/move/replace/group — one call = one undo step, "
+            "all or nothing), operate with stage_operate (op.open/new/save/undo/redo/select/pick/capture/camera/export), look with viewport_capture. "
             "Node ids are hex strings from query.tree; field kinds and UI hints come from query.node and query.parts.";
 
         if (method == "initialize") {
@@ -72,7 +72,7 @@ namespace yr::tool {
         }
         if (method == "tools/list") {
             const Json queryOps = Json::array({ "query.tree", "query.node", "query.parts", "query.selection", "query.history", "query.log", "query.status" });
-            const Json opOps = Json::array({ "op.open", "op.new", "op.save", "op.undo", "op.redo", "op.select", "op.pick", "op.capture", "op.camera", "op.camera2d", "op.drag2d" });
+            const Json opOps = Json::array({ "op.open", "op.new", "op.save", "op.undo", "op.redo", "op.select", "op.pick", "op.capture", "op.camera", "op.camera2d", "op.drag2d", "op.export" });
             Json tools = Json::array();
             tools.pushBack(Json{
                 { "name", "stage_query" },
@@ -89,9 +89,15 @@ namespace yr::tool {
                 { "description",
                   "Apply edit commands as one undo step (all or nothing; the person sees it at once). Each command is an object: "
                   "{cmd:'setField', node, part, field, after} | {cmd:'setKey', node, after} | {cmd:'insert', parent?, position?, fragment} | "
-                  "{cmd:'remove', node} | {cmd:'move', node, toParent, toPosition?} | {cmd:'replace', node, after} | {cmd:'group', commands}. "
+                  "{cmd:'remove', node} | {cmd:'move', node, toParent, toPosition?} | {cmd:'replace', node, after} | {cmd:'group', commands} | "
+                  "{cmd:'addNode', parent?, position?, key?, parts:[{type, field: value, ...}], children?:[{key?, parts, children?}]} "
+                  "(the easy way to add a node; it gets a fresh id) | {cmd:'addPart', node, part:{type, field: value, ...}}. "
                   "node/parent are hex ids from query.tree ('' = top). Values use the stage file form: number, [numbers], bool, string, "
-                  "'@path' for a node reference. 'before' values may be left out. fragment is a stage file {stage:1, nodes:[one root]}." },
+                  "'@path' for a node reference. 'before' values may be left out. fragment is a stage file {stage:1, nodes:[one root]}, "
+                  "as an object or a JSON string; fields go straight on each part object (no 'fields' object) and id may be left out "
+                  "(a fresh one is given), e.g. {cmd:'insert', parent:'', fragment:{stage:1, nodes:[{key:'box', parts:["
+                  "{type:'Transform2D', position:[0,0]}, {type:'Shape', color:[1,0,0,1]}]}]}}. "
+                  "A failed call says why (the first failing command and the reason)." },
                 { "inputSchema", Json{ { "type", "object" },
                                        { "properties", Json{ { "commands", Json{ { "type", "array" }, { "items", Json{ { "type", "object" } } } } } } },
                                        { "required", Json::array({ "commands" }) } } } });
@@ -103,7 +109,9 @@ namespace yr::tool {
                   "(viewport pixels), op.capture {path? (png in the project), base64?}, op.camera {position?, rotation? [yaw, pitch] degrees, "
                   "pivot?, distance?, flySpeed?} or {frame: true}, op.camera2d {on? (2D view), position? [x, y] world at the top left, zoom? "
                   "(pixels per unit), frame?}, op.drag2d {from: [x, y], to: [x, y], ctrl?, shift?, snap?, mode? (move|rotate|scale, "
-                  "kept like W/E/R)} (2D view: drag a gizmo handle, a selected node's body or its pivot as one undo step; otherwise just picks)." },
+                  "kept like W/E/R)} (2D view: drag a gizmo handle, a selected node's body or its pivot as one undo step; otherwise just picks), "
+                  "op.export {target? ('windows'), backend? (vulkan|d3d12|d3d11)} (build the game exe from the saved stages; waits until done, "
+                  "minutes the first time, and returns each step's result and exportDir — save first)." },
                 { "inputSchema", Json{ { "type", "object" },
                                        { "properties", Json{ { "op", Json{ { "type", "string" }, { "enum", opOps } } },
                                                              { "args", Json{ { "type", "object" } } } } },

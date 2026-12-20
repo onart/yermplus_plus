@@ -279,6 +279,11 @@ namespace yr::tool {
             /// Export 창: 대상(0 Windows, 1 android, 2 web)·백엔드, 내려받기 명령줄을 보였음(「Run download」가 돎)·그 프로세스.
             uint32_t exportTargetIndex = 0;
             String exportBackendPick;
+            /// MCP·파이프 op.export(앱 요청 E20): 요청한 백엔드(비면 기본), 끝나면 부를 것, 모은 단계 줄, 내보낸 폴더.
+            String exportBackendAsked;
+            Function<void(bool, Json, const String&)> exportDone;
+            Json exportSteps = Json::array();
+            String exportDirNow;
             bool downloadArmed = false, downloadRunning = false;
             ChildProcess download;
             ui::Dropdown* exportTargetList = nullptr;
@@ -2083,6 +2088,16 @@ namespace yr::tool {
                 }
                 return !a.empty() && a == b;
             }
+            void exportGame(const String& backend, Function<void(bool, Json, const String&)> done) override {
+                if (exportWanted || exporting || exportDone) {
+                    done(false, Json(), "an export is already running");
+                    return;
+                }
+                exportBackendAsked = backend.clone();
+                exportSteps = Json::array();
+                exportDone = std::move(done);
+                exportWanted = true;
+            }
             void reloadAssets(const Array<String>& wanted, Function<void(Json)> done) override {
                 Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
                 if (!doc || !assets) {
@@ -3389,7 +3404,8 @@ namespace yr::tool {
                 }
                 // ---- 내보내기(T8): 정리(T6, 이 스레드 — 장 문서를 씀) → 사슬(스레드) ----
                 const bool exportCli = !gArgs.exportTarget.empty();
-                auto exportLine = [exportCli](ExportChain::Step step, ExportChain::Result result, const String& detail, const char* error) {
+                auto exportLine = [this, exportCli](ExportChain::Step step, ExportChain::Result result, const String& detail, const char* error) {
+                    if (exportDone) { exportSteps.pushBack(Json{ { "step", ExportChain::stepName(step) }, { "result", ExportChain::resultName(result) }, { "detail", detail.cStr() } }); }
                     if (!exportCli) { return; }
                     Json j = Json{ { "op", "export" }, { "step", ExportChain::stepName(step) }, { "result", ExportChain::resultName(result) }, { "detail", detail.cStr() } };
                     if (error) { j["error"] = error; }
@@ -3397,7 +3413,7 @@ namespace yr::tool {
                 };
                 if (exportWanted) {
                     exportWanted = false;
-                    const String backend = !exportBackendPick.empty() ? exportBackendPick.clone()
+                    const String backend = !exportBackendAsked.empty() ? exportBackendAsked.clone() : !exportBackendPick.empty() ? exportBackendPick.clone()
                         : hasProject && !project.exportBackend.empty() ? project.exportBackend.clone() : String(backendName());
                     String error, stage;
                     const std::filesystem::path assetsDir = std::filesystem::u8path(hasProject ? project.assetsPath().cStr() : "");
@@ -3447,6 +3463,12 @@ namespace yr::tool {
                         noticeText = "Export failed: " + error;
                         exportLine(ExportChain::Step::CONSOLIDATE, ExportChain::Result::FAILED, error, nullptr);
                         exportLine(ExportChain::Step::DONE, ExportChain::Result::FAILED, error, nullptr);
+                        if (exportDone) {
+                            Function<void(bool, Json, const String&)> d = std::move(exportDone);
+                            exportDone = nullptr;
+                            exportBackendAsked.clear();
+                            d(false, Json(), "export failed at consolidate: " + error);
+                        }
                         if (exportCli) {
                             exportFailed = true;
                             close();
@@ -3472,6 +3494,7 @@ namespace yr::tool {
                         plan.packSteps = project.packSteps.clone();
                         plan.project = String((std::filesystem::u8path(project.folder.cStr()) / Project::FILE_NAME).u8string().c_str());
                         plan.scriptKey = settings.scriptKey.clone();
+                        exportDirNow = plan.exportDir.clone();
                         exporter.start(plan);
                         exporting = true;
                         exportShownStep = ExportChain::Step::DONE;
@@ -3496,6 +3519,20 @@ namespace yr::tool {
                         const String last = events.empty() ? String() : events.back().detail.clone();
                         noticeText = r == ExportChain::Result::OK ? "Export: done " + last : r == ExportChain::Result::CANCELLED ? String("Export: cancelled") : "Export failed: " + last;
                         if (exportStatus) { exportStatus->setText(noticeText); }
+                        if (exportDone) {
+                            // op.export 의 답: 단계 줄 모두와 내보낸 폴더, 실패면 실패한 단계·까닭
+                            Function<void(bool, Json, const String&)> d = std::move(exportDone);
+                            exportDone = nullptr;
+                            exportBackendAsked.clear();
+                            const bool ok = r == ExportChain::Result::OK;
+                            const char* at = events.empty() ? "?" : ExportChain::stepName(events.back().step);
+                            for (size_t i = events.size(); i-- > 0;) {
+                                if (events[i].result != ExportChain::Result::OK) { at = ExportChain::stepName(events[i].step); break; }
+                            }
+                            Json res = Json{ { "result", ExportChain::resultName(r) }, { "steps", std::move(exportSteps) }, { "exportDir", exportDirNow.cStr() } };
+                            exportSteps = Json::array();
+                            d(ok, std::move(res), ok ? String() : "export " + String(ExportChain::resultName(r)) + " at " + at + ": " + last);
+                        }
                         if (exportCli) {
                             close();
                             return;
