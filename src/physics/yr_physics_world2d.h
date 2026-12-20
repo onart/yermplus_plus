@@ -89,6 +89,7 @@
 #include "../core/yr_array.h"
 #include "../core/yr_hash_map.h"
 #include "../core/yr_shared_ptr.h"
+#include "../core/yr_script_tag.h"
 #include "../core/yr_stage.h"
 #include "../core/yr_ticket_vector.h"
 #include "../core/yr_time.h"
@@ -502,7 +503,8 @@ namespace yr {
 
         /// Box2D 길이 단위(픽셀/미터)를 정합니다. 프로세스 전역 값이라 첫 월드를 만들기 전에만 받고(true),
         /// 그 뒤나 0 이하·유한하지 않은 값은 경고를 남기고 무시합니다(false). 부르지 않으면 32.
-        static bool setPixelsPerMeter(float pixelsPerMeter);
+        /// 프로세스 전역(모든 월드·다른 장)이라 바깥 꼬리표 — 「모드」 해석 단위에서는 보이지 않음(spec-51 JR4).
+        YR_SCRIPT_OUTSIDE static bool setPixelsPerMeter(float pixelsPerMeter);
         /// 정해 둔(첫 월드 뒤에는 쓰이고 있는) 길이 단위.
         static float pixelsPerMeter();
 

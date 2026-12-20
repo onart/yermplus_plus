@@ -23,9 +23,11 @@ namespace yr {
         PRIORITY_ASSET    = INT_MIN + (1 << 27),   // 애셋 관리자의 넣기(다 된 주문의 콜백·수령 자리, GPU 생성)
         PRIORITY_READBACK = INT_MIN + (1 << 28),   // 펜스가 지난 GPU 읽기의 콜백(yr_gfx.h Graphics::readback)
         PRIORITY_PHYSICS2D = -(1 << 26), // 2D 물리 스텝(주기 작업, physics/yr_physics_world2d.h). 같은 시각의 응용단 기본보다 먼저라 그 로직이 이번 스텝 몫 이벤트를 봄
+        PRIORITY_PHYSICS3D = -(1 << 26) + 1, // 3D 물리 스텝(physics/yr_physics_world3d.h). 2D 와 같은 자리, 둘 다 있으면 2D 다음
         PRIORITY_DEFAULT  = 0,          // 응용단 기본
         PRIORITY_BEHAVIOR = 1 << 27,    // 행동 트리 패스(끝난 잎·감시 칸 처리, core/yr_behavior.h). 잎은 이보다 앞에 돌아야 같은 프레임에 처리됨
         PRIORITY_PHYSICS2D_TICK = (1 << 27) + (1 << 26), // 2D 물리의 tick 누적 이벤트 비우기(프레임 작업 — 응용단·행동 트리가 읽은 뒤)
+        PRIORITY_PHYSICS3D_TICK = (1 << 27) + (1 << 26) + 1, // 3D 물리의 tick 누적 이벤트 비우기(2D 와 같은 자리)
         PRIORITY_REAP     = 1 << 28,    // 컴포넌트 수거 패스
         PRIORITY_RENDER   = 1 << 29,    // 렌더 그래프의 싱크를 당기는 프레임 트리거
         PRIORITY_TRIM     = INT_MAX,    // 메모리 트림 패스(주기 작업)

@@ -5,6 +5,7 @@
 //   걸러내기: ObjectLayerPairFilterMask 의 category·mask 비트 수(JPH_OBJECT_LAYER_BITS / 2).
 //   결정성: 같은 쌓기 장면 두 번 자세 해시 같음(해시를 찍어 플랫폼 사이 비교에 씀).
 //   측정(수치만): 상자 기둥 격자 1000·5000(잠들기 끔)의 스텝 시간 — build.bat 의 release(결정성 켬)·nodet(끔) 두 판을 견줌.
+//   그 뒤 엔진 층(PhysicsWorld3D·부품) 시험은 test_physics3d_world.cpp(spec-59 PJ2) — Jolt 타입을 내린 다음 맥락이 다시 등록함.
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -305,7 +306,10 @@ static void testMeasure() {
     }
 }
 
+int runWorldTests(int* checks);
+
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // 멈춰도 거기까지의 줄이 남게
     RegisterDefaultAllocator();
     Factory::sInstance = new Factory();
     RegisterTypes();
@@ -320,6 +324,9 @@ int main() {
     UnregisterTypes();
     delete Factory::sInstance;
     Factory::sInstance = nullptr;
-    std::printf("physics3d: %d checks, %d failed\n", g_checks, g_failed);
-    return g_failed ? 1 : 0;
+    std::printf("physics3d: jolt %d checks, %d failed\n", g_checks, g_failed);
+    int worldChecks = 0;
+    const int worldFailed = runWorldTests(&worldChecks);
+    std::printf("physics3d: %d checks, %d failed\n", g_checks + worldChecks, g_failed + worldFailed);
+    return (g_failed + worldFailed) ? 1 : 0;
 }

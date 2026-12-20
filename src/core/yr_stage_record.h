@@ -252,9 +252,10 @@ namespace yr {
         StageBuilder& set(StringView field, const vec3& v);
         StageBuilder& set(StringView field, const vec4& v);
         StageBuilder& set(StringView field, const quat& v);
-        /// 배열 칸(FLOAT_ARRAY·VEC2_ARRAY·VEC4_ARRAY)의 값. count 0 이면 빈 목록입니다.
+        /// 배열 칸(FLOAT_ARRAY·VEC2_ARRAY·VEC3_ARRAY·VEC4_ARRAY)의 값. count 0 이면 빈 목록입니다.
         StageBuilder& set(StringView field, const float* v, size_t count);
         StageBuilder& set(StringView field, const vec2* v, size_t count);
+        StageBuilder& set(StringView field, const vec3* v, size_t count);
         StageBuilder& set(StringView field, const vec4* v, size_t count);
         /// 글자(string 칸·enum 이름). const char* 를 따로 받는 것은 bool 로 바뀌지 않게 하려는 것입니다.
         StageBuilder& set(StringView field, const char* v);

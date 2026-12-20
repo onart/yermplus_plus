@@ -274,6 +274,7 @@ namespace yr {
         { "yr::StageLight", "struct", "", sizeof(::yr::StageLight), alignof(::yr::StageLight), ::yr::scriptapi::TypeOf<::yr::StageLight>::ops(), &::yr::typeId<::yr::StageLight>, ::yr::scriptapi::TypeOf<::yr::StageLight>::flags(false) },
         { "yr::StageOccluder", "struct", "", sizeof(::yr::StageOccluder), alignof(::yr::StageOccluder), ::yr::scriptapi::TypeOf<::yr::StageOccluder>::ops(), &::yr::typeId<::yr::StageOccluder>, ::yr::scriptapi::TypeOf<::yr::StageOccluder>::flags(false) },
         { "yr::StageCamera", "struct", "", sizeof(::yr::StageCamera), alignof(::yr::StageCamera), ::yr::scriptapi::TypeOf<::yr::StageCamera>::ops(), &::yr::typeId<::yr::StageCamera>, ::yr::scriptapi::TypeOf<::yr::StageCamera>::flags(false) },
+        { "yr::ModelSpawnOptions", "struct", "", sizeof(::yr::ModelSpawnOptions), alignof(::yr::ModelSpawnOptions), ::yr::scriptapi::TypeOf<::yr::ModelSpawnOptions>::ops(), &::yr::typeId<::yr::ModelSpawnOptions>, ::yr::scriptapi::TypeOf<::yr::ModelSpawnOptions>::flags(false) },
         { "yr::StageScene2DContext", "class", "", sizeof(::yr::StageScene2DContext), alignof(::yr::StageScene2DContext), ::yr::scriptapi::TypeOf<::yr::StageScene2DContext>::ops(), &::yr::typeId<::yr::StageScene2DContext>, ::yr::scriptapi::TypeOf<::yr::StageScene2DContext>::flags(false) },
         { "yr::Material2DRef", "class", "", sizeof(::yr::Material2DRef), alignof(::yr::Material2DRef), ::yr::scriptapi::TypeOf<::yr::Material2DRef>::ops(), &::yr::typeId<::yr::Material2DRef>, ::yr::scriptapi::TypeOf<::yr::Material2DRef>::flags(false) },
         { "yr::Material2DTarget", "struct", "", sizeof(::yr::Material2DTarget), alignof(::yr::Material2DTarget), ::yr::scriptapi::TypeOf<::yr::Material2DTarget>::ops(), &::yr::typeId<::yr::Material2DTarget>, ::yr::scriptapi::TypeOf<::yr::Material2DTarget>::flags(false) },
@@ -383,6 +384,8 @@ namespace yr {
         { "yr::StageCamera", "zFar", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::StageCamera*>(o)->zFar)); } },
         { "yr::StageCamera", "height", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::StageCamera*>(o)->height)); } },
         { "yr::StageCamera", "transform", "Transform3D<> *", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::StageCamera*>(o)->transform)); } },
+        { "yr::ModelSpawnOptions", "parent", "Transform3D<> *", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::ModelSpawnOptions*>(o)->parent)); } },
+        { "yr::ModelSpawnOptions", "motion", "SceneMotion", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::ModelSpawnOptions*>(o)->motion)); } },
         { "yr::Material2DTarget", "texture", "const Texture *", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Material2DTarget*>(o)->texture)); } },
         { "yr::Material2DTarget", "page", "uint32_t", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Material2DTarget*>(o)->page)); } },
         { "yr::StageMaterial2D", "ref", "AssetRef<Material2DAsset>", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::StageMaterial2D*>(o)->ref)); } },
@@ -701,5 +704,5 @@ namespace yr {
     }
 
     extern const ScriptApiModule YRS_API_scene;
-    const ScriptApiModule YRS_API_scene = { "scene", TYPES, 91, FIELDS, 181, FUNCTIONS, 204 };
+    const ScriptApiModule YRS_API_scene = { "scene", TYPES, 92, FIELDS, 183, FUNCTIONS, 204 };
 }

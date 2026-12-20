@@ -57,10 +57,11 @@ yr_glob_headers(_ui_headers ui)
 yr_read_sources(_script_sources script)
 yr_glob_headers(_script_headers script)
 
-# 2D 물리(spec-52 PH, YERM_PHYSICS2D). Box2D 헤더는 yr_physics_world2d_box2d.h 를 넣는 소스에만 보입니다.
+# 물리: 2D(spec-52 PH, YERM_PHYSICS2D)·3D(spec-59 PJ, YERM_PHYSICS3D). Box2D·Jolt 헤더는 떼어 둔 헤더(yr_physics_world2d_box2d.h·
+# yr_physics_world3d_jolt.h)를 넣는 소스에만 보입니다. 어느 파일을 짓는지는 physics/sources.cmake 가 두 옵션으로 고릅니다.
 set(_physics_sources "")
 set(_physics_headers "")
-if(YERM_PHYSICS2D)
+if(YERM_PHYSICS2D OR YERM_PHYSICS3D)
     yr_read_sources(_physics_sources physics)
     yr_glob_headers(_physics_headers physics)
 endif()
@@ -84,6 +85,11 @@ yr_script_fp_strict(${_script_sources})
 # glTF 런타임 굽기도 도구(tools/yr_gltf)와 같은 바이트를 내야 하므로 a*b+c 를 합치지 않음(gpu/gltfimport — meshoptimizer·mikktspace 는 cmake/YrExternals.cmake).
 if(YERM_GLTF_IMPORT)
     yr_script_fp_strict(${CMAKE_CURRENT_SOURCE_DIR}/scene/yr_gltf_import.cpp)
+endif()
+# 3D 물리 층(Jolt 를 부르는 쪽)도 합치지 않음: Jolt 는 결정성 판(CROSS_PLATFORM_DETERMINISTIC, 원본이 -ffp-contract=off)이라
+# 우리 쪽 자세·스케일 셈(직교화·상대 변환)이 플랫폼마다 1 ulp 갈리면 결정성이 깨짐(spec-59 축 10).
+if(YERM_PHYSICS3D)
+    yr_script_fp_strict(${CMAKE_CURRENT_SOURCE_DIR}/physics/yr_physics_world3d.cpp ${CMAKE_CURRENT_SOURCE_DIR}/physics/yr_physics_parts3d.cpp)
 endif()
 
 # ------------------------------------------------------------------ 플랫폼별 링크
@@ -208,11 +214,11 @@ yr_add_shaders(yr_test_shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
     SOURCES test/basic.vert test/basic.frag test/texture_array.frag test/storage.comp test/storage_image.comp
 )
-# 씬 빌트인 셰이더(scene/yr_unlit.cpp·yr_lit.cpp 가 임베드 헤더를 넣음).
+# 씬 빌트인 셰이더(scene/yr_unlit.cpp·yr_lit.cpp·yr_debug_draw3d.cpp 가 임베드 헤더를 넣음).
 yr_add_shaders(yr_scene_shaders
     ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
-    SOURCES scene/unlit.vert scene/unlit.frag
+    SOURCES scene/unlit.vert scene/unlit.frag scene/debug_draw3d.vert scene/debug_draw3d_line.vert scene/debug_draw3d.frag
             scene/lit.vert scene/lit.frag scene/lit_tonemap.frag scene/lit_tonemap_srgb.frag
             scene/lit_cluster.vert scene/lit_cluster.frag scene/lit_cluster_tonemap.frag scene/lit_cluster_tonemap_srgb.frag
             scene/lit_gbuffer.frag scene/lit_gbuffer_tonemap.frag

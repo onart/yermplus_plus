@@ -191,13 +191,14 @@ endif()
 #     MSVC + Ninja 면 원본이 CMAKE_VS_PLATFORM_NAME 을 못 보아 SSE4 정의를 안 내므로 PUBLIC 정의로 같게 맞춥니다(MSVC 는 /arch 없이 SSE4 intrinsic).
 #   배정밀도 끔, 예외·RTTI 끔(원본 기본), 단언은 원본 기본(Debug 에만 JPH_DEBUG), 경고를 오류로 보기 끔, IPO 끔,
 #   GPU 연산(헤어 — DX12·VK·MTL·CPU compute) 끔, 설치 타깃 끔, MSVC 런타임은 엔진 것을 따름(CMAKE_MSVC_RUNTIME_LIBRARY).
-#   Jolt 프로파일러·ObjectStream(직렬화) 끔, 디버그 렌더러는 원본 기본(Debug·Release 켬 — spec-59 축 11, PJ2 에서 정함).
-#   ObjectLayer 32 비트(ObjectLayerPairFilterMask: category 16 + mask 16, spec-59 축 4 — PJ2 에서 확정).
+#   Jolt 프로파일러·ObjectStream(직렬화) 끔, 디버그 렌더러는 모든 구성에 켬(spec-59 축 11 — DebugDraw3D 로 넘김, 맥락 함수로 켜고 끔).
+#   ObjectLayer 64 비트(ObjectLayerPairFilterMask: category 32 + mask 32, spec-59 축 4 — 2D 와 같은 uint32 category·mask).
 function(_yr_add_jolt)
     set(CROSS_PLATFORM_DETERMINISTIC ON)
     set(DOUBLE_PRECISION OFF)
-    set(OBJECT_LAYER_BITS 32 CACHE STRING "" FORCE)   # 원본이 CACHE 로 정함(CMP0126 OLD 라 보통 변수가 지워짐)
+    set(OBJECT_LAYER_BITS 64 CACHE STRING "" FORCE)   # 원본이 CACHE 로 정함(CMP0126 OLD 라 보통 변수가 지워짐)
     set(PROFILER_IN_DEBUG_AND_RELEASE OFF)
+    set(DEBUG_RENDERER_IN_DISTRIBUTION ON)   # 모든 구성(RelWithDebInfo·MinSizeRel 포함)
     set(ENABLE_OBJECT_STREAM OFF)
     set(USE_SSE4_1 ON)
     set(USE_SSE4_2 ON)

@@ -324,10 +324,16 @@ node SCRIPT_VM
 
 node SCRIPT_API
   what  해석 단위의 엔진 API 표(spec-51 JR4): 구운 표(타입·칸·함수·연결 함수 — tools/yr_scripting --api 가 src/script/gen 에 씀, 저장소에 넣음)·손으로 쓴 core 모듈(Entity), YR_SCRIPT_OUTSIDE 꼬리표. 표 꼴·ScriptApi·ScriptPermissions·연결 함수 템플릿(yr_script_api.h)은 SCRIPT_VM(캐시 다시 묶기가 씀)
-  needs CONTAINERS SCRIPT_VM STAGE GENERIC_UPDATE MATH TRANSFORM SCENE STAGE_SCENE STAGE_SCENE_2D GFX MESH_ASSET TEXTURE_ASSET MODEL_ASSET MATERIAL_ASSET
-  file  src/script/yr_script_api_core.cpp src/script/gen/** src/core/yr_script_tag.h
+  needs CONTAINERS SCRIPT_VM SCRIPT_TAG STAGE GENERIC_UPDATE MATH TRANSFORM SCENE STAGE_SCENE STAGE_SCENE_2D GFX MESH_ASSET TEXTURE_ASSET MODEL_ASSET MATERIAL_ASSET GLTF_IMPORTER PHYSICS_WORLD2D PHYSICS_WORLD3D
+  file  src/script/yr_script_api_core.cpp src/script/yr_script_api_absent.cpp src/script/gen/**
   test  unit/scriptapi unit/scripting unit/scriptjail
-  work  JR
+  work  JR PJ
+
+node SCRIPT_TAG
+  what  해석 단위 권한 꼬리표 YR_SCRIPT_OUTSIDE(spec-51 JR4 — 바깥에 닿는 선언 자리 표시, clang 만 읽음). 엔진 공개 헤더가 붙이고 SCRIPT_API 생성기가 읽음
+  file  src/core/yr_script_tag.h
+  test  unit/scriptapi unit/scripting
+  work  JR PJ
 
 node SCRIPT_BUNDLE
   what  해석 단위 원본 묶음(spec-51 JR5c): ScriptBundle — (경로, 글) 여럿 + 서명 칸 바이트 꼴(팩 애셋 SCRIPT), 쓰기·읽기 검사, Ed25519 서명·검사·ScriptKey(JR5d — 권한 표 signers 가 씀)
@@ -767,10 +773,24 @@ node TILE_MAP
 
 node PHYSICS_WORLD2D
   what  2D 물리 맥락(spec-52 PH, YERM_PHYSICS2D) — PhysicsWorld2D(길이 단위 픽셀/미터 setPixelsPerMeter, 기본 32, 60 Hz 스텝 작업·substep·질의·이벤트 두 보기·디버그 그리기), 장 부품 RigidBody2D·Circle/Capsule/Box/Polygon/ChainCollider2D(PH2), 발판 oneWay·passThrough·tangentSpeed(PH3), 타일맵 충돌 TileMapCollider2D·TileCollisionKind2D(PH4 — 윤곽 체인·칸 다각형·한 방향 선분, 층 editCount 로 다시 짓기), Box2D 직접 길 헤더 yr_physics_world2d_box2d.h
-  needs BOX2D LOG STAGE STAGE_SCENE_2D SCENE_2D SHAPE2D TILE_MAP TRANSFORM
+  needs BOX2D LOG SCRIPT_TAG STAGE STAGE_SCENE_2D SCENE_2D SHAPE2D TILE_MAP TRANSFORM
   file  src/physics/yr_physics_world2d.h src/physics/yr_physics_world2d_box2d.h src/physics/yr_physics_world2d.cpp src/physics/yr_physics_parts2d.cpp
   test  unit/physics2d gpu/physics2d
   work  PH
+
+node PHYSICS_WORLD3D
+  what  3D 물리 맥락(spec-59 PJ, YERM_PHYSICS3D) — PhysicsWorld3D(60 Hz 스텝 작업·충돌 스텝·질의 여섯·이벤트 두 보기·Jolt 디버그 렌더러 → DebugDraw3D, ObjectLayer 는 (category, mask, 정지) 표 번호·모양 단위는 SimShapeFilter, 모양 재질은 섞기 함수·접촉 설정), 장 부품 RigidBody3D·Sphere/Box/Capsule/Cylinder/ConvexHullCollider3D(PJ2 — 조상 몸의 모양 여럿은 StaticCompoundShape, 동기화 셋), Jolt 직접 길 헤더 yr_physics_world3d_jolt.h
+  needs JOLT LOG STAGE STAGE_SCENE TRANSFORM DEBUG_DRAW3D
+  file  src/physics/yr_physics_world3d.h src/physics/yr_physics_world3d_jolt.h src/physics/yr_physics_world3d.cpp src/physics/yr_physics_parts3d.cpp
+  test  unit/physics3d gpu/physics3d
+  work  PJ
+
+node DEBUG_DRAW3D
+  what  3D 디버그 선·삼각형 그리기(DebugDraw3D, spec-59 PJ2 — 뒤→앞 종류 하나, 깊이 시험만·알파 섞기, 선은 정점 셰이더가 1 픽셀 폭 사각형으로 펼침(LINE_LIST 안 씀 — 백엔드 차 0), 커지는 동적 메시 둘). 3D 물리 맥락의 디버그 그리기 대상
+  needs SCENE GFX
+  file  src/scene/yr_debug_draw3d.h src/scene/yr_debug_draw3d.cpp src/shaders/scene/debug_draw3d*
+  test  gpu/physics3d
+  work  PJ
 
 node SHAPE2D
   what  2D 도형(SDF 인스턴스 ShapeBatch·폴리라인 PolylineBatch·다각형 PolygonBatch(CPU 삼각화)와 머티리얼, 윗단 컴포넌트 …Renderer, spec-31 OS1a·OS1b) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
@@ -1554,9 +1574,9 @@ node BOX2D
   work  PH
 node JOLT
   what  Jolt Physics v5.7.0(github.com/jrouwe/JoltPhysics 태그 v5.7.0 = cf16769b 의 Jolt/·Build/·LICENSE, 고치지 않음 — spec-59 PJ).
-  what  cmake/YrExternals.cmake 가 Build/CMakeLists.txt 를 add_subdirectory(결정성 켬·SSE4.2·ObjectLayer 32 비트, yr::jolt)
+  what  cmake/YrExternals.cmake 가 Build/CMakeLists.txt 를 add_subdirectory(결정성 켬·SSE4.2·ObjectLayer 64 비트·디버그 렌더러 모든 구성, yr::jolt)
   file  externals/jolt/**
-  test  unit/physics3d
+  test  unit/physics3d gpu/physics3d
   work  PJ
 node GLSLANG
   file  externals/glslang/**

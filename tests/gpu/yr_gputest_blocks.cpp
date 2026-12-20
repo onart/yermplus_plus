@@ -37,6 +37,9 @@ namespace yr {
     GpuTestBlock* createPhysics2DBlock();
     GpuTestBlock* createPhysics2DReplayBlock();
 #endif
+#if defined(YR_PHYSICS3D)
+    GpuTestBlock* createPhysics3DBlock();
+#endif
     GpuTestBlock* createStage2DFxBlock();
     GpuTestBlock* createScriptBlock();
     GpuTestBlock* createFontRealBlock();
@@ -228,6 +231,9 @@ namespace yr {
 #if defined(YR_PHYSICS2D)
         { "physics2d", "PH2 2D physics debug draw (shapes, contact points) after 150 steps: stage file of RigidBody2D + the five colliders vs the same scene built with the Box2D API directly, halves byte-identical", createPhysics2DBlock },
         { "physics2dreplay", "PH5 platformer sample (samples/platformer) driven by its demo input script through real pollEvents and recorded, then replayed into a fresh game with the recorded dt: pose hash equal every frame (CPU check)", createPhysics2DReplayBlock },
+#endif
+#if defined(YR_PHYSICS3D)
+        { "physics3d", "PJ2 3D physics debug draw (DebugDraw3D: faces, bounds, contact manifolds) after 150 steps: stage file of RigidBody3D + the five colliders + a compound body vs the same scene built with the Jolt API directly, halves byte-identical", createPhysics3DBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },

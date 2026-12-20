@@ -46,6 +46,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_screen_reflection.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_contact_shadow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_unlit.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_debug_draw3d.cpp
 )
 # glTF 가져오기(spec-54 GL) — 최상위 옵션 YERM_GLTF_IMPORT.
 if(YERM_GLTF_IMPORT)

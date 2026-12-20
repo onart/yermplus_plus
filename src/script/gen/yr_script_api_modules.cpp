@@ -8,10 +8,13 @@ namespace yr {
     extern const ScriptApiModule YRS_API_log;
     extern const ScriptApiModule YRS_API_scene;
     extern const ScriptApiModule YRS_API_asset;
+    extern const ScriptApiModule YRS_API_gltf;
+    extern const ScriptApiModule YRS_API_physics2d;
+    extern const ScriptApiModule YRS_API_physics3d;
 
     const ScriptApiModule* const* scriptApiModules(uint32_t* count) {
-        static const ScriptApiModule* const LIST[] = { &YRS_API_core, &YRS_API_time, &YRS_API_math, &YRS_API_log, &YRS_API_scene, &YRS_API_asset };
-        *count = 6;
+        static const ScriptApiModule* const LIST[] = { &YRS_API_core, &YRS_API_time, &YRS_API_math, &YRS_API_log, &YRS_API_scene, &YRS_API_asset, &YRS_API_gltf, &YRS_API_physics2d, &YRS_API_physics3d };
+        *count = 9;
         return LIST;
     }
 }

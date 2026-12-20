@@ -149,6 +149,7 @@ gpu	stage2d	-	-	1	0	0	-	-	-	2D 장 부품 아홉 + .yrmat2d + Camera2D(spec-53 J
 gpu	stage2dfx	-	-	1	0	0	-	-	android_allow:800	2D 장 패스·효과(spec-53 J2D-4): LIT .yrmat2d 빛 텍스처·Light2D 셋·Lighting2D(HORIZON)·scissor·Mask2D(스프라이트·도형·글자·타일맵) — 블록 검사(코드·장 두 절반 차 0) — android_allow:800 임시(우회): S23 vulkan·gles3 는 서로 같고 win vulkan 대비 786 px 가 1 넘음(최대 39, HORIZON 그림자 경계 줄무늬·마스크 타일맵 가장자리 한 줄), 원인 미조사(2026-12-19)
 gpu	physics2d	-	-	0	0	0	-	externals/box2d/**	android_allow:4508	2D 물리(spec-52 PH2) 디버그 그리기(모양·접촉점) 150 스텝 뒤 — 장 파일(RigidBody2D·모양 다섯) 절반과 Box2D 직접 길 절반이 바이트까지 같음(블록 자기 검사). android_allow 4508: 임시(우회) — S23 arm64 가 win 과 시뮬레이션이 조금 갈라짐(공 (183.24, 297.93) 대 win (183.17, 297.85), vulkan·gles3 서로는 같고 블록 자기 검사는 통과). Box2D 는 -ffp-contract=off 라 우리 쪽 넣는 계산(FMA 축약·sin/cos) 의심, 플랫폼 사이 같음은 결정 9-2 대로 남은 것(사용자 2026-12-20)
 gpu	physics2dreplay	-	-	0	0	0	-	externals/box2d/**,samples/platformer/**	-	플랫포머 견본(spec-52 PH5, samples/platformer)을 보기 각본으로 실제 pollEvents 를 지나 녹화(dt 16.667ms) → 저장·읽기 → 새로 놓은 게임에 재생, 프레임마다 자세 해시가 같음(IG 재생 맞대기·축 9-2) — 블록 자기 검사가 판정, 그림은 지움 색뿐
+gpu	physics3d	-	-	0	0	0	-	externals/jolt/**	-	3D 물리(spec-59 PJ2) 디버그 그리기(DebugDraw3D — 면·경계 상자·접촉 다양체) 150 스텝 뒤 — 장 파일(RigidBody3D·모양 다섯·자식 모양 둘의 컴파운드 몸·몸 없는 바닥) 절반과 Jolt 직접 길 절반이 바이트까지 같음(블록 자기 검사)
 gpu	script	-	-	0	0	0	-	tests/gpu/scripts/**	android_tol:1	굽는 스크립트 부품 Turn(spec-37 JIe) — PC 네 백엔드·웹 둘 그림 해시가 같음, S23(vulkan·gles3 같은 해시)은 Lit 톤 매핑에서 8비트 1 차 214 px(stage 와 같은 꼴, 2026-12-05)
 gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	-	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
@@ -159,7 +160,7 @@ unit	settings	-	-	-	-	-	-	-	-	앱 설정 키-값 저장소 Settings(spec-55 ST2)
 unit	bigint	-	-	-	-	-	-	-	-	-
 unit	spriteanim	-	-	-	-	-	-	-	-	시트·컷 애니메이션 읽기·묶기와 재생기(spec-31 OS1c, GPU 없음)
 unit	camera2d	-	-	-	-	-	-	-	-	2D 카메라 보조: 따라가기·데드존·반감기·경계·흔들기·픽셀 맞춤(spec-31 OS1e, GPU 없음)
-unit	physics3d	-	-	-	-	-	-	externals/jolt/**	-	3D 물리 들이기(spec-59 PJ1, GPU 없음, Jolt 만): 좌표 부호(각속도 적분·힘점 토크가 엔진 사원수·외적과 같은 쪽, 엔진 앞면 삼각형 법선 바깥, 볼록 껍질 법선, CharacterVirtual 위 +Y)·ObjectLayer 마스크 비트 수·같은 장면 두 번 해시·상자 기둥 1000·5000 스텝 시간 수치(nodet 판과 견줌)
+unit	physics3d	-	-	-	-	-	-	externals/jolt/**	-	3D 물리(spec-59, GPU 없음): PJ1 들이기(Jolt 만 — 좌표 부호·ObjectLayer 마스크 비트 수·같은 장면 두 번 해시·상자 기둥 1000·5000 스텝 시간 수치, nodet 판과 견줌)와 PJ2 맥락·부품(맥락 값·놓기·이벤트 두 보기·동기화 셋·모양 다섯과 스케일·모양 회전·컴파운드·걸러내기(몸·모양 단위)·센서·지운 모양 무효·질의·표면 속도 부호·칸 오류·장 두 번 해시·스텝 작업·디버그 그리기)
 unit	physics2d	-	-	-	-	-	-	externals/box2d/**	-	2D 물리 맥락(spec-52 PH2~4, GPU 없음): 단위 잠금·놓기·동기화 셋(동적 → Transform2D 전역·키네마틱 목표·정적 옮김)·조상 몸·스케일 다시 만들기·모양 다섯·체인 한 면·이벤트(두 보기·센서·지운 모양 무효)·질의·칸 오류·같은 입력 두 번 해시·스텝 작업·디버그 그리기·발판(oneWay·passThrough·tangentSpeed)·타일맵 충돌(윤곽 고리·구멍·종류 표·한 방향·경사·센서·다시 짓기·거울/배율·256² 짓기 수치)
 unit	seedfill	-	-	-	-	-	-	-	-	산재 시드 보간 CPU 정답(spec-47 SI): 격자 = 브루트포스 비트 일치·따로 짠 정답·손 셈·폴백·Σw = 0·마스크·거절(GPU 없음)
 unit	linefill	-	-	-	-	-	-	-	-	선 입력 조화 채우기 CPU(SI-H1): 변 잘림 손 셈·끝 세기·가까운 잘림·이동, 정답 선형 장 정확·벽·최대 원리·잔차·이동 동변·시간 연속(endTaper 0 은 뜀)·거절(GPU 없음)

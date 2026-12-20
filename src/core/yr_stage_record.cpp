@@ -582,6 +582,18 @@ namespace yr {
         return *this;
     }
 
+    StageBuilder& StageBuilder::set(StringView field, const vec3* v, size_t count) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
+        StageFieldRecord f;
+        f.name = String(field);
+        f.value.kind = StageValue::Kind::LIST;
+        f.value.count = count ? 3 : 0;
+        f.value.list.reserve(count * 3);
+        for (size_t k = 0; k < count; ++k) { for (int c = 0; c < 3; ++c) { f.value.list.pushBack(double(v[k].entry[c])); } }
+        target->pushBack(std::move(f));
+        return *this;
+    }
+
     StageBuilder& StageBuilder::set(StringView field, const vec4* v, size_t count) {
         if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;

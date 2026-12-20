@@ -80,6 +80,7 @@ namespace yr {
         FLOAT_ARRAY,  // Array<float>. 파일에는 [a, b, …] (spec-53 J2D-2, StageValue::Kind::LIST)
         VEC2_ARRAY,   // Array<vec2>. 파일에는 [[x, y], …]
         VEC4_ARRAY,   // Array<vec4>. 파일에는 [[x, y, z, w], …]
+        VEC3_ARRAY,   // Array<vec3>. 파일에는 [[x, y, z], …] (spec-59 PJ2 — 볼록 껍질 점)
     };
 
     /// 애셋 칸의 값(타입을 지운 강한 참조). 장이 주문 결과를 놓을 때까지 들고, 칸에 넣을 때 건넵니다.
@@ -152,7 +153,7 @@ namespace yr {
         void* memberOf(void* part) const { return address ? address(part) : static_cast<char*>(part) + offset; }
         /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:
         /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·String·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET)·
-        /// Array<float>·Array<vec2>·Array<vec4>(배열 칸).
+        /// Array<float>·Array<vec2>·Array<vec3>·Array<vec4>(배열 칸).
         /// set 이 false 면 값이 맞지 않는 것으로 셉니다(BAD_VALUE). get 은 쓰기(write)가 읽습니다(ASSET 은 부르지 않음).
         bool (*set)(void* part, const void* value) = nullptr;
         void (*get)(const void* part, void* value) = nullptr;
@@ -190,14 +191,15 @@ namespace yr {
                                           std::is_same_v<U, float> || std::is_same_v<U, vec2> || std::is_same_v<U, vec3> ||
                                           std::is_same_v<U, vec4> || std::is_same_v<U, quat> || std::is_same_v<U, String> ||
                                           std::is_same_v<U, Entity> || std::is_same_v<U, Array<float>> ||
-                                          std::is_same_v<U, Array<vec2>> || std::is_same_v<U, Array<vec4>>;
+                                          std::is_same_v<U, Array<vec2>> || std::is_same_v<U, Array<vec3>> || std::is_same_v<U, Array<vec4>>;
             static constexpr StageFieldType VALUE =
                 std::is_same_v<U, bool> ? StageFieldType::BOOL : std::is_same_v<U, int32_t> ? StageFieldType::INT32 :
                 std::is_same_v<U, uint32_t> ? StageFieldType::UINT32 : std::is_same_v<U, float> ? StageFieldType::FLOAT :
                 std::is_same_v<U, vec2> ? StageFieldType::VEC2 : std::is_same_v<U, vec3> ? StageFieldType::VEC3 :
                 std::is_same_v<U, vec4> ? StageFieldType::VEC4 : std::is_same_v<U, quat> ? StageFieldType::QUAT :
                 std::is_same_v<U, String> ? StageFieldType::STRING : std::is_same_v<U, Array<float>> ? StageFieldType::FLOAT_ARRAY :
-                std::is_same_v<U, Array<vec2>> ? StageFieldType::VEC2_ARRAY : std::is_same_v<U, Array<vec4>> ? StageFieldType::VEC4_ARRAY :
+                std::is_same_v<U, Array<vec2>> ? StageFieldType::VEC2_ARRAY : std::is_same_v<U, Array<vec3>> ? StageFieldType::VEC3_ARRAY :
+                std::is_same_v<U, Array<vec4>> ? StageFieldType::VEC4_ARRAY :
                 StageFieldType::NODE_REF;
         };
 
