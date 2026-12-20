@@ -118,6 +118,11 @@ if(YERM_PHYSICS2D)
     list(APPEND YR_PLATFORM_LINK yr::box2d)
     add_compile_definitions(YR_PHYSICS2D)
 endif()
+# 3D 물리(spec-59 PJ, YERM_PHYSICS3D)의 Jolt.
+if(YERM_PHYSICS3D)
+    list(APPEND YR_PLATFORM_LINK yr::jolt)
+    add_compile_definitions(YR_PHYSICS3D)
+endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
 # 구성 때 만든 소스(빌드 폴더 — 위 TREE 밖)

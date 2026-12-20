@@ -159,6 +159,7 @@ unit	settings	-	-	-	-	-	-	-	-	앱 설정 키-값 저장소 Settings(spec-55 ST2)
 unit	bigint	-	-	-	-	-	-	-	-	-
 unit	spriteanim	-	-	-	-	-	-	-	-	시트·컷 애니메이션 읽기·묶기와 재생기(spec-31 OS1c, GPU 없음)
 unit	camera2d	-	-	-	-	-	-	-	-	2D 카메라 보조: 따라가기·데드존·반감기·경계·흔들기·픽셀 맞춤(spec-31 OS1e, GPU 없음)
+unit	physics3d	-	-	-	-	-	-	externals/jolt/**	-	3D 물리 들이기(spec-59 PJ1, GPU 없음, Jolt 만): 좌표 부호(각속도 적분·힘점 토크가 엔진 사원수·외적과 같은 쪽, 엔진 앞면 삼각형 법선 바깥, 볼록 껍질 법선, CharacterVirtual 위 +Y)·ObjectLayer 마스크 비트 수·같은 장면 두 번 해시·상자 기둥 1000·5000 스텝 시간 수치(nodet 판과 견줌)
 unit	physics2d	-	-	-	-	-	-	externals/box2d/**	-	2D 물리 맥락(spec-52 PH2~4, GPU 없음): 단위 잠금·놓기·동기화 셋(동적 → Transform2D 전역·키네마틱 목표·정적 옮김)·조상 몸·스케일 다시 만들기·모양 다섯·체인 한 면·이벤트(두 보기·센서·지운 모양 무효)·질의·칸 오류·같은 입력 두 번 해시·스텝 작업·디버그 그리기·발판(oneWay·passThrough·tangentSpeed)·타일맵 충돌(윤곽 고리·구멍·종류 표·한 방향·경사·센서·다시 짓기·거울/배율·256² 짓기 수치)
 unit	seedfill	-	-	-	-	-	-	-	-	산재 시드 보간 CPU 정답(spec-47 SI): 격자 = 브루트포스 비트 일치·따로 짠 정답·손 셈·폴백·Σw = 0·마스크·거절(GPU 없음)
 unit	linefill	-	-	-	-	-	-	-	-	선 입력 조화 채우기 CPU(SI-H1): 변 잘림 손 셈·끝 세기·가까운 잘림·이동, 정답 선형 장 정확·벽·최대 원리·잔차·이동 동변·시간 연속(endTaper 0 은 뜀)·거절(GPU 없음)

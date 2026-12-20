@@ -321,6 +321,7 @@ scripts\gputest_android.bat shadow 640x360 6  # adb install → am start(--es yr
 | `mikktspace`    | 릴리스가 없어 master 3e895b4(2020-03-25) tar.gz(sha256 aeba65dd…)의 `mikktspace.c`·`.h`(zlib, 머리에 조건). glTF 가져오기 도구 전용 |
 | `magic_enum`    | v0.9.8 태그의 `include/magic_enum/magic_enum.hpp`(sha256 5130d883…)·`LICENSE`(MIT). Debug Parameter 의 enum 드롭다운 이름(yr_debug_param_enum.h 만 넣음) |
 | `box2d`         | v3.2.0 태그 zip(sha256 ed94013e…)의 `include/`·`src/`·`LICENSE`(MIT)·최상위 `CMakeLists.txt`. 2D 물리(spec-52 PH, 옵션 `YERM_PHYSICS2D`). 원본 CMake 를 `add_subdirectory`, 고치지 않음 |
+| `jolt`          | v5.7.0 태그 zip(커밋 cf16769b, sha256 e98f1c5b…)의 `Jolt/`·`Build/`·`LICENSE`(MIT). 3D 물리(spec-59 PJ, 옵션 `YERM_PHYSICS3D`). 원본 `Build/CMakeLists.txt` 를 `add_subdirectory`, 고치지 않음 |
 
 셰이더 도구 전용 다섯과 glTF 도구 전용 셋은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
 

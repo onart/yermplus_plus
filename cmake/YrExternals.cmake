@@ -182,6 +182,65 @@ if(YERM_PHYSICS2D)
     add_library(yr::box2d ALIAS box2d)
 endif()
 
+# ---------------------------------------------------------------- Jolt (3D 물리, YERM_PHYSICS3D)
+# Jolt Physics v5.7.0(Jorrit Rouwe, MIT, github.com/jrouwe/JoltPhysics 태그 v5.7.0 = 커밋 cf16769b 의 Jolt/·Build/·LICENSE).
+# 원본의 Build/CMakeLists.txt 를 그대로 add_subdirectory 합니다(최상위가 아니면 시험·샘플·뷰어는 원본이 스스로 끔). 원본은 고치지 않습니다.
+# 원본 옵션 이름(USE_AVX 등)이 엔진 쪽 변수와 섞이지 않게 함수 범위에서 정합니다(CMP0077: 보통 변수가 option() 을 이김).
+#   결정성: CROSS_PLATFORM_DETERMINISTIC 켬(spec-59 축 10 — FMA 끔, clang 은 원본이 -ffp-contract=off).
+#   SIMD: x64 SSE4.2 기준(AVX·AVX2·F16C·LZCNT·TZCNT·FMA 끔, spec-59 축 1). arm64 NEON, 웹 wasm SIMD(YERM_WEB_SIMD 끄면 스칼라).
+#     MSVC + Ninja 면 원본이 CMAKE_VS_PLATFORM_NAME 을 못 보아 SSE4 정의를 안 내므로 PUBLIC 정의로 같게 맞춥니다(MSVC 는 /arch 없이 SSE4 intrinsic).
+#   배정밀도 끔, 예외·RTTI 끔(원본 기본), 단언은 원본 기본(Debug 에만 JPH_DEBUG), 경고를 오류로 보기 끔, IPO 끔,
+#   GPU 연산(헤어 — DX12·VK·MTL·CPU compute) 끔, 설치 타깃 끔, MSVC 런타임은 엔진 것을 따름(CMAKE_MSVC_RUNTIME_LIBRARY).
+#   Jolt 프로파일러·ObjectStream(직렬화) 끔, 디버그 렌더러는 원본 기본(Debug·Release 켬 — spec-59 축 11, PJ2 에서 정함).
+#   ObjectLayer 32 비트(ObjectLayerPairFilterMask: category 16 + mask 16, spec-59 축 4 — PJ2 에서 확정).
+function(_yr_add_jolt)
+    set(CROSS_PLATFORM_DETERMINISTIC ON)
+    set(DOUBLE_PRECISION OFF)
+    set(OBJECT_LAYER_BITS 32 CACHE STRING "" FORCE)   # 원본이 CACHE 로 정함(CMP0126 OLD 라 보통 변수가 지워짐)
+    set(PROFILER_IN_DEBUG_AND_RELEASE OFF)
+    set(ENABLE_OBJECT_STREAM OFF)
+    set(USE_SSE4_1 ON)
+    set(USE_SSE4_2 ON)
+    set(USE_AVX OFF)
+    set(USE_AVX2 OFF)
+    set(USE_AVX512 OFF)
+    set(USE_LZCNT OFF)
+    set(USE_TZCNT OFF)
+    set(USE_F16C OFF)
+    set(USE_FMADD OFF)
+    if(YR_PLATFORM STREQUAL "web" AND YERM_WEB_SIMD)
+        set(USE_WASM_SIMD ON)
+    else()
+        set(USE_WASM_SIMD OFF)
+    endif()
+    set(CPP_EXCEPTIONS_ENABLED OFF)
+    set(CPP_RTTI_ENABLED OFF)
+    set(ENABLE_ALL_WARNINGS OFF)
+    set(INTERPROCEDURAL_OPTIMIZATION OFF)
+    set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF)
+    set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF)
+    set(GENERATE_DEBUG_SYMBOLS OFF)
+    set(OVERRIDE_CXX_FLAGS OFF)
+    set(ENABLE_INSTALL OFF)
+    set(JPH_BUILD_SHARED_LIBS OFF)
+    set(JPH_USE_DX12 OFF)
+    set(JPH_USE_VK OFF)
+    set(JPH_USE_MTL OFF)
+    set(JPH_USE_CPU_COMPUTE OFF)
+    add_subdirectory(${YR_EXTERNALS_DIR}/jolt/Build ${CMAKE_BINARY_DIR}/externals/jolt EXCLUDE_FROM_ALL)
+    if(MSVC AND NOT CMAKE_VS_PLATFORM_NAME AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
+        target_compile_definitions(Jolt PUBLIC JPH_USE_SSE4_1 JPH_USE_SSE4_2)
+    endif()
+    if(MSVC)
+        target_compile_options(Jolt PRIVATE /utf-8)
+    endif()
+    set_target_properties(Jolt PROPERTIES FOLDER "externals")
+endfunction()
+if(YERM_PHYSICS3D)
+    _yr_add_jolt()
+    add_library(yr::jolt ALIAS Jolt)
+endif()
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")

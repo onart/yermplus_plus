@@ -1552,6 +1552,12 @@ node BOX2D
   what  Box2D v3.2.0(github.com/erincatto/box2d 태그 v3.2.0 의 include/·src/·LICENSE·CMakeLists.txt, 고치지 않음 — spec-52 PH)
   file  externals/box2d/**
   work  PH
+node JOLT
+  what  Jolt Physics v5.7.0(github.com/jrouwe/JoltPhysics 태그 v5.7.0 = cf16769b 의 Jolt/·Build/·LICENSE, 고치지 않음 — spec-59 PJ).
+  what  cmake/YrExternals.cmake 가 Build/CMakeLists.txt 를 add_subdirectory(결정성 켬·SSE4.2·ObjectLayer 32 비트, yr::jolt)
+  file  externals/jolt/**
+  test  unit/physics3d
+  work  PJ
 node GLSLANG
   file  externals/glslang/**
   work  G
