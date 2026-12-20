@@ -14,8 +14,9 @@
 // 실행 루프의 코드 배치가 흔들리지 않게 함(spec-57 JO4 — JO2c 에서 같은 run() 이 MSVC 에서 15% 느려진 일).
 
 // 디스패치(spec-57 JO4): clang·gcc 는 computed goto, MSVC 는 switch(범위 검사 없음). 명령 계수 판은 switch(셈을 한 자리에서).
+// wasm 은 간접 점프가 없어 goto 가 한 자리 switch 로 다시 풀리고 더 느림(JO5 web 측정 — Arith +11%) → switch.
 #if !defined(YR_SCRIPT_THREADED)
-#if (defined(__GNUC__) || defined(__clang__)) && !YR_SCRIPT_OPSTATS
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__wasm__) && !YR_SCRIPT_OPSTATS
 #define YR_SCRIPT_THREADED 1
 #else
 #define YR_SCRIPT_THREADED 0
