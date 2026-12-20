@@ -4,6 +4,7 @@
 #include "../core/yr_model_asset.h"
 #include "../core/yr_log.h"
 #include "../core/yr_stage.h"
+#include "yr_lit.h"
 #include "yr_skinning.h"
 #include "yr_stage_scene.h"
 
@@ -11,14 +12,25 @@
 
 namespace yr {
 
-    Animator3D::~Animator3D() { releaseSkinning(); }
+    Animator3D::~Animator3D() {
+        // 항목은 건드리지 않음(머리말 "스킨" — 장은 엔티티째로 뗌). 일감만 놓고 사본은 멤버와 함께 사라짐.
+        if (skinning_) {
+            for (const SkinnedNode& s : skinned_) {
+                if (s.job != Skinning::NONE) { skinning_->remove(s.job); }
+            }
+        }
+    }
 
     Animator3D::Animator3D(Animator3D&& o) noexcept
         : clip(std::move(o.clip)), loop(o.loop), speed(o.speed), play(o.play), expose(std::move(o.expose)), player(std::move(o.player)),
           rig_(std::move(o.rig_)), targets_(std::move(o.targets_)), animated_(std::move(o.animated_)), skinning_(o.skinning_),
-          skinned_(std::move(o.skinned_)), paletteScratch_(std::move(o.paletteScratch_)) {
+          skinned_(std::move(o.skinned_)), skinItems_(std::move(o.skinItems_)), originalMaterials_(std::move(o.originalMaterials_)),
+          skinMaterials_(std::move(o.skinMaterials_)), paletteScratch_(std::move(o.paletteScratch_)) {
         o.skinning_ = nullptr;
         o.skinned_.clear();
+        o.skinItems_.clear();
+        o.originalMaterials_.clear();
+        o.skinMaterials_.clear();
     }
 
     Animator3D& Animator3D::operator=(Animator3D&& o) noexcept {
@@ -35,24 +47,37 @@ namespace yr {
         animated_ = std::move(o.animated_);
         skinning_ = o.skinning_;
         skinned_ = std::move(o.skinned_);
+        skinItems_ = std::move(o.skinItems_);
+        originalMaterials_ = std::move(o.originalMaterials_);
+        skinMaterials_ = std::move(o.skinMaterials_);
         paletteScratch_ = std::move(o.paletteScratch_);
         o.skinning_ = nullptr;
         o.skinned_.clear();
+        o.skinItems_.clear();
+        o.originalMaterials_.clear();
+        o.skinMaterials_.clear();
         return *this;
     }
 
     void Animator3D::releaseSkinning() {
         if (skinning_) {
-            for (const SkinnedNode& s : skinned_) { skinning_->remove(s.job); }
+            for (const SkinnedNode& s : skinned_) {
+                if (s.job != Skinning::NONE) { skinning_->remove(s.job); }
+            }
         }
+        for (size_t i = 0; i < skinItems_.size(); ++i) { skinItems_[i]->setMaterial(originalMaterials_[i]); }   // 정점 길 되돌림
+        skinItems_.clear();
+        originalMaterials_.clear();
+        skinMaterials_.clear();
         skinned_.clear();
         skinning_ = nullptr;
     }
 
     uint32_t Animator3D::attachSkinning(Skinning* skinning, const ModelAsset& model, const Array<const MeshAsset*>& meshes, const Array<RenderItem3D<>*>& items) {
         releaseSkinning();
-        if (!skinning || !rig_ || rig_->skinCount() != model.skinCount()) { return 0; }
-        skinning_ = skinning;
+        if (!rig_ || rig_->skinCount() != model.skinCount()) { return 0; }
+        const bool compute = skinning && Skinning::supported();
+        skinning_ = compute ? skinning : nullptr;
         // 출력 꼴의 지문(Lit FLOAT 48 바이트, 디버그 대조용)
         MeshVertexLayout outLayout;
         outLayout.add(VertexSemantic::POSITION, VertexType::F32, 3, false, 0);
@@ -76,8 +101,42 @@ namespace yr {
                 LOGWARN("Animator: 스킨 원본 꼴(Lit FLOAT + 관절·가중치, 보폭 64)이 아니라 스킨하지 않음", model.node(n).name);
                 continue;
             }
-            const uint32_t job = skinning->add(m->mesh(), m->vertexCount(), m->vertexStride(), m->indexCount(), m->indexSize(),
-                                               uint32_t(model.skin(node.skin).joints.size()));
+            const uint32_t jointCount = uint32_t(model.skin(node.skin).joints.size());
+            if (!compute) {   // 정점 길(머리말 "스킨"): 관절 행렬 텍스처 하나 + 항목마다 스킨 판 머티리얼 사본
+                Array<float> rest(size_t(jointCount) * 12, 0.0f);   // 처음은 항등(첫 update 가 덮음)
+                for (uint32_t k = 0; k < jointCount; ++k) { rest[size_t(k) * 12] = rest[size_t(k) * 12 + 5] = rest[size_t(k) * 12 + 10] = 1.0f; }
+                TextureCreationOptions to;
+                to.format = TextureFormat::R32_FLOAT;
+                to.width = LIT_JOINT_TEXTURE_WIDTH;
+                to.height = jointCount;
+                to.data = rest.data();
+                to.updatable = true;
+                Texture joints = jointCount ? Graphics::createTexture(to) : Texture();
+                if (!joints) { LOGWARN("Animator: 관절 행렬 텍스처를 만들지 못함", model.node(n).name, uint32_t(Graphics::lastResult())); continue; }
+                const size_t mark = skinItems_.size();
+                bool ok = true;
+                for (size_t i = first; i < item && ok; ++i) {
+                    Material* original = items[i]->getMaterial();
+                    Material* copy = original ? original->createSkinnedCopy(joints) : nullptr;
+                    if (!copy) { ok = false; break; }
+                    skinMaterials_.pushBack(UniquePtr<Material>(copy));
+                    skinItems_.pushBack(items[i]);
+                    originalMaterials_.pushBack(original);
+                }
+                if (!ok) {   // 한 부분이라도 스킨 판이 없으면 그 노드는 통째로 스킨하지 않음(되돌림)
+                    LOGWARN("Animator: 스킨 판이 없는 머티리얼이라 스킨하지 않음", model.node(n).name);
+                    while (skinItems_.size() > mark) {
+                        skinItems_.popBack();
+                        originalMaterials_.popBack();
+                        skinMaterials_.popBack();
+                    }
+                    continue;
+                }
+                for (size_t k = mark; k < skinItems_.size(); ++k) { skinItems_[k]->setMaterial(skinMaterials_[k].get()); }
+                skinned_.pushBack(SkinnedNode{ n, node.skin, Skinning::NONE, joints });
+                continue;
+            }
+            const uint32_t job = skinning->add(m->mesh(), m->vertexCount(), m->vertexStride(), m->indexCount(), m->indexSize(), jointCount);
             if (job == Skinning::NONE) { continue; }
             for (size_t i = first; i < item; ++i) {
                 SceneGeometry g = items[i]->getGeometry();
@@ -86,7 +145,7 @@ namespace yr {
                 g.deforming = true;   // BLAS 는 실행마다 refit(SceneAccelBuilder)
                 items[i]->setGeometry(g);
             }
-            skinned_.pushBack(SkinnedNode{ n, node.skin, job });
+            skinned_.pushBack(SkinnedNode{ n, node.skin, job, Texture() });
         }
         if (skinned_.empty()) { skinning_ = nullptr; }
         return uint32_t(skinned_.size());
@@ -94,7 +153,7 @@ namespace yr {
 
     void Animator3D::uploadPalettes() {
         // 관절 행렬(모델 공간)을 메시 노드 지역으로: inverse(노드 모델 행렬) · 관절 행렬. 3×4 행 우선.
-        for (const SkinnedNode& s : skinned_) {
+        for (SkinnedNode& s : skinned_) {
             const float* m = player.nodeMatrix(s.node);
             // 아핀 역: A⁻¹ = adj(A)/det, t' = −A⁻¹ t
             const float a00 = m[0], a01 = m[1], a02 = m[2], a10 = m[4], a11 = m[5], a12 = m[6], a20 = m[8], a21 = m[9], a22 = m[10];
@@ -115,6 +174,10 @@ namespace yr {
                     const float* ir = inv + r * 4;
                     for (int c = 0; c < 4; ++c) { o[r * 4 + c] = ir[0] * b[c] + ir[1] * b[4 + c] + ir[2] * b[8 + c] + (c == 3 ? ir[3] : 0.0f); }
                 }
+            }
+            if (s.job == Skinning::NONE) {   // 정점 길: 관절 j = 행 j(R32_FLOAT 12 텍셀)
+                s.joints.updateRegion(paletteScratch_.data(), 0, 0, 0, 0, LIT_JOINT_TEXTURE_WIDTH, count);
+                continue;
             }
             skinning_->setPalette(s.job, paletteScratch_.data(), count);
         }
@@ -209,7 +272,7 @@ namespace yr {
         if (!r || !r->model || !r->model->model) { LOGWARN("Animator: 같은 노드에 모델 RenderItem 이 없어 잇지 않음"); return; }
         if (r->form != StageRenderItem::Form::FLAT) { LOGWARN("Animator: 장 파일의 EXPAND 모델은 받지 않음(펼친 노드는 bind 로)"); return; }
         if (!bind(*r->model->model, r->inner)) { LOGWARN("Animator: 모델 골격·노드로 리그를 짓지 못함"); return; }
-        if (skinning && r->model->model->skinCount()) {
+        if (r->model->model->skinCount()) {   // Skinning 이 없으면 정점 길(attachSkinning)
             Array<const MeshAsset*> meshes;
             for (const AssetRef<MeshAsset>& m : r->model->meshes) { meshes.pushBack(m.get()); }
             attachSkinning(skinning, *r->model->model, meshes, r->items);

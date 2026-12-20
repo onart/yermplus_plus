@@ -714,8 +714,8 @@ node ANIM_CLIP
   test  unit/anim
   work  AN
 node ANIMATOR3D
-  what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY)
-  needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET MESH_ASSET SKINNING LOG CONTAINERS
+  what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY), 스킨은 컴퓨트(Skinning) 또는 정점 길(AN4d — 노드마다 관절 텍스처, 항목 머티리얼을 스킨 판 사본으로)
+  needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET MESH_ASSET SKINNING LIT LOG CONTAINERS
   file  src/scene/yr_animator3d.h src/scene/yr_animator3d.cpp
   test  unit/stage
   work  AN
@@ -843,13 +843,13 @@ node UNLIT
   work  S
 
 node LIT
-  what  Lit 3D(LitPipeline·LitMaterial, forward 판 고르기), Lit 셰이더 공용
+  what  Lit 3D(LitPipeline·LitMaterial, forward 판 고르기), Lit 셰이더 공용, 정점 셰이더 스키닝 판(spec-58 AN4d — lit_skin*.vert, 세트 2 관절 행렬 텍스처, LitMaterial::setSkinJoints·createSkinnedCopy)
   needs SCENE BITFLAGS
   sym   src/scene/yr_lit.h LitPipeline LitMaterial CsmCascade
   sym   src/scene/yr_lit.cpp LitPipeline::* LitMaterial::*
-  file  src/shaders/scene/lit.* src/shaders/scene/lit_main.glsl src/shaders/scene/lit_material.glsl src/shaders/scene/lit_types.glsl src/shaders/scene/lit_vertex.glsl src/shaders/scene/lit_lighting.glsl src/shaders/scene/lit_surface.glsl src/shaders/scene/lit_tonemap* src/shaders/scene/light_layout.glsl src/shaders/scene/lit_depth_main.glsl src/shaders/scene/lit_depth_normal*
-  test  gpu/shadow gpu/litreset
-  work  S
+  file  src/shaders/scene/lit.* src/shaders/scene/lit_main.glsl src/shaders/scene/lit_material.glsl src/shaders/scene/lit_types.glsl src/shaders/scene/lit_vertex.glsl src/shaders/scene/lit_lighting.glsl src/shaders/scene/lit_surface.glsl src/shaders/scene/lit_tonemap* src/shaders/scene/light_layout.glsl src/shaders/scene/lit_depth_main.glsl src/shaders/scene/lit_depth_normal* src/shaders/scene/lit_skin*
+  test  gpu/shadow gpu/litreset gpu/skin_lit
+  work  S AN
 
 node TONEMAP
   what  ToneMapper(HDR → 화면)

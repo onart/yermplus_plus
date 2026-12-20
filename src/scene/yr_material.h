@@ -39,6 +39,11 @@ namespace yr {
         Material(const Material&) = delete;
         Material& operator=(const Material&) = delete;
 
+        /// 정점 셰이더 스키닝(spec-58 AN4, Animator3D 가 컴퓨트 Skinning 없이 스킨할 때): 이 머티리얼과 같은 값·텍스처·조리법에 정점만 스킨 판으로
+        /// 바꾸고 관절 행렬 텍스처 joints 를 묶은 새 머티리얼을 만듭니다(부른 쪽이 delete). 스킨 판이 없는 머티리얼이면 nullptr(기본). 빌트인 lit 은
+        /// LitMaterial::setSkinJoints 를 보세요(텍스처 꼴도 거기).
+        virtual Material* createSkinnedCopy(const Texture& joints) const { (void)joints; return nullptr; }
+
         /// 종류 kind 의 조리법을 줍니다(opts 를 복사, targets 는 무시). 그 종류의 캐시와 실패 기록을 버립니다.
         /// 빈 종류, 정점 셰이더 없음, 개수가 있는데 속성 배열이 nullptr 이면 알린 뒤 false(그대로 둠).
         bool setPass(ScenePass kind, const PipelineCreationOptions& opts);

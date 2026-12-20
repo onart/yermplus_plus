@@ -37,7 +37,7 @@ namespace yr {
         const float FOV_Y = 0.8f, CAMERA_Z = -6.0f;
 
         // Lit(TONEMAPPED, SHADOW_MAP, F32)을 흉내 낸 기술. 세트 2 는 lit_material.glsl 과 같은 꼴(vec4 기본색, vec4 방출 — 넷째 칸 빈칸,
-        // vec4 금속도·거칠기·법선 배율·빈칸), 패스는 LitMaterial::create(SOLID·BLENDED)와 같은 상태.
+        // vec4 금속도·거칠기·법선 배율·빈칸, 텍스처 넷 + 관절 행렬 자리(spec-58 AN4 — 스킨 판만 읽음), 샘플러 둘), 패스는 LitMaterial::create(SOLID·BLENDED)와 같은 상태.
         const char* const HEAD =
             "name = lit_data\n"
             "vertex = POSITION:F32x3 NORMAL:F32x3 TEXCOORD0:F32x2 TANGENT:F32x4\n"
@@ -52,6 +52,7 @@ namespace yr {
             "texture = normalTexture linear rgb\n"
             "texture = metallicRoughnessTexture linear gb\n"
             "texture = emissiveTexture srgb rgb\n"
+            "texture = yr.joints linear r\n"
             "alpha = OPAQUE BLEND\n"
             "doubleSided = yes\n"
             "block = baseColorFactor vec4\n"
@@ -65,7 +66,8 @@ namespace yr {
             "slot = normalTexture normal\n"
             "slot = metallicRoughnessTexture white\n"
             "slot = emissiveTexture white\n"
-            "samplers = 1\n";
+            "slot = yr.joints black\n"
+            "samplers = 2\n";
         const char* const PASSES =
             "pass = lit.depthPrepass vertex=scene/lit.vert fragment=none colorWrite=0 alpha=OPAQUE,MASK\n"
             "pass = lit.opaque vertex=scene/lit.vert fragment=scene/lit_tonemap.frag srgb=scene/lit_tonemap_srgb.frag clusterVertex=scene/lit_cluster.vert"
@@ -259,9 +261,9 @@ namespace yr {
                 static String texts[8];
                 const String head(HEAD), passes(PASSES);
                 const char* paths[8] = { "dt/bad_samplers", "dt/bad_size", "dt/bad_slots", "dt/blendall", "dt/compute", "dt/lit", "dt/newkind", "dt/stage" };
-                String samplers2 = head.clone();
-                samplers2.replace(samplers2.find("samplers = 1"), 12, "samplers = 2");
-                texts[0] = samplers2 + passes;
+                String samplersBad = head.clone();   // 셰이더는 샘플러 둘(기본 + 관절 점, spec-58 AN4d) — 하나로 어긋나게
+                samplersBad.replace(samplersBad.find("samplers = 2"), 12, "samplers = 1");
+                texts[0] = samplersBad + passes;
                 texts[1] = without(head.clone(), "block = - float\n") + passes;          // 44 바이트(셰이더는 48)
                 texts[2] = without(head.clone(), "slot = emissiveTexture white\n") + passes;
                 String all = passes.clone();

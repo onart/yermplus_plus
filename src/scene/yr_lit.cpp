@@ -3,6 +3,7 @@
 #include "../core/yr_log.h"
 
 #include "../core/yr_algorithm.h"
+#include "../core/yr_unique_ptr.h"
 #include <cmath>
 
 #include "scene/lit_vert_yrsh.h"
@@ -55,6 +56,9 @@
 #include "scene/lit_probe_screen_ao_ssr_contact_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
 #include "scene/lit_motion_vert_yrsh.h"
+#include "scene/lit_skin_vert_yrsh.h"
+#include "scene/lit_skin_motion_vert_yrsh.h"
+#include "scene/lit_skin_cluster_vert_yrsh.h"
 #include "scene/lit_depth_surface_frag_yrsh.h"
 #include "scene/lit_depth_motion_frag_yrsh.h"
 #include "scene/lit_depth_surface_motion_frag_yrsh.h"
@@ -91,6 +95,15 @@ namespace yr {
         { 1, 12, 3, VertexType::F32, false },
         { 2, 24, 2, VertexType::F32, false },
         { 3, 32, 4, VertexType::F32, false },
+    };
+    /// 스킨 판(spec-58 AN4, LIT_SKIN_VERTEX_STRIDE): FLOAT 판 + 관절(정수 U16x4, uvec4) + 무게(정규화 U16x4).
+    static const VertexAttribute LIT_SKIN_VERTEX_ATTRIBUTES[6] = {
+        { 0, 0, 3, VertexType::F32, false },
+        { 1, 12, 3, VertexType::F32, false },
+        { 2, 24, 2, VertexType::F32, false },
+        { 3, 32, 4, VertexType::F32, false },
+        { 4, 48, 4, VertexType::U16, false },
+        { 5, 56, 4, VertexType::U16, true },
     };
     /// 머리말 "정점"의 양자화 판(LitVertexFormat::QUANTIZED, src/scene/lit_quantized.yrpipe).
     static const VertexAttribute LIT_QUANTIZED_VERTEX_ATTRIBUTES[4] = {
@@ -342,7 +355,34 @@ namespace yr {
                 cfsSrgb = Graphics::createShaderModule(so);
             }
         }
-        const bool shadersOk = extrasOk && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
+        // 스킨 판(spec-58 AN4): 보통 정점은 늘, 모션·forward+ 는 그 판이 있을 때(마스크 forward+ 는 스킨 판 없음). 항등 관절 UBO 하나.
+        ShaderModule skvs, skmvs, skcvs;
+        Texture identity;
+        Sampler jointPoint;
+        if (extrasOk && vs) {
+            so.data = lit_skin_vert_yrsh; so.size = lit_skin_vert_yrsh_size;
+            skvs = Graphics::createShaderModule(so);
+            if (skvs && mvs) {
+                so.data = lit_skin_motion_vert_yrsh; so.size = lit_skin_motion_vert_yrsh_size;
+                skmvs = Graphics::createShaderModule(so);
+            }
+            if (skvs && cvs && !mask) {
+                so.data = lit_skin_cluster_vert_yrsh; so.size = lit_skin_cluster_vert_yrsh_size;
+                skcvs = Graphics::createShaderModule(so);
+            }
+            const float zero = 0.0f;
+            TextureCreationOptions to;
+            to.format = TextureFormat::R32_FLOAT;
+            to.width = 1;
+            to.height = 1;
+            to.data = &zero;
+            identity = Graphics::createTexture(to);
+            SamplerCreationOptions jo;
+            jo.magFilter = jo.minFilter = jo.mipFilter = Filter::NEAREST;
+            jointPoint = Graphics::createSampler(jo);
+        }
+        const bool skinOk = skvs && identity && jointPoint && (!mvs || skmvs) && (!cvs || mask || skcvs);
+        const bool shadersOk = extrasOk && skinOk && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
         static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
         static const uint8_t FLAT[4] = { 128, 128, 255, 255 };   // 접선 공간 (0, 0, 1)(glTF 관례, 8비트라 xy 는 0.004)
         TextureCreationOptions to;
@@ -377,6 +417,11 @@ namespace yr {
         depthMotionFragmentShader = dmfs;
         depthSurfaceMotionFragmentShader = dsmfs;
         gbufferMotionFragmentShader = gmfs;
+        skinVertexShader = skvs;
+        skinMotionVertexShader = skmvs;
+        skinClusterVertexShader = skcvs;
+        identityJoints = identity;
+        jointSampler = jointPoint;
         indirect = indirect_;
         extra = extra_;
         shadowMode = shadowMode_;
@@ -421,6 +466,11 @@ namespace yr {
         depthMotionFragmentShader = ShaderModule();
         depthSurfaceMotionFragmentShader = ShaderModule();
         gbufferMotionFragmentShader = ShaderModule();
+        skinVertexShader = ShaderModule();
+        skinMotionVertexShader = ShaderModule();
+        skinClusterVertexShader = ShaderModule();
+        identityJoints = Texture();
+        jointSampler = Sampler();
         white = Texture();
         flatNormal = Texture();
         sampler = Sampler();
@@ -545,6 +595,13 @@ namespace yr {
             YR_DEBUG_ALERT("LitMaterial::create: 빈 셰이더 모듈");
             return false;
         }
+        // 스킨 판(setSkinJoints, spec-58 AN4): FLOAT 정점 꼴이고, 빌트인 조각이면 세트 1 판이 바뀌는 그림자·간접광·화면 공간 판에는 스킨 정점이 없음
+        const bool skin = static_cast<bool>(skinJoints);
+        if (skin && (pipeline.vertexFormat != LitVertexFormat::FLOAT
+                     || (!fragment && (pipeline.shadowMode != LitShadowMode::SHADOW_MAP || pipeline.indirect != LitIndirectMode::AMBIENT || pipeline.screen.any())))) {
+            YR_DEBUG_ALERT("LitMaterial::create: 스킨 판은 FLOAT 정점·SHADOW_MAP·AMBIENT·화면 공간 없음만(그 밖은 컴퓨트 스키닝)");
+            return false;
+        }
         const ShaderModule& fs = fragment ? *fragment : pipeline.fragmentShader;
         const ShaderModule* srgb = fragment ? srgbFragment : (pipeline.srgbFragmentShader ? &pipeline.srgbFragmentShader : nullptr);
         // forward+ 변형: 파이프라인에 forward+ 판이 있을 때만. 사용자 조각을 주면 그 짝(없으면 변형 없음), 아니면 빌트인 짝.
@@ -563,18 +620,19 @@ namespace yr {
         if (ub) {
             const Texture* fallback[LIT_TEXTURE_COUNT] = { &pipeline.white, &pipeline.flatNormal, &pipeline.white, &pipeline.white };
             const UniformBuffer* ubs[1] = { &ub };
-            const Texture* ts[LIT_TEXTURE_COUNT];
+            const Texture* ts[LIT_TEXTURE_COUNT + 1];   // 넷 + 관절(lit_material.glsl materialJoints)
             for (uint32_t i = 0; i < LIT_TEXTURE_COUNT; ++i) { ts[i] = textures[i] ? &textures[i] : fallback[i]; }
-            const Sampler* ss[1] = { sampler ? &sampler : &pipeline.sampler };
+            ts[LIT_TEXTURE_COUNT] = skin ? &skinJoints : &pipeline.identityJoints;
+            const Sampler* ss[2] = { sampler ? &sampler : &pipeline.sampler, &pipeline.jointSampler };
             ShaderResourceSetCreationOptions o;
             o.shader = &fs;
             o.set = 2;
             o.uniformBuffers = ubs;
             o.uniformBufferCount = 1;
             o.textures = ts;
-            o.textureCount = LIT_TEXTURE_COUNT;
+            o.textureCount = LIT_TEXTURE_COUNT + 1;
             o.samplers = ss;
-            o.samplerCount = 1;
+            o.samplerCount = 2;
             s = Graphics::createShaderResourceSet(o);
         }
         if (!s) {
@@ -590,13 +648,24 @@ namespace yr {
         const bool ao = !fragment && pipeline.screen.any();   // 머리말 "화면 공간"(켠 조합의 판, 프로브 판도 이것)
         const bool probes = !fragment && pipeline.indirect == LitIndirectMode::PROBES;   // 머리말 "간접광"
         PipelineCreationOptions po;
-        pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
+        pipeline.depthPrepassOptions(&po, skin ? &pipeline.skinVertexShader : nullptr);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
+        if (skin) {
+            po.vertexAttributes = LIT_SKIN_VERTEX_ATTRIBUTES;
+            po.vertexAttributeCount = 6;
+            po.vertexStride = LIT_SKIN_VERTEX_STRIDE;
+        }
+        const ShaderModule* const plainVs = skin ? &pipeline.skinVertexShader : &pipeline.vertexShader;
+        const ShaderModule* const motionVs = skin ? &pipeline.skinMotionVertexShader : &pipeline.motionVertexShader;
+        const ShaderModule* const clusterVs = skin ? &pipeline.skinClusterVertexShader : &pipeline.clusterVertexShader;
         const Culling cull = doubleSided ? Culling::NONE : Culling::BACK;   // setDoubleSided
         po.cullMode = cull;
         if (mode_ == LitMode::SOLID) {
             setPass(pipeline.depthPrepass(), po);
             PipelineCreationOptions dn;   // 깊이·법선 선행(머리말 "깊이·법선 선행") — 조각 셰이더를 바꾼 머티리얼도 같은 조리법
-            pipeline.depthNormalPrepassOptions(&dn);
+            pipeline.depthNormalPrepassOptions(&dn, plainVs);
+            dn.vertexAttributes = po.vertexAttributes;
+            dn.vertexAttributeCount = po.vertexAttributeCount;
+            dn.vertexStride = po.vertexStride;
             dn.cullMode = cull;
             setPass(pipeline.depthNormalPrepass(), dn);
             // 깊이 선행 판(머리말 "깊이 선행 판", 켠 것만): 표면 판은 조각이 세트 2 를 읽고, 모션 판은 정점이 lit_motion.vert. 색 쓰기는 쓰는 칸만.
@@ -604,7 +673,7 @@ namespace yr {
                 dn.fragmentShader = &pipeline.depthSurfaceFragmentShader;
                 setPass(pipeline.depthSurfacePrepass(), dn);
             }
-            dn.vertexShader = &pipeline.motionVertexShader;
+            dn.vertexShader = motionVs;
             dn.colorWriteMask[1] = COLOR_WRITE_ALL;
             if (pipeline.depthNormalMotionPrepass().isValid()) {
                 dn.fragmentShader = &pipeline.depthMotionFragmentShader;
@@ -627,9 +696,9 @@ namespace yr {
             if (mask) { setRayShadowMaskViewSet(pipeline.opaque(), true); }
             if (probes) { setProbeViewSet(pipeline.opaque(), true); }
             if (ao) { setScreenSpaceViewSet(pipeline.opaque(), pipeline.screen); }
-            po.vertexShader = &pipeline.vertexShader;
+            po.vertexShader = plainVs;
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
-            if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
+            if (cfs) { setLightClusterShaders(pipeline.opaque(), clusterVs, cfs, cfsSrgb); }
             clearPass(pipeline.transparent());
             // deferred(머리말 "G 버퍼"): 깊이 선행 없이 GREATER·씀. 빌트인 조명이면 G 버퍼, 바꾼 조명이면 forward 전용(같은 조리법).
             po.depthStencil.comparison = CompareOp::GREATER;
@@ -639,7 +708,7 @@ namespace yr {
                 if (pipeline.gbufferMotion().isValid()) { clearPass(pipeline.gbufferMotion()); }
                 setPass(pipeline.forwardOnly(), po);
                 if (srgb) { setSrgbFragmentShader(pipeline.forwardOnly(), srgb); }
-                if (cfs) { setLightClusterShaders(pipeline.forwardOnly(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
+                if (cfs) { setLightClusterShaders(pipeline.forwardOnly(), clusterVs, cfs, cfsSrgb); }
             }
             else {
                 clearPass(pipeline.forwardOnly());
@@ -648,19 +717,22 @@ namespace yr {
                 setPass(pipeline.gbuffer(), po);
                 if (pipeline.gbufferMotion().isValid()) {   // 모션 판(머리말 "G 버퍼"): 정점 lit_motion.vert, 조각 lit_gbuffer_motion.frag
                     PipelineCreationOptions gm = po;
-                    gm.vertexShader = &pipeline.motionVertexShader;
+                    gm.vertexShader = motionVs;
                     gm.fragmentShader = &pipeline.gbufferMotionFragmentShader;
                     setPass(pipeline.gbufferMotion(), gm);
                 }
             }
             PipelineCreationOptions so;
             pipeline.shadowOptions(&so);
+            so.vertexAttributes = po.vertexAttributes;
+            so.vertexAttributeCount = po.vertexAttributeCount;
+            so.vertexStride = po.vertexStride;
             if (customShadowBias) {
                 so.depthStencil.depthBiasConstant = shadowBias[0];
                 so.depthStencil.depthBiasSlope = shadowBias[1];
                 so.depthStencil.depthBiasClamp = shadowBias[2];
             }
-            shadowVertexShader = pipeline.vertexShader;
+            shadowVertexShader = *plainVs;
             so.vertexShader = &shadowVertexShader;
             so.cullMode = cull;
             if (pipeline.shadow().isValid()) { setPass(pipeline.shadow(), so); }   // 마스크 판은 그림자 종류가 없음
@@ -692,9 +764,16 @@ namespace yr {
             if (probes) { setProbeViewSet(pipeline.transparent(), true); }
             if (ao) { setScreenSpaceViewSet(pipeline.transparent(), pipeline.screen); }
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
-            if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
+            if (cfs) { setLightClusterShaders(pipeline.transparent(), clusterVs, cfs, cfsSrgb); }
         }
         valueBuffer = ub;
+        jointsBound = skin ? skinJoints : pipeline.identityJoints;
+        jointSampler = pipeline.jointSampler;
+        this->pipeline = &pipeline;
+        customFragments[0] = fragment ? *fragment : ShaderModule();
+        customFragments[1] = srgbFragment ? *srgbFragment : ShaderModule();
+        customFragments[2] = clusterFragment ? *clusterFragment : ShaderModule();
+        customFragments[3] = clusterSrgbFragment ? *clusterSrgbFragment : ShaderModule();
         defaults[0] = pipeline.white;
         defaults[1] = pipeline.flatNormal;
         defaults[2] = pipeline.white;
@@ -799,21 +878,44 @@ namespace yr {
         return true;
     }
 
+    bool LitMaterial::setSkinJoints(const Texture* joints) {
+        if (isCreated()) { YR_DEBUG_ALERT("LitMaterial::setSkinJoints: create 뒤(스킨 판은 create 전에 정함)"); return false; }
+        skinJoints = joints ? *joints : Texture();
+        return true;
+    }
+
+    Material* LitMaterial::createSkinnedCopy(const Texture& joints) const {
+        if (!isCreated() || !pipeline || !joints) { return nullptr; }
+        UniquePtr<LitMaterial> m(new LitMaterial());
+        m->values = values;
+        for (uint32_t i = 0; i < LIT_TEXTURE_COUNT; ++i) { m->textures[i] = textures[i]; }
+        m->sampler = sampler;
+        m->doubleSided = doubleSided;
+        m->customShadowBias = customShadowBias;
+        for (int i = 0; i < 3; ++i) { m->shadowBias[i] = shadowBias[i]; }
+        m->skinJoints = joints;
+        const ShaderModule* f[4];
+        for (int i = 0; i < 4; ++i) { f[i] = customFragments[i] ? &customFragments[i] : nullptr; }
+        if (!m->create(*pipeline, mode, f[0], f[1], f[2], f[3])) { return nullptr; }
+        return m.release();
+    }
+
     bool LitMaterial::rebuildSet(const char* what) {
         if (!valueBuffer) { return true; }
         const UniformBuffer* ubs[1] = { &valueBuffer };
-        const Texture* ts[LIT_TEXTURE_COUNT];
+        const Texture* ts[LIT_TEXTURE_COUNT + 1];
         for (uint32_t i = 0; i < LIT_TEXTURE_COUNT; ++i) { ts[i] = textures[i] ? &textures[i] : &defaults[i]; }
-        const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
+        ts[LIT_TEXTURE_COUNT] = &jointsBound;
+        const Sampler* ss[2] = { sampler ? &sampler : &defaultSampler, &jointSampler };
         ShaderResourceSetCreationOptions o;
         o.shader = &shader;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
         o.textures = ts;
-        o.textureCount = LIT_TEXTURE_COUNT;
+        o.textureCount = LIT_TEXTURE_COUNT + 1;
         o.samplers = ss;
-        o.samplerCount = 1;
+        o.samplerCount = 2;
         const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT(what, static_cast<uint32_t>(Graphics::lastResult())); }

@@ -258,6 +258,11 @@ namespace yr {
     };
     /// 텍스처 자리 수.
     constexpr uint32_t LIT_TEXTURE_COUNT = 4;
+    /// 정점 셰이더 스키닝(spec-58 AN4)의 관절 행렬 텍스처 너비(R32_FLOAT 텍셀 — 관절 하나 = 3×4 행 우선 float 열둘이 한 행).
+    /// 높이는 관절 수이고, 셰이더는 관절 번호를 높이 - 1 로 자릅니다(lit_material.glsl materialJoints).
+    constexpr uint32_t LIT_JOINT_TEXTURE_WIDTH = 12;
+    /// 스킨 판의 정점 간격: FLOAT 판 48 바이트 + JOINTS0 U16x4(@48) + WEIGHTS0 정규화 U16x4(@56) — 컴퓨트 스키닝 원본(SKIN_SOURCE_STRIDE)과 같음.
+    constexpr uint32_t LIT_SKIN_VERTEX_STRIDE = 64;
 
     /// 빌트인 lit 의 종류 셋과 셰이더 모듈, 빈 자리에 쓰는 1×1 텍스처(흰색·평면 법선)와 기본 샘플러.
     class LitPipeline {
@@ -381,6 +386,13 @@ namespace yr {
         ShaderModule depthMotionFragmentShader;   // lit_depth_motion.frag(법선 + 모션)
         ShaderModule depthSurfaceMotionFragmentShader;   // lit_depth_surface_motion.frag
         ShaderModule gbufferMotionFragmentShader;        // lit_gbuffer_motion.frag(HDR 만)
+        // 스킨 판(spec-58 AN4 정점 셰이더 스키닝): 보통·모션(모션 판이 있을 때)·forward+(forward+ 판이 있을 때) 정점,
+        // 스킨 없는 머티리얼이 묶는 관절 텍스처(1×1, 읽지 않음)·관절 텍스처의 점 샘플러
+        ShaderModule skinVertexShader;
+        ShaderModule skinMotionVertexShader;
+        ShaderModule skinClusterVertexShader;
+        Texture identityJoints;
+        Sampler jointSampler;
         Texture white;
         Texture flatNormal;
         Sampler sampler;
@@ -451,6 +463,17 @@ namespace yr {
         bool setDoubleSided(bool on);
         bool isDoubleSided() const noexcept { return doubleSided; }
 
+        /// 정점 셰이더 스키닝(spec-58 AN4): joints(관절 행렬 텍스처 — R32_FLOAT, 너비 LIT_JOINT_TEXTURE_WIDTH × 높이 관절 수, 관절 j 가 행 j 에
+        /// 3×4 행 우선 float 열둘, updatable 로 만들어 updateRegion 으로 갈기)를 세트 2 에 묶고, 모든 조리법의 정점을 스킨 판(lit_skin*.vert,
+        /// 간격 LIT_SKIN_VERTEX_STRIDE 의 정점 꼴)으로 씁니다. create 전에만
+        /// 부릅니다(뒤면 알린 뒤 false). nullptr 이면 끕니다. 스킨 판은 FLOAT 정점 꼴이고, 빌트인 조각일 때 RAY_QUERY·RAY_MASK·PROBES·화면 공간
+        /// 판에는 없어 create 가 알린 뒤 false 입니다(그 판은 컴퓨트 스키닝 — Skinning).
+        bool setSkinJoints(const Texture* joints);
+        bool isSkinned() const noexcept { return static_cast<bool>(skinJoints); }
+        /// 같은 LitPipeline·모드·조각 셰이더·값·텍스처·샘플러·양면·그림자 바이어스에 joints 를 묶은 스킨 판(Material::createSkinnedCopy).
+        /// 만들기 전이거나 스킨 판 create 가 실패하면 nullptr.
+        Material* createSkinnedCopy(const Texture& joints) const override;
+
     private:
         /// 고쳐 쓰기(spec-17 T4)의 replace 가 텍스처·샘플러를 읽음(값·텍스처는 setter 로 맞바꿈 — 세트는 그 setter 가 다시 만듦).
         friend struct AssetLoader<LitMaterial>;
@@ -477,6 +500,11 @@ namespace yr {
         bool customShadowBias = false;
         bool doubleSided = false;
         UniformBuffer valueBuffer;
+        Texture skinJoints;                    // setSkinJoints(비었으면 스킨 판 아님 — 세트 2 는 LitPipeline::identityJoints)
+        Texture jointsBound;                   // 세트 2 에 묶은 관절 텍스처(rebuildSet 이 다시 씀)
+        Sampler jointSampler;                  // LitPipeline::jointSampler(rebuildSet)
+        const LitPipeline* pipeline = nullptr; // create 가 받은 것(createSkinnedCopy)
+        ShaderModule customFragments[4];       // create 가 받은 조각 셰이더 넷(빈 핸들 = nullptr 로 받음, createSkinnedCopy)
         Values values;
         LitMode mode = LitMode::SOLID;
     };

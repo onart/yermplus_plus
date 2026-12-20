@@ -12,11 +12,20 @@
 //   노드(스키닝 뒤)에서 프레임마다 ComputePass::refit(4 번째마다 rebuild) → memoryBarrier → TLAS build(인스턴스는 그대로 — refit 한
 //   BLAS 를 가리켜 다시 빌드되는 길). 검사는 같습니다. RAY_QUERY 가 없는 백엔드는 그 판을 건너뜁니다(skipped).
 //   컴퓨트·저장 버퍼가 없는 백엔드(GLES 3.0·WebGL2)는 Skinning::supported() 가 거짓이고 gpuWritable 메시가 UNSUPPORTED 인지 적은 뒤
-//   그리지 않고 통과합니다(그쪽은 정점 셰이더 스키닝 — AN4d).
+//   그리지 않고 통과합니다(그쪽은 정점 셰이더 스키닝 — 판 skin_lit).
+// 판 skin_lit(YR_SKIN_LIT=1, spec-58 AN4d 정점 셰이더 스키닝 — 모든 백엔드): 컴퓨트 없이 같은 원본 메시를 씬(TONEMAPPED LitPipeline)으로
+//   그립니다. 머티리얼은 방출 흰색·기본색 검정·양면 LitMaterial 의 스킨 판 사본(createSkinnedCopy, lit_skin.vert)이고, 관절 행렬 텍스처
+//   (R32_FLOAT 12 × 3, updatable)를 프레임마다 updateRegion. 카메라는 원점에서 +z, 직교(높이 2), 항목은 z = 3 — 띠의 x·y 가 화면 NDC
+//   (x 는 화면비로 나눔). 검사는 밝은 픽셀(R > 64)이 CPU 덮임과 같은지(같은 허용). 거절 길: 만들기 전 사본·스킨 판 없는 머티리얼
+//   (UnlitMaterial — Material 기본)의 사본은 nullptr.
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/scene/yr_skinning.h"
+#include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_unlit.h"
+#include "../../src/scene/yr_scene.h"
+#include "../../src/core/yr_unique_ptr.h"
 #include "subpass_full_vert_yrsh.h"
 #include "skin_dump_frag_yrsh.h"
 #include "skin_mesh_vert_yrsh.h"
@@ -42,13 +51,21 @@ namespace yr {
         public:
             ~SkinBlock() override {
                 if (node) { node->setRecorder(nullptr); }
+                if (litTarget) { view.removeTarget(litTarget); }
+            }
+
+            RenderPassCreationOptions passOptions() const override {
+                RenderPassCreationOptions po = GpuTestBlock::passOptions();
+                if (std::getenv("YR_SKIN_LIT")) { po.depth.format = TextureFormat::D32_FLOAT; }   // lit 은 깊이 선행
+                return po;
             }
 
             bool setup(PassGraph& target) override {
-                node = &target;
-                target.setRecorder(this);
                 if (target.getPass().width() != W || target.getPass().height() != H) { YR_LOG("[skin] size must be 640x360\n"); return false; }
                 buildSource();
+                if (std::getenv("YR_SKIN_LIT")) { return setupLit(target); }
+                node = &target;
+                target.setRecorder(this);
                 MeshCreationOptions mo;
                 mo.vertices = source;
                 mo.vertexCount = VERTS;
@@ -128,6 +145,58 @@ namespace yr {
                 return true;
             }
 
+            bool setupLit(PassGraph& target) {
+                lit = true;
+                if (!litPipe.create(LitOutput::TONEMAPPED)) { YR_LOG("[skin] lit pipeline (result %u)\n", unsigned(Graphics::lastResult())); return false; }
+                MeshCreationOptions mo;
+                mo.vertices = source;
+                mo.vertexCount = VERTS;
+                mo.vertexStride = SKIN_SOURCE_STRIDE;
+                mo.indices = indices;
+                mo.indexCount = INDICES;
+                mo.indexSize = 2;
+                sourceMesh = Graphics::createMesh(mo);
+                float rest[JOINTS * 12];
+                palette(0, rest);
+                TextureCreationOptions to;
+                to.format = TextureFormat::R32_FLOAT;
+                to.width = LIT_JOINT_TEXTURE_WIDTH;
+                to.height = JOINTS;
+                to.data = rest;
+                to.updatable = true;
+                joints = Graphics::createTexture(to);
+                if (!sourceMesh || !joints) { YR_LOG("[skin] lit mesh / joint texture (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                // 거절 길: 만들기 전 사본, 스킨 판 없는 머티리얼(Material 기본)
+                const bool beforeOk = !plainMaterial.createSkinnedCopy(joints);
+                UnlitMaterial unlit;
+                const bool unlitOk = !static_cast<Material&>(unlit).createSkinnedCopy(joints);
+                plainMaterial.setBaseColor(vec4(0, 0, 0, 1));
+                plainMaterial.setEmissive(vec3(1, 1, 1));
+                plainMaterial.setDoubleSided(true);
+                if (!plainMaterial.create(litPipe, LitMode::SOLID)) { YR_LOG("[skin] lit material\n"); return false; }
+                skinMaterial.reset(plainMaterial.createSkinnedCopy(joints));
+                YR_LOG("[skin] skin_lit refusals: copy before create %s, copy of a non-lit material %s; skinned copy %s\n", beforeOk ? "ok" : "WRONG",
+                       unlitOk ? "ok" : "WRONG", skinMaterial ? "made" : "FAILED");
+                if (!beforeOk || !unlitOk || !skinMaterial) { return false; }
+                stripT.setLocalPosition(vec3(0, 0, 3));
+                strip.setLocalAABB(AABB3D(vec4(-2, -2, -1, 0), vec4(2, 2, 1, 0)));   // 스킨 자세가 바인드 자세 밖으로 나가도 잘리지 않게
+                strip.setMotion(SceneMotion::STATIC);
+                strip.setMaterial(skinMaterial.get());
+                SceneGeometry g;
+                g.mesh = sourceMesh;
+                g.count = INDICES;
+                strip.setGeometry(g);
+                strip.source.attachTo(&stripT);
+                scene.add(&strip);
+                scene.setAmbient(vec3(0, 0, 0), vec3(0, 0, 0));
+                view.addScene(&scene);
+                view.camera.attachTo(&camT);
+                view.setOrthographic(2.0f, 0.1f, 100.0f);
+                if (!view.addTarget(&target, 0, litPipe.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[skin] addTarget\n"); return false; }
+                litTarget = &target;
+                return true;
+            }
+
             bool setupRayQuery(PassGraph& target) {
                 BottomLevelCreationOptions bo;
                 bo.allowUpdate = true;
@@ -168,11 +237,15 @@ namespace yr {
                 if (skipped) { return; }
                 frameNow = frame;
                 palette(frame, pal);
+                if (lit) {
+                    if (!joints.updateRegion(pal, 0, 0, 0, 0, LIT_JOINT_TEXTURE_WIDTH, JOINTS)) { YR_LOG("[skin] frame %u: joint texture update failed\n", frame); paletteFailed = true; }
+                    return;
+                }
                 if (!skinning.setPalette(job, pal, JOINTS)) { YR_LOG("[skin] frame %u: setPalette failed\n", frame); paletteFailed = true; }
             }
 
             void record(RenderPass& pass) override {
-                if (skipped) { return; }
+                if (skipped || lit) { return; }
                 const uint32_t dumpPush[4] = { OUT_WORDS, 0, 0, 0 };
                 pass.bindPipeline(dumpPipe);
                 pass.bindSet(0, dumpSet);
@@ -204,10 +277,11 @@ namespace yr {
                 palette(frame, matrices);
                 float expect[VERTS * 12];
                 cpuSkin(matrices, expect);
-                // 단어 덤프(맨 윗줄)
+                // 단어 덤프(맨 윗줄 — skin_lit 은 없음)
                 uint32_t badFloat = 0, badBits = 0;
                 float worst = 0.0f;
-                for (uint32_t i = 0; i < OUT_WORDS; ++i) {
+                const float aspect = lit ? float(W) / float(H) : 1.0f;   // skin_lit: 직교 높이 2 → x 는 화면비로 나눔
+                for (uint32_t i = 0; i < (lit ? 0u : OUT_WORDS); ++i) {
                     uint32_t got;
                     std::memcpy(&got, px + size_t(i) * 4, 4);
                     if (i >= VERTS * 12) {   // 인덱스
@@ -233,9 +307,9 @@ namespace yr {
                 }
                 // 흰 띠: CPU 가 덮은 픽셀과 견줌(덤프 줄 아래만)
                 uint32_t covered = 0, wrong = 0;
-                for (uint32_t y = 1; y < H; ++y) {
+                for (uint32_t y = lit ? 0u : 1u; y < H; ++y) {
                     for (uint32_t x = 0; x < W; ++x) {
-                        const float nx = (float(x) + 0.5f) / float(W) * 2.0f - 1.0f, ny = 1.0f - (float(y) + 0.5f) / float(H) * 2.0f;
+                        const float nx = ((float(x) + 0.5f) / float(W) * 2.0f - 1.0f) * aspect, ny = 1.0f - (float(y) + 0.5f) / float(H) * 2.0f;
                         bool in = false;
                         for (uint32_t t = 0; t < TRIS && !in; ++t) {
                             const float* a = &expect[indices[t * 3] * 12];
@@ -247,7 +321,7 @@ namespace yr {
                             in = (e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0);
                         }
                         const uint8_t* g = px + (size_t(y) * W + x) * 4;
-                        const bool white = g[0] == 255 && g[1] == 255 && g[2] == 255;
+                        const bool white = lit ? g[0] > 64 : g[0] == 255 && g[1] == 255 && g[2] == 255;
                         covered += in ? 1u : 0u;
                         wrong += in != white ? 1u : 0u;
                     }
@@ -330,6 +404,7 @@ namespace yr {
             bool skipped = false;
             bool paletteFailed = false;
             bool rt = false;            // YR_SKIN_RT=1
+            bool lit = false;           // YR_SKIN_LIT=1
             uint32_t frameNow = 0;
             float ySign = 1.0f;
             SourceVertex source[VERTS];
@@ -348,6 +423,16 @@ namespace yr {
             Pipeline rtPipe;
             ShaderResourceSet rtSet;
             ComputeGraph accelNode;
+            // skin_lit
+            LitPipeline litPipe;
+            LitMaterial plainMaterial;
+            UniquePtr<Material> skinMaterial;
+            Texture joints;
+            Scene3D<> scene;
+            View3D view;
+            Transform3D<> camT, stripT;
+            RenderItem3D<> strip;
+            PassGraph* litTarget = nullptr;
         };
     }
 
