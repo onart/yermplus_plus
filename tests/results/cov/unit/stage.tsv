@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/stage	tree=e6b01f55eb81fb456f0a937f1ab545504be586b9	commit=70c26ec0a9f6d9a671fe855a488d00570f0fc89e
+# testrec_cov=1	test=unit/stage	tree=a584fde166568829a41c15a71e0a4812f993f4b1	commit=819579df82b2d4f06d51c917e03ebb658fc78724
 # files=101
 path	kind	blob	hit	funcs
 src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
@@ -90,8 +90,8 @@ src/scene/yr_stage_scene.cpp	whole	07a8b6c9271d9966b53b56cca5ca61d34bc69d4e	-	-
 src/scene/yr_stage_scene.h	whole	9ab1b398d1c710b5e99a3f1b617a68fc79baecfb	-	-
 src/scene/yr_stage_scene2d.cpp	whole	f33c8a1b98b422c066c8294a257b1074aa1311af	-	-
 src/scene/yr_stage_scene2d.h	whole	01dec47fe5d37c82364519504279cb56bb28bf89	-	-
-src/scene/yr_tile_map.h	whole	5c7dfc40a959ab3b97b114d988e711db63c2635a	-	-
-src/scene/yr_tile_map_data.cpp	whole	4e85769be03e327a92381f1a4c4b24037662bc10	-	-
+src/scene/yr_tile_map.h	whole	90cc21d682aab478a8ad9bb79168ca0060f91d34	-	-
+src/scene/yr_tile_map_data.cpp	whole	24b3fedb8ad7100fcbb1678d74275eb78a33b6e4	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/stage/build.bat	whole	6e8d2563a87e72ea2e2321c5b7f9a76eb3e8f167	-	-
 tests/unit/stage/fake_draw2d.cpp	whole	d19a537454781a3c34f08f49162d70bf6dfd8c52	-	-

@@ -1,21 +1,21 @@
-# testrec_trust=1	platform=win	tree=941459c35a4e0109d5815f99202b9bd698f158db	commit=440a678968d9e17972d06437421b0fcc3c82e93b
-# dirty=1	date=2026-12-20T10:16:08
+# testrec_trust=1	platform=win	tree=a584fde166568829a41c15a71e0a4812f993f4b1	commit=819579df82b2d4f06d51c917e03ebb658fc78724
+# dirty=1	date=2026-12-20T10:56:04
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
 gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/sprite	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/shape2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/polyline2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
+gpu/sprite	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/shape2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/polyline2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_spriteanim.cpp
-gpu/nineslice	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
+gpu/nineslice	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/os2dperf	excluded	b82ae6331387	d9be0aca796b+	2026-11-28	-	기본 제외(perf)
 gpu/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
-gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-gpu/tileasset	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/gradient2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/scissor2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/mask2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
-gpu/hl_lit	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
+gpu/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
+gpu/tileasset	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/gradient2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/scissor2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/mask2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
+gpu/hl_lit	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/hl_shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
 gpu/hl_shadow_horizon	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
 gpu/hl_shadow_horizon_fragment	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
@@ -123,9 +123,9 @@ gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은
 gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/stage2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 8
+gpu/stage2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/stage2dfx	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	suite 줄 바뀜
-gpu/physics2d	ran	941459c35a4e	440a678968d9+	2026-12-20	-	이 트리에서 돎
+gpu/physics2d	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
 gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
 gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
@@ -136,14 +136,14 @@ unit/settings	stale	ef814efcb149	df1948419870+	2026-12-19	-	노드 STORAGE ← s
 unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 10
 unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
-unit/physics2d	ran	941459c35a4e	440a678968d9+	2026-12-20	-	이 트리에서 돎
+unit/physics2d	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
 unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 68ba6eb0)
 unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 10
 unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-unit/tilemap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
+unit/tilemap	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
 unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
 unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
@@ -153,13 +153,13 @@ unit/timeline	stale	f7c8cb849c39	9d45a7cbea2b	2026-12-19	-	노드 UPDATE ← src
 unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 4
 unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 22
-unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 10
-unit/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 21
+unit/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 23
+unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 11
+unit/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 22
 unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 6
 unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/stage	trusted	e6b01f55eb81	70c26ec0a9f6+	2026-12-20	-	닿는 노드 안 바뀜
+unit/stage	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
 unit/scripting	stale	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13	-	노드 MATH ← src/math/yr_math.h 외 3
 unit/scripting_perf	excluded	890fc8f03959	6065faa4f368	2026-12-05	-	기본 제외(perf)
 unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
@@ -191,12 +191,12 @@ unit/debugparam	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 UPDATE ← s
 unit/updateprofile	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← src/physics/sources.cmake tests/gpu/sources.cmake (유예 커밋 70c26ec0a9f6+)
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
-tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 11
-tool/hot_reload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 21
-tool/cli_mcp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 24
-tool/stage2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 10
-tool/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 22
-tool/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 25
+tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 12
+tool/hot_reload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 22
+tool/cli_mcp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 25
+tool/stage2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 11
+tool/journal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 23
+tool/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 26
 tool/dynamic	excluded	c1a39803c0b2	70c9237e1f58	2026-12-06	-	기본 제외(manual)
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 22
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11

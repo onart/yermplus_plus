@@ -8,6 +8,11 @@
 #include <cstring>
 
 namespace yr {
+    namespace {
+        /// TileLayer::editCount 의 다음 값(tick 스레드만 — 층끼리 겹치지 않게 하나로 셈).
+        uint64_t layerEditClock = 0;
+    }
+
     // ---------------------------------------------------------------- TileSet
 
     bool TileSet::setGrid(uint32_t textureWidth, uint32_t textureHeight, uint32_t tileWidth, uint32_t tileHeight, uint32_t spacing_,
@@ -166,6 +171,7 @@ namespace yr {
         TileCell& d = data[size_t(y) * w + x];
         if (d.tile == c.tile && d.flags == c.flags && d.reserved == c.reserved) { return true; }
         d = c;
+        edits = ++layerEditClock;
         const uint32_t k = (y / chunk) * cx + x / chunk;
         if (!dirty[k]) { dirty[k] = 1; ++dirtyCount; }
         return true;
@@ -183,6 +189,7 @@ namespace yr {
     }
 
     void TileLayer::markAllDirty() noexcept {
+        edits = ++layerEditClock;
         for (uint8_t& d : dirty) { d = 1; }
         dirtyCount = uint32_t(dirty.size());
     }

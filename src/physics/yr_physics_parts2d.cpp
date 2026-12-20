@@ -6,14 +6,36 @@
 #include <cmath>
 #include <type_traits>
 
-// 2D 물리 부품 등록(spec-52 PH2 축 3): RigidBody2D 와 모양 다섯. 놓기 훅은 칸을 레코드에 옮기고 만들기 줄에 쌓기만 합니다
-// (만들기는 PhysicsWorld2D::flush — 다음 스텝 앞·질의 앞).
+// 2D 물리 부품 등록(spec-52 PH2 축 3): RigidBody2D 와 모양 다섯, 타일맵 충돌(PH4 — TileMapCollider2D·TileCollisionKind2D).
+// 놓기 훅은 칸을 레코드에 옮기고 만들기 줄에 쌓기만 합니다(만들기는 PhysicsWorld2D::flush — 다음 스텝 앞·질의 앞).
 
 namespace yr {
 
     namespace {
         bool finiteV(const vec2& v) { return std::isfinite(v.x) && std::isfinite(v.y); }
         bool nonNegative(float v) { return v >= 0.0f && std::isfinite(v); }
+
+        bool materialOk(const Collider2DMaterial& m) {
+            return nonNegative(m.friction) && nonNegative(m.restitution) && nonNegative(m.density) && finiteV(m.oneWay) && std::isfinite(m.tangentSpeed);
+        }
+
+        /// 모양 공통 칸(이름이 같은 nested 칸 — 모양 다섯·타일 충돌·종류 표가 함께 씀).
+        template<class P> void commonFields(Array<StageFieldDesc>* out) {
+            const StageFieldDesc common[] = {
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::friction>("friction"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::restitution>("restitution"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::density>("density"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::sensor>("sensor"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::category>("category"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::mask>("mask"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::contactEvents>("contactEvents"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::hitEvents>("hitEvents"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::sensorEvents>("sensorEvents"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::oneWay>("oneWay"),
+                StageRegistry::nestedField<&P::material, &Collider2DMaterial::tangentSpeed>("tangentSpeed"),
+            };
+            for (const StageFieldDesc& d : common) { out->pushBack(d); }
+        }
 
         /// 이 노드에 붙은 모양 부품 수(노드 하나에 모양 하나).
         uint32_t collidersOn(const Entity& e) {
@@ -23,6 +45,7 @@ namespace yr {
             if (e.getComponent<BoxCollider2D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
             if (e.getComponent<PolygonCollider2D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
             if (e.getComponent<ChainCollider2D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
+            if (e.getComponent<TileMapCollider2D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
             return n;
         }
 
@@ -108,20 +131,7 @@ namespace yr {
             p.typeId = typeId<P>();
             p.context = this;
             for (const StageFieldDesc& d : shapeFields) { p.fields.pushBack(d); }
-            const StageFieldDesc common[] = {
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::friction>("friction"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::restitution>("restitution"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::density>("density"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::sensor>("sensor"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::category>("category"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::mask>("mask"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::contactEvents>("contactEvents"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::hitEvents>("hitEvents"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::sensorEvents>("sensorEvents"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::oneWay>("oneWay"),
-                StageRegistry::nestedField<&P::material, &Collider2DMaterial::tangentSpeed>("tangentSpeed"),
-            };
-            for (const StageFieldDesc& d : common) { p.fields.pushBack(d); }
+            commonFields<P>(&p.fields);
             for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
             p.add = +[](void* c, const Entity& e) -> void* {
                 PhysicsWorld2D& w = *static_cast<PhysicsWorld2D*>(c);
@@ -138,8 +148,7 @@ namespace yr {
             p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
                 P& x = *static_cast<P*>(part);
                 const Collider2DMaterial& m = x.material;
-                if (!nonNegative(m.friction) || !nonNegative(m.restitution) || !nonNegative(m.density) || !finiteV(m.oneWay) ||
-                    !std::isfinite(m.tangentSpeed)) {
+                if (!materialOk(m)) {
                     YR_DEBUG_ALERT("Collider2D: friction·restitution·density 는 0 이상 유한, oneWay·tangentSpeed 는 유한");
                     return false;
                 }
@@ -191,6 +200,14 @@ namespace yr {
                     r.points = x.points.clone();
                     r.radius = x.radius;
                 }
+                else if constexpr (std::is_same_v<P, TileMapCollider2D>) {
+                    if (m.oneWay.x != 0.0f || m.oneWay.y != 0.0f) {
+                        YR_DEBUG_ALERT("TileMapCollider2D: oneWay 는 쓰지 않음(한 방향 칸은 TileCollisionKind2D 의 ONE_WAY)");
+                        return false;
+                    }
+                    r.kind = Collider2DKind::TILEMAP;
+                    r.layerName = String(x.layer.data(), x.layer.size());
+                }
                 else {
                     bool good = x.points.size() >= (x.loop ? 3u : 2u);
                     for (const vec2& v : x.points) { good = good && finiteV(v); }
@@ -235,6 +252,82 @@ namespace yr {
                 StageRegistry::field<&ChainCollider2D::points>("points"),
                 StageRegistry::field<&ChainCollider2D::loop>("loop"),
             }) && ok;
+        ok = collider(Tag<TileMapCollider2D>{}, "TileMapCollider2D", {
+                StageRegistry::field<&TileMapCollider2D::layer>("layer"),
+            }) && ok;
+
+        // ---- TileCollisionKind2D: 종류 표의 한 줄(놓으면 그 판을 올려 타일 충돌이 다음 스텝 앞에서 다시 지음)
+        {
+            StageRegistry::Part p;
+            p.name = "TileCollisionKind2D";
+            p.typeId = typeId<TileCollisionKind2D>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::field<&TileCollisionKind2D::collider>("collider"),
+                StageRegistry::field<&TileCollisionKind2D::kind>("kind"),
+                StageRegistry::enumField<&TileCollisionKind2D::shape>("shape", { { "SOLID", int64_t(TileCollision2DShape::SOLID) },
+                                                                                  { "POLYGON", int64_t(TileCollision2DShape::POLYGON) },
+                                                                                  { "ONE_WAY", int64_t(TileCollision2DShape::ONE_WAY) } }),
+                StageRegistry::field<&TileCollisionKind2D::points>("points"),
+            };
+            commonFields<TileCollisionKind2D>(&p.fields);
+            for (StageFieldDesc& d : p.fields) { d.reinsertOnEdit = true; }
+            p.add = +[](void* c, const Entity& e) -> void* {
+                PhysicsWorld2D& w = *static_cast<PhysicsWorld2D*>(c);
+                TileCollisionKind2D* x = e.addComponent<TileCollisionKind2D, NEVER, 0, Reap::MarkCompact>().operator->();
+                if (!x->rec) {
+                    x->pools = w.pools;
+                    x->ticket = w.pools->tileKinds.emplace();
+                    x->rec = w.pools->tileKinds.find(x->ticket);
+                    x->rec->pools = w.pools.get();
+                }
+                return x;
+            };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<TileCollisionKind2D, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void*, void* part, const Entity&, const Entity&) -> bool {
+                TileCollisionKind2D& x = *static_cast<TileCollisionKind2D*>(part);
+                const Collider2DMaterial& m = x.material;
+                if (!materialOk(m)) {
+                    YR_DEBUG_ALERT("TileCollisionKind2D: friction·restitution·density 는 0 이상 유한, oneWay·tangentSpeed 는 유한");
+                    return false;
+                }
+                if (x.kind < 1 || x.kind > 255 || uint32_t(x.shape) > uint32_t(TileCollision2DShape::ONE_WAY)) {
+                    YR_DEBUG_ALERT("TileCollisionKind2D: kind 는 1~255", x.kind);
+                    return false;
+                }
+                if (x.shape == TileCollision2DShape::SOLID && (m.oneWay.x != 0.0f || m.oneWay.y != 0.0f)) {
+                    YR_DEBUG_ALERT("TileCollisionKind2D: SOLID 는 oneWay 를 쓰지 않음(ONE_WAY 나 POLYGON 으로)");
+                    return false;
+                }
+                if (x.shape == TileCollision2DShape::POLYGON) {
+                    bool good = x.points.size() >= 3 && x.points.size() <= 8;
+                    for (const vec2& v : x.points) { good = good && v.x >= 0.0f && v.x <= 1.0f && v.y >= 0.0f && v.y <= 1.0f; }
+                    if (!good) {
+                        YR_DEBUG_ALERT("TileCollisionKind2D: POLYGON 점은 3~8 개, 칸 안 비율 0~1", uint32_t(x.points.size()));
+                        return false;
+                    }
+                }
+                detail::PhysicsTileKind2DRec& r = *x.rec;
+                if (r.placed || !r.pools->world) { return true; }
+                r.kind = uint8_t(x.kind);
+                r.shape = x.shape;
+                r.points = x.points.clone();
+                r.material = m;
+                r.placed = true;
+                ++r.pools->tileKindsVersion;
+                return true;
+            };
+            // collider(@ 참조)는 마무리 훅 뒤에 풀림: 준비 훅에서 레코드에
+            p.ready = +[](void* part, const Entity&) {
+                TileCollisionKind2D& x = *static_cast<TileCollisionKind2D*>(part);
+                detail::PhysicsTileKind2DRec& r = *x.rec;
+                if (!r.placed || r.collider == x.collider) { return; }
+                if (detail::EntityInternal::isEmpty(x.collider)) { LOGWARN("[physics2d] TileCollisionKind2D: no collider node (row ignored); kind:", x.kind); }
+                r.collider = x.collider;
+                ++r.pools->tileKindsVersion;
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
         return ok;
     }
 

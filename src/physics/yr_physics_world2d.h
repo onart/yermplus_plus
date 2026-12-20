@@ -58,6 +58,26 @@
 //   컨베이어    tangentSpeed(Box2D 표면 재질 값 그대로 — 두 모양의 합, 부호도 그대로: y 가 아래로 느는 화면에서 위에 얹힌 몸은
 //               + 면 −x 쪽으로 실려 감).
 //
+// 타일맵 충돌(축 7, PH4):
+//   TileMapCollider2D  같은 노드의 TileMap 부품(렌더러가 있으면 그 편집용 칸, 없으면 애셋)의 층 하나(layer — 층 이름, 비면 첫 층)를
+//                      모양으로 짓습니다. 다른 모양처럼 조상 RigidBody2D 에 붙거나 자기 정적 몸이고, 모양 공통 칸은 종류 표가 빌 때의
+//                      SOLID 재질입니다(oneWay 는 쓰지 않음 — 한 방향 칸은 ONE_WAY 종류로). 칸의 지역 사각형은 TileMap 격자 그대로
+//                      (origin + (x, y) × cellSize)이고 노드의 변환을 거칩니다.
+//   TileCollisionKind2D 종류 표의 한 줄(종류마다 부품 하나, 아무 노드에나): collider(@ 로 TileMapCollider2D 노드)·kind(타일셋 충돌
+//                      종류 1~255)·shape·points·모양 공통 칸. 표가 비면 종류 1 이상이 모두 SOLID 입니다. 표가 있으면 표에 없는 종류는
+//                      막지 않습니다. 같은 collider 에 같은 kind 가 둘이면 먼저 놓인 것을 쓰고 알립니다. collider 는 참조라 장의 준비
+//                      훅에서 읽고, 비어 있으면 알린 뒤 그 줄을 쓰지 않습니다(마무리 훅은 참조 풀기 전이라 칸 오류로 셀 수 없음).
+//     SOLID            이웃 SOLID 칸과 이어 바깥 윤곽선 체인(한 면, 닫힌 고리 — 이음새 없음, 구멍은 안쪽 고리)으로 짓습니다.
+//                      category·mask·sensorEvents 가 같은 종류끼리 한 덩어리로 잇고, 재질(friction·restitution·tangentSpeed)·
+//                      contactEvents·hitEvents 는 조각마다 그 칸 종류의 것입니다. 곧게 이어진 같은 종류 변은 한 조각으로 합칩니다.
+//                      sensor 인 SOLID 종류는 칸마다 상자(센서는 체인이 못 됨).
+//     POLYGON          칸마다 다각형 — points 는 칸 안 비율(0~1, 3~8 개, 볼록 껍질), 칸의 뒤집기(D → X → Y, 그리기와 같은 차례)를
+//                      따릅니다. 경사를 윤곽에 합치지 않습니다(남은 것). oneWay 도 받습니다.
+//     ONE_WAY          가로로 이어진 같은 종류 칸의 윗변을 선분 하나로, oneWay(기본 (0, −1) — 위에서만 막음).
+//   다시 짓기          층을 통째로 이음새 없이 짓습니다(축 7-3 나). 층의 editCount·고른 층·격자·종류 표·TileMap 칸 출처가 바뀌면
+//                      다음 스텝 앞에서 한 번 다시 짓습니다. 타일셋 충돌 표를 고친 것은 감지하지 않습니다(층에 setTileSet 을 다시).
+//   이벤트·질의        node 는 TileMapCollider2D 노드입니다. passThrough(몸, 타일 노드)는 그 층의 oneWay 조각 모두와의 짝입니다.
+//
 // 이벤트(축 8): 스텝마다 Box2D 이벤트를 우리 꼴(PhysicsEvent2D)로 옮겨 쌓습니다. 차례는 Box2D 의 것(결정적) — 접촉 시작 → 끝 → hit →
 //   센서 시작 → 끝. 두 보기 — stepEvents(마지막 스텝 몫, 같은 주기 로직이 물리 뒤 우선순위에서 읽음)와 tickEvents(이번 tick 의
 //   모든 스텝 누적, 프레임 작업이 읽음 — PRIORITY_PHYSICS2D_TICK 에서 비움). 모양을 지우면 그 모양을 가리키는 이벤트의 valid 칸이 꺼집니다.
@@ -85,7 +105,10 @@ namespace yr {
     enum class RigidBody2DType : uint8_t { STATIC, KINEMATIC, DYNAMIC };
 
     /// 모양 종류.
-    enum class Collider2DKind : uint8_t { CIRCLE, CAPSULE, BOX, POLYGON, CHAIN };
+    enum class Collider2DKind : uint8_t { CIRCLE, CAPSULE, BOX, POLYGON, CHAIN, TILEMAP };
+
+    /// 타일 충돌 종류의 모양(TileCollisionKind2D::shape).
+    enum class TileCollision2DShape : uint8_t { SOLID, POLYGON, ONE_WAY };
 
     /// 모양 공통 칸(축 3-2·6·8).
     struct Collider2DMaterial {
@@ -172,6 +195,20 @@ namespace yr {
             vec2 oneWayWorld{ 0, 0 };
             /// oneWay 모양이 지난 스텝 끝에 닿아 있던 상대 모양(Box2D 모양 id 날값 — 사전 풀이가 읽기만 함).
             Array<uint64_t> touching;
+
+            /// TILEMAP 본 레코드(id 는 지었으면 1): 고른 층 이름, 지은 때의 출처, 조각(재질 무리마다 레코드 하나 — Box2D 모양의
+            /// userData 가 조각을 가리킴. 조각은 pools 가 비어 스스로 지우지 않고 본 레코드가 지움).
+            String layerName;
+            const void* builtMap = nullptr;
+            uint32_t builtLayer = ~0u;
+            uint64_t builtEdits = 0;
+            uint32_t builtKinds = 0;
+            vec2 builtCell{ 0, 0 };
+            vec2 builtOrigin{ 0, 0 };
+            Array<UniquePtr<PhysicsShape2DRec>> pieces;
+            /// TILEMAP 조각: Box2D 체인 id 들과 모양 id 들.
+            Array<uint64_t> chains;
+            Array<uint64_t> parts;
 
             PhysicsShape2DRec() = default;
             ~PhysicsShape2DRec();
@@ -286,6 +323,48 @@ namespace yr {
         Array<vec2> points;
         bool loop = false;
     };
+    /// 타일맵 층 충돌(PH4). 모양 공통 칸은 종류 표가 빌 때의 SOLID 재질.
+    struct TileMapCollider2D : Collider2DBase {
+        /// 층 이름(비면 첫 층).
+        String layer;
+        /// 모양이 여럿이라 Box2D id 하나가 없음(늘 0). 지은 모양은 shapeCount.
+        uint64_t handle() const noexcept { return 0; }
+        /// 지은 Box2D 체인·모양 수(체인 하나는 하나로 셈). 아직 안 지었으면 0.
+        uint32_t shapeCount() const noexcept;
+    };
+
+    namespace detail {
+        /// TileCollisionKind2D 레코드(놓은 칸 값). 놓거나 지우면 풀의 tileKindsVersion 을 올려 타일 충돌을 다시 짓게 합니다.
+        struct PhysicsTileKind2DRec {
+            PhysicsWorld2DPools* pools = nullptr;
+            Entity collider{ nullptr };
+            uint8_t kind = 0;
+            TileCollision2DShape shape = TileCollision2DShape::SOLID;
+            Array<vec2> points;
+            Collider2DMaterial material;
+            bool placed = false;
+
+            PhysicsTileKind2DRec() = default;
+            ~PhysicsTileKind2DRec();
+            PhysicsTileKind2DRec(const PhysicsTileKind2DRec&) = delete;
+            PhysicsTileKind2DRec& operator=(const PhysicsTileKind2DRec&) = delete;
+        };
+    }
+
+    /// 타일 충돌 종류 표의 한 줄(PH4).
+    struct TileCollisionKind2D {
+        /// TileMapCollider2D 가 붙은 노드.
+        Entity collider{ nullptr };
+        /// 타일셋 충돌 종류(1~255).
+        uint32_t kind = 1;
+        TileCollision2DShape shape = TileCollision2DShape::SOLID;
+        /// POLYGON: 칸 안 비율 점(0~1, 3~8 개).
+        Array<vec2> points;
+        Collider2DMaterial material;
+        detail::PhysicsTileKind2DRec* rec = nullptr;
+        SharedPtr<detail::PhysicsWorld2DPools> pools;
+        UniqueTicket ticket;
+    };
 
     namespace detail {
         /// 맥락의 레코드 풀과 이벤트 목록. 맥락·부품이 함께 쥡니다.
@@ -307,6 +386,9 @@ namespace yr {
                 PhysicsShape2DRec* platform = nullptr;
             };
             Array<PassPair> passPairs;
+            /// 타일 충돌 종류 표(TileCollisionKind2D)와 그 판(놓기·지우기마다 올라감).
+            TicketVector<PhysicsTileKind2DRec> tileKinds;
+            uint32_t tileKindsVersion = 0;
 
             /// 그 노드의 모양을 가리키는 이벤트를 무효로(모양을 지울 때 — 노드 하나에 모양 하나).
             void invalidateEvents(const Entity& node);
@@ -349,7 +431,8 @@ namespace yr {
         PhysicsWorld2D(const PhysicsWorld2D&) = delete;
         PhysicsWorld2D& operator=(const PhysicsWorld2D&) = delete;
 
-        /// RigidBody2D·CircleCollider2D·CapsuleCollider2D·BoxCollider2D·PolygonCollider2D·ChainCollider2D 를 등록표에 넣습니다.
+        /// RigidBody2D·CircleCollider2D·CapsuleCollider2D·BoxCollider2D·PolygonCollider2D·ChainCollider2D·TileMapCollider2D·
+        /// TileCollisionKind2D 를 등록표에 넣습니다.
         /// 등록표가 편집 표식(툴)이면 스텝 작업을 멈춥니다(setRunning(false)). 이름이 이미 있으면 그 부품만 알리고 넘어가며 false.
         bool registerParts(StageRegistry& registry);
 
@@ -430,6 +513,8 @@ namespace yr {
         static void applyLengthUnits();
         /// 모양 하나를 Box2D 에 만듭니다(몸 틀은 붙은 몸 또는 자기 정적 몸). 실패하면 알리고 false.
         bool buildShape(detail::PhysicsShape2DRec& s);
+        /// TILEMAP 모양의 조각들을 짓습니다(buildShape 가 몸 틀을 정한 뒤 부름).
+        bool buildTiles(detail::PhysicsShape2DRec& s, uint64_t body, const float rel[6], bool mirrored);
 
         SharedPtr<detail::PhysicsWorld2DPools> pools;
         vec2 gravity_{ 0, 0 };
@@ -462,6 +547,12 @@ namespace yr::detail {
     };
     template<> struct ManagerFor<ChainCollider2D, 0, 0, Reap::MarkCompact, Atomic::No> {
         using type = Manager<ChainCollider2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<TileMapCollider2D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<TileMapCollider2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<TileCollisionKind2D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<TileCollisionKind2D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
     };
 }
 

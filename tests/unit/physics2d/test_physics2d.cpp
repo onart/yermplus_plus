@@ -5,11 +5,17 @@
 //   칸 오류, 같은 입력 두 번 자세·이벤트 해시, 스텝 작업(Updator)·tick 누적 비움·편집 표식, 디버그 그리기 켜고 끄기.
 //   PH3 발판: oneWay(위에서 내려앉음·빠른 낙하·아래서 뚫고 올라와 얹힘·옆 통과·돌린 발판·키네마틱 발판에 실려 감·체인 조각 사전 풀이),
 //   재활용 끔 표시, passThrough(내려 떨어져 아래 바닥에 닿음·짝 풀림·거절·지울 때 짝 사라짐), tangentSpeed(컨베이어 양방향).
+//   PH4 타일맵 충돌: 표 없음(종류 1 이상 SOLID — 덩어리마다 윤곽 고리 하나, 구멍은 안쪽 고리), 종류 표(SOLID 두 종류 한 고리·조각 재질,
+//   이음새 없이 미끄러짐, ONE_WAY 선분·아래서 뚫고 얹힘·passThrough, POLYGON 경사·가로 뒤집기, sensor SOLID 칸 상자·센서 이벤트),
+//   다시 짓기(setTile 뒤 다음 스텝 한 번, 안 고치면 그대로), 거울·배율 변환, 칸 오류, 256² 짓기 측정(수치만).
 // GPU 가 없으므로 그래픽스 앞면은 tests/unit/stage 의 가짜(fake_gfx·fake_sprite·fake_draw2d)를 씁니다.
 
 #include "../../../src/physics/yr_physics_world2d_box2d.h"
 #include "../../../src/scene/yr_stage_scene2d.h"
 #include "../../../src/core/yr_update.h"
+#include "../../../src/core/yr_pack_format.h"
+#include "../../../src/core/yr_texture_asset.h"
+#include "../../../src/platform/yr_file.h"
 
 #include <cmath>
 #include <cstdio>
@@ -632,6 +638,373 @@ static void testDebugDraw() {
     rig.physics.debugDrawNow();   // 꺼져 있으면 아무것도 안 함
 }
 
+// ---------------------------------------------------------------- 타일맵 충돌(PH4)
+
+/// 메모리 팩(tests/unit/stage/test_stage_scene2d.cpp 와 같은 꼴).
+class MemoryPack {
+public:
+    void add(AssetType type, const char* path, String content) { files.pushBack({ type, path, std::move(content) }); }
+    bool attach() {
+        Array<size_t> order(files.size());
+        for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
+        auto less = [&](size_t a, size_t b) {
+            return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
+        };
+        for (size_t i = 0; i < order.size(); ++i) {
+            for (size_t j = i + 1; j < order.size(); ++j) {
+                if (less(order[j], order[i])) { const size_t t = order[i]; order[i] = order[j]; order[j] = t; }
+            }
+        }
+        String paths = "t";
+        paths.pushBack('\0');
+        Array<PackEntry> entries;
+        String region;
+        for (size_t i : order) {
+            PackEntry e{};
+            e.type = files[i].type;
+            e.pathOffset = uint32_t(paths.size());
+            e.pathLength = uint32_t(files[i].path.size());
+            paths += files[i].path;
+            paths.pushBack('\0');
+            e.region = 0;
+            while (region.size() % 8) { region.pushBack('\0'); }
+            e.offset = region.size();
+            e.size = files[i].bytes.size();
+            region += files[i].bytes;
+            entries.pushBack(e);
+        }
+        PackFileHeader h{};
+        h.magic = PACK_FILE_MAGIC;
+        h.version = PACK_FILE_VERSION;
+        h.bundleCount = 1;
+        h.regionCount = 1;
+        h.entryCount = uint32_t(entries.size());
+        h.pathBytes = uint32_t(paths.size());
+        const size_t tableEnd = sizeof(h) + sizeof(PackBundle) + sizeof(PackRegion) + entries.size() * sizeof(PackEntry) + paths.size();
+        const size_t regionOffset = (tableEnd + 7) & ~size_t(7);
+        h.fileSize = regionOffset + region.size();
+        PackBundle b{ 0, 1, 0, 1 };
+        PackRegion g{};
+        g.codec = PackCodec::NONE;
+        g.bundle = 0;
+        g.offset = regionOffset;
+        g.storedSize = region.size();
+        g.rawSize = region.size();
+        bytes.assign(size_t(h.fileSize), 0);
+        uint8_t* q = bytes.data();
+        std::memcpy(q, &h, sizeof(h)); q += sizeof(h);
+        std::memcpy(q, &b, sizeof(b)); q += sizeof(b);
+        std::memcpy(q, &g, sizeof(g)); q += sizeof(g);
+        if (!entries.empty()) { std::memcpy(q, entries.data(), entries.size() * sizeof(PackEntry)); }
+        q += entries.size() * sizeof(PackEntry);
+        std::memcpy(q, paths.data(), paths.size());
+        std::memcpy(bytes.data() + regionOffset, region.data(), region.size());
+        return attachAssetPack(bytes.data(), bytes.size());
+    }
+private:
+    struct File { AssetType type; String path; String bytes; };
+    Array<File> files;
+    Array<uint8_t> bytes;
+};
+
+/// 칸 글('.' 빈 칸, '1'~'4' 그 번호, '5' 4 번 가로 뒤집기, '6' 5 번) → TileCell 바이트의 base64.
+static String tileCells(const char* const* rows, uint32_t w, uint32_t h) {
+    Array<uint8_t> raw;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (const char* c = rows[y]; c < rows[y] + w; ++c) {
+            uint16_t tile = 0;
+            uint8_t flags = 0;
+            if (*c >= '1' && *c <= '4') { tile = uint16_t(*c - '0'); }
+            else if (*c == '5') { tile = 4; flags = TILE_FLIP_X; }
+            else if (*c == '6') { tile = 5; }
+            raw.pushBack(uint8_t(tile & 0xFF));
+            raw.pushBack(uint8_t(tile >> 8));
+            raw.pushBack(flags);
+            raw.pushBack(0);
+        }
+    }
+    static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    String out;
+    for (size_t i = 0; i < raw.size(); i += 3) {
+        const uint32_t n = (uint32_t(raw[i]) << 16) | (i + 1 < raw.size() ? uint32_t(raw[i + 1]) << 8 : 0u) | (i + 2 < raw.size() ? uint32_t(raw[i + 2]) : 0u);
+        out.pushBack(A[(n >> 18) & 63]);
+        out.pushBack(A[(n >> 12) & 63]);
+        out.pushBack(i + 1 < raw.size() ? A[(n >> 6) & 63] : '=');
+        out.pushBack(i + 2 < raw.size() ? A[n & 63] : '=');
+    }
+    return out;
+}
+
+static String tileMapJson(const char* const* rows, uint32_t w, uint32_t h) {
+    char head[160];
+    std::snprintf(head, sizeof(head), R"({ "cell": [16, 16], "layers": [ { "name": "ground", "tileset": "m/t.tileset", "size": [%u, %u], "cells": ")", w, h);
+    String out = head;
+    out += tileCells(rows, w, h);
+    out += "\" } ] }";
+    return out;
+}
+
+//   x: 0   1   2   3   4   5   6   7   8   9  10  11       (칸 16px, 바닥 윗변 y 80)
+static const char* const LEVEL_ROWS[6] = {
+    "............",
+    "............",
+    "......2222..",   // 한 방향(종류 2) 윗변 y 32, x 96~160
+    "............",
+    ".4.5.......6",   // 경사(4)·뒤집은 경사(5)·센서(종류 5) — 표가 없으면 모두 바닥에 붙은 SOLID
+    "111133111111",   // 바닥: 종류 1·3
+};
+static const char* const HOLE_ROWS[4] = {
+    "11111.",
+    "1...1.",
+    "11111.",
+    ".....1",         // 꼭짓점 하나로만 닿은 칸은 따로 고리
+};
+
+static AssetManager* g_assets = nullptr;
+
+/// 타일 시험의 묶음: 2D 맥락에 가짜 파이프라인을 주어 TileMap 렌더러가 편집용 칸을 들게 함(씬 없음).
+struct TileRig {
+    SpritePipeline pipe;   // 가짜 머티리얼은 파이프라인을 읽지 않음
+    StageScene2DContext ctx2{ nullptr, &pipe };
+    PhysicsWorld2D physics;
+    StageRegistry reg;
+    TileRig() {
+        CHECK(ctx2.registerParts(reg));
+        CHECK(physics.registerParts(reg));
+        physics.setRunning(false);
+    }
+};
+
+static TileMap* liveMap(const Stage& s, const char* key) {
+    const auto t = s.find(StageKey(key)).getComponent<StageTileMap2D>();
+    return t && t->live ? &t->renderer->map : nullptr;
+}
+
+static void testTileSolid() {
+    TileRig rig;
+    Stage s;
+    CHECK(s.loadSync(*g_assets, "tsolid.yrstage", rig.reg) && s.failures() == 0);
+    rig.physics.flush();
+    const TileMapCollider2D* tc = collider<TileMapCollider2D>(s, "level");
+    CHECK(tc && tc->handle() == 0 && tc->rec->id == 1);
+    CHECK(tc && tc->shapeCount() == 2);   // 표 없음: 모두 SOLID — 바닥(경사·센서 칸이 붙음) 고리 하나, 한 방향 줄 고리 하나
+    for (int i = 0; i < 90; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(s, "ball")).y, 72.0f, 0.5f));   // 바닥 윗변 80 − 반지름 8
+    // 구멍 난 덩어리: 바깥 고리 + 안쪽 고리, 대각으로 닿지 않은 칸은 따로
+    Stage h;
+    CHECK(h.loadSync(*g_assets, "thole.yrstage", rig.reg) && h.failures() == 0);
+    rig.physics.flush();
+    const TileMapCollider2D* hc = collider<TileMapCollider2D>(h, "level");
+    CHECK(hc && hc->shapeCount() == 3);
+    Array<b2ShapeId> segs;
+    uint32_t segments = 0;
+    for (const UniquePtr<detail::PhysicsShape2DRec>& piece : hc->rec->pieces) {
+        for (const uint64_t c : piece->chains) { segments += uint32_t(b2Chain_GetSegmentCount(chainIdOf(c))); }
+    }
+    CHECK(segments == 4 + 4 + 4);   // 곧은 변은 합침: 바깥 사각 4, 구멍 4, 따로 칸 4
+    // 구멍 안의 공은 구멍 바닥(안쪽 고리의 윗면 = 칸 2 행 윗변 y 32 + 원점 (300, 0))에 얹힘
+    for (int i = 0; i < 90; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(h, "inside")).y, 32.0f - 4.0f, 0.5f));
+}
+
+static void testTileKinds() {
+    TileRig rig;
+    Stage s;
+    CHECK(s.loadSync(*g_assets, "tkinds.yrstage", rig.reg) && s.failures() == 0);
+    rig.physics.flush();
+    const TileMapCollider2D* tc = collider<TileMapCollider2D>(s, "level");
+    CHECK(tc && tc->rec->pieces.size() == 4);   // SOLID 무리(1·3), 한 방향(2), 경사(4), 센서(5)
+    CHECK(tc && tc->shapeCount() == 1 + 1 + 2 + 1);
+    // SOLID 두 종류가 한 고리: 윗면은 종류가 바뀌는 곳에서만 조각이 나뉨, 조각 재질은 그 칸 종류
+    const detail::PhysicsShape2DRec* solid = nullptr;
+    for (const UniquePtr<detail::PhysicsShape2DRec>& piece : tc->rec->pieces) {
+        if (!piece->chains.empty()) { solid = piece.get(); }
+    }
+    CHECK(solid && solid->chains.size() == 1);
+    if (solid) {
+        b2ShapeId seg[32];
+        const int n = b2Chain_GetSegments(chainIdOf(solid->chains[0]), seg, 32);
+        bool sawLow = false;
+        for (int i = 0; i < n; ++i) { sawLow = sawLow || near(b2Shape_GetFriction(seg[i]), 0.1f, 1e-6f); }
+        CHECK(n > 4 && sawLow);
+    }
+    b2ShapeId oneWayShape = b2_nullShapeId;
+    for (const UniquePtr<detail::PhysicsShape2DRec>& piece : tc->rec->pieces) {
+        if (piece->material.oneWay.y == -1.0f) { oneWayShape = shapeIdOf(piece->parts[0]); }   // ONE_WAY 기본 법선 (0, −1)
+    }
+    CHECK(b2Shape_IsValid(oneWayShape) && b2Shape_ArePreSolveEventsEnabled(oneWayShape) && b2Shape_GetType(oneWayShape) == b2_segmentShape);
+    // 한 방향: 위에서 얹힘(윗변 32 − 반지름 8), 아래서 올라온 공은 뚫고 올라가 얹힘
+    float minY = 1e9f;
+    for (int i = 0; i < 200; ++i) {   // 올라 −220 근처까지 1.3 초, 떨어져 얹히기 1.3 초
+        rig.physics.step();
+        minY = std::fmin(minY, globalPos(t2(s, "up")).y);
+    }
+    CHECK(near(globalPos(t2(s, "drop")).y, 24.0f, 0.5f));
+    CHECK(minY < 20.0f && near(globalPos(t2(s, "up")).y, 24.0f, 0.5f));
+    // 이음새 없이 미끄러짐: 종류 1 → 3 → 1 바닥 위 상자의 y 가 흔들리지 않음
+    float maxDev = 0.0f;
+    b2Body_SetLinearVelocity(bodyIdOf(*body(s, "slider")), b2Vec2{ 150, 0 });   // 종류 3(64~96) 위에서 종류 1 로 넘어감
+    for (int i = 0; i < 60; ++i) {
+        rig.physics.step();
+        maxDev = std::fmax(maxDev, std::fabs(globalPos(t2(s, "slider")).y - 72.0f));
+    }
+    CHECK(globalPos(t2(s, "slider")).x > 100.0f && maxDev < 0.3f);
+    // 경사·뒤집은 경사: 아래로 쏜 레이가 빗변에 맞음
+    PhysicsHit2D hit;
+    CHECK(rig.physics.rayCast(vec2(28, 0), vec2(28, 200), &hit) && near(hit.point.y, 68.0f, 0.05f) && hit.node == s.find(StageKey("level")));
+    CHECK(rig.physics.rayCast(vec2(52, 0), vec2(52, 200), &hit) && near(hit.point.y, 68.0f, 0.05f));
+    // 센서 칸: 지나간 공이 센서 이벤트를 남기고 바닥에 얹힘
+    bool sensed = false;
+    for (const PhysicsEvent2D& e : rig.physics.tickEvents()) {
+        sensed = sensed || (e.kind == PhysicsEvent2DKind::SENSOR_BEGIN && e.nodeA == s.find(StageKey("level")) && e.nodeB == s.find(StageKey("probe")));
+    }
+    CHECK(sensed && near(globalPos(t2(s, "probe")).y, 74.0f, 0.5f));   // 바닥 윗변 80 − 반지름 6
+    // passThrough(몸, 타일 노드): 한 방향 조각과의 짝, 바닥까지 떨어짐
+    CHECK(rig.physics.passThrough(s.find(StageKey("drop")), s.find(StageKey("level"))) && rig.physics.stats().passPairs == 1);
+    for (int i = 0; i < 90; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(s, "drop")).y, 72.0f, 0.5f) && rig.physics.stats().passPairs == 0);
+}
+
+static void testTileRebuild() {
+    TileRig rig;
+    Stage s;
+    CHECK(s.loadSync(*g_assets, "tsolid.yrstage", rig.reg) && s.failures() == 0);
+    for (int i = 0; i < 60; ++i) { rig.physics.step(); }
+    TileMap* map = liveMap(s, "level");
+    const TileMapCollider2D* tc = collider<TileMapCollider2D>(s, "level");
+    CHECK(map && tc && tc->rec->builtMap == map);   // 렌더러가 살아 있으면 그 편집용 칸을 읽음
+    if (!map || !tc) { return; }
+    const uint64_t chain0 = tc->rec->pieces[0]->chains[0];
+    rig.physics.step();
+    CHECK(tc->rec->pieces[0]->chains[0] == chain0);   // 안 고치면 다시 짓지 않음
+    // 공 밑 바닥 세 칸을 비움(틈 112~160): 고친 것은 모아 다음 스텝 앞에서 한 번
+    const uint64_t e0 = map->layer(0).editCount();
+    CHECK(map->layer(0).setTile(7, 5, TileCell{}) && map->layer(0).setTile(8, 5, TileCell{}) && map->layer(0).setTile(9, 5, TileCell{}));
+    const uint64_t e1 = map->layer(0).editCount();
+    CHECK(e1 > e0);
+    CHECK(map->layer(0).setTile(3, 5, map->layer(0).getTile(3, 5)) && map->layer(0).editCount() == e1);   // 같은 값은 고침이 아님
+    for (int i = 0; i < 60; ++i) { rig.physics.step(); }
+    CHECK(tc->rec->builtEdits == map->layer(0).editCount());
+    CHECK(globalPos(t2(s, "ball")).y > 120.0f);   // 구멍으로 떨어짐
+    CHECK(rig.physics.stats().failures == 0);
+}
+
+static void testTileTransform() {
+    TileRig rig;
+    Stage s;
+    CHECK(s.loadSync(*g_assets, "txform.yrstage", rig.reg) && s.failures() == 0);
+    for (int i = 0; i < 120; ++i) { rig.physics.step(); }
+    CHECK(near(globalPos(t2(s, "mball")).y, 72.0f, 0.5f));    // 거울(x −1): 막는 쪽을 지킴
+    CHECK(near(globalPos(t2(s, "sball")).y, 152.0f, 0.5f));   // 배율 2: 바닥 윗변 160
+}
+
+static void testTileErrors() {
+    TileRig rig;
+    Stage s;
+    CHECK(s.loadSync(*g_assets, "tbad.yrstage", rig.reg));
+    CHECK(s.failures() == 6);
+    // 층 이름이 없는 것은 놓기는 되고 지을 때 실패(알림 + failures)
+    Stage n;
+    CHECK(n.loadSync(*g_assets, "tnolayer.yrstage", rig.reg) && n.failures() == 0);
+    rig.physics.flush();
+    CHECK(rig.physics.stats().failures == 1 && collider<TileMapCollider2D>(n, "level")->shapeCount() == 0);
+    rig.physics.step();
+    CHECK(rig.physics.stats().failures == 1);   // 같은 출처면 되풀이하지 않음
+}
+
+static void testTileMeasure() {
+    for (int pattern = 0; pattern < 2; ++pattern) {
+        TileRig rig;
+        Stage s;
+        CHECK(s.loadSync(*g_assets, pattern ? "tbig_level.yrstage" : "tbig_noise.yrstage", rig.reg) && s.failures() == 0);
+        const TimePoint t0 = TimePoint::now();
+        rig.physics.flush();
+        const double first = (TimePoint::now() - t0).seconds() * 1e3;
+        TileMap* map = liveMap(s, "level");
+        CHECK(map != nullptr);
+        if (!map) { continue; }
+        map->layer(0).setTile(128, 128, TileCell{ uint16_t(map->layer(0).getTile(128, 128).tile ? 0 : 1) });
+        const TimePoint t1 = TimePoint::now();
+        rig.physics.step();
+        const double again = (TimePoint::now() - t1).seconds() * 1e3;
+        const TileMapCollider2D* tc = collider<TileMapCollider2D>(s, "level");
+        uint32_t segments = 0;
+        for (const UniquePtr<detail::PhysicsShape2DRec>& piece : tc->rec->pieces) {
+            for (const uint64_t c : piece->chains) { segments += uint32_t(b2Chain_GetSegmentCount(chainIdOf(c))); }
+        }
+        std::printf("  tile 256x256 %s: build %.2f ms, edit+step %.2f ms, chains %u, segments %u\n", pattern ? "level" : "noise", first, again,
+                    tc->shapeCount(), segments);
+    }
+}
+
+static void addTileAssets(MemoryPack& pack) {
+    pack.add(AssetType::TEXTURE, "t/a.tex", "32 16");
+    pack.add(AssetType::TILE_SET, "m/t.tileset", R"({ "texture": "t/a.tex", "tile": [8, 8], "collision": { "1": 1, "2": 2, "3": 3, "4": 4, "5": 5 } })");
+    pack.add(AssetType::TILE_MAP, "m/level.tilemap", tileMapJson(LEVEL_ROWS, 12, 6));
+    pack.add(AssetType::TILE_MAP, "m/hole.tilemap", tileMapJson(HOLE_ROWS, 6, 4));
+    // 256² 두 꼴: 반반 잡음(최악 — 작은 덩어리가 많음), 땅 + 발판(보통 판)
+    Array<String> noise, level;
+    uint32_t seed = 12345;
+    for (uint32_t y = 0; y < 256; ++y) {
+        String a, b;
+        for (uint32_t x = 0; x < 256; ++x) {
+            seed = seed * 1664525u + 1013904223u;
+            a.pushBack((seed >> 16) & 1 ? '1' : '.');
+            const bool ground = y >= 224 || (y % 16 == 8 && ((x / 8 + y / 16) % 3) == 0);
+            b.pushBack(ground ? '1' : '.');
+        }
+        noise.pushBack(std::move(a));
+        level.pushBack(std::move(b));
+    }
+    Array<const char*> nrows, lrows;
+    for (uint32_t y = 0; y < 256; ++y) { nrows.pushBack(noise[y].data()); lrows.pushBack(level[y].data()); }
+    pack.add(AssetType::TILE_MAP, "m/noise.tilemap", tileMapJson(nrows.data(), 256, 256));
+    pack.add(AssetType::TILE_MAP, "m/biglevel.tilemap", tileMapJson(lrows.data(), 256, 256));
+
+    pack.add(AssetType::STAGE, "tsolid.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "Transform2D" }, { "type": "TileMap", "map": "m/level.tilemap" }, { "type": "TileMapCollider2D", "layer": "ground" } ] },
+        { "key": "ball", "parts": [ { "type": "Transform2D", "position": [136, 60] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 8 } ] }
+    ] })");
+    pack.add(AssetType::STAGE, "thole.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "Transform2D", "position": [300, 0] }, { "type": "TileMap", "map": "m/hole.tilemap" }, { "type": "TileMapCollider2D" } ] },
+        { "key": "inside", "parts": [ { "type": "Transform2D", "position": [340, 20] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 4 } ] }
+    ] })");
+    pack.add(AssetType::STAGE, "tkinds.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "Transform2D" }, { "type": "TileMap", "map": "m/level.tilemap" }, { "type": "TileMapCollider2D", "layer": "ground" } ] },
+        { "key": "k1", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 1 } ] },
+        { "key": "k3", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 3, "friction": 0.1 } ] },
+        { "key": "k2", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 2, "shape": "ONE_WAY" } ] },
+        { "key": "k4", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 4, "shape": "POLYGON", "points": [[0, 1], [1, 1], [1, 0]] } ] },
+        { "key": "k5", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 5, "sensor": true } ] },
+        { "key": "drop", "parts": [ { "type": "Transform2D", "position": [120, 0] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 8 } ] },
+        { "key": "up", "parts": [ { "type": "Transform2D", "position": [140, 60] }, { "type": "RigidBody2D", "linearVelocity": [0, -420] }, { "type": "CircleCollider2D", "radius": 8 } ] },
+        { "key": "slider", "parts": [ { "type": "Transform2D", "position": [72, 72] }, { "type": "RigidBody2D", "fixedRotation": true }, { "type": "BoxCollider2D", "size": [16, 16] } ] },
+        { "key": "probe", "parts": [ { "type": "Transform2D", "position": [184, 20] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 6 } ] }
+    ] })");
+    pack.add(AssetType::STAGE, "txform.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "mirror", "parts": [ { "type": "Transform2D", "scale": [-1, 1] }, { "type": "TileMap", "map": "m/level.tilemap" }, { "type": "TileMapCollider2D" } ] },
+        { "key": "mball", "parts": [ { "type": "Transform2D", "position": [-136, 60] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 8 } ] },
+        { "key": "scaled", "parts": [ { "type": "Transform2D", "position": [1000, 0], "scale": [2, 2] }, { "type": "TileMap", "map": "m/level.tilemap" }, { "type": "TileMapCollider2D" } ] },
+        { "key": "sball", "parts": [ { "type": "Transform2D", "position": [1272, 110] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 8 } ] }
+    ] })");
+    pack.add(AssetType::STAGE, "tbad.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "TileMap", "map": "m/level.tilemap" }, { "type": "TileMapCollider2D", "oneWay": [0, -1] } ] },
+        { "key": "b0", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 0 } ] },
+        { "key": "b1", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 256 } ] },
+        { "key": "b2", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 4, "shape": "POLYGON", "points": [[0, 0], [1, 1]] } ] },
+        { "key": "b3", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 4, "shape": "POLYGON", "points": [[0, 0], [2, 0], [0, 1]] } ] },
+        { "key": "b4", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 1, "oneWay": [0, -1] } ] },
+        { "key": "ok", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 2, "shape": "ONE_WAY", "oneWay": [0, -1] } ] }
+    ] })");
+    pack.add(AssetType::STAGE, "tnolayer.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "TileMap", "map": "m/level.tilemap" }, { "type": "TileMapCollider2D", "layer": "nope" } ] }
+    ] })");
+    pack.add(AssetType::STAGE, "tbig_noise.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "TileMap", "map": "m/noise.tilemap" }, { "type": "TileMapCollider2D" } ] } ] })");
+    pack.add(AssetType::STAGE, "tbig_level.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "level", "parts": [ { "type": "TileMap", "map": "m/biglevel.tilemap" }, { "type": "TileMapCollider2D" } ] } ] })");
+}
+
 int main() {
     testUnits();
     testDrop();
@@ -650,6 +1023,26 @@ int main() {
     testOneWayRotatedAndMoving();
     testPassThrough();
     testConveyor();
+    {
+        MemoryPack pack;
+        addTileAssets(pack);
+        CHECK(pack.attach());
+        AssetManager assets(2);
+        assets.addLoader<StageRecord>();
+        assets.addLoader<Material2DAsset>();
+        assets.addLoader<Texture>();
+        assets.addLoader<TileSet>();
+        assets.addLoader<TileMap>();
+        g_assets = &assets;
+        testTileSolid();
+        testTileKinds();
+        testTileRebuild();
+        testTileTransform();
+        testTileErrors();
+        testTileMeasure();
+        g_assets = nullptr;
+        reap();
+    }
     reap();
     std::printf("physics2d: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

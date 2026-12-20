@@ -21,7 +21,8 @@
 //          setTile 은 그 청크만 더럽히고 다음 refresh 에 그 청크만 다시 올립니다.
 //   애니   타일셋에 바탕 번호 → 컷 목록(번호·머무는 ns, 되풀이) 표를 둡니다. 칸 인스턴스는 바뀌지 않고, 시간이 지나 컷이 바뀌면 층의
 //          머티리얼 치환 표(균일 블록)만 다시 올립니다. 같은 바탕 번호의 칸은 모두 함께 움직입니다. 시간은 TileMap 하나에 하나입니다.
-//   충돌   타일셋에 타일마다 충돌 종류 u8(0 = 없음, 뜻은 앱·§PH)를 둡니다. 애니 타일은 바탕 번호의 종류입니다. 모양·응답은 §PH 몫입니다.
+//   충돌   타일셋에 타일마다 충돌 종류 u8(0 = 없음, 뜻은 앱·§PH)를 둡니다. 애니 타일은 바탕 번호의 종류입니다. 모양·응답은 §PH 몫입니다
+//          (src/physics TileMapCollider2D — 층의 editCount 가 바뀌면 다시 짓습니다. 타일셋 충돌 표를 고친 것은 감지하지 않습니다).
 //   경계   TileMap::bounds 는 타일맵 지역 좌표입니다. 카메라 경계로 쓰려면 항목의 Transform 을 거친 뒤 CameraRig2D::setBounds 에 넘기십시오
 //          (Transform 이 항등이면 그대로).
 //   애셋   TILE_SET·TILE_MAP(spec-31 OS2b, JSON 텍스트를 팩에 그대로 담고 런타임에 읽음 — 굽지 않음).
@@ -260,6 +261,9 @@ namespace yr {
         uint32_t dirtyChunkCount() const noexcept { return dirtyCount; }
         void clearChunkDirty(uint32_t k) noexcept;
         void markAllDirty() noexcept;
+        /// 칸·크기·타일셋이 바뀔 때마다 새로 받는 값(모든 층·복사본에 걸쳐 커지기만 하는 수 — 0 은 아직 안 고침). 그리기 더러움은
+        /// refresh 가 지우므로, 다른 쓰는 쪽(2D 물리 타일 충돌, spec-52 PH4)은 이 값이 바뀌었는지로 다시 짓습니다.
+        uint64_t editCount() const noexcept { return edits; }
 
         /// 그릴 타일셋(살아 있어야 함, 감지하지 않음). 바꾸면 모든 청크가 더러워집니다.
         void setTileSet(const TileSet* s) noexcept { if (s != set) { set = s; markAllDirty(); } }
@@ -277,6 +281,7 @@ namespace yr {
         String name_;
         const TileSet* set = nullptr;
         uint32_t w = 0, h = 0, chunk = 32, cx = 0, cy = 0, dirtyCount = 0;
+        uint64_t edits = 0;
         int16_t priority = 0;
     };
 

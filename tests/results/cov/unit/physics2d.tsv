@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/physics2d	tree=941459c35a4e0109d5815f99202b9bd698f158db	commit=440a678968d9e17972d06437421b0fcc3c82e93b
-# files=158
+# testrec_cov=1	test=unit/physics2d	tree=a584fde166568829a41c15a71e0a4812f993f4b1	commit=819579df82b2d4f06d51c917e03ebb658fc78724
+# files=161
 path	kind	blob	hit	funcs
 externals/box2d/CMakeLists.txt	whole	4cec1ee8d56ba02b7af68935135d4f0790fd8dcf	-	-
 externals/box2d/LICENSE	whole	e32198ea937cdcfb5028c149b97ea211d8064da6	-	-
@@ -101,6 +101,7 @@ src/core/yr_gfx_pass.h	whole	7bc26df53e58777efb49bb26249d96281335dd18	-	-
 src/core/yr_gfx_resource.h	whole	1a5737c78fdf3966dafc158a26c042a2b8662bd6	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
+src/core/yr_ktx2.h	whole	29ac585debb0d4d2fd5659fe41316c3cc67c4161	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
 src/core/yr_map.h	whole	096e6fea84c53fb070e6a01dfc13e741b0c352de	-	-
 src/core/yr_mesh_format.h	whole	0b2f4797c8c96eb37896bfcb2400427a4e633d43	-	-
@@ -115,6 +116,7 @@ src/core/yr_stage.h	whole	9885af80a556569d1eaea96712cef457b3887655	-	-
 src/core/yr_stage_record.h	whole	ea05b12c4ba1baddfd3d4d5b3917a131ea0e623b	-	-
 src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_system.h	whole	48be9cb1bd9e67e3e17d28e412119d36756347f4	-	-
+src/core/yr_texture_asset.h	whole	478b650a063a66b9ef87b55c0ef47238679325a9	-	-
 src/core/yr_ticket_vector.h	whole	d18397a3acedf89f72512760264bb9c282fb9bb6	-	-
 src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
@@ -137,10 +139,11 @@ src/math/yr_projection.h	whole	e65fb9a58e6fe12c207f9ebaf98b7cb570183df0	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
-src/physics/yr_physics_parts2d.cpp	whole	f457a91899f8a50efbb0790066f43fc4f236d9c0	-	-
-src/physics/yr_physics_world2d.cpp	whole	ebdef592738f7df9a9b043161f8d615d08cf2ae8	-	-
-src/physics/yr_physics_world2d.h	whole	7524ef62d31a42bb7eba6ccc6af7acabeb4164d8	-	-
+src/physics/yr_physics_parts2d.cpp	whole	2956b0cf69e360468c67ee472f6c8635ae6a4ba6	-	-
+src/physics/yr_physics_world2d.cpp	whole	b6a2dfac638f9aed1a9e74289c8884cffcf5d51a	-	-
+src/physics/yr_physics_world2d.h	whole	3feed1753a97da2460cc66f3b1731301c88cd3ef	-	-
 src/physics/yr_physics_world2d_box2d.h	whole	c4d38bba0e1d52db9366dfa0223087b2646ccd45	-	-
+src/platform/yr_file.h	whole	9c6e063435a901c22f9ca200823e63d9a2c7ff57	-	-
 src/scene/yr_camera_rig2d.h	whole	f4746a5efb6d8464d1b195c4f04286f451ec6cd2	-	-
 src/scene/yr_gradient2d.h	whole	1dcaaa17bf8646e327c6b6da47035a16bc20c74a	-	-
 src/scene/yr_light2d.h	whole	bce767a9a86e2b171cd94a69ed683bf924ce6eee	-	-
@@ -155,7 +158,7 @@ src/scene/yr_sprite.h	whole	537af567dfadc00785904904f8afbf92a5052f79	-	-
 src/scene/yr_sprite_anim.h	whole	4dbc184295de782c9a4bd86196d77f73ee39e776	-	-
 src/scene/yr_sprite_sheet.h	whole	ff13a4dde8bcd8c9cb4dde3f7444a6fc35a74b18	-	-
 src/scene/yr_stage_scene2d.h	whole	01dec47fe5d37c82364519504279cb56bb28bf89	-	-
-src/scene/yr_tile_map.h	whole	5c7dfc40a959ab3b97b114d988e711db63c2635a	-	-
+src/scene/yr_tile_map.h	whole	90cc21d682aab478a8ad9bb79168ca0060f91d34	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/physics2d/build.bat	whole	69778b2d8a408c6a9b2790883e623fff8d68be87	-	-
-tests/unit/physics2d/test_physics2d.cpp	whole	412f57e77510340a1752c82f984d047edff53a16	-	-
+tests/unit/physics2d/test_physics2d.cpp	whole	7974f3ec2dbea6656b3925f7c421048d61dad366	-	-

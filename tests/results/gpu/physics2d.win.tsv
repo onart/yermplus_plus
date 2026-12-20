@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/physics2d	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=2cb8c9dabb17	own=2dd91eecbbf9	tree=941459c35a4e0109d5815f99202b9bd698f158db
-# commit=440a678968d9e17972d06437421b0fcc3c82e93b	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-20T10:15:10	build_s=msvc_vulkan:3,msvc_d3d11:2,msvc_d3d12:2,msvc_gl3:3	mut=-
+# allow=0	suite=2cb8c9dabb17	own=2dd91eecbbf9	tree=a584fde166568829a41c15a71e0a4812f993f4b1
+# commit=819579df82b2d4f06d51c917e03ebb658fc78724	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-20T10:54:18	build_s=msvc_vulkan:13,msvc_d3d11:7,msvc_d3d12:7,msvc_gl3:6	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	physics2d_vulkan_f10	pass	0,0	140,126	0	same	476a2c38599aec46	ref	-	-	same	941459c35a4e	440a678968d9+	2026-12-20
-d3d11	physics2d_d3d11_f10	pass	0,0	105,108	0	same	476a2c38599aec46	same	0	0	same	941459c35a4e	440a678968d9+	2026-12-20
-d3d12	physics2d_d3d12_f10	pass	0,0	122,122	0	same	476a2c38599aec46	same	0	0	same	941459c35a4e	440a678968d9+	2026-12-20
-gl3	physics2d_opengl3_f10	pass	0,0	97,98	0	same	476a2c38599aec46	same	0	0	same	941459c35a4e	440a678968d9+	2026-12-20
+vulkan	physics2d_vulkan_f10	pass	0,0	129,122	0	same	476a2c38599aec46	ref	-	-	same	a584fde16656	819579df82b2+	2026-12-20
+d3d11	physics2d_d3d11_f10	pass	0,0	109,114	0	same	476a2c38599aec46	same	0	0	same	a584fde16656	819579df82b2+	2026-12-20
+d3d12	physics2d_d3d12_f10	pass	0,0	126,124	0	same	476a2c38599aec46	same	0	0	same	a584fde16656	819579df82b2+	2026-12-20
+gl3	physics2d_opengl3_f10	pass	0,0	107,107	0	same	476a2c38599aec46	same	0	0	same	a584fde16656	819579df82b2+	2026-12-20

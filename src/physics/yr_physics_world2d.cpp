@@ -3,12 +3,13 @@
 #include "../core/yr_log.h"
 #include "../core/yr_update_priority.h"
 #include "../scene/yr_shape2d.h"
+#include "../scene/yr_stage_scene2d.h"
 
 #include <box2d/constants.h>
 
 #include <cmath>
 
-// 2D 물리 맥락의 월드·레코드·스텝·질의·이벤트·디버그 그리기(spec-52 PH2). 부품 등록은 yr_physics_parts2d.cpp.
+// 2D 물리 맥락의 월드·레코드·스텝·질의·이벤트·디버그 그리기(spec-52 PH2)·발판(PH3)·타일맵 충돌(PH4). 부품 등록은 yr_physics_parts2d.cpp.
 
 namespace yr {
 
@@ -83,6 +84,87 @@ namespace yr {
         }
 
         const void* transformKey(const Transform2D<>* t) { return static_cast<const detail::TransformNode*>(t); }
+
+        b2SurfaceMaterial surfaceOf(const Collider2DMaterial& m) {
+            b2SurfaceMaterial surface = b2DefaultSurfaceMaterial();
+            surface.friction = m.friction;
+            surface.restitution = m.restitution;
+            surface.tangentSpeed = m.tangentSpeed;
+            return surface;
+        }
+
+        b2Filter filterOf(const Collider2DMaterial& m) {
+            b2Filter filter = b2DefaultFilter();
+            filter.categoryBits = m.category;
+            filter.maskBits = m.mask;
+            return filter;
+        }
+
+        /// 모양 공통 칸의 Box2D 모양 정의(userData 는 레코드 — 모양이나 타일 조각). oneWay 면 사전 풀이를 켬.
+        b2ShapeDef shapeDefOf(const Collider2DMaterial& m, void* userData) {
+            b2ShapeDef def = b2DefaultShapeDef();
+            def.userData = userData;
+            def.material = surfaceOf(m);
+            def.density = m.density;
+            def.filter = filterOf(m);
+            def.isSensor = m.sensor;
+            def.enableSensorEvents = m.sensorEvents;
+            def.enableContactEvents = m.contactEvents;
+            def.enableHitEvents = m.hitEvents;
+            def.enablePreSolveEvents = m.oneWay.x != 0.0f || m.oneWay.y != 0.0f;
+            return def;
+        }
+
+        /// 레코드의 Box2D 모양 모두(체인은 조각, 타일 조각은 그 체인 조각·모양). out 을 비우고 채움.
+        void shapesOf(const detail::PhysicsShape2DRec& s, Array<b2ShapeId>* out) {
+            out->clear();
+            auto chainSegments = [&](uint64_t raw) {
+                const b2ChainId c = chainIdOf(raw);
+                if (!b2Chain_IsValid(c)) { return; }
+                const int count = b2Chain_GetSegmentCount(c);
+                const size_t at = out->size();
+                out->resize(at + size_t(count));
+                b2Chain_GetSegments(c, out->data() + at, count);
+            };
+            if (!s.id) { return; }
+            if (s.kind == Collider2DKind::TILEMAP) {
+                for (const uint64_t c : s.chains) { chainSegments(c); }
+                for (const uint64_t g : s.parts) { out->pushBack(shapeIdOf(g)); }
+            }
+            else if (s.kind == Collider2DKind::CHAIN) { chainSegments(s.id); }
+            else { out->pushBack(shapeIdOf(s.id)); }
+        }
+
+        /// TILEMAP 본 레코드의 조각들의 Box2D 체인·모양을 지우고(월드가 있으면) 조각을 버림(그 조각의 통과 짝도).
+        void destroyPieces(detail::PhysicsShape2DRec& s) {
+            for (const UniquePtr<detail::PhysicsShape2DRec>& piece : s.pieces) {
+                if (s.pools->world) {
+                    for (const uint64_t c : piece->chains) {
+                        if (b2Chain_IsValid(chainIdOf(c))) { b2DestroyChain(chainIdOf(c)); }
+                    }
+                    for (const uint64_t g : piece->parts) {
+                        if (b2Shape_IsValid(shapeIdOf(g))) { b2DestroyShape(shapeIdOf(g), true); }
+                    }
+                }
+                s.pools->dropPassPairs(nullptr, piece.get());
+            }
+            s.pieces.clear();
+        }
+
+        /// 노드의 TileMap 부품이 지금 칸을 읽는 곳(렌더러가 살아 있으면 그 편집용 칸, 아니면 애셋). 없으면 nullptr.
+        const TileMap* tileSourceOf(const Entity& node) {
+            if (detail::EntityInternal::isEmpty(node)) { return nullptr; }
+            const auto t = node.getComponent<StageTileMap2D>();
+            if (!t) { return nullptr; }
+            if (t->live && t->renderer) { return &t->renderer->map; }
+            return t->map.get();
+        }
+
+        /// 고른 층 번호(이름이 비면 첫 층, 없으면 NONE).
+        uint32_t tileLayerOf(const TileMap& m, const String& name) {
+            if (name.empty()) { return m.layerCount() ? 0u : TileMap::NONE; }
+            return m.findLayer(StringView(name.data(), name.size()));
+        }
 
         /// b2HexColor(0xRRGGBB) → RGBA8(0xAABBGGRR).
         uint32_t rgba(b2HexColor c, uint32_t alpha) {
@@ -249,8 +331,9 @@ namespace yr {
         if (pending) { eraseFrom(pools->pendingShapes, this); }
         pools->invalidateEvents(node);
         pools->dropPassPairs(nullptr, this);
+        if (kind == Collider2DKind::TILEMAP) { destroyPieces(*this); }
         if (pools->world) {
-            if (id) {
+            if (id && kind != Collider2DKind::TILEMAP) {
                 if (kind == Collider2DKind::CHAIN) {
                     const b2ChainId c = chainIdOf(id);
                     if (b2Chain_IsValid(c)) { b2DestroyChain(c); }
@@ -268,6 +351,17 @@ namespace yr {
         if (body) { eraseFrom(body->shapes, this); }
     }
 
+    detail::PhysicsTileKind2DRec::~PhysicsTileKind2DRec() {
+        if (pools && placed) { ++pools->tileKindsVersion; }
+    }
+
+    uint32_t TileMapCollider2D::shapeCount() const noexcept {
+        if (!rec || !rec->id) { return 0; }
+        uint32_t n = 0;
+        for (const UniquePtr<detail::PhysicsShape2DRec>& piece : rec->pieces) { n += uint32_t(piece->chains.size() + piece->parts.size()); }
+        return n;
+    }
+
     detail::PhysicsBody2DRec::~PhysicsBody2DRec() {
         if (!pools) { return; }
         if (pending) { eraseFrom(pools->pendingBodies, this); }
@@ -279,6 +373,7 @@ namespace yr {
         // 붙은 모양은 몸과 함께 Box2D 에서 사라집니다. 레코드는 남으니 다음 flush 에 다른 조상·자기 정적 몸으로 다시 붙입니다.
         for (PhysicsShape2DRec* s : shapes) {
             pools->invalidateEvents(s->node);
+            if (s->kind == Collider2DKind::TILEMAP) { destroyPieces(*s); }   // 조각이 이 몸을 가리킴
             s->body = nullptr;
             s->id = 0;
             if (!s->pending) {
@@ -602,28 +697,15 @@ namespace yr {
         const float scale = sx > sy ? sx : sy;
         const bool mirrored = r[0] * r[3] - r[1] * r[2] < 0.0f;
 
+        if (s.kind == Collider2DKind::TILEMAP) { return buildTiles(s, rawOf(bodyId), r, mirrored); }
+
         const Collider2DMaterial& m = s.material;
-        b2SurfaceMaterial surface = b2DefaultSurfaceMaterial();
-        surface.friction = m.friction;
-        surface.restitution = m.restitution;
-        surface.tangentSpeed = m.tangentSpeed;
+        const b2SurfaceMaterial surface = surfaceOf(m);
         const bool oneWay = m.oneWay.x != 0.0f || m.oneWay.y != 0.0f;
         // 재활용된 접촉엔 사전 풀이가 불리지 않음: oneWay 모양의 몸은 재활용을 끔(접촉이 생길 때 읽힘 — 이 모양의 접촉은 아직 없음)
         if (oneWay) { b2Body_EnableContactRecycling(bodyId, false); }
-        b2Filter filter = b2DefaultFilter();
-        filter.categoryBits = m.category;
-        filter.maskBits = m.mask;
-
-        b2ShapeDef def = b2DefaultShapeDef();
-        def.userData = &s;
-        def.material = surface;
-        def.density = m.density;
-        def.filter = filter;
-        def.isSensor = m.sensor;
-        def.enableSensorEvents = m.sensorEvents;
-        def.enableContactEvents = m.contactEvents;
-        def.enableHitEvents = m.hitEvents;
-        def.enablePreSolveEvents = oneWay;
+        const b2Filter filter = filterOf(m);
+        const b2ShapeDef def = shapeDefOf(m, &s);
 
         b2ShapeId shape = b2_nullShapeId;
         switch (s.kind) {
@@ -711,6 +793,274 @@ namespace yr {
         return false;
     }
 
+    bool PhysicsWorld2D::buildTiles(detail::PhysicsShape2DRec& s, uint64_t body, const float rel[6], bool mirrored) {
+        const b2BodyId bodyId = bodyIdOf(body);
+        destroyPieces(s);
+        s.id = 0;
+        // 짓는 때의 출처(실패해도 남겨 같은 상태로 되풀이하지 않음 — 바뀌면 스텝 앞에서 다시)
+        const TileMap* map = tileSourceOf(s.node);
+        s.builtMap = map;
+        s.builtKinds = pools->tileKindsVersion;
+        s.builtLayer = map ? tileLayerOf(*map, s.layerName) : TileMap::NONE;
+        s.builtEdits = 0;
+        if (!map || s.builtLayer == TileMap::NONE) {
+            LOGWARN("[physics2d] TileMapCollider2D: no TileMap (with that layer) on the node; layer:", StringView(s.layerName.data(), s.layerName.size()));
+            return false;
+        }
+        const TileLayer& layer = map->layer(s.builtLayer);
+        s.builtEdits = layer.editCount();
+        s.builtCell = map->getCellSize();
+        s.builtOrigin = map->getOrigin();
+        const TileSet* set = layer.tileSet();
+        const uint32_t W = layer.width(), H = layer.height();
+        const vec2 cell = s.builtCell, origin = s.builtOrigin;
+        auto local = [&](float x, float y) { return apply(rel, vec2(origin.x + x * cell.x, origin.y + y * cell.y)); };
+
+        // 종류 표: 충돌 종류 → 표 줄(SOLID·sensor 아님은 걸러내기가 같은 것끼리 한 무리)
+        struct Kind {
+            TileCollision2DShape shape;
+            const Collider2DMaterial* m;
+            const Array<vec2>* points;
+            int32_t group;   // SOLID 무리 번호(아니면 −1)
+            detail::PhysicsShape2DRec* piece;
+        };
+        Array<Kind> kinds;
+        int32_t slot[256];
+        for (int32_t& k : slot) { k = -1; }
+        pools->tileKinds.forEach([&](detail::PhysicsTileKind2DRec& k) {
+            if (!k.placed || detail::EntityInternal::isEmpty(k.collider) || k.collider != s.node) { return; }
+            if (slot[k.kind] >= 0) {
+                LOGWARN("[physics2d] TileCollisionKind2D: the same kind twice for one collider (first kept); kind:", uint32_t(k.kind));
+                return;
+            }
+            slot[k.kind] = int32_t(kinds.size());
+            kinds.pushBack(Kind{ k.shape, &k.material, &k.points, -1, nullptr });
+        });
+        if (kinds.empty()) {   // 표가 비면 종류 1 이상이 모두 SOLID(이 부품의 재질)
+            kinds.pushBack(Kind{ TileCollision2DShape::SOLID, &s.material, nullptr, -1, nullptr });
+            for (int32_t k = 1; k < 256; ++k) { slot[k] = 0; }
+        }
+        struct Group { uint32_t category, mask; bool sensorEvents; };
+        Array<Group> groups;
+        for (Kind& k : kinds) {
+            if (k.shape != TileCollision2DShape::SOLID || k.m->sensor) { continue; }
+            for (size_t g = 0; g < groups.size() && k.group < 0; ++g) {
+                if (groups[g].category == k.m->category && groups[g].mask == k.m->mask && groups[g].sensorEvents == k.m->sensorEvents) { k.group = int32_t(g); }
+            }
+            if (k.group < 0) {
+                k.group = int32_t(groups.size());
+                groups.pushBack(Group{ k.m->category, k.m->mask, k.m->sensorEvents });
+            }
+        }
+        // 칸 → 표 줄(−1 = 막지 않음)
+        Array<int32_t> kindOf;
+        kindOf.resize(size_t(W) * H);
+        const TileCell* cells = layer.cells();
+        for (size_t i = 0; i < kindOf.size(); ++i) { kindOf[i] = set ? slot[set->collision(cells[i].tile)] : -1; }
+        for (size_t i = 0; i < kindOf.size(); ++i) {
+            if (!cells[i].tile) { kindOf[i] = -1; }
+        }
+
+        // 조각: 표 줄(SOLID 는 무리)마다 하나, 처음 쓸 때 만듦
+        Array<detail::PhysicsShape2DRec*> groupPiece;
+        groupPiece.resize(groups.size(), nullptr);
+        auto newPiece = [&](const Collider2DMaterial& m) -> detail::PhysicsShape2DRec* {
+            s.pieces.pushBack(UniquePtr<detail::PhysicsShape2DRec>(new detail::PhysicsShape2DRec()));
+            detail::PhysicsShape2DRec& p = *s.pieces.back();
+            p.node = s.node;
+            p.transform = s.transform;
+            p.kind = Collider2DKind::TILEMAP;
+            p.material = m;
+            p.body = s.body;
+            p.ownBody = s.ownBody;
+            p.id = 1;
+            for (int i = 0; i < 6; ++i) { p.rel[i] = rel[i]; }
+            if (p.material.oneWay.x != 0.0f || p.material.oneWay.y != 0.0f) { b2Body_EnableContactRecycling(bodyId, false); }
+            return &p;
+        };
+        bool ok = true;
+
+        // 칸 다각형(POLYGON, sensor 인 SOLID 는 칸 상자)
+        static const vec2 unitBox[4] = { vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1) };
+        for (uint32_t y = 0; y < H && ok; ++y) {
+            for (uint32_t x = 0; x < W && ok; ++x) {
+                const int32_t ki = kindOf[size_t(y) * W + x];
+                if (ki < 0) { continue; }
+                Kind& k = kinds[size_t(ki)];
+                const bool box = k.shape == TileCollision2DShape::SOLID && k.m->sensor;
+                if (k.shape != TileCollision2DShape::POLYGON && !box) { continue; }
+                if (!k.piece) { k.piece = newPiece(*k.m); }
+                const uint8_t flags = cells[size_t(y) * W + x].flags;
+                b2Vec2 pts[B2_MAX_POLYGON_VERTICES];
+                const int n = box ? 4 : int(k.points->size());
+                for (int i = 0; i < n; ++i) {
+                    vec2 u = box ? unitBox[i] : (*k.points)[size_t(i)];
+                    if (flags & TILE_FLIP_D) { const float tmp = u.x; u.x = u.y; u.y = tmp; }
+                    if (flags & TILE_FLIP_X) { u.x = 1.0f - u.x; }
+                    if (flags & TILE_FLIP_Y) { u.y = 1.0f - u.y; }
+                    pts[i] = toB2(local(float(x) + u.x, float(y) + u.y));
+                    ok = ok && finite(fromB2(pts[i]));
+                }
+                if (!ok) { break; }
+                const b2Hull hull = b2ComputeHull(pts, n);
+                if (hull.count == 0) { ok = false; break; }
+                const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
+                const b2ShapeDef def = shapeDefOf(*k.m, k.piece);
+                const b2ShapeId g = b2CreatePolygonShape(bodyId, &def, &poly);
+                if (!b2Shape_IsValid(g)) { ok = false; break; }
+                k.piece->parts.pushBack(rawOf(g));
+            }
+        }
+
+        // 한 방향(ONE_WAY): 가로로 이어진 같은 표 줄 칸의 윗변 하나
+        for (uint32_t y = 0; y < H && ok; ++y) {
+            for (uint32_t x = 0; x < W && ok;) {
+                const int32_t ki = kindOf[size_t(y) * W + x];
+                if (ki < 0 || kinds[size_t(ki)].shape != TileCollision2DShape::ONE_WAY) { ++x; continue; }
+                uint32_t end = x + 1;
+                while (end < W && kindOf[size_t(y) * W + end] == ki) { ++end; }
+                Kind& k = kinds[size_t(ki)];
+                if (!k.piece) {
+                    Collider2DMaterial m = *k.m;
+                    if (m.oneWay.x == 0.0f && m.oneWay.y == 0.0f) { m.oneWay = vec2(0, -1); }
+                    k.piece = newPiece(m);
+                }
+                const b2Segment seg{ toB2(local(float(x), float(y))), toB2(local(float(end), float(y))) };
+                ok = finite(fromB2(seg.point1)) && finite(fromB2(seg.point2));
+                if (!ok) { break; }
+                const b2ShapeDef def = shapeDefOf(k.piece->material, k.piece);
+                const b2ShapeId g = b2CreateSegmentShape(bodyId, &def, &seg);
+                if (!b2Shape_IsValid(g)) { ok = false; break; }
+                k.piece->parts.pushBack(rawOf(g));
+                x = end;
+            }
+        }
+
+        // SOLID 윤곽: 무리마다 칸 변 가운데 이웃이 그 무리가 아닌 것을 고리로 잇음. 변은 무리 칸이 왼쪽(수학 왼쪽 수직 — Box2D 체인은
+        // 오른쪽 법선 쪽을 막음)이 되게 둠: 윗변 +x, 오른변 +y, 아랫변 −x, 왼변 −y.
+        struct Edge { uint32_t from, to; uint8_t dir; int32_t kind; bool used; };
+        Array<Edge> edges;
+        Array<int32_t> head, next;
+        Array<b2Vec2> pts;
+        Array<int32_t> segKind;
+        Array<b2SurfaceMaterial> mats;
+        Array<b2ShapeId> segShapes;
+        const uint32_t VW = W + 1;
+        for (size_t g = 0; g < groups.size() && ok; ++g) {
+            auto inGroup = [&](int64_t x, int64_t y) {
+                if (x < 0 || y < 0 || x >= int64_t(W) || y >= int64_t(H)) { return false; }
+                const int32_t ki = kindOf[size_t(y) * W + size_t(x)];
+                return ki >= 0 && kinds[size_t(ki)].group == int32_t(g);
+            };
+            edges.clear();
+            for (uint32_t y = 0; y < H; ++y) {
+                for (uint32_t x = 0; x < W; ++x) {
+                    if (!inGroup(x, y)) { continue; }
+                    const int32_t ki = kindOf[size_t(y) * W + x];
+                    const uint32_t v00 = y * VW + x, v10 = v00 + 1, v01 = v00 + VW, v11 = v01 + 1;
+                    if (!inGroup(x, int64_t(y) - 1)) { edges.pushBack(Edge{ v00, v10, 0, ki, false }); }
+                    if (!inGroup(int64_t(x) + 1, y)) { edges.pushBack(Edge{ v10, v11, 1, ki, false }); }
+                    if (!inGroup(x, int64_t(y) + 1)) { edges.pushBack(Edge{ v11, v01, 2, ki, false }); }
+                    if (!inGroup(int64_t(x) - 1, y)) { edges.pushBack(Edge{ v01, v00, 3, ki, false }); }
+                }
+            }
+            if (edges.empty()) { continue; }
+            head.clear();
+            head.resize(size_t(VW) * (H + 1), -1);
+            next.clear();
+            next.resize(edges.size(), -1);
+            for (size_t e = 0; e < edges.size(); ++e) {
+                next[e] = head[edges[e].from];
+                head[edges[e].from] = int32_t(e);
+            }
+            if (!groupPiece[g]) {
+                for (const Kind& k : kinds) {
+                    if (k.group == int32_t(g)) { groupPiece[g] = newPiece(*k.m); break; }
+                }
+            }
+            detail::PhysicsShape2DRec& piece = *groupPiece[g];
+            for (size_t e0 = 0; e0 < edges.size() && ok; ++e0) {
+                if (edges[e0].used) { continue; }
+                // 고리 하나: 끝점에서 왼쪽 → 곧게 → 오른쪽 차례로(무리 칸을 바짝 감아 대각으로 닿은 칸은 따로 고리)
+                pts.clear();
+                segKind.clear();
+                Array<uint8_t> dirs;
+                size_t e = e0;
+                for (;;) {
+                    edges[e].used = true;
+                    pts.pushBack(b2Vec2{ float(edges[e].from % VW), float(edges[e].from / VW) });
+                    segKind.pushBack(edges[e].kind);
+                    dirs.pushBack(edges[e].dir);
+                    const uint32_t v = edges[e].to;
+                    int32_t best = -1;
+                    for (const uint8_t turn : { uint8_t(1), uint8_t(0), uint8_t(3) }) {
+                        const uint8_t want = uint8_t((edges[e].dir + turn) & 3u);
+                        for (int32_t c = head[v]; c >= 0 && best < 0; c = next[size_t(c)]) {
+                            if ((!edges[size_t(c)].used || size_t(c) == e0) && edges[size_t(c)].dir == want) { best = c; }
+                        }
+                        if (best >= 0) { break; }
+                    }
+                    if (best < 0 || size_t(best) == e0) { break; }
+                    e = size_t(best);
+                }
+                // 곧게 이어진 같은 종류 변 합치기: 꼭짓점 i 는 앞 변과 방향·종류가 다를 때만 남김
+                const size_t n = pts.size();
+                Array<b2Vec2> keep;
+                Array<int32_t> keepKind;
+                for (size_t i = 0; i < n; ++i) {
+                    const size_t prev = (i + n - 1) % n;
+                    if (dirs[i] == dirs[prev] && segKind[i] == segKind[prev]) { continue; }
+                    const b2Vec2 c = pts[i];
+                    keep.pushBack(toB2(local(c.x, c.y)));
+                    keepKind.pushBack(segKind[i]);
+                }
+                const size_t m = keep.size();
+                if (m < 3) { ok = false; break; }
+                // 거울이면 차례를 뒤집어 막는 쪽을 지킴(조각 j 는 원래 조각 m − 2 − j)
+                pts.clear();
+                segKind.clear();
+                for (size_t j = 0; j < m; ++j) {
+                    pts.pushBack(mirrored ? keep[m - 1 - j] : keep[j]);
+                    segKind.pushBack(mirrored ? keepKind[(2 * m - 2 - j) % m] : keepKind[j]);
+                }
+                mats.clear();
+                for (size_t j = 0; j < m; ++j) {
+                    ok = ok && finite(fromB2(pts[j]));
+                    mats.pushBack(surfaceOf(*kinds[size_t(segKind[j])].m));
+                }
+                if (!ok) { break; }
+                b2ChainDef cd = b2DefaultChainDef();
+                cd.userData = &piece;
+                cd.points = pts.data();
+                cd.pointCount = int(m);
+                cd.isLoop = true;
+                cd.materials = mats.data();
+                cd.materialCount = int(m);
+                cd.filter = filterOf(*kinds[size_t(segKind[0])].m);
+                cd.enableSensorEvents = groups[g].sensorEvents;
+                const b2ChainId chain = b2CreateChain(bodyId, &cd);
+                if (!b2Chain_IsValid(chain)) { ok = false; break; }
+                piece.chains.pushBack(rawOf(chain));
+                // 체인 정의엔 접촉·hit 이벤트 칸이 없음: 조각마다 그 칸 종류의 값으로(기본과 다를 때만)
+                segShapes.resize(m);
+                const int got = b2Chain_GetSegments(chain, segShapes.data(), int(m));
+                for (int j = 0; j < got; ++j) {
+                    const Collider2DMaterial& km = *kinds[size_t(segKind[size_t(j)])].m;
+                    if (!km.contactEvents) { b2Shape_EnableContactEvents(segShapes[size_t(j)], false); }
+                    if (km.hitEvents) { b2Shape_EnableHitEvents(segShapes[size_t(j)], true); }
+                }
+            }
+        }
+
+        if (!ok) {
+            destroyPieces(s);
+            LOGWARN("[physics2d] TileMapCollider2D could not be built (non-finite transform, or a polygon kind's hull failed)");
+            return false;
+        }
+        s.id = 1;
+        return true;
+    }
+
     // ---------------------------------------------------------------- 스텝
 
     void PhysicsWorld2D::step() {
@@ -734,6 +1084,20 @@ namespace yr {
         });
         // 2. 모양: 자기 정적 몸을 노드에 맞추고, 몸 틀에 견준 변환(스케일)이 바뀌었으면 다시 만듦
         pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+            if (s.kind == Collider2DKind::TILEMAP && !s.pending) {
+                // 타일: 출처(칸 출처·층·고친 횟수·격자·종류 표)가 바뀌었으면 다시 지음 — 고침을 모아 스텝 앞에서 한 번
+                const TileMap* map = tileSourceOf(s.node);
+                const uint32_t li = map ? tileLayerOf(*map, s.layerName) : TileMap::NONE;
+                const bool same = map == s.builtMap && li == s.builtLayer && s.builtKinds == pools->tileKindsVersion &&
+                                  (li == TileMap::NONE || (map->layer(li).editCount() == s.builtEdits && map->getCellSize().x == s.builtCell.x &&
+                                                           map->getCellSize().y == s.builtCell.y && map->getOrigin().x == s.builtOrigin.x &&
+                                                           map->getOrigin().y == s.builtOrigin.y));
+                if (!same) {
+                    pools->invalidateEvents(s.node);
+                    if (!buildShape(s)) { ++failures_; }
+                    return;
+                }
+            }
             if (!s.id) { return; }
             vec2 bp;
             complex bq;
@@ -752,7 +1116,8 @@ namespace yr {
             relativeOf(s.transform, bp, bq, rel);
             if (nearSame(rel, s.rel)) { return; }
             pools->invalidateEvents(s.node);
-            if (s.kind == Collider2DKind::CHAIN) { b2DestroyChain(chainIdOf(s.id)); }
+            if (s.kind == Collider2DKind::TILEMAP) { destroyPieces(s); }
+            else if (s.kind == Collider2DKind::CHAIN) { b2DestroyChain(chainIdOf(s.id)); }
             else { b2DestroyShape(shapeIdOf(s.id), true); }
             s.id = 0;
             if (!buildShape(s)) { ++failures_; }
@@ -764,7 +1129,7 @@ namespace yr {
             const b2Vec2 v = b2Body_GetLinearVelocity(bodyIdOf(b.id));
             b.stepTravel = std::sqrt(v.x * v.x + v.y * v.y) * dt;
         });
-        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+        auto oneWayOf = [&](detail::PhysicsShape2DRec& s) {
             const vec2 o = s.material.oneWay;
             s.oneWayWorld = vec2(0, 0);
             if (!s.id || (o.x == 0.0f && o.y == 0.0f)) { return; }
@@ -775,6 +1140,10 @@ namespace yr {
             const vec2 w = fromB2(b2Body_GetRotation(body)).rotate(local);
             const float len = std::sqrt(w.x * w.x + w.y * w.y);
             if (len > 0.0f && std::isfinite(len)) { s.oneWayWorld = vec2(w.x / len, w.y / len); }
+        };
+        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+            oneWayOf(s);
+            for (const UniquePtr<detail::PhysicsShape2DRec>& piece : s.pieces) { oneWayOf(*piece); }
         });
 
         // 3. 스텝
@@ -857,16 +1226,10 @@ namespace yr {
         // 발판이 닿아 있는 상대(다음 스텝 사전 풀이가 읽음)
         Array<b2ContactData> touchData;
         Array<b2ShapeId> segments;
-        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+        auto touchingOf = [&](detail::PhysicsShape2DRec& s) {
             s.touching.clear();
             if (!s.id || (s.oneWayWorld.x == 0.0f && s.oneWayWorld.y == 0.0f)) { return; }
-            segments.clear();
-            if (s.kind == Collider2DKind::CHAIN) {
-                const int count = b2Chain_GetSegmentCount(chainIdOf(s.id));
-                segments.resize(size_t(count));
-                b2Chain_GetSegments(chainIdOf(s.id), segments.data(), count);
-            }
-            else { segments.pushBack(shapeIdOf(s.id)); }
+            shapesOf(s, &segments);
             for (const b2ShapeId& g : segments) {
                 touchData.resize(size_t(b2Shape_GetContactCapacity(g)));
                 const int n = b2Shape_GetContactData(g, touchData.data(), int(touchData.size()));
@@ -876,26 +1239,20 @@ namespace yr {
                     s.touching.pushBack(rawOf(B2_ID_EQUALS(c.shapeIdA, g) ? c.shapeIdB : c.shapeIdA));
                 }
             }
+        };
+        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+            touchingOf(s);
+            for (const UniquePtr<detail::PhysicsShape2DRec>& piece : s.pieces) { touchingOf(*piece); }
         });
 
         // 6. 내려 통과 짝: 몸과 발판의 AABB 가 떨어졌으면 풂(끈 접촉은 닿음으로 치지 않아 끝 이벤트가 없음)
         for (size_t i = 0; i < pools->passPairs.size();) {
             const detail::PhysicsWorld2DPools::PassPair& p = pools->passPairs[i];
-            bool apart = false;
-            if (p.body->id && p.platform->id) {
+            bool apart = true;
+            if (p.body->id) {
                 const b2AABB bb = b2Body_ComputeBounds(bodyIdOf(p.body->id));
-                b2AABB pb;
-                if (p.platform->kind == Collider2DKind::CHAIN) {
-                    const b2ChainId chain = chainIdOf(p.platform->id);
-                    const int count = b2Chain_GetSegmentCount(chain);
-                    Array<b2ShapeId> segments;
-                    segments.resize(size_t(count));
-                    b2Chain_GetSegments(chain, segments.data(), count);
-                    pb = b2Shape_GetBounds(segments[0]);
-                    for (int k = 1; k < count; ++k) { pb = b2AABB_Union(pb, b2Shape_GetBounds(segments[size_t(k)])); }
-                }
-                else { pb = b2Shape_GetBounds(shapeIdOf(p.platform->id)); }
-                apart = !b2AABB_Overlaps(bb, pb);
+                shapesOf(*p.platform, &segments);
+                for (const b2ShapeId& g : segments) { apart = apart && !b2AABB_Overlaps(bb, b2Shape_GetBounds(g)); }
             }
             if (apart) { pools->passPairs.erase(&pools->passPairs[i]); }
             else { ++i; }
@@ -920,21 +1277,31 @@ namespace yr {
             else if (const auto c3 = platform.getComponent<BoxCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c3->rec; }
             else if (const auto c4 = platform.getComponent<PolygonCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c4->rec; }
             else if (const auto c5 = platform.getComponent<ChainCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c5->rec; }
+            else if (const auto c6 = platform.getComponent<TileMapCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c6->rec; }
         }
         if (!rec || !rec->id || !shape || !shape->id || rec->pools != pools.get() || shape->pools != pools.get()) {
             YR_DEBUG_ALERT("PhysicsWorld2D::passThrough: 이 맥락의 만든 RigidBody2D·모양이 아님");
             return false;
         }
-        if (shape->material.oneWay.x == 0.0f && shape->material.oneWay.y == 0.0f) {
-            YR_DEBUG_ALERT("PhysicsWorld2D::passThrough: 발판이 oneWay 모양이 아님");
+        // 발판: 그 모양, 타일이면 oneWay 조각들
+        Array<detail::PhysicsShape2DRec*> platforms;
+        if (shape->kind == Collider2DKind::TILEMAP) {
+            for (const UniquePtr<detail::PhysicsShape2DRec>& piece : shape->pieces) {
+                if (piece->material.oneWay.x != 0.0f || piece->material.oneWay.y != 0.0f) { platforms.pushBack(piece.get()); }
+            }
+        }
+        else if (shape->material.oneWay.x != 0.0f || shape->material.oneWay.y != 0.0f) { platforms.pushBack(shape); }
+        if (platforms.empty()) {
+            YR_DEBUG_ALERT("PhysicsWorld2D::passThrough: 발판이 oneWay 모양이 아님(타일이면 ONE_WAY·oneWay 종류가 없음)");
             return false;
         }
         // 잠든 몸의 접촉은 갱신되지 않아 사전 풀이가 불리지 않음(발판에 얹혀 쉬던 몸)
         b2Body_SetAwake(bodyIdOf(rec->id), true);
-        for (const detail::PhysicsWorld2DPools::PassPair& p : pools->passPairs) {
-            if (p.body == rec && p.platform == shape) { return true; }
+        for (detail::PhysicsShape2DRec* platformRec : platforms) {
+            bool have = false;
+            for (const detail::PhysicsWorld2DPools::PassPair& p : pools->passPairs) { have = have || (p.body == rec && p.platform == platformRec); }
+            if (!have) { pools->passPairs.pushBack({ rec, platformRec }); }
         }
-        pools->passPairs.pushBack({ rec, shape });
         return true;
     }
 
