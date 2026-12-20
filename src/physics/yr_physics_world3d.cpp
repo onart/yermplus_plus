@@ -26,6 +26,8 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -851,6 +853,83 @@ namespace yr {
             s.placeRotation = quat();
             JPH::ConvexHullShapeSettings settings(points);
             settings.mDensity = m.density;
+            settings.mUserData = userDataOf(&s);
+            result = settings.Create();
+            tried = true;
+            break;
+        }
+        case Collider3DKind::MESH: {
+            // 고른 단계·부분의 삼각형. 정점은 몸 틀로 옮김(스케일·전단 포함) — 자리는 단위. 동적 몸 아래·convex 면 쓰인 정점의 볼록 껍질.
+            const MeshAsset* mesh = s.mesh.get();
+            if (!mesh || !mesh->hasCpuCopy()) { break; }
+            const float* pos = mesh->cpuPositions();
+            const uint32_t* idx = mesh->cpuIndices();
+            const uint32_t vertexCount = mesh->vertexCount();
+            const uint32_t first = s.part < 0 ? 0u : uint32_t(s.part);
+            const uint32_t last = s.part < 0 ? mesh->partCount() : first + 1;
+            const bool hull = s.convex || (s.body && s.body->type == RigidBody3DType::DYNAMIC);
+            s.placePosition = vec3(0, 0, 0);
+            s.placeRotation = quat();
+            bool ok = true;
+            if (hull) {
+                Array<uint8_t> used(vertexCount, uint8_t(0));
+                JPH::Array<JPH::Vec3> points;
+                for (uint32_t k = first; k < last; ++k) {
+                    const MeshPart& part = mesh->part(s.lod, k);
+                    for (uint32_t i = part.first; i < part.first + part.count; ++i) {
+                        const uint32_t v = idx[i];
+                        if (used[v]) { continue; }
+                        used[v] = 1;
+                        const vec3 p = apply(r, vec3(pos[size_t(v) * 3], pos[size_t(v) * 3 + 1], pos[size_t(v) * 3 + 2]));
+                        ok = ok && finite(p);
+                        points.push_back(toJolt(p));
+                    }
+                }
+                if (!ok) { break; }
+                JPH::ConvexHullShapeSettings settings(points);
+                settings.mDensity = m.density;
+                settings.mUserData = userDataOf(&s);
+                result = settings.Create();
+            }
+            else {
+                JPH::VertexList vertices;
+                vertices.reserve(vertexCount);
+                for (uint32_t v = 0; v < vertexCount; ++v) {
+                    const vec3 p = apply(r, vec3(pos[size_t(v) * 3], pos[size_t(v) * 3 + 1], pos[size_t(v) * 3 + 2]));
+                    ok = ok && finite(p);
+                    vertices.push_back(JPH::Float3(p.x, p.y, p.z));
+                }
+                if (!ok) { break; }
+                // 뒤집는 변환(행렬식 음수)이면 감김을 바꿔 앞면을 지킴
+                const vec3 c0(r[0], r[1], r[2]), c1(r[3], r[4], r[5]), c2(r[6], r[7], r[8]);
+                const bool flip = c0.dot(c1.cross(c2)) < 0.0f;
+                JPH::IndexedTriangleList triangles;
+                for (uint32_t k = first; k < last; ++k) {
+                    const MeshPart& part = mesh->part(s.lod, k);
+                    for (uint32_t i = part.first; i + 3 <= part.first + part.count; i += 3) {
+                        triangles.push_back(flip ? JPH::IndexedTriangle(idx[i], idx[i + 2], idx[i + 1]) : JPH::IndexedTriangle(idx[i], idx[i + 1], idx[i + 2]));
+                    }
+                }
+                if (triangles.empty()) { break; }
+                JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+                settings.mUserData = userDataOf(&s);
+                result = settings.Create();
+            }
+            tried = true;
+            break;
+        }
+        case Collider3DKind::HEIGHT_FIELD: {
+            // Jolt 높이장은 질량이 없어 동적 몸에 못 붙음
+            if (s.body && s.body->type == RigidBody3DType::DYNAMIC) {
+                LOGWARN("[physics3d] HeightFieldCollider3D cannot be part of a DYNAMIC body");
+                break;
+            }
+            const vec3 scale(s.heightScale.x * lx, s.heightScale.y * ly, s.heightScale.z * lz);
+            const vec3 offset(s.heightOffset.x * lx, s.heightOffset.y * ly, s.heightOffset.z * lz);
+            if (!finite(scale) || !finite(offset) || !(scale.x > 0.0f) || !(scale.y > 0.0f) || !(scale.z > 0.0f)) { break; }
+            Array<float> samples(s.heights.size());
+            for (size_t i = 0; i < s.heights.size(); ++i) { samples[i] = s.heights[i] < s.holeBelow ? JPH::HeightFieldShapeConstants::cNoCollisionValue : s.heights[i]; }
+            JPH::HeightFieldShapeSettings settings(samples.data(), toJolt(offset), toJolt(scale), s.samples);
             settings.mUserData = userDataOf(&s);
             result = settings.Create();
             tried = true;

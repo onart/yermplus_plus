@@ -1,5 +1,6 @@
 // physics3d 블록(spec-59 PJ2): 3D 물리 맥락의 디버그 그리기(DebugDraw3D)를 두 절반에 그려 바이트까지 같은지(차 0) 봅니다.
-//   오른쪽: 장 파일(Transform + RigidBody3D + 모양 다섯 — 구·상자·캡슐·원기둥·볼록 껍질, 자식 모양 둘의 컴파운드 몸 하나, 몸 없는 바닥)을
+//   오른쪽: 장 파일(Transform + RigidBody3D + 모양 다섯 — 구·상자·캡슐·원기둥·볼록 껍질, 자식 모양 둘의 컴파운드 몸 하나, 몸 없는 바닥,
+//           몸 없는 높이장 둔덕(PJ3 — 메시 콜라이더는 CPU 사본 팩이 있어야 해 unit/physics3d 에서만 봄))을
 //           PhysicsWorld3D 의 부품으로 놓음.
 //   왼쪽: 같은 장면을 Jolt 직접 길(yr_physics_world3d_jolt.h — 다른 PhysicsWorld3D 의 PhysicsSystem 과 objectLayer)로 손으로 지음. flush 가
 //         하는 일(모양을 놓인 차례로 — 몸 없는 모양은 그 자리에서 자기 정적 몸, 그다음 모양이 붙은 몸을 처음 붙은 차례로, 모양 하나·제자리면
@@ -25,6 +26,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <cmath>
@@ -32,6 +34,7 @@
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 #include "../../src/core/yr_algorithm.h"
 
 namespace yr {
@@ -41,6 +44,8 @@ namespace yr {
 
         const char* const STAGE_TEXT = R"({ "stage": 1, "nodes": [
   { "key": "ground", "parts": [ { "type": "Transform", "position": [0, -0.5, 0] }, { "type": "BoxCollider3D", "size": [12, 1, 6] } ] },
+  { "key": "hill", "parts": [ { "type": "Transform", "position": [2, 0, -2.5] },
+      { "type": "HeightFieldCollider3D", "scale": [0.5, 1, 0.5], "heights": [HILL] } ] },
   { "key": "ball", "parts": [ { "type": "Transform", "position": [-2, 4, 0] }, { "type": "RigidBody3D", "angularVelocity": [0, 0, 2] },
       { "type": "SphereCollider3D", "radius": 0.5, "restitution": 0.3 } ] },
   { "key": "crate", "parts": [ { "type": "Transform", "position": [0, 5, 0.5] },
@@ -57,6 +62,14 @@ namespace yr {
 ] })";
 
         /// 지은 모양(참조를 쥠 — 설정·결과가 사라져도 남음). 실패면 빈 Ref.
+        constexpr uint32_t HILL_N = 9;
+        /// 둔덕 표본(장 글의 HILL 과 같은 값 — 가운데 높고 가장자리 0).
+        float hillAt(uint32_t x, uint32_t z) {
+            const float dx = float(x) - 4.0f, dz = float(z) - 4.0f;
+            const float d = 1.0f - (dx * dx + dz * dz) / 32.0f;
+            return d > 0.0f ? float(int(d * 1000.0f + 0.5f)) / 1000.0f : 0.0f;
+        }
+
         JPH::RefConst<JPH::Shape> made(const JPH::ShapeSettings::ShapeResult& r) { return r.HasError() ? JPH::RefConst<JPH::Shape>() : r.Get(); }
 
         class Physics3DBlock final : public GpuTestBlock, public PassRecorder {
@@ -144,8 +157,8 @@ namespace yr {
                 node.setPredecessor(1, stageNode.get());
 
                 const PhysicsWorld3D::Stats cs = codeWorld.stats(), st = stageWorld.stats();
-                // Jolt 몸 7(동적 6 + 몸 없는 바닥의 정적 1), 부품 쪽 몸 6·모양 8
-                countsOk = cs.worldBodies == st.worldBodies && st.worldBodies == 7 && st.bodies == 6 && st.shapes == 8 && st.failures == 0 &&
+                // Jolt 몸 8(동적 6 + 몸 없는 바닥·둔덕의 정적 2), 부품 쪽 몸 6·모양 9
+                countsOk = cs.worldBodies == st.worldBodies && st.worldBodies == 8 && st.bodies == 6 && st.shapes == 9 && st.failures == 0 &&
                            st.pending == 0 && cs.failures == 0 && codeDraw.lineCount() == stageDraw.lineCount() &&
                            codeDraw.triangleCount() == stageDraw.triangleCount() && stageDraw.triangleCount() > 0;
                 YR_LOG("[physics3d] %d steps: jolt bodies %u/%u, stage bodies %u shapes %u failures %u, lines %u/%u triangles %u/%u, active %u/%u\n",
@@ -227,6 +240,17 @@ namespace yr {
                     s.mRestitution = m.restitution;
                     ok = ok && g != nullptr && !bi.CreateAndAddBody(s, JPH::EActivation::DontActivate).IsInvalid();
                 }
+                {
+                    float samples[HILL_N * HILL_N];
+                    for (uint32_t z = 0; z < HILL_N; ++z) {
+                        for (uint32_t x = 0; x < HILL_N; ++x) { samples[z * HILL_N + x] = hillAt(x, z); }
+                    }
+                    const JPH::RefConst<JPH::Shape> h = made(JPH::HeightFieldShapeSettings(samples, JPH::Vec3(0, 0, 0), JPH::Vec3(0.5f, 1, 0.5f), HILL_N).Create());
+                    JPH::BodyCreationSettings s(h, JPH::RVec3(2, 0, -2.5f), JPH::Quat::sIdentity(), JPH::EMotionType::Static, JPH::ObjectLayer(still));
+                    s.mFriction = m.friction;
+                    s.mRestitution = m.restitution;
+                    ok = ok && h != nullptr && !bi.CreateAndAddBody(s, JPH::EActivation::DontActivate).IsInvalid();
+                }
                 ok = ok && dynamicBody(made(JPH::SphereShapeSettings(0.5f).Create()), vec3(-2, 4, 0), vec3(0, 0, 0), vec3(0, 0, 2), 0.3f);
                 ok = ok && dynamicBody(made(JPH::BoxShapeSettings(JPH::Vec3(0.5f, 0.3f, 0.4f), 0.05f).Create()), vec3(0, 5, 0.5f), vec3(0.5f, 0, 0),
                                        vec3(1, 0.5f, 0), 0.0f);
@@ -254,9 +278,25 @@ namespace yr {
 
             bool buildStage() {
                 if (!context.registerParts<LitMaterial>(registry) || !stageWorld.registerParts(registry)) { YR_LOG("[physics3d] registerParts\n"); return false; }
+                // 장 글의 HILL 자리에 둔덕 표본을 넣음(손 절반과 같은 값, 소수 셋째 자리 — 글로 쓰고 읽어도 같은 float)
+                String text = STAGE_TEXT;
+                {
+                    String hill;
+                    char num[16];
+                    for (uint32_t i = 0; i < HILL_N * HILL_N; ++i) {
+                        std::snprintf(num, sizeof num, i ? ", %.3f" : "%.3f", double(hillAt(i % HILL_N, i / HILL_N)));
+                        hill += num;
+                    }
+                    const char* at = std::strstr(text.data(), "HILL");
+                    String full;
+                    full.append(text.data(), size_t(at - text.data()));
+                    full += hill;
+                    full += at + 4;
+                    text = std::move(full);
+                }
                 StageRecord record;
                 uint32_t line = 0;
-                const StageRecord::Result res = StageRecord::parse(STAGE_TEXT, std::strlen(STAGE_TEXT), &record, &line);
+                const StageRecord::Result res = StageRecord::parse(text.data(), text.size(), &record, &line);
                 if (res != StageRecord::Result::OK) { YR_LOG("[physics3d] parse %u line %u\n", unsigned(res), line); return false; }
                 if (!stage.place(record, registry)) { YR_LOG("[physics3d] place reason %u\n", unsigned(stage.lastReason())); return false; }
                 stageOk = stage.failures() == 0;

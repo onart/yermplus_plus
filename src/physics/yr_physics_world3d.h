@@ -5,7 +5,7 @@
 // yr_physics_world2d.h)와 같습니다.
 //
 //   PhysicsWorld3D physics;                       // 월드 하나(Jolt PhysicsSystem), 60Hz 고정 스텝 작업을 듦
-//   physics.registerParts(parts);                 // RigidBody3D·…Collider3D 다섯을 등록표에(3D 맥락 StageSceneContext 와 같은 등록표)
+//   physics.registerParts(parts);                 // RigidBody3D·…Collider3D 일곱을 등록표에(3D 맥락 StageSceneContext 와 같은 등록표)
 //   level.load(assets, "stages/room.yrstage", parts);
 //   physics.setDebugDraw(&draw, PhysicsWorld3D::DRAW_SHAPES);   // DebugDraw3D(yr_debug_draw3d.h)로 — 끄려면 nullptr 이나 flags 0
 //
@@ -33,6 +33,14 @@
 //   CapsuleCollider3D   center·rotation·halfHeight(원기둥 부분의 반 길이, 기본 0.5)·radius(기본 0.25). 축은 지역 Y.
 //   CylinderCollider3D  center·rotation·halfHeight(기본 0.5)·radius(기본 0.5). 축은 지역 Y.
 //   ConvexHullCollider3D points(4 개 이상, 지역 — 볼록 껍질을 씀).
+//   MeshCollider3D      mesh(메시 애셋 — CPU 사본이 있어야 함, yr_gltf --cpu-copy)·lod(기본 0)·part(기본 −1 = 그 단계의 모든 부분)·
+//                       convex(기본 끔). 정적·키네마틱 몸이면 Jolt MeshShape(삼각형 그대로, 엔진 앞면 = 시계 감김), 동적 몸 아래이거나
+//                       convex 면 그 삼각형들이 쓰는 정점의 볼록 껍질(PJ3 축 6). 정점은 노드 변환(스케일·전단 포함)으로 옮기고, 변환이
+//                       뒤집기(행렬식 음수)면 감김을 바꿉니다. 퇴화·겹친 삼각형은 Jolt 가 지웁니다.
+//   HeightFieldCollider3D heights(N×N 표본, 행 우선 — 표본 (x, z) 는 heights[z·N + x], N ≥ 3 — Jolt 가 블록(2) 둘 이상을 요구)·scale(칸 x·높이 배율·칸 z, 기본 1)·
+//                       offset(기본 0)·holeBelow(이 값보다 낮은 표본은 구멍 — 충돌 없음, 기본 끔). 표면은 offset + scale·(x, h, z),
+//                       x·z ∈ [0, N−1]. 노드 변환은 회전·축 길이만(전단 버림). 정적·키네마틱 몸 전용(동적 몸 아래면 만들기 실패로 셈).
+//                       Jolt 가 표본을 블록 배수로 늘리고(늘린 칸은 구멍) 블록마다 8 비트로 양자화합니다(Jolt 기본).
 //   놓기         노드 하나에 모양 하나. 모양은 Transform 사슬로 가장 가까운 조상(자기 노드 포함) RigidBody3D 에 붙고, 없으면 그 모양만의
 //                정적 몸을 만듭니다. 몸 하나에 모양이 여럿이면 Jolt 컴파운드(StaticCompoundShape)로 묶습니다(모양 하나면 그 모양 — 틀이
 //                몸과 다르면 RotatedTranslatedShape). Transform 이 없는 노드의 모양은 같은 노드의 몸에 붙거나(없으면 정적 몸) 원점의
@@ -62,6 +70,7 @@
 
 #include "../core/yr_array.h"
 #include "../core/yr_hash_map.h"
+#include "../core/yr_mesh_asset.h"   // MeshCollider3D 의 AssetRef<MeshAsset> 칸(장 애셋 칸이 AssetLoader 를 씀)
 #include "../core/yr_shared_ptr.h"
 #include "../core/yr_stage.h"
 #include "../core/yr_ticket_vector.h"
@@ -78,7 +87,7 @@ namespace yr {
     enum class RigidBody3DType : uint8_t { STATIC, KINEMATIC, DYNAMIC };
 
     /// 모양 종류.
-    enum class Collider3DKind : uint8_t { SPHERE, BOX, CAPSULE, CYLINDER, CONVEX_HULL };
+    enum class Collider3DKind : uint8_t { SPHERE, BOX, CAPSULE, CYLINDER, CONVEX_HULL, MESH, HEIGHT_FIELD };
 
     /// 모양 공통 칸(축 3·4·8·9).
     struct Collider3DMaterial {
@@ -151,6 +160,17 @@ namespace yr {
             float halfHeight = 0.0f;
             /// 볼록 껍질 점(지역).
             Array<vec3> points;
+            /// 메시(CPU 사본)·단계·부분(−1 = 모두)·볼록 껍질로.
+            AssetRef<MeshAsset> mesh;
+            uint32_t lod = 0;
+            int32_t part = -1;
+            bool convex = false;
+            /// 높이장 표본(N×N)·N·배율·자리·구멍 문턱.
+            Array<float> heights;
+            uint32_t samples = 0;
+            vec3 heightScale{ 1, 1, 1 };
+            vec3 heightOffset{ 0, 0, 0 };
+            float holeBelow = -3.402823466e38f;
             bool pending = false;
             /// 붙은 몸(조상 RigidBody3D). nullptr 이면 ownBody 가 이 모양만의 정적 몸(JPH::BodyID 날값, 없으면 NO_BODY).
             PhysicsBody3DRec* body = nullptr;
@@ -319,6 +339,19 @@ namespace yr {
     };
     struct ConvexHullCollider3D : Collider3DBase {
         Array<vec3> points;
+    };
+    struct MeshCollider3D : Collider3DBase {
+        AssetRef<MeshAsset> mesh;
+        uint32_t lod = 0;
+        int32_t part = -1;
+        bool convex = false;
+    };
+    struct HeightFieldCollider3D : Collider3DBase {
+        Array<float> heights;
+        vec3 scale{ 1, 1, 1 };
+        vec3 offset{ 0, 0, 0 };
+        /// 기본 = 가장 낮은 float(구멍 없음).
+        float holeBelow = -3.402823466e38f;
     };
 
     namespace detail {
@@ -506,6 +539,12 @@ namespace yr::detail {
     };
     template<> struct ManagerFor<ConvexHullCollider3D, 0, 0, Reap::MarkCompact, Atomic::No> {
         using type = Manager<ConvexHullCollider3D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<MeshCollider3D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<MeshCollider3D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
+    };
+    template<> struct ManagerFor<HeightFieldCollider3D, 0, 0, Reap::MarkCompact, Atomic::No> {
+        using type = Manager<HeightFieldCollider3D, NEVER, 0, Reap::MarkCompact, Atomic::No>;
     };
 }
 

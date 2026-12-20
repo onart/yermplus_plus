@@ -6,7 +6,7 @@
 #include <cmath>
 #include <type_traits>
 
-// 3D 물리 부품 등록(spec-59 PJ2 축 3): RigidBody3D 와 모양 다섯(구·상자·캡슐·원기둥·볼록 껍질).
+// 3D 물리 부품 등록(spec-59 PJ2·PJ3 축 3): RigidBody3D 와 모양 일곱(구·상자·캡슐·원기둥·볼록 껍질·메시·높이장).
 // 놓기 훅은 칸을 레코드에 옮기고 만들기 줄에 쌓기만 합니다(만들기는 PhysicsWorld3D::flush — 다음 스텝 앞·질의 앞).
 
 namespace yr {
@@ -46,6 +46,8 @@ namespace yr {
             if (e.getComponent<CapsuleCollider3D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
             if (e.getComponent<CylinderCollider3D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
             if (e.getComponent<ConvexHullCollider3D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
+            if (e.getComponent<MeshCollider3D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
+            if (e.getComponent<HeightFieldCollider3D, NEVER, 0, Reap::MarkCompact>()) { ++n; }
             return n;
         }
 
@@ -187,6 +189,36 @@ namespace yr {
                     r.halfHeight = x.halfHeight;
                     r.radius = x.radius;
                 }
+                else if constexpr (std::is_same_v<P, MeshCollider3D>) {
+                    const MeshAsset* mesh = x.mesh.get();
+                    if (!mesh || !mesh->hasCpuCopy() || x.lod >= mesh->lodCount() || x.part < -1 || (x.part >= 0 && uint32_t(x.part) >= mesh->partCount())) {
+                        YR_DEBUG_ALERT("MeshCollider3D: mesh 는 CPU 사본이 있는 메시(yr_gltf --cpu-copy), lod·part 는 그 메시 안(part −1 = 모두)",
+                                       mesh ? uint32_t(mesh->hasCpuCopy()) : 0u, x.lod, uint32_t(x.part));
+                        return false;
+                    }
+                    r.kind = Collider3DKind::MESH;
+                    r.mesh = x.mesh;
+                    r.lod = x.lod;
+                    r.part = x.part;
+                    r.convex = x.convex;
+                }
+                else if constexpr (std::is_same_v<P, HeightFieldCollider3D>) {
+                    const size_t count = x.heights.size();
+                    uint32_t n = uint32_t(std::sqrt(double(count)) + 0.5);
+                    bool good = n >= 3 && size_t(n) * n == count && positive(x.scale.x) && positive(x.scale.y) && positive(x.scale.z) && finiteV(x.offset) &&
+                                !std::isnan(x.holeBelow);
+                    for (float h : x.heights) { good = good && std::isfinite(h); }
+                    if (!good) {
+                        YR_DEBUG_ALERT("HeightFieldCollider3D: heights 는 N×N(N ≥ 3) 유한, scale 양수 유한, offset 유한", uint32_t(count));
+                        return false;
+                    }
+                    r.kind = Collider3DKind::HEIGHT_FIELD;
+                    r.heights = x.heights.clone();
+                    r.samples = n;
+                    r.heightScale = x.scale;
+                    r.heightOffset = x.offset;
+                    r.holeBelow = x.holeBelow;
+                }
                 else {
                     bool good = x.points.size() >= 4;
                     for (const vec3& v : x.points) { good = good && finiteV(v); }
@@ -230,6 +262,18 @@ namespace yr {
             }) && ok;
         ok = collider(Tag<ConvexHullCollider3D>{}, "ConvexHullCollider3D", {
                 StageRegistry::field<&ConvexHullCollider3D::points>("points"),
+            }) && ok;
+        ok = collider(Tag<MeshCollider3D>{}, "MeshCollider3D", {
+                StageRegistry::field<&MeshCollider3D::mesh>("mesh"),
+                StageRegistry::field<&MeshCollider3D::lod>("lod"),
+                StageRegistry::field<&MeshCollider3D::part>("part"),
+                StageRegistry::field<&MeshCollider3D::convex>("convex"),
+            }) && ok;
+        ok = collider(Tag<HeightFieldCollider3D>{}, "HeightFieldCollider3D", {
+                StageRegistry::field<&HeightFieldCollider3D::heights>("heights"),
+                StageRegistry::field<&HeightFieldCollider3D::scale>("scale"),
+                StageRegistry::field<&HeightFieldCollider3D::offset>("offset"),
+                StageRegistry::field<&HeightFieldCollider3D::holeBelow>("holeBelow"),
             }) && ok;
         return ok;
     }

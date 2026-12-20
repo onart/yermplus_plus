@@ -1,5 +1,5 @@
-# testrec=1	test=unit/physics3d	platform=win	suite=65d493fc84a1
-# own=0fbfd840879f	tree=560d6854a3c0f919a387029075c491086ff65f14	commit=5423a4848b36a3f8ed5b5032c4af48623accc7cb	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-20T18:04:56	mut=-
+# testrec=1	test=unit/physics3d	platform=win	suite=09a74aa5b195
+# own=b986be2689f8	tree=9dba9834e9c983e3e6dbcf4160e3d7fcbdf7df05	commit=00ebb1a2113fdecdd031889ca17dbbce7391b8d4	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-20T19:43:07	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	10445	560d6854a3c0	5423a4848b36+	2026-12-20
+pass	0	13928	9dba9834e9c9	00ebb1a2113f+	2026-12-20

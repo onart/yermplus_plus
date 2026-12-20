@@ -46,6 +46,8 @@ namespace yr {
         { "yr::CapsuleCollider3D", "struct", "", sizeof(::yr::CapsuleCollider3D), alignof(::yr::CapsuleCollider3D), ::yr::scriptapi::TypeOf<::yr::CapsuleCollider3D>::ops(), &::yr::typeId<::yr::CapsuleCollider3D>, ::yr::scriptapi::TypeOf<::yr::CapsuleCollider3D>::flags(false) },
         { "yr::CylinderCollider3D", "struct", "", sizeof(::yr::CylinderCollider3D), alignof(::yr::CylinderCollider3D), ::yr::scriptapi::TypeOf<::yr::CylinderCollider3D>::ops(), &::yr::typeId<::yr::CylinderCollider3D>, ::yr::scriptapi::TypeOf<::yr::CylinderCollider3D>::flags(false) },
         { "yr::ConvexHullCollider3D", "struct", "", sizeof(::yr::ConvexHullCollider3D), alignof(::yr::ConvexHullCollider3D), ::yr::scriptapi::TypeOf<::yr::ConvexHullCollider3D>::ops(), &::yr::typeId<::yr::ConvexHullCollider3D>, ::yr::scriptapi::TypeOf<::yr::ConvexHullCollider3D>::flags(false) },
+        { "yr::MeshCollider3D", "struct", "", sizeof(::yr::MeshCollider3D), alignof(::yr::MeshCollider3D), ::yr::scriptapi::TypeOf<::yr::MeshCollider3D>::ops(), &::yr::typeId<::yr::MeshCollider3D>, ::yr::scriptapi::TypeOf<::yr::MeshCollider3D>::flags(false) },
+        { "yr::HeightFieldCollider3D", "struct", "", sizeof(::yr::HeightFieldCollider3D), alignof(::yr::HeightFieldCollider3D), ::yr::scriptapi::TypeOf<::yr::HeightFieldCollider3D>::ops(), &::yr::typeId<::yr::HeightFieldCollider3D>, ::yr::scriptapi::TypeOf<::yr::HeightFieldCollider3D>::flags(false) },
     };
     const ::yr::ScriptApiField FIELDS[] = {
         { "yr::Collider3DMaterial", "friction", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::Collider3DMaterial*>(o)->friction)); } },
@@ -104,6 +106,13 @@ namespace yr {
         { "yr::CylinderCollider3D", "rotation", "quat", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CylinderCollider3D*>(o)->rotation)); } },
         { "yr::CylinderCollider3D", "halfHeight", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CylinderCollider3D*>(o)->halfHeight)); } },
         { "yr::CylinderCollider3D", "radius", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::CylinderCollider3D*>(o)->radius)); } },
+        { "yr::MeshCollider3D", "mesh", "AssetRef<MeshAsset>", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::MeshCollider3D*>(o)->mesh)); } },
+        { "yr::MeshCollider3D", "lod", "uint32_t", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::MeshCollider3D*>(o)->lod)); } },
+        { "yr::MeshCollider3D", "part", "int32_t", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::MeshCollider3D*>(o)->part)); } },
+        { "yr::MeshCollider3D", "convex", "bool", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::MeshCollider3D*>(o)->convex)); } },
+        { "yr::HeightFieldCollider3D", "scale", "vec3", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::HeightFieldCollider3D*>(o)->scale)); } },
+        { "yr::HeightFieldCollider3D", "offset", "vec3", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::HeightFieldCollider3D*>(o)->offset)); } },
+        { "yr::HeightFieldCollider3D", "holeBelow", "float", +[](void* o) -> void* { return const_cast<void*>(static_cast<const void*>(&static_cast<::yr::HeightFieldCollider3D*>(o)->holeBelow)); } },
     };
     const ::yr::ScriptApiFunction FUNCTIONS[] = {
         { "yr::PhysicsQueryShape3D", "sphere", "PhysicsQueryShape3D (const vec3 &, float)", ::yr::YRSA_0, uint8_t(::yr::ScriptApiFunction::STATIC | 0) },
@@ -130,5 +139,5 @@ namespace yr {
     }
 
     extern const ScriptApiModule YRS_API_physics3d;
-    const ScriptApiModule YRS_API_physics3d = { "physics3d", TYPES, 16, FIELDS, 56, FUNCTIONS, 20 };
+    const ScriptApiModule YRS_API_physics3d = { "physics3d", TYPES, 18, FIELDS, 63, FUNCTIONS, 20 };
 }

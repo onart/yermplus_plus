@@ -4,12 +4,18 @@
 //   자식 모양 둘 → StaticCompoundShape, 장 내림 뒤 몸 지움), 걸러내기(몸 단위 mask·컴파운드 안 모양 단위), 센서(들어옴·나감, 막지 않음),
 //   지운 모양의 이벤트 무효, 질의(레이·모든 레이·걸러내기·겹침·점·경계·모양 던지기·잘못된 질의 모양), 표면 속도(컨베이어 부호·돌린 띠),
 //   칸 오류, 같은 입력 두 번 자세·이벤트 해시, 스텝 작업(Updator)·tick 비움·편집 표식, 디버그 그리기(가짜 DebugDraw3D 로 선·삼각형 수).
+//   PJ3: 메시 콜라이더(메모리 팩의 CPU 사본 .yrmesh — 바닥 감김·뒤집은 노드·부분·동적이면 볼록 껍질·convex·칸 오류), 높이장(표본 높이·배율·
+//   구멍·동적 몸 거절·칸 오류), 짓기 시간 수치(격자 메시 삼각형 1만·10만·100만, 볼록 껍질 정점 1만·10만, 높이장 257²·1025² — ASan 판은 뺌).
 // GPU 가 없으므로 그래픽스 앞면은 tests/unit/stage 의 가짜(fake_gfx)와 이 폴더의 fake_draw3d 를 씁니다.
 
 #include "../../../src/physics/yr_physics_world3d_jolt.h"
 #include "../../../src/scene/yr_stage_scene.h"
 #include "../../../src/scene/yr_debug_draw3d.h"
 #include "../../../src/core/yr_update.h"
+#include "../../../src/core/yr_mesh_format.h"
+#include "../../../src/core/yr_pack_format.h"
+#include "../../../src/core/yr_time.h"
+#include "../../../src/platform/yr_file.h"
 
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -579,6 +585,353 @@ static void testDebugDraw() {
     CHECK(g_fake3dCommits == off && rig.physics.debugDrawFlags() == 0);
 }
 
+// ---------------------------------------------------------------- PJ3 메시·높이장
+
+/// 메모리 팩(test_stage_scene.cpp 의 MemoryPack 과 같은 꼴 — 항목은 (타입, 경로) 차례, 압축 없음). 붙인 팩은 프로세스 끝까지 남음.
+class MemoryPack {
+public:
+    void add(AssetType type, const char* path, String bytes) { files.pushBack({ type, path, std::move(bytes) }); }
+    bool attach() {
+        Array<size_t> order(files.size());
+        for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
+        auto less = [&](size_t a, size_t b) {
+            return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
+        };
+        for (size_t i = 0; i < order.size(); ++i) {
+            for (size_t j = i + 1; j < order.size(); ++j) {
+                if (less(order[j], order[i])) { std::swap(order[i], order[j]); }
+            }
+        }
+        String paths = "t";
+        paths.pushBack('\0');
+        Array<PackEntry> entries;
+        String region;
+        for (size_t i : order) {
+            PackEntry e{};
+            e.type = files[i].type;
+            e.pathOffset = uint32_t(paths.size());
+            e.pathLength = uint32_t(files[i].path.size());
+            paths += files[i].path;
+            paths.pushBack('\0');
+            e.region = 0;
+            while (region.size() % 8) { region.pushBack('\0'); }
+            e.offset = region.size();
+            e.size = files[i].bytes.size();
+            region += files[i].bytes;
+            entries.pushBack(e);
+        }
+        PackFileHeader h{};
+        h.magic = PACK_FILE_MAGIC;
+        h.version = PACK_FILE_VERSION;
+        h.bundleCount = 1;
+        h.regionCount = 1;
+        h.entryCount = uint32_t(entries.size());
+        h.pathBytes = uint32_t(paths.size());
+        size_t tableEnd = sizeof(h) + sizeof(PackBundle) + sizeof(PackRegion) + entries.size() * sizeof(PackEntry) + paths.size();
+        const size_t regionOffset = (tableEnd + 7) & ~size_t(7);
+        h.fileSize = regionOffset + region.size();
+        PackBundle b{ 0, 1, 0, 1 };
+        PackRegion g{};
+        g.codec = PackCodec::NONE;
+        g.bundle = 0;
+        g.offset = regionOffset;
+        g.storedSize = region.size();
+        g.rawSize = region.size();
+        bytes.assign(size_t(h.fileSize), 0);
+        uint8_t* p = bytes.data();
+        std::memcpy(p, &h, sizeof(h)); p += sizeof(h);
+        std::memcpy(p, &b, sizeof(b)); p += sizeof(b);
+        std::memcpy(p, &g, sizeof(g)); p += sizeof(g);
+        if (!entries.empty()) { std::memcpy(p, entries.data(), entries.size() * sizeof(PackEntry)); }
+        p += entries.size() * sizeof(PackEntry);
+        std::memcpy(p, paths.data(), paths.size());
+        std::memcpy(bytes.data() + regionOffset, region.data(), region.size());
+        return attachAssetPack(bytes.data(), bytes.size());
+    }
+private:
+    struct File { AssetType type; String path; String bytes; };
+    Array<File> files;
+    Array<uint8_t> bytes;
+};
+
+/// CPU 사본만 든 .yrmesh(단계 하나, 부분마다 인덱스 범위).
+static String cpuMesh(const Array<float>& pos, const Array<uint32_t>& idx, const Array<uint32_t>& partCounts) {
+    MeshFileHeader h{};
+    h.magic = MESH_FILE_MAGIC;
+    h.version = MESH_FILE_VERSION;
+    h.flags = MESH_FILE_CPU_COPY;
+    h.vertexCount = uint32_t(pos.size() / 3);
+    h.positionFormat = uint32_t(MeshPositionFormat::FLOAT3);
+    h.indexCount = uint32_t(idx.size());
+    h.indexSize = 4;
+    h.partCount = uint32_t(partCounts.size());
+    h.lodCount = 1;
+    h.materialSlotCount = h.partCount;
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (size_t i = 0; i < pos.size(); ++i) {
+        lo[i % 3] = pos[i] < lo[i % 3] ? pos[i] : lo[i % 3];
+        hi[i % 3] = pos[i] > hi[i % 3] ? pos[i] : hi[i % 3];
+    }
+    h.bounds = { { lo[0], lo[1], lo[2] }, { hi[0], hi[1], hi[2] }, { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f },
+                 std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2])) * 0.5f };
+    MeshFileLod lod{ 0.0f, 0 };
+    String s;
+    s.append(reinterpret_cast<const char*>(&h), sizeof(h));
+    s.append(reinterpret_cast<const char*>(&lod), sizeof(lod));
+    uint32_t first = 0;
+    for (size_t k = 0; k < partCounts.size(); ++k) {
+        MeshFilePart part{ first, partCounts[k], uint32_t(k), 0, h.bounds };
+        s.append(reinterpret_cast<const char*>(&part), sizeof(part));
+        first += partCounts[k];
+    }
+    s.append(reinterpret_cast<const char*>(pos.data()), pos.size() * sizeof(float));
+    s.append(reinterpret_cast<const char*>(idx.data()), idx.size() * sizeof(uint32_t));
+    return s;
+}
+
+/// 바닥 사각형(부분 0 — y = 0, [-2, 2]², 엔진 앞면 = 위에서 보아 시계) + 사면체(부분 1 — 원점 둘레).
+static String floorAndTetra() {
+    const Array<float> pos = { -2, 0, -2, -2, 0, 2, 2, 0, 2, 2, 0, -2,
+                               0, 0.5f, 0, -0.5f, -0.3f, -0.3f, 0.5f, -0.3f, -0.3f, 0, -0.3f, 0.5f };
+    const Array<uint32_t> idx = { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 4, 7, 5, 5, 7, 6 };
+    return cpuMesh(pos, idx, { 6, 12 });
+}
+
+/// n×n 칸 격자(삼각형 2n²) — y = amp·sin(x)·cos(z)(amp 0 이면 평면). [0, n]² 위.
+static String gridMesh(uint32_t n, float amp) {
+    Array<float> pos;
+    Array<uint32_t> idx;
+    pos.reserve(size_t(n + 1) * (n + 1) * 3);
+    idx.reserve(size_t(n) * n * 6);
+    for (uint32_t z = 0; z <= n; ++z) {
+        for (uint32_t x = 0; x <= n; ++x) {
+            pos.pushBack(float(x));
+            pos.pushBack(amp * std::sin(float(x) * 0.37f) * std::cos(float(z) * 0.29f));
+            pos.pushBack(float(z));
+        }
+    }
+    for (uint32_t z = 0; z < n; ++z) {
+        for (uint32_t x = 0; x < n; ++x) {
+            const uint32_t a = z * (n + 1) + x, b = a + (n + 1), c = b + 1, d = a + 1;
+            idx.pushBack(a); idx.pushBack(b); idx.pushBack(c);
+            idx.pushBack(a); idx.pushBack(c); idx.pushBack(d);
+        }
+    }
+    return cpuMesh(pos, idx, { uint32_t(idx.size()) });
+}
+
+static const uint32_t GRID_SIZES[3] = { 71, 224, 708 };     // 삼각형 1.0만·10.0만·100.3만
+static const uint32_t HULL_SIZES[2] = { 99, 315 };          // 정점 1.0만·9.99만
+
+static StageRecord stageOf(const String& text) {
+    StageRecord r;
+    uint32_t line = 0;
+    const StageRecord::Result res = StageRecord::parse(text.data(), text.size(), &r, &line);
+    CHECK(res == StageRecord::Result::OK);
+    return r;
+}
+
+static void testMesh(AssetManager& assets) {
+    Rig rig;
+    Stage s;
+    CHECK(s.loadSync(assets, "mesh.yrstage", rig.reg));
+    CHECK(s.failures() == 0);
+    rig.physics.flush();
+    CHECK(rig.physics.stats().failures == 0);
+    const MeshCollider3D* floor = collider<MeshCollider3D>(s, "floor");
+    CHECK(floor && shapeOf(*floor) && shapeOf(*floor)->GetSubType() == JPH::EShapeSubType::Mesh);
+    CHECK(floor && floor->rec->ownBody != 0xFFFFFFFFu);
+    // 감김: 엔진 앞면이 위 — 위에서 맞고(법선 +Y), 아래에서는 못 맞음(뒷면)
+    PhysicsHit3D hit;
+    CHECK(rig.physics.rayCast(vec3(0.5f, 3, 0.5f), vec3(0.5f, -3, 0.5f), &hit) && near(hit.point.y, 0.0f, 1e-4f) && hit.normal.y > 0.99f);
+    CHECK(!rig.physics.rayCast(vec3(0.5f, -3, 0.5f), vec3(0.5f, -1, 0.5f), &hit));
+    // 뒤집은 노드(scale x −1, 자리 (10, 0, 0)): 감김을 바꿔 앞면이 그대로 위
+    CHECK(rig.physics.rayCast(vec3(10.5f, 3, 0.5f), vec3(10.5f, -3, 0.5f), &hit) && near(hit.point.y, 0.0f, 1e-4f) && hit.normal.y > 0.99f);
+    CHECK(!rig.physics.rayCast(vec3(10.5f, -3, 0.5f), vec3(10.5f, -1, 0.5f), &hit));
+    // 키운 노드(scale 2, 자리 (20, 1, 0)): 바닥이 [-4, 4] 로 — x 3.5 에서 맞음
+    CHECK(rig.physics.rayCast(vec3(23.5f, 3, 0), vec3(23.5f, -3, 0), &hit) && near(hit.point.y, 1.0f, 1e-4f));
+    // 동적 몸 아래 → 쓰인 정점(사면체 부분)의 볼록 껍질, 정적 convex → 볼록 껍질(사면체 + 바닥 정점 전부 = 부분 −1)
+    const MeshCollider3D* gem = collider<MeshCollider3D>(s, "gem");
+    CHECK(gem && shapeOf(*gem) && shapeOf(*gem)->GetSubType() == JPH::EShapeSubType::ConvexHull);
+    const MeshCollider3D* lump = collider<MeshCollider3D>(s, "lump");
+    CHECK(lump && shapeOf(*lump) && shapeOf(*lump)->GetSubType() == JPH::EShapeSubType::ConvexHull);
+    if (lump && shapeOf(*lump)) {
+        const JPH::AABox b = shapeOf(*lump)->GetLocalBounds();
+        std::printf("  mesh: convex lump bounds (%.3f, %.3f, %.3f) - (%.3f, %.3f, %.3f)\n", b.mMin.GetX(), b.mMin.GetY(), b.mMin.GetZ(), b.mMax.GetX(),
+                    b.mMax.GetY(), b.mMax.GetZ());
+        // Jolt 볼록 껍질은 질량 중심이 원점 — 폭으로 봄: 바닥 4 × (0.5 − (−0.3)) × 4
+        const JPH::Vec3 e = b.GetSize();
+        CHECK(near(e.GetX(), 4.0f, 1e-3f) && near(e.GetY(), 0.8f, 1e-3f) && near(e.GetZ(), 4.0f, 1e-3f));
+    }
+    // 사면체가 바닥에 내려앉음(맨 아래 꼭짓점 y −0.3 → 몸 원점 y 약 0.3)
+    rig.steps(150);
+    const vec3 g = joltPos(rig.physics, *body(s, "gem"));
+    std::printf("  mesh: gem rests at y %.3f (hull from the tetra part, dynamic)\n", g.y);
+    CHECK(g.y > 0.25f && g.y < 0.35f && near(g.x, 0.0f, 0.2f));
+    s.unload();
+    reap();
+    rig.physics.flush();
+    CHECK(rig.physics.stats().worldBodies == 0);
+
+    // 칸 오류: 단계 밖·부분 밖·없는 애셋
+    for (const char* bad : { "meshbad_lod.yrstage", "meshbad_part.yrstage" }) {
+        Stage b;
+        b.loadSync(assets, bad, rig.reg);
+        CHECK(b.failures() == 1);
+    }
+    {
+        Stage b;
+        CHECK(!b.loadSync(assets, "meshbad_missing.yrstage", rig.reg) || b.failures() > 0);
+    }
+}
+
+static void testHeightField() {
+    Rig rig;
+    // 5×5 그릇, 칸 1, 자리 (-2, 0, -2): 표본 (x, z) = heights[z·5 + x]. 가장자리 0.5, 안 고리 0, 가운데 (2, 2) −0.5, (4, 4) 는 −5(구멍 문턱 −1 아래)
+    const char* text = R"({ "stage": 1, "nodes": [
+  { "key": "land", "parts": [ { "type": "Transform" }, { "type": "HeightFieldCollider3D", "offset": [-2, 0, -2], "holeBelow": -1,
+      "heights": [0.5, 0.5, 0.5, 0.5, 0.5,  0.5, 0, 0, 0, 0.5,  0.5, 0, -0.5, 0, 0.5,  0.5, 0, 0, 0, 0.5,  0.5, 0.5, 0.5, 0.5, -5] } ] },
+  { "key": "tall", "parts": [ { "type": "Transform", "position": [20, 0, 0], "scale": [2, 3, 2] },
+      { "type": "HeightFieldCollider3D", "scale": [1, 2, 1], "heights": [1, 1, 1, 1, 1, 1, 1, 1, 1] } ] },
+  { "key": "ball", "parts": [ { "type": "Transform", "position": [-1.5, 3, -1.5] }, { "type": "RigidBody3D" }, { "type": "SphereCollider3D", "radius": 0.25 } ] }
+] })";
+    Stage s;
+    CHECK(s.place(parseOk(text), rig.reg) && s.failures() == 0);
+    rig.physics.flush();
+    CHECK(rig.physics.stats().failures == 0);
+    const HeightFieldCollider3D* land = collider<HeightFieldCollider3D>(s, "land");
+    CHECK(land && shapeOf(*land) && shapeOf(*land)->GetSubType() == JPH::EShapeSubType::HeightField);
+    PhysicsHit3D hit;
+    CHECK(rig.physics.rayCast(vec3(0, 3, 0), vec3(0, -3, 0), &hit) && near(hit.point.y, -0.5f, 0.01f) && hit.normal.y > 0.0f);   // 가운데 바닥
+    CHECK(rig.physics.rayCast(vec3(-1, 3, -1), vec3(-1, -3, -1), &hit) && near(hit.point.y, 0.0f, 0.01f));
+    CHECK(rig.physics.rayCast(vec3(-1.5f, 3, 0), vec3(-1.5f, -3, 0), &hit) && near(hit.point.y, 0.25f, 0.01f));   // 칸 변 위 보간
+    // 구멍: (4, 4) 표본이 구멍이라 그 둘레 칸의 삼각형이 없음
+    CHECK(!rig.physics.rayCast(vec3(1.9f, 3, 1.9f), vec3(1.9f, -3, 1.9f), &hit));
+    // 노드 스케일 (2, 3, 2) × scale (1, 2, 1): 3×3 표본이 [20, 24]² 위, 높이 1·2·3 = 6
+    CHECK(rig.physics.rayCast(vec3(21, 10, 1), vec3(21, -1, 1), &hit) && near(hit.point.y, 6.0f, 0.02f));
+    rig.steps(120);
+    const vec3 b = joltPos(rig.physics, *body(s, "ball"));
+    std::printf("  height field: ball rests at (%.3f, %.3f, %.3f)\n", b.x, b.y, b.z);
+    CHECK(b.y > -0.5f && b.y < 0.3f && std::fabs(b.x) < 1.5f && std::fabs(b.z) < 1.5f);   // 그릇 안으로 굴러 들어감
+    s.unload();
+    reap();
+
+    // 동적 몸 아래 높이장은 만들기 실패, N×N 아님·N < 3·scale 0 은 칸 오류
+    {
+        Stage d;
+        CHECK(d.place(parseOk(R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "Transform" }, { "type": "RigidBody3D" },
+            { "type": "HeightFieldCollider3D", "heights": [0, 0, 0, 0, 0, 0, 0, 0, 0] } ] } ] })"), rig.reg) && d.failures() == 0);
+        const uint32_t f0 = rig.physics.stats().failures;
+        rig.physics.flush();
+        CHECK(rig.physics.stats().failures == f0 + 1);
+    }
+    reap();
+    for (const char* bad : { R"([0, 0, 0, 0, 0, 0])", R"([0, 0, 0, 0])" }) {   // N×N 아님, N < 3
+        String text2 = R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "HeightFieldCollider3D", "heights": )";
+        text2 += bad;
+        text2 += " } ] } ] }";
+        Stage d;
+        d.place(stageOf(text2), rig.reg);
+        CHECK(d.failures() == 1);
+    }
+    {
+        Stage d;
+        d.place(parseOk(R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "HeightFieldCollider3D", "heights": [0, 0, 0, 0, 0, 0, 0, 0, 0], "scale": [1, 0, 1] } ] } ] })"), rig.reg);
+        CHECK(d.failures() == 1);
+    }
+    reap();
+}
+
+/// 짓기 시간(수치만, 셋 중 최선): 장을 놓고 flush(우리 층의 정점 옮기기 + Jolt 짓기 + 몸 만들기)를 잼.
+static void testBuildTimes(AssetManager& assets) {
+#if defined(__SANITIZE_ADDRESS__)
+    (void)assets;
+    std::printf("  build times: skipped (ASan)\n");
+#else
+    auto measure = [&](const char* label, const char* stagePath, const StageRecord* record) {
+        double best = 1e30;
+        uint32_t failures = 0;
+        for (int run = 0; run < 3; ++run) {
+            Rig rig;
+            Stage s;
+            const bool placed = stagePath ? s.loadSync(assets, stagePath, rig.reg) : s.place(*record, rig.reg);
+            CHECK(placed && s.failures() == 0);
+            const yr::TimePoint t0 = yr::TimePoint::now();
+            rig.physics.flush();
+            const double ms = (yr::TimePoint::now() - t0).seconds() * 1e3;
+            best = ms < best ? ms : best;
+            failures += rig.physics.stats().failures;
+            s.unload();
+            reap();
+        }
+        CHECK(failures == 0);
+        std::printf("  build %s: %.2f ms (best of 3)\n", label, best);
+    };
+    char path[64], label[64];
+    for (uint32_t n : GRID_SIZES) {
+        std::snprintf(path, sizeof path, "grid%u.yrstage", n);
+        std::snprintf(label, sizeof label, "MeshShape %u triangles", 2 * n * n);
+        measure(label, path, nullptr);
+    }
+    for (uint32_t n : HULL_SIZES) {
+        std::snprintf(path, sizeof path, "hull%u.yrstage", n);
+        std::snprintf(label, sizeof label, "convex hull %u vertices", (n + 1) * (n + 1));
+        measure(label, path, nullptr);
+    }
+    for (uint32_t n : { 257u, 1025u }) {
+        String text = R"({ "stage": 1, "nodes": [ { "key": "land", "parts": [ { "type": "HeightFieldCollider3D", "heights": [)";
+        char num[32];
+        for (uint32_t i = 0; i < n * n; ++i) {
+            std::snprintf(num, sizeof num, i ? ", %.3f" : "%.3f", std::sin(float(i % n) * 0.11f) * std::cos(float(i / n) * 0.07f));
+            text += num;
+        }
+        text += "] } ] } ] }";
+        const StageRecord record = stageOf(text);
+        std::snprintf(label, sizeof label, "height field %ux%u", n, n);
+        measure(label, nullptr, &record);
+    }
+#endif
+}
+
+static void testMeshAndHeightField() {
+    MemoryPack pack;
+    pack.add(AssetType::MESH, "meshes/floor", floorAndTetra());
+    pack.add(AssetType::STAGE, "mesh.yrstage", R"({ "stage": 1, "nodes": [
+  { "key": "floor", "parts": [ { "type": "Transform" }, { "type": "MeshCollider3D", "mesh": "meshes/floor", "part": 0 } ] },
+  { "key": "mirror", "parts": [ { "type": "Transform", "position": [10, 0, 0], "scale": [-1, 1, 1] }, { "type": "MeshCollider3D", "mesh": "meshes/floor", "part": 0 } ] },
+  { "key": "big", "parts": [ { "type": "Transform", "position": [20, 1, 0], "scale": [2, 2, 2] }, { "type": "MeshCollider3D", "mesh": "meshes/floor", "part": 0 } ] },
+  { "key": "lump", "parts": [ { "type": "Transform", "position": [30, 0, 0] }, { "type": "MeshCollider3D", "mesh": "meshes/floor", "convex": true } ] },
+  { "key": "gem", "parts": [ { "type": "Transform", "position": [0, 2, 0] }, { "type": "RigidBody3D" }, { "type": "MeshCollider3D", "mesh": "meshes/floor", "part": 1 } ] }
+] })");
+    pack.add(AssetType::STAGE, "meshbad_lod.yrstage", R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "MeshCollider3D", "mesh": "meshes/floor", "lod": 1 } ] } ] })");
+    pack.add(AssetType::STAGE, "meshbad_part.yrstage", R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "MeshCollider3D", "mesh": "meshes/floor", "part": 2 } ] } ] })");
+    pack.add(AssetType::STAGE, "meshbad_missing.yrstage", R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "MeshCollider3D", "mesh": "meshes/none" } ] } ] })");
+#if !defined(__SANITIZE_ADDRESS__)
+    char path[64], stagePath[64], text[256];
+    for (uint32_t n : GRID_SIZES) {
+        std::snprintf(path, sizeof path, "meshes/grid%u", n);
+        pack.add(AssetType::MESH, path, gridMesh(n, 1.0f));
+        std::snprintf(stagePath, sizeof stagePath, "grid%u.yrstage", n);
+        std::snprintf(text, sizeof text, R"({ "stage": 1, "nodes": [ { "key": "g", "parts": [ { "type": "MeshCollider3D", "mesh": "%s" } ] } ] })", path);
+        pack.add(AssetType::STAGE, stagePath, text);
+    }
+    for (uint32_t n : HULL_SIZES) {
+        std::snprintf(path, sizeof path, "meshes/hull%u", n);
+        pack.add(AssetType::MESH, path, gridMesh(n, 3.0f));
+        std::snprintf(stagePath, sizeof stagePath, "hull%u.yrstage", n);
+        std::snprintf(text, sizeof text, R"({ "stage": 1, "nodes": [ { "key": "g", "parts": [ { "type": "MeshCollider3D", "mesh": "%s", "convex": true } ] } ] })", path);
+        pack.add(AssetType::STAGE, stagePath, text);
+    }
+#endif
+    CHECK(pack.attach());
+    AssetManager assets(2);
+    assets.addLoader<StageRecord>();
+    assets.addLoader<MeshAsset>();
+    testMesh(assets);
+    testHeightField();
+    testBuildTimes(assets);
+}
+
 int runWorldTests(int* checks) {
     testBasics();
     testDrop();
@@ -594,6 +947,7 @@ int runWorldTests(int* checks) {
     testDeterminism();
     testUpdator();
     testDebugDraw();
+    testMeshAndHeightField();
     reap();
     *checks = g_checks;
     return g_failed;

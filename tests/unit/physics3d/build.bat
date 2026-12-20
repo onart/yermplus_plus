@@ -1,7 +1,8 @@
 @echo off
 setlocal
 rem 3D physics CPU unit test, no GPU: the Jolt intake checks (spec-59 PJ1: coordinate signs, filter bits, determinism hash, step timing)
-rem and the engine layer (PJ2: PhysicsWorld3D, RigidBody3D, the five colliders, queries, events, debug draw into a fake DebugDraw3D).
+rem and the engine layer (PJ2: PhysicsWorld3D, RigidBody3D, the five colliders, queries, events, debug draw into a fake DebugDraw3D;
+rem PJ3: mesh colliders from an in-memory pack, height fields, build times).
 rem Calls MSVC directly, separate from the engine targets. Jolt (externals/jolt/Jolt) is compiled once per variant into deps_jolt.
 rem The Jolt defines match cmake/YrExternals.cmake (ObjectLayer 64 bits, debug renderer, SSE4.2, no AVX/FMA, cross platform deterministic).
 rem The stage context and the fake graphics front come from tests/unit/stage (fake_gfx), the debug draw front from fake_draw3d.cpp.
