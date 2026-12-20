@@ -3,7 +3,11 @@
 // 부품마다(Orbit·Bob·Arith·Flow·Vecs·Strs·Life) 엔티티 N 개(Transform + 그 부품, 칸은 기본값)를 놓고 Updator::update(16 ms) 한 번의 시간을
 // 프레임마다 재어 중앙값 → 판(round) 일곱의 중앙값. 굽기·해석을 판마다 번갈아 돌림(열·주파수 쏠림을 나눔). 표: 엔티티 하나당 ns 와 해석/굽기 배수,
 // 끝에 배수의 기하 평균. 검사는 놓기·싣기가 되고 시간이 0 보다 큰지만(배수에 문턱 없음).
-//   인자: <units/diff 폴더>   환경: YR_PERF_N(엔티티 수, 기본 2000), YR_PERF_ROUNDS(기본 7)
+//   인자: <units/diff 폴더>   환경: YR_PERF_N(엔티티 수, 기본 2000), YR_PERF_ROUNDS(기본 7), YR_PERF_OPS(계수 파일, 아래)
+// 분해(spec-57 JO0): 해석 쪽에만 빈 update 훅 부품 Empty(메모리 원본 — scriptdiff·scriptfuzz 말뭉치는 그대로)를 더해 훅 고정비를 잼.
+// 같은 소스를 YR_SCRIPT_OPSTATS=1 로 지은 계수 exe 는 시간 대신 부품마다 엔티티·update 하나당 실행 명령 수와 op 빈도 상위를 내고
+// YR_PERF_OPS 파일에 "부품 명령수 부름수" 줄로 씀. 시간 exe 는 그 파일이 있으면 표에 열을 더함: 훅(Empty 의 해석 ns), 몸 = 해석 − 훅,
+// 명령/엔티티, 몸 ns/명령.
 // probe 는 scriptdiff 의 모듈 모양 그대로, 기록 대신 합만 셈(글 만들기를 재지 않게).
 
 #include "probe.h"
@@ -74,8 +78,16 @@ namespace yr {
 
 static constexpr int WARM = 5;
 static constexpr int FRAMES = 30;
-static const char* const PARTS[] = { "Orbit", "Bob", "Arith", "Flow", "Vecs", "Strs", "Life" };
+static const char* const PARTS[] = { "Orbit", "Bob", "Arith", "Flow", "Vecs", "Strs", "Life", "Empty" };
 static constexpr int PART_COUNT = int(sizeof(PARTS) / sizeof(PARTS[0]));
+/// 해석 쪽에만 있는 부품(마지막 — 배수·기하 평균에서 빠짐).
+static constexpr int EMPTY_PART = PART_COUNT - 1;
+static const char EMPTY_SOURCE[] = "namespace perf;\npart Empty {\n    void update(float dt, Entity self) {}\n}\n";
+
+#if YR_SCRIPT_OPSTATS
+/// 마지막 measureStage 의 잰 프레임 동안 센 것.
+static ScriptOpStats g_stats = {};
+#endif
 
 static void sortTimes(Array<int64_t>& t) {
     for (size_t i = 1; i < t.size(); ++i) {
@@ -107,17 +119,24 @@ static int64_t measureStage(const StageRegistry& reg, const String& text) {
         if (!s.place(r, reg)) { return -1; }
         for (int i = 0; i < WARM; ++i) { Updator::update(Duration::ms(16)); }
         Array<int64_t> times;
+#if YR_SCRIPT_OPSTATS
+        std::memset(&scriptOpStats(), 0, sizeof(ScriptOpStats));
+#endif
         for (int f = 0; f < FRAMES; ++f) {
             const TimePoint t0 = TimePoint::now();
             Updator::update(Duration::ms(16));
             times.pushBack((TimePoint::now() - t0).nanoseconds());
         }
+#if YR_SCRIPT_OPSTATS
+        g_stats = scriptOpStats();
+#endif
         med = medianOf(times);
     }
     reap();
     return med;
 }
 
+#if !YR_SCRIPT_OPSTATS
 static int64_t runBaked(const String& text) {
     Scene3D<> scene;
     StageSceneContext ctx(&scene);
@@ -126,6 +145,7 @@ static int64_t runBaked(const String& text) {
     yr::game::registerHardParts_diff(reg);
     return measureStage(reg, text);
 }
+#endif
 
 static int64_t runInterpreted(const Array<String>& paths, const Array<String>& texts, const String& text) {
     Scene3D<> scene;
@@ -135,6 +155,7 @@ static int64_t runInterpreted(const Array<String>& paths, const Array<String>& t
     ScriptRuntime rt(reg, MODULES, MODULE_COUNT);
     ScriptUnit* u = rt.addUnit("diff", ScriptPermissions::delivered());
     for (uint32_t i = 0; i < paths.size(); ++i) { u->addSource(paths[i].view(), texts[i].view()); }
+    u->addSource("perf_empty.yrs", StringView(EMPTY_SOURCE, sizeof(EMPTY_SOURCE) - 1));
     const bool loaded = rt.load(u);
     for (const String& d : u->diagnostics()) { std::printf("    %s\n", d.cStr()); }
     CHECK(loaded);
@@ -181,35 +202,111 @@ int main(int argc, char** argv) {
         texts.pushBack(static_cast<String&&>(s));
     }
     CHECK(names.size() >= 7);
-    std::printf("  %zu sources, %d entities per part, %d rounds x %d frames (median of medians)\n", names.size(), n, rounds, FRAMES);
-    std::printf("  %-6s %14s %14s %9s\n", "part", "baked ns/ent", "interp ns/ent", "ratio");
-    double logSum = 0;
-    int logCount = 0;
+    std::printf("  %zu sources (+ Empty), %d entities per part, %d rounds x %d frames (median of medians)\n", names.size(), n, rounds, FRAMES);
+    String stageText[PART_COUNT];
     for (int p = 0; p < PART_COUNT; ++p) {
-        String text = "{ \"stage\": 1, \"nodes\": [";
+        String& text = stageText[p];
+        text = "{ \"stage\": 1, \"nodes\": [";
         for (int i = 0; i < n; ++i) {
             if (i) { text += ","; }
             text += "{ \"key\": \"n" + String::number(int64_t(i)) + "\", \"parts\": [ { \"type\": \"Transform\" }, { \"type\": \"" + PARTS[p] + "\" } ] }";
         }
         text += "] }";
+    }
+    const char* opsPath = std::getenv("YR_PERF_OPS");
+#if YR_SCRIPT_OPSTATS
+    // 계수 exe: 해석만 한 판, 시간은 보지 않음.
+    FILE* out = opsPath ? std::fopen(opsPath, "wb") : nullptr;
+    CHECK(!opsPath || out);
+    static uint64_t total[size_t(ScriptOpcode::COUNT_)] = {};
+    const double perUpdate = double(n) * FRAMES;
+    for (int p = 0; p < PART_COUNT; ++p) {
+        const int64_t s = runInterpreted(paths, texts, stageText[p]);
+        CHECK(s > 0);
+        uint64_t sum = 0;
+        for (size_t k = 0; k < size_t(ScriptOpcode::COUNT_); ++k) {
+            sum += g_stats.ops[k];
+            total[k] += g_stats.ops[k];
+        }
+        std::printf("  %-6s %9.1f ops/update  %6.2f calls/update  top:", PARTS[p], double(sum) / perUpdate, double(g_stats.calls) / perUpdate);
+        bool used[size_t(ScriptOpcode::COUNT_)] = {};
+        for (int t = 0; t < 8; ++t) {
+            size_t best = ~size_t(0);
+            for (size_t k = 0; k < size_t(ScriptOpcode::COUNT_); ++k) {
+                if (!used[k] && g_stats.ops[k] && (best == ~size_t(0) || g_stats.ops[k] > g_stats.ops[best])) { best = k; }
+            }
+            if (best == ~size_t(0)) { break; }
+            used[best] = true;
+            std::printf(" %s %.1f", scriptOpcodeName(ScriptOpcode(best)), double(g_stats.ops[best]) / perUpdate);
+        }
+        std::printf("\n");
+        if (out) { std::fprintf(out, "%s %.3f %.3f\n", PARTS[p], double(sum) / perUpdate, double(g_stats.calls) / perUpdate); }
+    }
+    if (out) { std::fclose(out); }
+    uint64_t all = 0;
+    for (size_t k = 0; k < size_t(ScriptOpcode::COUNT_); ++k) { all += total[k]; }
+    std::printf("  all parts, op share (top 24):\n");
+    bool used[size_t(ScriptOpcode::COUNT_)] = {};
+    for (int t = 0; t < 24 && all; ++t) {
+        size_t best = ~size_t(0);
+        for (size_t k = 0; k < size_t(ScriptOpcode::COUNT_); ++k) {
+            if (!used[k] && total[k] && (best == ~size_t(0) || total[k] > total[best])) { best = k; }
+        }
+        if (best == ~size_t(0)) { break; }
+        used[best] = true;
+        std::printf("    %-12s %6.2f%%\n", scriptOpcodeName(ScriptOpcode(best)), 100.0 * double(total[best]) / double(all));
+    }
+#else
+    // 계수 파일(있으면): 부품마다 update 하나당 명령 수.
+    double opsOf[PART_COUNT] = {};
+    bool haveOps = false;
+    if (opsPath) {
+        if (FILE* f = std::fopen(opsPath, "rb")) {
+            char name[64];
+            double ops = 0, calls = 0;
+            while (std::fscanf(f, "%63s %lf %lf", name, &ops, &calls) == 3) {
+                for (int p = 0; p < PART_COUNT; ++p) {
+                    if (std::strcmp(name, PARTS[p]) == 0) {
+                        opsOf[p] = ops;
+                        haveOps = true;
+                    }
+                }
+            }
+            std::fclose(f);
+        }
+    }
+    double interpOf[PART_COUNT] = {}, bakedOf[PART_COUNT] = {};
+    double logSum = 0;
+    int logCount = 0;
+    for (int p = 0; p < PART_COUNT; ++p) {
         Array<int64_t> baked, interp;
         for (int r = 0; r < rounds; ++r) {
-            const int64_t b = runBaked(text);
-            const int64_t s = runInterpreted(paths, texts, text);
+            const int64_t b = p == EMPTY_PART ? 1 : runBaked(stageText[p]);
+            const int64_t s = runInterpreted(paths, texts, stageText[p]);
             CHECK(b > 0 && s > 0);
             if (b > 0) { baked.pushBack(b); }
             if (s > 0) { interp.pushBack(s); }
         }
-        const double bn = double(medianOf(baked)) / n;
-        const double sn = double(medianOf(interp)) / n;
-        const double ratio = bn > 0 ? sn / bn : 0;
+        bakedOf[p] = p == EMPTY_PART ? 0 : double(medianOf(baked)) / n;
+        interpOf[p] = double(medianOf(interp)) / n;
+        const double ratio = bakedOf[p] > 0 ? interpOf[p] / bakedOf[p] : 0;
         if (ratio > 0) {
             logSum += std::log(ratio);
             ++logCount;
         }
-        std::printf("  %-6s %14.1f %14.1f %8.2fx\n", PARTS[p], bn, sn, ratio);
+    }
+    const double hook = interpOf[EMPTY_PART];
+    std::printf("  %-6s %14s %14s %9s %9s %9s %9s %9s\n", "part", "baked ns/ent", "interp ns/ent", "ratio", "hook ns", "body ns", "ops/ent", "ns/op");
+    for (int p = 0; p < PART_COUNT; ++p) {
+        const double ratio = bakedOf[p] > 0 ? interpOf[p] / bakedOf[p] : 0;
+        const double body = p == EMPTY_PART ? interpOf[p] : interpOf[p] - hook;
+        if (p == EMPTY_PART) { std::printf("  %-6s %14s %14.1f %9s %9.1f %9s", PARTS[p], "-", interpOf[p], "-", hook, "-"); }
+        else { std::printf("  %-6s %14.1f %14.1f %8.2fx %9.1f %9.1f", PARTS[p], bakedOf[p], interpOf[p], ratio, hook, body); }
+        if (haveOps && opsOf[p] > 0) { std::printf(" %9.1f %9.2f\n", opsOf[p], body / opsOf[p]); }
+        else { std::printf(" %9s %9s\n", "-", "-"); }
     }
     std::printf("  geomean ratio %.2fx\n", logCount ? std::exp(logSum / logCount) : 0.0);
+#endif
     std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

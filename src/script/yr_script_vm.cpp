@@ -1073,6 +1073,30 @@ namespace yr {
     }
 
 
+    // ======================================================================== 명령 계수(JO0)
+
+#if YR_SCRIPT_OPSTATS
+    namespace {
+        ScriptOpStats g_opStats = {};
+        const char* const OP_NAMES[] = {
+            "NOP", "BREAK", "MOV", "MOVN", "LOADI", "LOADK", "LOADKN", "ADD_I32", "SUB_I32", "MUL_I32", "DIV_I32", "MOD_I32", "DIV_U32",
+            "MOD_U32", "AND_I32", "OR_I32", "XOR_I32", "SHL_I32", "SHR_I32", "SHR_U32", "NEG_I32", "NOT_I32", "EQ_I32", "NE_I32", "LT_I32",
+            "LE_I32", "LT_U32", "LE_U32", "ADD_I64", "SUB_I64", "MUL_I64", "DIV_I64", "MOD_I64", "DIV_U64", "MOD_U64", "AND_I64", "OR_I64",
+            "XOR_I64", "SHL_I64", "SHR_I64", "SHR_U64", "NEG_I64", "NOT_I64", "EQ_I64", "NE_I64", "LT_I64", "LE_I64", "LT_U64", "LE_U64",
+            "ADD_F32", "SUB_F32", "MUL_F32", "DIV_F32", "NEG_F32", "EQ_F32", "NE_F32", "LT_F32", "LE_F32", "ADD_V2", "SUB_V2", "MUL_V2",
+            "DIV_V2", "NEG_V2", "SCALE_V2", "DIVS_V2", "ADD_V3", "SUB_V3", "MUL_V3", "DIV_V3", "NEG_V3", "SCALE_V3", "DIVS_V3", "ADD_V4",
+            "SUB_V4", "MUL_V4", "DIV_V4", "NEG_V4", "SCALE_V4", "DIVS_V4", "QMUL", "QROT", "NOT_B", "I32_F32", "U32_F32", "I64_F32",
+            "U64_F32", "F32_I32", "F32_U32", "F32_I64", "F32_U64", "I32_I64", "U32_U64", "I64_I32", "SEXT8", "ZEXT8", "SEXT16", "ZEXT16",
+            "ADDR", "PADD", "LD_I8", "LD_U8", "LD_I16", "LD_U16", "LD_32", "LD_64", "ST_8", "ST_16", "ST_32", "ST_64", "LDB", "STB",
+            "VCONSTRUCT", "VCOPY", "VMOVE", "VCOPY_ASSIGN", "VMOVE_ASSIGN", "VDESTROY", "STR_K", "STR_CAT", "STR_EQ", "STR_LEN", "JMP",
+            "JT", "JF", "CALL", "RET", "NCALL", "NFIELD", "PCHECK", "PGET", "PHAS", "PATTACH", "PREMOVE",
+        };
+        static_assert(sizeof(OP_NAMES) / sizeof(OP_NAMES[0]) == size_t(Op::COUNT_), "OP_NAMES must follow ScriptOpcode");
+    }
+    ScriptOpStats& scriptOpStats() { return g_opStats; }
+    const char* scriptOpcodeName(ScriptOpcode op) { return size_t(op) < size_t(Op::COUNT_) ? OP_NAMES[size_t(op)] : "?"; }
+#endif
+
     // ======================================================================== ScriptVm
 
     ScriptVm::ScriptVm(uint32_t stackBytes) {
@@ -1095,6 +1119,9 @@ namespace yr {
         const ScriptModule::Function& f = module.functions_[func];
         if (argBytes > uint32_t(f.paramSlots) * 8 || (f.retType != VOID_TYPE && !result)) { return ScriptStatus::BAD_CALL; }
         steps_ = 0;
+#if YR_SCRIPT_OPSTATS
+        g_opStats.calls++;
+#endif
         if (f.frameSlots > stackSlots_) {
             report_ = String("script: stack limit\n  at ") + f.name.view() + "\n";
             detail::logLine(report_.cStr(), LogLevel::FAILURE);
@@ -1210,6 +1237,9 @@ namespace yr {
         for (;;) {
             ScriptOp ins = code[pc];
         redispatch:
+#if YR_SCRIPT_OPSTATS
+            if (ins.op < uint16_t(Op::COUNT_)) { g_opStats.ops[ins.op]++; }
+#endif
             switch (Op(ins.op)) {
                 case Op::NOP: break;
                 case Op::BREAK: {

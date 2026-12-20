@@ -85,9 +85,16 @@ set TESTSRC="%~dp0test_script_perf.cpp" %SCRIPTSRC%
 set "TESTINC=/I"%ROOT%\src" /I"%ROOT%\src\core" /I"%~dp0..\scriptdiff" /I"%FRONT_SRC%" /I"%UOUT%\diff""
 if defined CROSS goto :cross
 if not exist "%OUT%\test\" mkdir "%OUT%\test"
+if not exist "%OUT%\stats\" mkdir "%OUT%\stats"
 cl %FLAGS% /MP /Fe:"%OUT%\test\test_script_perf.exe" /Fo:"%OUT%\test\\" /Fd:"%OUT%\test\\" %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
+rem Counting exe (spec-57 JO0): same sources with YR_SCRIPT_OPSTATS=1. Runs first and writes ops per update to YR_PERF_OPS;
+rem the timing exe reads it and adds columns (hook, body, ops/ent, ns/op).
+cl %FLAGS% /DYR_SCRIPT_OPSTATS=1 /MP /Fe:"%OUT%\stats\test_script_perf_stats.exe" /Fo:"%OUT%\stats\\" /Fd:"%OUT%\stats\\" %TESTINC% %TESTSRC% "%GENSRC%" "%BODYSRC%" "%OUT%\deps\*.obj" || exit /b 1
 rem YR_NO_RUN: build only
 if defined YR_NO_RUN exit /b 0
+set "YR_PERF_OPS=%OUT%\stats\ops.txt"
+if exist "%YR_PERF_OPS%" del "%YR_PERF_OPS%"
+"%OUT%\stats\test_script_perf_stats.exe" "%UNITS%\diff" || exit /b 1
 "%OUT%\test\test_script_perf.exe" "%UNITS%\diff"
 exit /b %ERRORLEVEL%
 

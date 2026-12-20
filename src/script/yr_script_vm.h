@@ -55,6 +55,12 @@
 #   endif
 #endif
 
+/// 명령 계수(spec-57 JO0 — 실행한 명령의 op 별 수·VM 부름 수, scriptOpStats). 기본 꺼짐, 빌드에서 1 로 켬(unit/scriptperf 의 계수 exe).
+/// 꺼지면 VM 코드가 바뀌지 않습니다.
+#ifndef YR_SCRIPT_OPSTATS
+#   define YR_SCRIPT_OPSTATS 0
+#endif
+
 namespace yr {
 
     /// 명령어. 피연산자 a·b·c(각 16비트)의 뜻은 이름 옆에. s = 프레임 칸, p = 포인터가 든 칸, imm = b | c << 16(32비트), k = 상수 번호.
@@ -467,6 +473,18 @@ namespace yr {
 
     /// 중단 훅. module·func·pc 는 BREAK 자리.
     using ScriptBreakHook = void (*)(void* user, ScriptVm& vm, const ScriptModule& module, uint32_t func, uint32_t pc);
+
+#if YR_SCRIPT_OPSTATS
+    /// 실행한 명령 수(op 별 — BREAK 자리는 BREAK 와 원래 명령 둘 다)와 ScriptVm::call 수. 모든 VM 이 함께 셈(한 스레드에서만 — 시험용).
+    struct ScriptOpStats {
+        uint64_t ops[size_t(ScriptOpcode::COUNT_)];
+        uint64_t calls;
+    };
+    /// 전역 계수. 0 으로 지워(memset) 다시 셉니다.
+    ScriptOpStats& scriptOpStats();
+    /// op 이름(열거자 이름 그대로). 범위 밖이면 "?".
+    const char* scriptOpcodeName(ScriptOpcode op);
+#endif
 
     class ScriptVm {
     public:
