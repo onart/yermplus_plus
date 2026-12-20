@@ -696,6 +696,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/linewarp/linewarp.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/waitclock/waitclock.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/platformer/platformer.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/min2d/min2d.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 if(YR_PLATFORM STREQUAL "windows")

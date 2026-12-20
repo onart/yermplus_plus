@@ -1,0 +1,7 @@
+{ "stage": 1, "nodes": [
+  { "key": "spr", "parts": [ { "type": "Transform2D", "position": [160, 120], "scale": [2, 2] },
+      { "type": "Sprite", "texture": "m2/sprite.tex", "uv": [0, 0, 0.25, 0.5], "size": [32, 32] } ] },
+  { "key": "label", "parts": [ { "type": "Transform2D", "position": [120, 180] },
+      { "type": "Text", "font": "m2/font", "text": "min2d", "size": 16, "color": [1, 1, 0.6, 1] } ] },
+  { "key": "cam", "parts": [ { "type": "Camera2D", "viewSize": [320, 240] } ] }
+] }

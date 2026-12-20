@@ -11,6 +11,7 @@
 /android/app/build-linewarp/
 /android/app/build-platformer/
 /android/app/build-room3d/
+/android/app/build-min2d/
 /.vs/
 /.vscode/
 CMakeUserPresets.json

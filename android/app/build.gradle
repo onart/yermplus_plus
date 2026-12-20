@@ -50,9 +50,16 @@ if (yrRoom3d && (yrGpuTest || yrGpuTestWait || yrLightLab || yrVecTrace || yrLin
 if (yrRoom3d) {
     project.layout.buildDirectory.set(file('build-room3d'))
 }
+// 최소 2D 견본(spec-61 Z0, samples/min2d): -Pyrmin2d 면 .so 를 min2d_<b> 로, 패키지에 .min2d 를 붙이고 산출물은 build-min2d/.
+// 다른 앱 속성과 함께 줄 수 없습니다.
+def yrMin2D = project.hasProperty('yrmin2d')
+if (yrMin2D && (yrGpuTest || yrGpuTestWait || yrLightLab || yrVecTrace || yrLineWarp || yrPlatformer || yrRoom3d)) { throw new GradleException('-Pyrmin2d 는 다른 앱 속성과 함께 줄 수 없습니다') }
+if (yrMin2D) {
+    project.layout.buildDirectory.set(file('build-min2d'))
+}
 // 홈 화면 이름: 벡터 트레이스·선 비틀기 앱만 따로(사용자 2026-12-05), 나머지는 res 의 app_name.
 def yrLabel = yrVecTrace ? '벡터 트레이스' : yrLineWarp ? '선 비틀기' : '@string/app_name'
-def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrGpuTestWait ? "yerm_gputest_wait_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : yrPlatformer ? "yerm_platformer_${b}" : yrRoom3d ? "yerm_room3d_${b}" : "yerm_${b}" }
+def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrGpuTestWait ? "yerm_gputest_wait_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : yrPlatformer ? "yerm_platformer_${b}" : yrRoom3d ? "yerm_room3d_${b}" : yrMin2D ? "min2d_${b}" : "yerm_${b}" }
 // GPU 측정 모듈(spec-29 GT ②b): 대상을 고른 빌드(시험 앱·실험장)도 함께 지어 APK 에 넣음(엔진이 dlopen — 본 앱은 대상을 고르지 않아 늘 들어감).
 def yrProfileLib = 'yr_gpuprofile'
 
@@ -74,6 +81,7 @@ android {
         if (yrLineWarp) { applicationIdSuffix ".linewarp" }
         if (yrPlatformer) { applicationIdSuffix ".platformer" }
         if (yrRoom3d) { applicationIdSuffix ".room3d" }
+        if (yrMin2D) { applicationIdSuffix ".min2d" }
         ndk { abiFilters "arm64-v8a", "x86_64" }
         externalNativeBuild {
             cmake {
@@ -97,6 +105,7 @@ android {
                 if (yrLineWarp) { arguments "-DYERM_LINEWARP_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
                 if (yrPlatformer) { arguments "-DYERM_PLATFORMER_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
                 if (yrRoom3d) { arguments "-DYERM_ROOM3D_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
+                if (yrMin2D) { arguments "-DYERM_MIN2D_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("vulkan"), appLabel: yrLabel]
         }
@@ -111,6 +120,7 @@ android {
                 if (yrLineWarp) { arguments "-DYERM_LINEWARP_APP=ON"; targets yrLib("gles3"), yrProfileLib }
                 if (yrPlatformer) { arguments "-DYERM_PLATFORMER_APP=ON"; targets yrLib("gles3"), yrProfileLib }
                 if (yrRoom3d) { arguments "-DYERM_ROOM3D_APP=ON"; targets yrLib("gles3"), yrProfileLib }
+                if (yrMin2D) { arguments "-DYERM_MIN2D_APP=ON"; targets yrLib("gles3"), yrProfileLib }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("gles3"), appLabel: yrLabel]
         }
@@ -154,6 +164,7 @@ android {
             if (yrLineWarp) { buildStagingDirectory file('build-linewarp/.cxx') }
             if (yrPlatformer) { buildStagingDirectory file('build-platformer/.cxx') }
             if (yrRoom3d) { buildStagingDirectory file('build-room3d/.cxx') }
+            if (yrMin2D) { buildStagingDirectory file('build-min2d/.cxx') }
         }
     }
 }

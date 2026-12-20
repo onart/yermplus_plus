@@ -1288,7 +1288,7 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake samples/platformer/sources.cmake samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/room3d/sources.cmake samples/room3d/room3d.cmake samples/room3d/room3d_pack.cmake
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake samples/platformer/sources.cmake samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/room3d/sources.cmake samples/room3d/room3d.cmake samples/room3d/room3d_pack.cmake samples/min2d/min2d.cmake
   work  CORE BE WS EL SM JR PH
 
 node WEB_SHELL
@@ -1399,6 +1399,14 @@ node ROOM3D_APP
   file  samples/room3d/*.h samples/room3d/*.cpp samples/room3d/assets/**
   test  gpu/physics3dreplay
   work  PJ
+
+node MIN2D_APP
+  what  최소 2D 견본(spec-61 Z0 — samples/min2d): 스프라이트 하나·글 한 줄을 장 하나(EMBED 팩 min2d_pack)로 놓는 가장 작은 2D 앱. 빌드 모듈 고르기(Z)의
+  what  「최소 2D 앱」 측정 대상. yr_add_app 으로 지음(앱 리포와 같은 길). 측정 표지 "[min2d] mark pre·init·stage"(--hold-ms 로 그 자리에서 멈춤), 웹·android 는
+  what  "[min2d] mem" 줄로 스스로 읽은 메모리. android 는 YERM_MIN2D_APP(gradle -Pyrmin2d)일 때만
+  needs APP_ENTRY CONTEXT WINDOW GFX UPDATE SPRITE STAGE STAGE_SCENE_2D CAMERA_RIG2D FONT_ASSET TEXTURE_ASSET ASSET_MANAGER FILE OWNERSHIP CONTAINERS LOG PACK_TOOL KTX_TOOL FONTBAKE
+  file  samples/min2d/*.cpp samples/min2d/*.cmake samples/min2d/assets/* samples/min2d/fonts/*
+  work  Z
 
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)

@@ -1,0 +1,6 @@
+# 최소 2D 견본(spec-61 Z0) 스프라이트 그림 — 플랫포머 견본의 타일 그림을 그대로 씀(압축 안 함 RGBA8, 밉 없음).
+inputs = ../../platformer/assets/tiles.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0
