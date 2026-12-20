@@ -1,5 +1,5 @@
 # testrec=1	test=unit/physics2d	platform=win	suite=70922c367a66
-# own=e468e2a5262f	tree=a584fde166568829a41c15a71e0a4812f993f4b1	commit=819579df82b2d4f06d51c917e03ebb658fc78724	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-20T10:54:22	mut=-
+# own=1e0974d3f440	tree=83024d0999b51a07e853f9c4af94ce526b3537d1	commit=7fedc629136da3864e032fdf59428eeb3f3ce77a	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-20T11:59:30	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	3689	a584fde16656	819579df82b2+	2026-12-20
+pass	0	8150	83024d0999b5	7fedc629136d+	2026-12-20

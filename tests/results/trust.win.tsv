@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=a584fde166568829a41c15a71e0a4812f993f4b1	commit=819579df82b2d4f06d51c917e03ebb658fc78724
-# dirty=1	date=2026-12-20T10:56:04
+# testrec_trust=1	platform=win	tree=83024d0999b51a07e853f9c4af94ce526b3537d1	commit=7fedc629136da3864e032fdf59428eeb3f3ce77a
+# dirty=1	date=2026-12-20T12:00:56
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
 gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
@@ -115,7 +115,7 @@ gpu/mesh_flat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜
 gpu/mesh_expand	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_mesh.cpp
 gpu/gltfimport	stale	e95fe9861ff9	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 6
 gpu/mesh_gltf	stale	4b79b809d378	af0435696bdd+	2026-12-19	-	노드 APP ← src/core/yr_app.cpp 외 6
-gpu/storage	stale	f480f3c56782	3045a92bf1bc	2026-12-19	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/storage	stale	1a54a6b58454	7fedc629136d+	2026-12-20	-	감사: 구조는 믿음, 커버리지는 닿음 — A 없음
 gpu/datamesh	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 13
 gpu/msaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
 gpu/msaaresolve	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
@@ -125,25 +125,26 @@ gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf
 gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/stage2d	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 9
 gpu/stage2dfx	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	suite 줄 바뀜
-gpu/physics2d	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
+gpu/physics2d	ran	83024d0999b5	7fedc629136d+	2026-12-20	-	이 트리에서 돎
+gpu/physics2dreplay	ran	83024d0999b5	7fedc629136d+	2026-12-20	-	이 트리에서 돎
 gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
 gpu/probegi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
 gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-unit/storage	deferred	f480f3c56782	3045a92bf1bc	2026-12-19	9d45a7cbea2b	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrExternals.cmake (유예 커밋 9d45a7cbea2b)
+unit/storage	trusted	1a54a6b58454	7fedc629136d+	2026-12-20	-	닿는 노드 안 바뀜
 unit/settings	stale	ef814efcb149	df1948419870+	2026-12-19	-	노드 STORAGE ← src/platform/yr_storage.cpp 외 1
 unit/bigint	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/spriteanim	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 10
 unit/camera2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 2
-unit/physics2d	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
+unit/physics2d	ran	83024d0999b5	7fedc629136d+	2026-12-20	-	이 트리에서 돎
 unit/seedfill	deferred	b70ad07ad2b4	85c8e5a7a476	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/linefill	stale	-	-	-	-	기록 없음(줄 넣은 커밋 68ba6eb0)
 unit/nineslice	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 10
 unit/mask2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/hl_tiles	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/gradient2d	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
-unit/tilemap	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
+unit/tilemap	deferred	a584fde16656	819579df82b2+	2026-12-20	7fedc629136d+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 7fedc629136d+)
 unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
 unit/const_divisor	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
@@ -159,7 +160,7 @@ unit/export	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/cor
 unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 6
 unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 8
 unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/stage	ran	a584fde16656	819579df82b2+	2026-12-20	-	이 트리에서 돎
+unit/stage	deferred	a584fde16656	819579df82b2+	2026-12-20	7fedc629136d+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 7fedc629136d+)
 unit/scripting	stale	d1ae56efdfb8	e66ae2eac9a6+	2026-12-13	-	노드 MATH ← src/math/yr_math.h 외 3
 unit/scripting_perf	excluded	890fc8f03959	6065faa4f368	2026-12-05	-	기본 제외(perf)
 unit/storagetex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 7
@@ -171,9 +172,9 @@ unit/containers	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUIL
 unit/ownership	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/algorithm	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
 unit/function	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 c1e9ed170a61+)
-unit/time	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← src/physics/sources.cmake tests/gpu/sources.cmake (유예 커밋 70c26ec0a9f6+)
+unit/time	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
 unit/bitscan	deferred	787127c24bd2	1a1305c86fcd+	2026-12-10	8a93939db056+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 8a93939db056+)
-unit/waitloop	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← src/physics/sources.cmake tests/gpu/sources.cmake (유예 커밋 70c26ec0a9f6+)
+unit/waitloop	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
 unit/mutex	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/published	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/mpscqueue	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
@@ -188,7 +189,7 @@ unit/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	지난 기록이 통
 unit/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 3
 unit/inputbehavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 4
 unit/debugparam	stale	16b908c65031	2357f78c4407	2026-12-15	-	노드 UPDATE ← src/core/yr_update.cpp 외 1
-unit/updateprofile	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← src/physics/sources.cmake tests/gpu/sources.cmake (유예 커밋 70c26ec0a9f6+)
+unit/updateprofile	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 12
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 12

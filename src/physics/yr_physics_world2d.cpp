@@ -783,6 +783,8 @@ namespace yr {
             }
             break;
         }
+        case Collider2DKind::TILEMAP:   // 위에서 buildTiles 로 돌아감
+            break;
         }
         if (b2Shape_IsValid(shape)) {
             s.id = rawOf(shape);

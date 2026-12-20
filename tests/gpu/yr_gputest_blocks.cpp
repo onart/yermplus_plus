@@ -35,6 +35,7 @@ namespace yr {
     GpuTestBlock* createStage2DBlock();
 #if defined(YR_PHYSICS2D)
     GpuTestBlock* createPhysics2DBlock();
+    GpuTestBlock* createPhysics2DReplayBlock();
 #endif
     GpuTestBlock* createStage2DFxBlock();
     GpuTestBlock* createScriptBlock();
@@ -222,6 +223,7 @@ namespace yr {
         { "stage2dfx", "J2D-4 2D stage passes and effects (LIT .yrmat2d light textures, Light2D x3, Lighting2D HORIZON, scissor, Mask2D on sprite/shape/text/tile map) vs the same scene placed by code, halves byte-identical", createStage2DFxBlock },
 #if defined(YR_PHYSICS2D)
         { "physics2d", "PH2 2D physics debug draw (shapes, contact points) after 150 steps: stage file of RigidBody2D + the five colliders vs the same scene built with the Box2D API directly, halves byte-identical", createPhysics2DBlock },
+        { "physics2dreplay", "PH5 platformer sample (samples/platformer) driven by its demo input script through real pollEvents and recorded, then replayed into a fresh game with the recorded dt: pose hash equal every frame (CPU check)", createPhysics2DReplayBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },

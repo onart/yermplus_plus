@@ -9,6 +9,7 @@
 /android/app/build-lightlab/
 /android/app/build-vectrace/
 /android/app/build-linewarp/
+/android/app/build-platformer/
 /.vs/
 /.vscode/
 CMakeUserPresets.json

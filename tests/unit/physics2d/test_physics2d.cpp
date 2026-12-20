@@ -8,6 +8,7 @@
 //   PH4 타일맵 충돌: 표 없음(종류 1 이상 SOLID — 덩어리마다 윤곽 고리 하나, 구멍은 안쪽 고리), 종류 표(SOLID 두 종류 한 고리·조각 재질,
 //   이음새 없이 미끄러짐, ONE_WAY 선분·아래서 뚫고 얹힘·passThrough, POLYGON 경사·가로 뒤집기, sensor SOLID 칸 상자·센서 이벤트),
 //   다시 짓기(setTile 뒤 다음 스텝 한 번, 안 고치면 그대로), 거울·배율 변환, 칸 오류, 256² 짓기 측정(수치만).
+//   PH5 측정: 상자 피라미드 1000·5000 몸의 스텝 시간(동기화 포함, 수치만).
 // GPU 가 없으므로 그래픽스 앞면은 tests/unit/stage 의 가짜(fake_gfx·fake_sprite·fake_draw2d)를 씁니다.
 
 #include "../../../src/physics/yr_physics_world2d_box2d.h"
@@ -937,6 +938,52 @@ static void testTileMeasure() {
     }
 }
 
+// ---------------------------------------------------------------- 몸 1000·5000 쌓기 측정(PH5, 수치만)
+
+/// 상자(16px) 피라미드 N 개를 장 파일 부품으로 놓고 300 스텝(5 초) 동안 스텝 시간을 잽니다(동기화 포함, 단일 스레드).
+static void testBodyMeasure() {
+    for (const uint32_t n : { 1000u, 5000u }) {
+        String text = R"({ "stage": 1, "nodes": [
+  { "key": "ground", "parts": [ { "type": "Transform2D", "position": [0, 8] }, { "type": "BoxCollider2D", "size": [4000, 16] } ] })";
+        uint32_t base = 1;
+        while (base * (base + 1) / 2 < n) { ++base; }
+        uint32_t placed = 0;
+        for (uint32_t row = 0; row < base && placed < n; ++row) {
+            const uint32_t count = base - row;
+            for (uint32_t i = 0; i < count && placed < n; ++i, ++placed) {
+                char node[200];
+                std::snprintf(node, sizeof node, R"(,
+  { "key": "b%u", "parts": [ { "type": "Transform2D", "position": [%.1f, %.1f] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [16, 16] } ] })",
+                              placed, (float(i) - float(count - 1) * 0.5f) * 17.0f, -8.0f - float(row) * 16.5f);
+                text += node;
+            }
+        }
+        text += "\n] }";
+        Rig rig;
+        rig.physics.setGravity(vec2(0.0f, 320.0f));
+        Stage s;
+        const TimePoint t0 = TimePoint::now();
+        CHECK(s.place(parseOk(text.cStr()), rig.reg) && s.failures() == 0);
+        rig.physics.flush();
+        const double placeMs = (TimePoint::now() - t0).seconds() * 1e3;
+        CHECK(rig.physics.stats().bodies == n && rig.physics.stats().failures == 0);
+        double total = 0.0, worst = 0.0, last = 0.0;
+        constexpr int STEPS = 300;
+        for (int i = 0; i < STEPS; ++i) {
+            const TimePoint a = TimePoint::now();
+            rig.physics.step();
+            const double ms = (TimePoint::now() - a).seconds() * 1e3;
+            total += ms;
+            worst = ms > worst ? ms : worst;
+            if (i >= STEPS - 60) { last += ms; }
+        }
+        const int awake = b2World_GetAwakeBodyCount(worldIdOf(rig.physics));
+        std::printf("  bodies %u (pyramid base %u): place %.1f ms, step mean %.3f ms max %.3f ms last-60 mean %.3f ms, awake after 5 s %d\n", n, base,
+                    placeMs, total / STEPS, worst, last / 60.0, awake);
+        s.unload();
+    }
+}
+
 static void addTileAssets(MemoryPack& pack) {
     pack.add(AssetType::TEXTURE, "t/a.tex", "32 16");
     pack.add(AssetType::TILE_SET, "m/t.tileset", R"({ "texture": "t/a.tex", "tile": [8, 8], "collision": { "1": 1, "2": 2, "3": 3, "4": 4, "5": 5 } })");
@@ -1023,6 +1070,7 @@ int main() {
     testOneWayRotatedAndMoving();
     testPassThrough();
     testConveyor();
+    testBodyMeasure();
     {
         MemoryPack pack;
         addTileAssets(pack);

@@ -426,9 +426,9 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP APP_ENTRY STORAGE
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP PLATFORMER_APP APP_ENTRY STORAGE
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
-  work  CORE C ST
+  work  CORE C ST PH
 
 node APP_ENTRY
   what  바깥 앱 들머리(spec-50 SM): 앱 리포가 엔진을 서브모듈로 물고 yr_add_app(cmake/YrApp.cmake)으로 만든 앱이 정의하는 yr::app::windowOptions·start·exitCode
@@ -1244,8 +1244,8 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake
-  work  CORE BE WS EL SM JR
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake samples/platformer/sources.cmake samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake
+  work  CORE BE WS EL SM JR PH
 
 node WEB_SHELL
   what  웹 앱 꼴의 페이지(spec-46 WS): 최소 셸·모듈 꼴의 예시 받는 페이지(YERM_WEB_SHELL, cmake/YrBackend.cmake 의 yr_web_app)
@@ -1337,6 +1337,15 @@ node WAITCLOCK_APP
   needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D OWNERSHIP CONTAINERS LOG TIME WAIT_LOOP SETTINGS_STORE
   file  samples/waitclock/*.h samples/waitclock/*.cpp
   work  EL ST
+
+node PLATFORMER_APP
+  what  플랫포머 견본(spec-52 PH5 — samples/platformer): 타일맵 레벨(TileMapCollider2D·종류 표 — 땅·한 방향 발판·경사·컨베이어) 위 캐릭터(달리기·점프·
+  what  아래 + 점프 내려가기 passThrough), 오르내리는 키네마틱 발판, 상자. 타일 그림 위에 디버그 그리기. 보기 각본(--script)·녹화·재생(--record·--replay)으로
+  what  자세 해시 맞대기. 게임 몸통 pf_game 은 GPU 시험 블록 physics2dreplay 도 씀. 애셋은 EMBED 팩 platformer(assets/make_assets.py 가 그림·타일맵 원본)
+  needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D TILE_MAP CAMERA_RIG2D STAGE STAGE_SCENE_2D PHYSICS_WORLD2D BOX2D ASSET_MANAGER TEXTURE_ASSET FILE INPUT_REPLAY OWNERSHIP CONTAINERS LOG PACK_TOOL KTX_TOOL
+  file  samples/platformer/*.h samples/platformer/*.cpp samples/platformer/assets/*
+  test  gpu/physics2dreplay
+  work  PH
 
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)

@@ -18,6 +18,8 @@
 #include "../../samples/linewarp/lw_app.h"      // 선 비틀기 앱 yerm_linewarp_<b> 만(samples/linewarp/linewarp.cmake, SI-H4)
 #elif defined(YR_WAITCLOCK)
 #include "../../samples/waitclock/wc_app.h"     // 대기 루프 견본 시계 yerm_waitclock_<b>·_busy_<b> 만(samples/waitclock/waitclock.cmake, spec-49)
+#elif defined(YR_PLATFORMER)
+#include "../../samples/platformer/pf_app.h"    // 플랫포머 견본 yerm_platformer_<b> 만(samples/platformer/platformer.cmake, spec-52 PH5)
 #elif defined(YR_APP)
 #include "yr_app_entry.h"                         // 바깥 앱(앱 리포의 yr_add_app, cmake/YrApp.cmake, spec-50 SM) 만
 #endif
@@ -45,6 +47,8 @@ namespace yr {
         const WindowCreationOptions options = lw::LineWarpApp::windowOptions(argc, argv);  // 선 비틀기 앱(SI-H4)
 #elif defined(YR_WAITCLOCK)
         const WindowCreationOptions options = wc::WaitClockApp::windowOptions(argc, argv);  // 대기 루프 견본 시계(spec-49)
+#elif defined(YR_PLATFORMER)
+        const WindowCreationOptions options = pf::PlatformerApp::windowOptions(argc, argv);  // 플랫포머 견본(spec-52 PH5)
 #elif defined(YR_APP)
         const WindowCreationOptions options = app::windowOptions(argc, argv);  // 바깥 앱(spec-50 SM)
 #else
@@ -93,6 +97,8 @@ namespace yr {
         lw::LineWarpApp::start(argc, argv);
 #elif defined(YR_WAITCLOCK)
         wc::WaitClockApp::start(argc, argv);
+#elif defined(YR_PLATFORMER)
+        pf::PlatformerApp::start(argc, argv);
 #elif defined(YR_APP)
         app::start(argc, argv);
 #endif
@@ -116,6 +122,8 @@ namespace yr {
         return lw::LineWarpApp::exitCode();
 #elif defined(YR_WAITCLOCK)
         return wc::WaitClockApp::exitCode();
+#elif defined(YR_PLATFORMER)
+        return pf::PlatformerApp::exitCode();
 #elif defined(YR_APP)
         return app::exitCode();
 #else

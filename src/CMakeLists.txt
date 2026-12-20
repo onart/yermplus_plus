@@ -279,6 +279,11 @@ foreach(b ${YR_BACKENDS})
     yr_target_shaders(${app} yr_ui_shaders ${b})
 endforeach()
 
+# 플랫포머 견본 팩(spec-52 PH5): 견본 앱과 GPU 시험 블록 physics2dreplay 가 같이 써서 시험 앱보다 먼저 만듭니다.
+if(YERM_PHYSICS2D AND YERM_ENGINE_TARGETS AND NOT YR_ENGINE_DYNAMIC)
+    include(${CMAKE_CURRENT_LIST_DIR}/../samples/platformer/platformer_pack.cmake)
+endif()
+
 # ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c·G8d)
 # 백엔드마다 시험 앱 yerm_gputest_<b>: 엔진 소스 + tests/gpu(틀·블록). YR_GPU_TEST 는 yr_app.cpp·yr_entry_mobile.cpp 의 진입 걸이만 켭니다.
 # 엔진 소스를 다시 컴파일하므로(진입 걸이만 다름) scripts/build.bat 의 yerm_<b> 빌드에는 들어가지 않습니다.
@@ -290,6 +295,12 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
     yr_glob_headers(_gputest_headers ../tests/gpu)
     get_filename_component(_gputest_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)
     source_group(TREE ${_gputest_dir} PREFIX gputest FILES ${_gputest_sources} ${_gputest_headers})
+    if(YERM_PHYSICS2D)
+        # physics2dreplay 블록(spec-52 PH5)이 플랫포머 견본의 게임 몸통·팩을 씀
+        set(_gputest_pf ${CMAKE_CURRENT_SOURCE_DIR}/../samples/platformer/pf_game.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../samples/platformer/pf_game.h)
+        source_group(platformer FILES ${_gputest_pf})
+        list(APPEND _gputest_sources ${_gputest_pf})
+    endif()
     if(MSVC)
         set_property(SOURCE ${_gputest_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
     endif()
@@ -522,6 +533,9 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         yr_target_pack(${app} yr_gputest_tilemap)
         yr_target_pack(${app} yr_gputest_mesh)
         yr_target_pack(${app} yr_gputest_stages)
+        if(YERM_PHYSICS2D)
+            yr_target_pack(${app} platformer)
+        endif()
         if(YERM_GLTF_IMPORT)
             yr_target_pack(${app} yr_gputest_gltfsrc)
         endif()
@@ -646,6 +660,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/lightlab/lightlab.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/vectrace/vectrace.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/linewarp/linewarp.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/waitclock/waitclock.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/platformer/platformer.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 if(YR_PLATFORM STREQUAL "windows")

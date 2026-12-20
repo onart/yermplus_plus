@@ -1,0 +1,22 @@
+{ "stage": 1, "nodes": [
+  { "key": "level", "parts": [ { "type": "Transform2D" }, { "type": "TileMap", "map": "pf/level.tilemap" },
+                               { "type": "TileMapCollider2D", "layer": "ground" } ] },
+  { "key": "kind.ground", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 1, "friction": 0.8 } ] },
+  { "key": "kind.oneway", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 2, "shape": "ONE_WAY", "friction": 0.8 } ] },
+  { "key": "kind.slope", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 3, "shape": "POLYGON",
+                                      "points": [[0, 1], [1, 1], [1, 0]], "friction": 0.8 } ] },
+  { "key": "kind.conveyor", "parts": [ { "type": "TileCollisionKind2D", "collider": "@level", "kind": 4, "friction": 0.8, "tangentSpeed": -60 } ] },
+  { "key": "player", "parts": [ { "type": "Transform2D", "position": [56, 220] },
+                                { "type": "RigidBody2D", "fixedRotation": true, "allowSleep": false },
+                                { "type": "CapsuleCollider2D", "center1": [0, -6], "center2": [0, 6], "radius": 7, "friction": 0.6, "category": 2 } ] },
+  { "key": "lift", "parts": [ { "type": "Transform2D", "position": [840, 228] },
+                              { "type": "RigidBody2D", "kind": "KINEMATIC", "allowSleep": false },
+                              { "type": "BoxCollider2D", "size": [48, 8], "oneWay": [0, -1], "friction": 0.8 } ] },
+  { "key": "crate1", "parts": [ { "type": "Transform2D", "position": [400, 228] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [20, 20], "friction": 0.6 } ] },
+  { "key": "crate2", "parts": [ { "type": "Transform2D", "position": [402, 207] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [20, 20], "friction": 0.6 } ] },
+  { "key": "crate3", "parts": [ { "type": "Transform2D", "position": [520, 228] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [20, 20], "friction": 0.6 } ] },
+  { "key": "crate4", "parts": [ { "type": "Transform2D", "position": [720, 228] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [20, 20], "friction": 0.6 } ] },
+  { "key": "crate5", "parts": [ { "type": "Transform2D", "position": [340, 160] }, { "type": "RigidBody2D" }, { "type": "BoxCollider2D", "size": [20, 20], "friction": 0.6 } ] },
+  { "key": "cam", "parts": [ { "type": "Camera2D", "viewSize": [960, 540], "zoom": 2, "follow": "@player", "deadZone": [40, 30], "halfLife": 0.12,
+                             "bounds": [0, 0, 1024, 288] } ] }
+] }
