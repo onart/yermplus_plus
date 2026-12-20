@@ -229,6 +229,8 @@ int main(int argc, char** argv) {
 #if YR_SCRIPT_OPSTATS
     // 계수 exe: 해석만 한 판, 시간은 보지 않음.
     FILE* out = opsPath ? std::fopen(opsPath, "wb") : nullptr;
+    const char* pcsPath = std::getenv("YR_PERF_PCS");
+    FILE* pcsOut = pcsPath ? std::fopen(pcsPath, "wb") : nullptr;
     CHECK(!opsPath || out);
     static uint64_t total[size_t(ScriptOpcode::COUNT_)] = {};
     const double perUpdate = double(n) * FRAMES;
@@ -254,8 +256,18 @@ int main(int argc, char** argv) {
         }
         std::printf("\n");
         if (out) { std::fprintf(out, "%s %.3f %.3f\n", PARTS[p], double(sum) / perUpdate, double(g_stats.calls) / perUpdate); }
+        // 자리별 실행 수(YR_PERF_PCS): 부품 함수 코드 열쇠 pc op a b c 실행수 — 합칠 꼴 몫 재기(JO3)
+        if (pcsOut) {
+            CHECK(!g_stats.pcFull);
+            for (const ScriptPcStat& st : g_stats.pcs) {
+                if (!st.code) { continue; }
+                std::fprintf(pcsOut, "%s %u %p %u %s %u %u %u %llu\n", PARTS[p], st.func, st.code, st.pc, scriptOpcodeName(ScriptOpcode(st.op.op)),
+                             st.op.a, st.op.b, st.op.c, (unsigned long long)st.hits);
+            }
+        }
     }
     if (out) { std::fclose(out); }
+    if (pcsOut) { std::fclose(pcsOut); }
     uint64_t all = 0;
     for (size_t k = 0; k < size_t(ScriptOpcode::COUNT_); ++k) { all += total[k]; }
     std::printf("  all parts, op share (top 24):\n");

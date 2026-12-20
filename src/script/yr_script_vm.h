@@ -481,9 +481,20 @@ namespace yr {
 
 #if YR_SCRIPT_OPSTATS
     /// 실행한 명령 수(op 별 — BREAK 자리는 BREAK 와 원래 명령 둘 다)와 ScriptVm::call 수. 모든 VM 이 함께 셈(한 스레드에서만 — 시험용).
+    /// 명령 자리 하나의 실행 수(JO3 고르기 — 합칠 꼴의 몫을 잼). code 는 그 함수 명령 배열의 주소(같은 함수끼리 묶는 열쇠).
+    struct ScriptPcStat {
+        const void* code;
+        uint32_t func;
+        uint32_t pc;
+        ScriptOp op;
+        uint64_t hits;
+    };
     struct ScriptOpStats {
         uint64_t ops[size_t(ScriptOpcode::COUNT_)];
         uint64_t calls;
+        /// 자리별 실행 수(열린 주소 해시 — 빈 칸은 code 가 nullptr). 차면 pcFull 이 서고 더는 안 셈.
+        ScriptPcStat pcs[4096];
+        bool pcFull;
     };
     /// 전역 계수. 0 으로 지워(memset) 다시 셉니다.
     ScriptOpStats& scriptOpStats();

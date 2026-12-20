@@ -2076,6 +2076,121 @@ static void testHoist() {
     setLogSink(prev, prevUser);
 }
 
+/// 칸 막기 좁히기(spec-57 JO2c) 꼴. kind 0: 칸에 쓴 값을 ADDR+LD 로 읽음(쓰기가 살아야 함), 1: 포인터를 MOV 로 넘겨 읽음(막아야 함),
+/// 2: 포인터가 덩이를 넘어 읽힘(막아야 함). 셋 다 (n + n) + n 을 돌려줌.
+static void buildPinCase(int kind, bool optimize, ScriptModule* m, uint32_t* fnOut) {
+    B b;
+    const uint32_t file = b.file("pin.yrs");
+    const uint32_t f = b.function("pin", file, 1, 8, B::I32);
+    b.emit(f, Op::ADD_I32, 2, 0, 0, 1);              // s2 = n + n
+    b.emit(f, Op::ADDR, 3, 2, 0, 2);                 // p = &s2
+    uint16_t ptr = 3;
+    if (kind == 1) {
+        b.emit(f, Op::MOV, 5, 3, 0, 2);
+        ptr = 5;
+    }
+    if (kind == 2) {
+        b.emit(f, Op::LT_I32, 6, 0, 0, 2);           // 거짓
+        const uint32_t jf = b.emitImm(f, Op::JF, 6, 0, 2);
+        b.patchJump(f, jf, jf + 1);                   // 다음 명령이 도착 자리 — 덩이가 끊김
+    }
+    b.emit(f, Op::LD_32, 4, ptr, 0, 3);
+    b.emit(f, Op::ADD_I32, 4, 4, 0, 3);
+    b.emit(f, Op::RET, 4, 0, 0, 3);
+    if (optimize) { b.optimize(f); }
+    CHECK(build(b, m));
+    *fnOut = f;
+}
+
+/// 파괴 표 칸 S(String)를 앞에선 bool 임시로 씀 — 구간 밖이라 MOV 사슬이 지워져야 하고, 구간 안 루프에서 끊겨도 String 이 부서짐.
+static uint32_t buildRangeCase(bool optimize, ScriptModule* m, uint32_t* fnOut) {
+    B b;
+    const uint32_t file = b.file("pin.yrs");
+    const uint16_t S = 2;
+    const uint16_t ss = uint16_t((sizeof(String) + 7) / 8);
+    const uint16_t i = uint16_t(S + ss), t1 = uint16_t(i + 1), t2 = uint16_t(i + 2), p = uint16_t(i + 3);
+    const uint32_t kStr = b.string("a string long enough to leave the small string buffer for sure");
+    const uint32_t f = b.function("lstr", file, 1, uint16_t(i + 4), B::I32);
+    b.emitImm(f, Op::LOADI, t1, 1, 1);                // 0
+    b.emit(f, Op::NOT_B, t2, t1, 0, 1);               // 1
+    b.emit(f, Op::MOV, S, t2, 0, 1);                  // 2  bool 임시가 String 칸에
+    b.emit(f, Op::MOV, uint16_t(S + 1), S, 0, 1);     // 3
+    const uint32_t jt = b.emitImm(f, Op::JT, uint16_t(S + 1), 0, 1);   // 4
+    b.patchJump(f, jt, jt + 1);
+    b.emit(f, Op::ADDR, p, S, 0, 2);                  // 5
+    b.emitImm(f, Op::STR_K, p, kStr, 2);              // 6
+    b.emitImm(f, Op::LOADI, i, 0, 3);                 // 7
+    const uint32_t top = b.emit(f, Op::LT_I32, t1, i, 0, 4);   // 8
+    const uint32_t jf = b.emitImm(f, Op::JF, t1, 0, 4);       // 9
+    b.emitImm(f, Op::LOADI, t2, 1, 5);                // 10
+    b.emit(f, Op::ADD_I32, i, i, t2, 5);              // 11
+    const uint32_t back = b.emitImm(f, Op::JMP, 0, 0, 5);      // 12
+    b.patchJump(f, back, top);
+    const uint32_t end = b.emit(f, Op::ADDR, p, S, 0, 6);      // 13
+    b.patchJump(f, jf, end);
+    b.emit(f, Op::VDESTROY, p, 0, B::STRING, 6);      // 14
+    b.emit(f, Op::RET, i, 0, 0, 6);                   // 15
+    b.live(f, S, B::STRING, 7, 15);
+    if (optimize) { b.optimize(f); }
+    CHECK(build(b, m));
+    *fnOut = f;
+    return S;
+}
+
+static void testPinRanges() {
+    std::printf("  pin ranges\n");
+    ScriptVm vm(16 * 1024);
+    for (int kind = 0; kind < 3; ++kind) {
+        ScriptModule plain, opt;
+        uint32_t fp = 0, fo = 0;
+        buildPinCase(kind, false, &plain, &fp);
+        buildPinCase(kind, true, &opt, &fo);
+        for (int32_t n = -3; n <= 3; ++n) {
+            int32_t rp = -1, ro = -2;
+            CHECK(vm.call(plain, fp, &n, 4, &rp, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            CHECK(vm.call(opt, fo, &n, 4, &ro, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            CHECK(rp == 3 * n && ro == rp);
+        }
+    }
+    ScriptModule plain, opt;
+    uint32_t fp = 0, fo = 0;
+    const uint16_t S = uint16_t(buildRangeCase(false, &plain, &fp));
+    buildRangeCase(true, &opt, &fo);
+    // 구간 밖 사슬: NOT_B 가 바로 S + 1 에 쓰고 JT 가 읽음
+    Array<uint8_t> bytes;
+    CHECK(opt.save(&bytes));
+    ScriptOp want[2];
+    want[0].op = uint16_t(Op::NOT_B);
+    want[0].a = uint16_t(S + 1);
+    want[0].b = uint16_t(S + uint16_t((sizeof(String) + 7) / 8) + 1);
+    want[1].op = uint16_t(Op::JT);
+    want[1].a = uint16_t(S + 1);
+    CHECK(hasOps(bytes, want, 2));
+    for (int32_t n = 0; n <= 8; ++n) {
+        int32_t rp = -1, ro = -2;
+        ScriptBudget bp, bo;
+        CHECK(vm.call(plain, fp, &n, 4, &rp, ScriptLimits{}, &bp) == ScriptStatus::OK);
+        const uint64_t stepsP = vm.lastSteps();
+        CHECK(vm.call(opt, fo, &n, 4, &ro, ScriptLimits{}, &bo) == ScriptStatus::OK);
+        CHECK(rp == n && ro == rp && vm.lastSteps() == stepsP);
+        CHECK(bp.used == 0 && bo.used == 0);
+    }
+    // 구간 안 루프에서 단계 상한 — String 이 부서지고(셈 0) 보고가 같음
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+    ScriptLimits lim;
+    lim.steps = 3;
+    int32_t n = 100, r = 0;
+    ScriptBudget bp, bo;
+    CHECK(vm.call(plain, fp, &n, 4, &r, lim, &bp) == ScriptStatus::STEP_LIMIT);
+    const String reportP = vm.lastReport().clone();
+    CHECK(vm.call(opt, fo, &n, 4, &r, lim, &bo) == ScriptStatus::STEP_LIMIT);
+    CHECK(bp.used == 0 && bo.used == 0);
+    CHECK(contains(reportP, "at lstr (pin.yrs:5)"));
+    CHECK(vm.lastReport() == reportP.view());
+    setLogSink(prev, prevUser);
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -2093,6 +2208,7 @@ int main() {
     testParts();
     testOptimize();
     testHoist();
+    testPinRanges();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
