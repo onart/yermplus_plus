@@ -8,7 +8,13 @@
 //
 // 이름: 산출 이름은 <glTF 번호>_<이름> 을 ASCII 소문자로 접은 것(이름이 없으면 번호만), 모델은 options.name.
 //   가상 경로: 모델 <path>, 메시 <path>/meshes/<메시>, 머티리얼 <path>/materials/<머티리얼>, 텍스처 <path>/textures/<이미지>_<srgb|linear>.
-//   파일(GltfBakeFile::file): <name>.yrmodel, meshes/<메시>.yrmesh(·.slots), materials/<머티리얼>.yrmat.
+//   애니메이션 클립 <path>/anims/<애니메이션>(모델을 낼 때만).
+//   파일(GltfBakeFile::file): <name>.yrmodel, meshes/<메시>.yrmesh(·.slots), materials/<머티리얼>.yrmat, anims/<애니메이션>.yranim.
+//
+// 골격·애니메이션(spec-58 AN1): 모델은 glTF skins 를 골격(ModelFileSkin·ModelFileJoint, 관절이 모두 장면 안인 것만)으로, 스킨 메시 노드는
+// 그 번호를 가집니다. glTF 애니메이션마다 .yranim 하나(이동·회전·크기 채널, 모프 가중치는 2단이라 빼고 알림). 키 시각은 초 → ns 반올림,
+// 기본 반복 REPEAT, 키 하나뿐이면 길이 1 ns. 사건은 엔진 확장 animation.extras.events = [{ "time": 초, "name": "…" }] 에서 읽습니다.
+// 정점의 JOINTS0·WEIGHTS0 는 기술(profile)의 정점 꼴에 있을 때만 담깁니다.
 //
 // 좌표: glTF(오른손, 반시계 앞면) → 엔진(왼손, 시계 앞면)은 Z 뒤집기입니다(spec-07b Q5). 위치·법선·접선 z → −z, 접선 w → −w, 이동 z → −z,
 // 쿼터니언 (x, y, z, w) → (−x, −y, z, w). 거울 변환은 화면에서 본 감김을 바꾸지 않으므로(glTF 앞면 = 반시계) 삼각형마다 두 꼭짓점을
@@ -67,6 +73,8 @@ namespace yr {
         MODEL,
         /// 칸 → 머티리얼 경로 글(noModel). 애셋이 아닙니다.
         SLOTS,
+        /// 애니메이션 클립(.yranim, spec-58 AN1). 모델을 낼 때만(대상이 모델 노드).
+        ANIM_CLIP,
     };
     struct GltfBakeFile {
         GltfBakeKind kind = GltfBakeKind::MESH;

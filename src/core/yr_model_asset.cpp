@@ -18,7 +18,9 @@ namespace yr {
         const uint64_t meshesAt = sizeof(ModelFileHeader);
         const uint64_t slotsAt = meshesAt + uint64_t(h.meshCount) * sizeof(ModelFileMesh);
         const uint64_t nodesAt = slotsAt + uint64_t(h.slotCount) * sizeof(ModelFileSlot);
-        const uint64_t strAt = nodesAt + uint64_t(h.nodeCount) * sizeof(ModelFileNode);
+        const uint64_t skinsAt = nodesAt + uint64_t(h.nodeCount) * sizeof(ModelFileNode);
+        const uint64_t jointsAt = skinsAt + uint64_t(h.skinCount) * sizeof(ModelFileSkin);
+        const uint64_t strAt = jointsAt + uint64_t(h.jointCount) * sizeof(ModelFileJoint);
         const uint64_t end = strAt + ((uint64_t(h.stringBytes) + 3) & ~uint64_t(3));
         if (end > size) { return Result::TRUNCATED; }
         if (end < size) { return Result::CORRUPT; }
@@ -51,6 +53,7 @@ namespace yr {
             // 부모가 먼저(차례대로 돌며 부모의 월드 변환을 쓸 수 있게)
             if (f.parent != MODEL_FILE_NONE && f.parent >= i) { return Result::CORRUPT; }
             if (f.mesh != MODEL_FILE_NONE && f.mesh >= h.meshCount) { return Result::CORRUPT; }
+            if (f.skin != MODEL_FILE_NONE && (f.skin >= h.skinCount || f.mesh == MODEL_FILE_NONE)) { return Result::CORRUPT; }
             ModelNode& n = m.nodes_[i];
             n.name.assign(strings + f.nameOffset, f.nameLength);
             n.parent = f.parent;
@@ -58,6 +61,25 @@ namespace yr {
             std::memcpy(n.translation, f.translation, sizeof(n.translation));
             std::memcpy(n.rotation, f.rotation, sizeof(n.rotation));
             std::memcpy(n.scale, f.scale, sizeof(n.scale));
+            n.skin = f.skin;
+        }
+        m.skins_.resize(h.skinCount);
+        for (uint32_t i = 0; i < h.skinCount; ++i) {
+            ModelFileSkin f;
+            std::memcpy(&f, data + skinsAt + uint64_t(i) * sizeof(f), sizeof(f));
+            if (uint64_t(f.firstJoint) + f.jointCount > h.jointCount || f.jointCount == 0) { return Result::CORRUPT; }
+            if (f.skeleton != MODEL_FILE_NONE && f.skeleton >= h.nodeCount) { return Result::CORRUPT; }
+            ModelSkin& s = m.skins_[i];
+            s.skeleton = f.skeleton;
+            s.joints.resize(f.jointCount);
+            s.inverseBinds.resize(size_t(f.jointCount) * 16);
+            for (uint32_t j = 0; j < f.jointCount; ++j) {
+                ModelFileJoint fj;
+                std::memcpy(&fj, data + jointsAt + uint64_t(f.firstJoint + j) * sizeof(fj), sizeof(fj));
+                if (fj.node >= h.nodeCount) { return Result::CORRUPT; }
+                s.joints[j] = fj.node;
+                std::memcpy(s.inverseBinds.data() + size_t(j) * 16, fj.inverseBind, sizeof(fj.inverseBind));
+            }
         }
         *out = std::move(m);
         return Result::OK;

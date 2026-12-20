@@ -222,6 +222,7 @@ static String cpuModel(const Array<Pair<DeepCopyString, uint32_t>>& meshes, cons
         addString(n.name, &x.nameOffset, &x.nameLength);
         x.parent = n.parent;
         x.mesh = n.mesh;
+        x.skin = MODEL_FILE_NONE;
         std::memcpy(x.translation, n.t, sizeof(x.translation));
         std::memcpy(x.rotation, n.r, sizeof(x.rotation));
         std::memcpy(x.scale, n.s, sizeof(x.scale));

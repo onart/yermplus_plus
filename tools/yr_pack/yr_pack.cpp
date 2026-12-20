@@ -88,7 +88,7 @@ namespace yrpk {
         yr::Array<uint32_t> regions;
     };
 
-    const char* const TYPE_NAMES[yr::ASSET_TYPE_COUNT] = { "SHADER", "FONT", "STRING_TABLE", "AUDIO", "TEXTURE", "BLOB", "UI_DOCUMENT", "UI_STYLE", "UI_ATLAS", "MESH", "MATERIAL", "MODEL", "PIPELINE_DESC", "STAGE", "SPRITE_SHEET", "SPRITE_ANIM", "TILE_SET", "TILE_MAP", "TIMELINE", "MATERIAL_2D", "SCRIPT" };
+    const char* const TYPE_NAMES[yr::ASSET_TYPE_COUNT] = { "SHADER", "FONT", "STRING_TABLE", "AUDIO", "TEXTURE", "BLOB", "UI_DOCUMENT", "UI_STYLE", "UI_ATLAS", "MESH", "MATERIAL", "MODEL", "PIPELINE_DESC", "STAGE", "SPRITE_SHEET", "SPRITE_ANIM", "TILE_SET", "TILE_MAP", "TIMELINE", "MATERIAL_2D", "SCRIPT", "ANIM_CLIP" };
     const char* const CODEC_NAMES[yr::PACK_CODEC_COUNT] = { "none", "lz4", "zstd" };
 
     int usage() {

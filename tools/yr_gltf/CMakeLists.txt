@@ -66,6 +66,7 @@ add_executable(yr_gltf
     ${YRGL_ROOT}/src/core/yr_mesh_format.h
     ${YRGL_ROOT}/src/core/yr_material_format.h
     ${YRGL_ROOT}/src/core/yr_model_format.h
+    ${YRGL_ROOT}/src/core/yr_anim_format.h
     ${YRGL_ROOT}/src/core/yr_array.cpp
     ${YRGL_ROOT}/src/core/yr_log.cpp ${YRGL_ROOT}/src/core/yr_published.cpp
     ${YRGL_ROOT}/src/core/yr_map.cpp

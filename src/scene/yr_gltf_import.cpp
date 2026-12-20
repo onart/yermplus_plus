@@ -20,6 +20,7 @@
 #endif
 
 #include "../core/yr_algorithm.h"
+#include "../core/yr_anim_format.h"
 #include "../core/yr_material_format.h"
 #include "../core/yr_mesh_format.h"
 #include "../core/yr_model_format.h"
@@ -891,6 +892,8 @@ namespace yr {
                 fileMeshes.pushBack(fm);
             }
             struct Pending { const cgltf_node* node; uint32_t parent; };
+            Array<uint32_t> nodeIndex(data->nodes_count, MODEL_FILE_NONE);   // glTF 노드 → 모델 노드(장면 밖은 NONE)
+            Array<const cgltf_node*> fileSource;
             Array<Pending> stack;
             for (size_t i = sceneRoots.size(); i-- > 0;) { stack.pushBack(Pending{ sceneRoots[i], MODEL_FILE_NONE }); }
             while (!stack.empty()) {
@@ -909,19 +912,199 @@ namespace yr {
                 for (int k = 0; k < 3; ++k) { fn.translation[k] *= args.scale; }
                 fn.rotation[0] = -fn.rotation[0];
                 fn.rotation[1] = -fn.rotation[1];
+                fn.skin = MODEL_FILE_NONE;
                 const uint32_t self = uint32_t(fileNodes.size());
+                nodeIndex[size_t(n - data->nodes)] = self;
+                fileSource.pushBack(n);
                 fileNodes.pushBack(fn);
                 for (size_t c = n->children_count; c-- > 0;) { stack.pushBack(Pending{ n->children[c], self }); }
             }
+            // ---- 골격(spec-58 AN1): 관절이 모두 장면 안이고 역바인드 행렬을 읽을 수 있는 것만. 관절 행렬 = 관절 모델 공간 · 역바인드.
+            Array<ModelFileSkin> fileSkins;
+            Array<ModelFileJoint> fileJoints;
+            Array<uint32_t> skinEntry(data->skins_count, MODEL_FILE_NONE);
+            for (size_t si = 0; si < data->skins_count; ++si) {
+                const cgltf_skin& sk = data->skins[si];
+                const String skName = outName(si, sk.name);
+                bool ok = sk.joints_count > 0;
+                for (size_t j = 0; ok && j < sk.joints_count; ++j) { ok = nodeIndex[size_t(sk.joints[j] - data->nodes)] != MODEL_FILE_NONE; }
+                if (!ok) { warnings.pushBack("골격 " + skName + ": 관절이 없거나 장면 밖이라 빼고 스킨 메시는 스킨 없이 둠"); continue; }
+                const cgltf_accessor* ibm = sk.inverse_bind_matrices;
+                if (ibm && (ibm->type != cgltf_type_mat4 || ibm->count < sk.joints_count)) {
+                    warnings.pushBack("골격 " + skName + ": 역바인드 행렬이 mat4 가 아니거나 관절보다 적어 뺌"); continue;
+                }
+                ModelFileSkin fsk{};
+                fsk.firstJoint = uint32_t(fileJoints.size());
+                fsk.jointCount = uint32_t(sk.joints_count);
+                fsk.skeleton = sk.skeleton ? nodeIndex[size_t(sk.skeleton - data->nodes)] : MODEL_FILE_NONE;
+                for (size_t j = 0; j < sk.joints_count; ++j) {
+                    ModelFileJoint fj{};
+                    fj.node = nodeIndex[size_t(sk.joints[j] - data->nodes)];
+                    float m[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };   // glTF 열 우선 m[c*4+r]
+                    if (ibm) { cgltf_accessor_read_float(ibm, j, m, 16); }
+                    // 행 우선으로 옮기며 Z 뒤집기 S·M·S(부호 s_r·s_c), 이동 칸(r < 3, c = 3)에 배율.
+                    for (int r = 0; r < 4; ++r) {
+                        for (int c = 0; c < 4; ++c) {
+                            float v = m[c * 4 + r];
+                            if ((r == 2) != (c == 2)) { v = -v; }
+                            if (c == 3 && r < 3) { v *= args.scale; }
+                            fj.inverseBind[r * 4 + c] = v;
+                        }
+                    }
+                    fileJoints.pushBack(fj);
+                }
+                skinEntry[si] = uint32_t(fileSkins.size());
+                fileSkins.pushBack(fsk);
+            }
+            for (size_t i = 0; i < fileNodes.size(); ++i) {
+                const cgltf_node* n = fileSource[i];
+                if (n->skin && fileNodes[i].mesh != MODEL_FILE_NONE) { fileNodes[i].skin = skinEntry[size_t(n->skin - data->skins)]; }
+            }
+
+            // ---- 애니메이션 클립(spec-58 AN1): glTF 애니메이션 하나 = .yranim 하나. 대상은 노드 이름 id + 모델 노드 번호.
+            {
+                // 이름이 비었거나 모델 안에서 겹치는 노드(다른 모델에는 쓸 수 없음 — 번호로 찾음)
+                Map<String, uint32_t> nameUse;
+                for (size_t i = 0; i < fileSource.size(); ++i) {
+                    const char* nm = fileSource[i]->name ? fileSource[i]->name : "";
+                    ++*nameUse.tryEmplace(String(nm), 0u).first;
+                }
+                const int animationsTok = walker.find(0, "animations");
+                int animTok = (animationsTok >= 0 && tokens[size_t(animationsTok)].type == JSMN_ARRAY
+                               && size_t(tokens[size_t(animationsTok)].size) == data->animations_count) ? animationsTok + 1 : -1;
+                for (size_t ai = 0; ai < data->animations_count; ++ai) {
+                    const cgltf_animation& an = data->animations[ai];
+                    const String anName = outName(ai, an.name);
+                    const int thisTok = animTok;
+                    if (animTok >= 0) { animTok = walker.skip(animTok); }
+                    StringPool astr;
+                    Array<AnimFileChannel> chans;
+                    Array<AnimFileTime> times;
+                    Array<float> values;
+                    Array<AnimFileEvent> events;
+                    uint64_t lengthNs = 0;
+                    bool warnedNames = false;
+                    for (size_t ci = 0; ci < an.channels_count; ++ci) {
+                        const cgltf_animation_channel& ch = an.channels[ci];
+                        if (!ch.target_node || !ch.sampler) { continue; }
+                        const uint32_t target = nodeIndex[size_t(ch.target_node - data->nodes)];
+                        if (target == MODEL_FILE_NONE) { warnings.pushBack("애니메이션 " + anName + ": 장면 밖 노드의 채널을 뺌"); continue; }
+                        uint32_t chPath, comps;
+                        if (ch.target_path == cgltf_animation_path_type_translation) { chPath = uint32_t(AnimPath::TRANSLATION); comps = 3; }
+                        else if (ch.target_path == cgltf_animation_path_type_rotation) { chPath = uint32_t(AnimPath::ROTATION); comps = 4; }
+                        else if (ch.target_path == cgltf_animation_path_type_scale) { chPath = uint32_t(AnimPath::SCALE); comps = 3; }
+                        else { warnings.pushBack("애니메이션 " + anName + ": 모프 가중치 채널은 아직 받지 않아 뺌(spec-58 2단)"); continue; }
+                        const cgltf_animation_sampler& sm = *ch.sampler;
+                        const uint32_t interp = sm.interpolation == cgltf_interpolation_type_step ? uint32_t(AnimInterp::STEP)
+                                              : sm.interpolation == cgltf_interpolation_type_cubic_spline ? uint32_t(AnimInterp::CUBIC)
+                                              : uint32_t(AnimInterp::LINEAR);
+                        const size_t keys = sm.input ? sm.input->count : 0;
+                        const size_t per = interp == uint32_t(AnimInterp::CUBIC) ? 3 : 1;
+                        if (keys == 0 || !sm.output || sm.output->count < keys * per) {
+                            warnings.pushBack("애니메이션 " + anName + ": 키가 없거나 값이 모자란 채널을 뺌"); continue;
+                        }
+                        AnimFileChannel fc{};
+                        const char* nm = ch.target_node->name ? ch.target_node->name : "";
+                        astr.add(StringView(nm, std::strlen(nm)), &fc.targetNameOffset, &fc.targetNameLength);
+                        fc.targetId = animNameId(nm, uint32_t(std::strlen(nm)));
+                        fc.targetNode = target;
+                        fc.path = chPath; fc.interp = interp; fc.keyCount = uint32_t(keys);
+                        fc.firstTime = uint32_t(times.size()); fc.firstValue = uint32_t(values.size());
+                        if (!warnedNames && (nm[0] == 0 || *nameUse.find(String(nm)) > 1)) {
+                            warnings.pushBack("애니메이션 " + anName + ": 대상 노드 이름이 비었거나 겹쳐 이 모델 전용(번호로 찾음)");
+                            warnedNames = true;
+                        }
+                        bool bad = false;
+                        uint64_t prev = 0;
+                        for (size_t k = 0; k < keys; ++k) {
+                            float ts = 0.0f;
+                            cgltf_accessor_read_float(sm.input, k, &ts, 1);
+                            if (!(ts >= 0.0f) || !std::isfinite(ts)) { bad = true; break; }
+                            const uint64_t ns = uint64_t(std::llround(double(ts) * 1e9));
+                            if (k > 0 && ns <= prev) { bad = true; break; }
+                            prev = ns;
+                            times.pushBack(AnimFileTime{ uint32_t(ns), uint32_t(ns >> 32) });
+                        }
+                        if (bad) {
+                            times.resize(fc.firstTime);
+                            warnings.pushBack("애니메이션 " + anName + ": 키 시각이 음수·유한하지 않음·늘어나지 않아 채널을 뺌"); continue;
+                        }
+                        if (prev > lengthNs) { lengthNs = prev; }
+                        for (size_t k = 0; k < keys * per; ++k) {
+                            float v[4] = { 0, 0, 0, 0 };
+                            cgltf_accessor_read_float(sm.output, k, v, comps);
+                            if (chPath == uint32_t(AnimPath::TRANSLATION)) { v[2] = -v[2]; for (int c = 0; c < 3; ++c) { v[c] *= args.scale; } }
+                            else if (chPath == uint32_t(AnimPath::ROTATION)) { v[0] = -v[0]; v[1] = -v[1]; }
+                            for (uint32_t c = 0; c < comps; ++c) { values.pushBack(v[c]); }
+                        }
+                        chans.pushBack(fc);
+                    }
+                    // 사건: 애니메이션 extras.events = [{ "time": 초, "name": "…" }, …](엔진 확장, 시각 순으로 정렬 — 같은 시각은 적은 순서)
+                    const int extrasTok = thisTok >= 0 ? walker.find(thisTok, "extras") : -1;
+                    const int eventsTok = extrasTok >= 0 ? walker.find(extrasTok, "events") : -1;
+                    if (eventsTok >= 0 && tokens[size_t(eventsTok)].type == JSMN_ARRAY) {
+                        int e = eventsTok + 1;
+                        for (int n = 0; n < tokens[size_t(eventsTok)].size; ++n) {
+                            const int tt = walker.find(e, "time"), nt = walker.find(e, "name");
+                            if (tt >= 0 && nt >= 0 && walker.isNumber(tt) && tokens[size_t(nt)].type == JSMN_STRING) {
+                                const double ts = std::strtod(walker.raw(tt).cStr(), nullptr);
+                                if (ts >= 0.0 && std::isfinite(ts)) {
+                                    const String nm = walker.str(nt);
+                                    const uint64_t ns = uint64_t(std::llround(ts * 1e9));
+                                    AnimFileEvent fe{};
+                                    fe.time = AnimFileTime{ uint32_t(ns), uint32_t(ns >> 32) };
+                                    fe.id = animNameId(nm.data(), uint32_t(nm.size()));
+                                    astr.add(nm, &fe.nameOffset, &fe.nameLength);
+                                    size_t at = events.size();   // 안정 끼우기(같은 시각은 뒤로)
+                                    while (at > 0 && ((uint64_t(events[at - 1].time.hi) << 32) | events[at - 1].time.lo) > ns) { --at; }
+                                    events.insert(events.begin() + at, fe);
+                                    if (ns > lengthNs) { lengthNs = ns; }
+                                }
+                                else { warnings.pushBack("애니메이션 " + anName + ": 사건 시각이 음수·유한하지 않아 뺌"); }
+                            }
+                            else { warnings.pushBack("애니메이션 " + anName + ": time·name 이 없는 사건을 뺌"); }
+                            e = walker.skip(e);
+                        }
+                    }
+                    if (chans.empty() && events.empty()) { warnings.pushBack("애니메이션 " + anName + ": 받을 채널이 없어 내지 않음"); continue; }
+                    if (lengthNs == 0) { lengthNs = 1; }   // 키 하나뿐인 자세 클립(타임라인 길이는 0 보다 커야 함)
+                    AnimFileHeader ah{};
+                    ah.magic = ANIM_FILE_MAGIC; ah.version = ANIM_FILE_VERSION;
+                    ah.length = AnimFileTime{ uint32_t(lengthNs), uint32_t(lengthNs >> 32) };
+                    ah.loop = uint32_t(AnimLoop::REPEAT);
+                    ah.channelCount = uint32_t(chans.size()); ah.eventCount = uint32_t(events.size());
+                    ah.timeCount = uint32_t(times.size()); ah.valueCount = uint32_t(values.size());
+                    astr.add(anName, &ah.nameOffset, &ah.nameLength);
+                    ah.stringBytes = uint32_t(astr.chars.size());
+                    ByteWriter aw;
+                    aw.put(&ah, sizeof(ah));
+                    aw.put(chans.data(), chans.size() * sizeof(AnimFileChannel));
+                    aw.put(events.data(), events.size() * sizeof(AnimFileEvent));
+                    aw.put(times.data(), times.size() * sizeof(AnimFileTime));
+                    aw.put(values.data(), values.size() * sizeof(float));
+                    aw.put(astr.chars.data(), astr.chars.size());
+                    aw.pad4();
+                    GltfBakeFile af;
+                    af.kind = GltfBakeKind::ANIM_CLIP;
+                    af.path = path + "/anims/" + anName;
+                    af.file = "anims/" + anName + ".yranim";
+                    af.bytes = std::move(aw.bytes);
+                    out->files.pushBack(std::move(af));
+                }
+            }
+
             ModelFileHeader h{};
             h.magic = MODEL_FILE_MAGIC; h.version = MODEL_FILE_VERSION;
             h.meshCount = uint32_t(fileMeshes.size()); h.slotCount = uint32_t(fileSlots.size()); h.nodeCount = uint32_t(fileNodes.size());
             h.stringBytes = uint32_t(strings.chars.size());
+            h.skinCount = uint32_t(fileSkins.size()); h.jointCount = uint32_t(fileJoints.size());
             ByteWriter w;
             w.put(&h, sizeof(h));
             w.put(fileMeshes.data(), fileMeshes.size() * sizeof(ModelFileMesh));
             w.put(fileSlots.data(), fileSlots.size() * sizeof(ModelFileSlot));
             w.put(fileNodes.data(), fileNodes.size() * sizeof(ModelFileNode));
+            w.put(fileSkins.data(), fileSkins.size() * sizeof(ModelFileSkin));
+            w.put(fileJoints.data(), fileJoints.size() * sizeof(ModelFileJoint));
             w.put(strings.chars.data(), strings.chars.size());
             w.pad4();
             GltfBakeFile f;

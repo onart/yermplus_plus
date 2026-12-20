@@ -17,7 +17,8 @@
 //     --lod-error <상한>     단순화 오차 상한(메시 지역 단위, 기본 0.01).
 //     --ktx <ktx 도구>       텍스처 굽기 도구(기본: 저장소 build/tools/ktx/bin/ktx).
 //
-// 산출(-o 폴더 안): <이름>.yrmodel, meshes/<메시>.yrmesh, materials/<머티리얼>.yrmat, textures/<텍스처>.ktx2, <이름>.yrpack.lst.
+// 산출(-o 폴더 안): <이름>.yrmodel, meshes/<메시>.yrmesh, materials/<머티리얼>.yrmat, textures/<텍스처>.ktx2, anims/<애니메이션>.yranim
+//   (spec-58 AN1, 모델을 낼 때만), <이름>.yrpack.lst.
 //   <이름> 은 입력 파일 이름(확장자 뺌). 산출 이름은 <glTF 번호>_<이름> 을 ASCII 소문자로 접은 것입니다(이름이 없으면 번호만).
 //   가상 경로: 모델 <path>, 메시 <path>/meshes/<메시>, 머티리얼 <path>/materials/<머티리얼>, 텍스처 <path>/textures/<이미지>_<srgb|linear>.
 //   목록 파일 줄은 yr_pack 목록 문법(파일 경로는 목록 파일의 폴더 기준)입니다. 텍스처는 KTX2 안에서 zstd 로 압축되므로 코덱 none.
@@ -397,7 +398,7 @@ namespace yrgl {
         // ---- 머티리얼·메시·칸 글·모델 쓰기
         for(const GltfBakeFile& f : result.files) {
             if(!writeFile(outDir / fs::u8path(f.file.cStr()), f.bytes.data(), f.bytes.size())) { return false; }
-            const char* kind = f.kind == GltfBakeKind::MATERIAL ? "MATERIAL" : f.kind == GltfBakeKind::MESH ? "MESH" : f.kind == GltfBakeKind::MODEL ? "MODEL" : nullptr;
+            const char* kind = f.kind == GltfBakeKind::MATERIAL ? "MATERIAL" : f.kind == GltfBakeKind::MESH ? "MESH" : f.kind == GltfBakeKind::MODEL ? "MODEL" : f.kind == GltfBakeKind::ANIM_CLIP ? "ANIM_CLIP" : nullptr;
             if(kind) { list << args.bundle.cStr() << " zstd " << kind << " " << f.path.cStr() << " " << f.file.cStr() << "\n"; }
         }
 

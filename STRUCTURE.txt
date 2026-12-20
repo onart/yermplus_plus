@@ -1009,9 +1009,14 @@ node MESH_FORMAT
   work  K6
 
 node MODEL_FORMAT
-  what  모델 형식
+  what  모델 형식(v2: 골격 skin·관절 역바인드 — spec-58 AN1)
   file  src/core/yr_model_format.h
-  work  K6
+  work  K6 AN
+
+node ANIM_FORMAT
+  what  3D 애니메이션 클립 형식(.yranim: 노드 TRS 채널·ns 키·사건, 이름 id FNV-1a — spec-58 AN1)
+  file  src/core/yr_anim_format.h
+  work  AN
 
 node MATERIAL_FORMAT
   what  머티리얼 형식
@@ -1020,10 +1025,10 @@ node MATERIAL_FORMAT
 
 node GLTF_IMPORT
   what  glTF 변환(bakeGltf: cgltf 읽기·좌표·정점 꼴·접선·양자화·머티리얼 → 구운 꼴 바이트, 굽기 도구와 런타임이 같이 씀 — spec-54)
-  needs MESH_FORMAT MODEL_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE CONTAINERS ALGORITHM
+  needs MESH_FORMAT MODEL_FORMAT ANIM_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE CONTAINERS ALGORITHM
   file  src/scene/yr_gltf_import.h src/scene/yr_gltf_import.cpp
   test  gpu/mesh gpu/gltfimport   # gltfimport: 런타임 굽기 바이트 = 도구 산출(GL2)
-  work  GL
+  work  GL AN
 
 node GLTF_IMPORTER
   what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2, 펼치기 GltfImportResult::spawn — GL3)

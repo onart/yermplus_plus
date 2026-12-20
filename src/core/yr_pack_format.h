@@ -70,8 +70,10 @@ namespace yr {
         MATERIAL_2D,
         /// 해석 단위 하나의 원본 묶음(.yrscript, ScriptBundle — script/yr_script_bundle.h: (경로, 글) 여럿 + 서명 칸). spec-51 JR5c.
         SCRIPT,
+        /// 3D 애니메이션 클립(.yranim, yr_anim_format.h — 노드 TRS 채널·사건, AnimClipAsset). spec-58 AN1.
+        ANIM_CLIP,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 21;
+    constexpr uint32_t ASSET_TYPE_COUNT = 22;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

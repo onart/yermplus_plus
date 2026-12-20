@@ -39,6 +39,17 @@ namespace yr {
         /// 쿼터니언 (x, y, z, w).
         float rotation[4] = { 0, 0, 0, 1 };
         float scale[3] = { 1, 1, 1 };
+        /// ModelAsset::skin 번호 또는 MODEL_FILE_NONE(스킨 메시 노드만).
+        uint32_t skin = MODEL_FILE_NONE;
+    };
+    /// 골격 하나(spec-58 AN1). 관절 i 의 행렬 = 노드 joints[i] 의 모델 공간 변환 · inverseBinds[i](행 우선 4x4, 16 개씩).
+    struct ModelSkin {
+        /// 관절 노드 번호(정점 JOINTS0 번호 차례).
+        Array<uint32_t> joints;
+        /// jointCount × 16(행 우선).
+        Array<float> inverseBinds;
+        /// 골격 뿌리 노드 또는 MODEL_FILE_NONE(참고용).
+        uint32_t skeleton = MODEL_FILE_NONE;
     };
 
     class ModelAsset {
@@ -51,7 +62,7 @@ namespace yr {
             BAD_MAGIC,
             /// 모르는 형식 판. 다시 굽습니다.
             BAD_VERSION,
-            /// 값이 맞지 않음(글자 칸 밖, 칸 범위가 표 밖, 부모가 뒤에 있음, 메시 번호 밖, 빈 경로, 파일이 내용보다 김 등).
+            /// 값이 맞지 않음(글자 칸 밖, 칸 범위가 표 밖, 부모가 뒤에 있음, 메시·골격·관절 번호 밖, 빈 경로, 파일이 내용보다 김 등).
             CORRUPT,
         };
 
@@ -72,6 +83,7 @@ namespace yr {
         Array<ModelMesh> meshes_;
         Array<String> slots_;
         Array<ModelNode> nodes_;
+        Array<ModelSkin> skins_;
     };
 
     /// 실패의 세부 값은 ModelAsset::Result.
