@@ -11,6 +11,7 @@
 #include "../../../src/core/yr_ktx2.h"
 #include "../../../src/font/yr_font.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -72,6 +73,28 @@ namespace yr {
         r.count = count;
         if (count) { r.slice = s[0]; }
         return true;
+    }
+
+    // 모양 만들기 둘(PhysicsWorld2D 디버그 그리기가 씀, test_physics2d). 진짜는 GPU 머티리얼과 같은 yr_shape2d.cpp 에 있어 같은 식을 옮김.
+    SdfShape SdfShape::circle(const vec2& center, float radius, uint32_t fill) {
+        SdfShape s;
+        s.center = center;
+        s.halfSize = vec2(radius, radius);
+        s.cornerRadius = radius;
+        s.fillColor = fill;
+        return s;
+    }
+
+    SdfShape SdfShape::capsule(const vec2& a, const vec2& b, float radius, uint32_t fill) {
+        SdfShape s;
+        const float dx = b.x - a.x, dy = b.y - a.y;
+        const float len = std::sqrt(dx * dx + dy * dy);
+        s.center = vec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+        s.halfSize = vec2(len * 0.5f + radius, radius);
+        s.angle = len > 0.0f ? std::atan2(dy, dx) : 0.0f;
+        s.cornerRadius = radius;
+        s.fillColor = fill;
+        return s;
     }
 
     bool ShapeRenderer::setShapes(const SdfShape* s, uint32_t count) {

@@ -142,6 +142,7 @@ gpu	msaaperf	-	200	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막
 gpu	stage	-	-	1	0	0	-	-	-	d3d12·gl3 가 8비트 1 차, 2·4 px(J3 부터 YR_GPUTEST_TOL=1 로 돌림, 2026-11-15 suite 로 옮김)
 gpu	stage2d	-	-	1	0	0	-	-	-	2D 장 부품 아홉 + .yrmat2d + Camera2D(spec-53 J2D-2) — 블록 검사(코드·장 두 절반 차 0)는 모든 백엔드 0, 백엔드끼리는 d3d11·webgl 이 ANGULAR 띠(atan) 한 픽셀에서, S23 vulkan·gles3 은 띠·가장자리·색 곱 3568 px 에서 8비트 1 차(2026-12-13)
 gpu	stage2dfx	-	-	1	0	0	-	-	android_allow:800	2D 장 패스·효과(spec-53 J2D-4): LIT .yrmat2d 빛 텍스처·Light2D 셋·Lighting2D(HORIZON)·scissor·Mask2D(스프라이트·도형·글자·타일맵) — 블록 검사(코드·장 두 절반 차 0) — android_allow:800 임시(우회): S23 vulkan·gles3 는 서로 같고 win vulkan 대비 786 px 가 1 넘음(최대 39, HORIZON 그림자 경계 줄무늬·마스크 타일맵 가장자리 한 줄), 원인 미조사(2026-12-19)
+gpu	physics2d	-	-	0	0	0	-	externals/box2d/**	-	2D 물리(spec-52 PH2) 디버그 그리기(모양·접촉점) 150 스텝 뒤 — 장 파일(RigidBody2D·모양 다섯) 절반과 Box2D 직접 길 절반이 바이트까지 같음(블록 자기 검사)
 gpu	script	-	-	0	0	0	-	tests/gpu/scripts/**	android_tol:1	굽는 스크립트 부품 Turn(spec-37 JIe) — PC 네 백엔드·웹 둘 그림 해시가 같음, S23(vulkan·gles3 같은 해시)은 Lit 톤 매핑에서 8비트 1 차 214 px(stage 와 같은 꼴, 2026-12-05)
 gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	-	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
@@ -152,6 +153,7 @@ unit	settings	-	-	-	-	-	-	-	-	앱 설정 키-값 저장소 Settings(spec-55 ST2)
 unit	bigint	-	-	-	-	-	-	-	-	-
 unit	spriteanim	-	-	-	-	-	-	-	-	시트·컷 애니메이션 읽기·묶기와 재생기(spec-31 OS1c, GPU 없음)
 unit	camera2d	-	-	-	-	-	-	-	-	2D 카메라 보조: 따라가기·데드존·반감기·경계·흔들기·픽셀 맞춤(spec-31 OS1e, GPU 없음)
+unit	physics2d	-	-	-	-	-	-	externals/box2d/**	-	2D 물리 맥락(spec-52 PH2, GPU 없음): 단위 잠금·놓기·동기화 셋(동적 → Transform2D 전역·키네마틱 목표·정적 옮김)·조상 몸·스케일 다시 만들기·모양 다섯·체인 한 면·이벤트(두 보기·센서·지운 모양 무효)·질의·칸 오류·같은 입력 두 번 해시·스텝 작업·디버그 그리기
 unit	seedfill	-	-	-	-	-	-	-	-	산재 시드 보간 CPU 정답(spec-47 SI): 격자 = 브루트포스 비트 일치·따로 짠 정답·손 셈·폴백·Σw = 0·마스크·거절(GPU 없음)
 unit	linefill	-	-	-	-	-	-	-	-	선 입력 조화 채우기 CPU(SI-H1): 변 잘림 손 셈·끝 세기·가까운 잘림·이동, 정답 선형 장 정확·벽·최대 원리·잔차·이동 동변·시간 연속(endTaper 0 은 뜀)·거절(GPU 없음)
 unit	nineslice	-	-	-	-	-	-	-	-	9-slice 좌표: 시트 slice 칸·안쪽 uv·nineSlice(spec-31 OS1d, GPU 없음)

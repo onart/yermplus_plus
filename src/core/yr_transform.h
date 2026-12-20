@@ -177,6 +177,8 @@ namespace yr {
             /// 말단(TransformTap)인가. 참이면 TransformNode·Transform<D, C> 가 아니므로 캐스트하면 안 됩니다.
             bool isTap() const { return tap; }
             bool hasParent() const { return parent != nullptr; }
+            /// 부모 노드(루트면 nullptr). 주소로 견주기만 합니다(조상 찾기 — 2D 물리가 모양의 가장 가까운 조상 몸을 찾을 때).
+            const TransformNode* getParentNode() const { return parent; }
 
             TransformLink(const TransformLink&) = delete;
             TransformLink& operator=(const TransformLink&) = delete;

@@ -747,9 +747,10 @@ node TILE_MAP
   work  OS
 
 node PHYSICS_WORLD2D
-  what  2D 물리 맥락(spec-52 PH, YERM_PHYSICS2D) — PhysicsWorld2D(PH1: 길이 단위 픽셀/미터 setPixelsPerMeter, 기본 32), Box2D 직접 길 헤더 yr_physics_world2d_box2d.h
-  needs BOX2D LOG
-  file  src/physics/yr_physics_world2d.h src/physics/yr_physics_world2d_box2d.h src/physics/yr_physics_world2d.cpp
+  what  2D 물리 맥락(spec-52 PH, YERM_PHYSICS2D) — PhysicsWorld2D(길이 단위 픽셀/미터 setPixelsPerMeter, 기본 32, 60 Hz 스텝 작업·substep·질의·이벤트 두 보기·디버그 그리기), 장 부품 RigidBody2D·Circle/Capsule/Box/Polygon/ChainCollider2D(PH2), Box2D 직접 길 헤더 yr_physics_world2d_box2d.h
+  needs BOX2D LOG STAGE STAGE_SCENE_2D SCENE_2D SHAPE2D TRANSFORM
+  file  src/physics/yr_physics_world2d.h src/physics/yr_physics_world2d_box2d.h src/physics/yr_physics_world2d.cpp src/physics/yr_physics_parts2d.cpp
+  test  unit/physics2d gpu/physics2d
   work  PH
 
 node SHAPE2D

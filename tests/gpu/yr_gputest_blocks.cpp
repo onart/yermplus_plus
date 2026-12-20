@@ -33,6 +33,9 @@ namespace yr {
     GpuTestBlock* createKtx2Block();
     GpuTestBlock* createStageBlock();
     GpuTestBlock* createStage2DBlock();
+#if defined(YR_PHYSICS2D)
+    GpuTestBlock* createPhysics2DBlock();
+#endif
     GpuTestBlock* createStage2DFxBlock();
     GpuTestBlock* createScriptBlock();
     GpuTestBlock* createFontRealBlock();
@@ -217,6 +220,9 @@ namespace yr {
         { "stage", "J2 stage file (built-in parts, yr:plane/yr:box shapes, material assets from an embedded pack) vs the same scene placed by code, forward Lit TONEMAPPED, halves byte-identical", createStageBlock },
         { "stage2d", "J2D-2 2D stage file (every 1st-stage 2D built-in part, .yrmat2d material assets, Camera2D from an embedded pack) vs the same scene placed by code, halves byte-identical", createStage2DBlock },
         { "stage2dfx", "J2D-4 2D stage passes and effects (LIT .yrmat2d light textures, Light2D x3, Lighting2D HORIZON, scissor, Mask2D on sprite/shape/text/tile map) vs the same scene placed by code, halves byte-identical", createStage2DFxBlock },
+#if defined(YR_PHYSICS2D)
+        { "physics2d", "PH2 2D physics debug draw (shapes, contact points) after 150 steps: stage file of RigidBody2D + the five colliders vs the same scene built with the Box2D API directly, halves byte-identical", createPhysics2DBlock },
+#endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },
         { "probegi", "RT3b surface probe GI with the HW ray query tracer: floor under a lit ceiling with a shadowing blocker and uniform sky vs a CPU hemisphere integral, geometry pool bytes vs the meshes (copyMesh), focus request paths", createProbeGIBlock },
