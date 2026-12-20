@@ -43,7 +43,9 @@ if not exist "%OUT%\deps\done.txt" (
 rem 1) generator (front + emit) -> baked ops.yrs.cpp
 if not exist "%OUT%\tool\yr_scripting.exe" (
     if not exist "%OUT%\tool\" mkdir "%OUT%\tool"
-    cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%SCRIPT_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_api.cpp" "%SCRIPT_SRC%\yr_script_front.cpp" "%SCRIPT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps\yr_log.obj" "%OUT%\deps\yr_published.obj" "%OUT%\deps\yr_string.obj" "%OUT%\deps\yr_array.obj" "%OUT%\deps\yr_json.obj" "%OUT%\deps\yr_map.obj" || exit /b 1
+    rem monocypher: yr_scripting --keygen / bundle signing (spec-51 JR6) -- plain C build, linked below
+    cl /nologo /W0 /O2 /MT /c /Fo:"%OUT%\tool\\" "%ROOT%\externals\monocypher\monocypher.c" "%ROOT%\externals\monocypher\monocypher-ed25519.c" || exit /b 1
+    cl %FLAGS% /MP /Fe:"%OUT%\tool\yr_scripting.exe" /Fo:"%OUT%\tool\\" /Fd:"%OUT%\tool\\" /I"%SCRIPTING_SRC%" /I"%SCRIPT_SRC%" /I"%ROOT%\src\core" "%SCRIPTING_SRC%\yr_scripting.cpp" "%SCRIPTING_SRC%\yr_scripting_api.cpp" "%SCRIPT_SRC%\yr_script_front.cpp" "%SCRIPT_SRC%\yr_script_check.cpp" "%SCRIPTING_SRC%\yr_scripting_emit.cpp" "%SCRIPTING_SRC%\yr_scripting_lsp.cpp" "%SCRIPTING_SRC%\yr_scripting_project.cpp" "%SCRIPTING_SRC%\yr_scripting_stub.cpp" "%OUT%\deps\yr_log.obj" "%OUT%\deps\yr_published.obj" "%OUT%\deps\yr_string.obj" "%OUT%\deps\yr_array.obj" "%OUT%\deps\yr_json.obj" "%OUT%\deps\yr_map.obj" "%OUT%\tool\monocypher.obj" "%OUT%\tool\monocypher-ed25519.obj" || exit /b 1
 )
 if exist "%OUT%\gen\" rmdir /s /q "%OUT%\gen"
 "%OUT%\tool\yr_scripting.exe" --project "%~dp0project.yrproject" --unit calc --out "%OUT%\gen" --stamp "%OUT%\gen\yrs.stamp" || exit /b 1

@@ -1870,6 +1870,99 @@ static void testParts() {
     CHECK(rejects([](ScriptPartInfo& p, const Built&) { p.fields[0].kind = ScriptPartField::Kind(9); }));
 }
 
+// ---------------------------------------------------------------- 최적화(spec-57 JO2)
+
+/// 같은 몸을 지어(optimize 를 부르거나 말거나) 결과·단계·중단 보고·파괴 표가 같은지.
+static void buildOptimizeCase(bool optimize, ScriptModule* m, uint32_t* sumOut, uint32_t* bombOut) {
+    B b;
+    const uint32_t file = b.file("opt.yrs");
+    // sum(n): 임시에 계산 → MOV 꼴(컴파일러가 짓는 모양), 뒤로 가는 점프 하나.
+    const uint32_t sum = b.function("osum", file, 1, 12, B::I32);
+    b.emitImm(sum, Op::LOADI, 3, 0, 1);
+    b.emit(sum, Op::MOV, 1, 3, 0, 1);
+    b.emitImm(sum, Op::LOADI, 4, 0, 2);
+    b.emit(sum, Op::MOV, 2, 4, 0, 2);
+    const uint32_t top = b.emit(sum, Op::LT_I32, 5, 2, 0, 3);
+    b.emit(sum, Op::MOV, 6, 5, 0, 3);
+    const uint32_t jf = b.emitImm(sum, Op::JF, 6, 0, 3);
+    b.emit(sum, Op::ADD_I32, 7, 1, 2, 4);
+    b.emit(sum, Op::MOV, 1, 7, 0, 4);
+    b.emitImm(sum, Op::LOADI, 8, 1, 5);
+    b.emit(sum, Op::MOV, 9, 8, 0, 5);
+    b.emit(sum, Op::ADD_I32, 10, 2, 9, 5);
+    b.emit(sum, Op::MOV, 2, 10, 0, 5);
+    const uint32_t back = b.emitImm(sum, Op::JMP, 0, 0, 6);
+    b.patchJump(sum, back, top);
+    const uint32_t end = b.emit(sum, Op::MOV, 11, 1, 0, 7);
+    b.emit(sum, Op::RET, 11, 0, 0, 7);
+    b.patchJump(sum, jf, end);
+    // bomb(): s = s + s 끝없이 + 죽은 임시(지워져 파괴 표 pc 가 당겨짐).
+    const uint32_t kSeed = b.string("0123456789abcdef0123");
+    const uint32_t bomb = b.function("obomb", file, 0, 12, B::VOID);
+    b.emit(bomb, Op::ADDR, 4, 0, 0, 50);                  // 0
+    b.emitImm(bomb, Op::STR_K, 4, kSeed, 50);             // 1  s
+    b.emitImm(bomb, Op::LOADI, 10, 1, 51);                // 2  죽은 임시(String 칸 밖)
+    b.emit(bomb, Op::MOV, 11, 10, 0, 51);                 // 3
+    b.emit(bomb, Op::ADDR, 5, 2, 0, 51);                  // 4
+    const uint32_t bTop = b.emit(bomb, Op::STR_CAT, 5, 4, 4, 52);   // 5  t = s + s
+    b.emit(bomb, Op::VMOVE_ASSIGN, 4, 5, B::STRING, 53);  // 6  s = move(t)
+    b.emit(bomb, Op::VDESTROY, 5, 0, B::STRING, 54);      // 7
+    const uint32_t bJmp = b.emitImm(bomb, Op::JMP, 0, 0, 55);   // 8
+    b.patchJump(bomb, bJmp, bTop);
+    b.emit(bomb, Op::VDESTROY, 4, 0, B::STRING, 56);      // 9
+    b.emit(bomb, Op::RET, 0, 0, 0, 56);                   // 10
+    b.live(bomb, 0, B::STRING, 2, 10);
+    b.live(bomb, 2, B::STRING, 6, 8);
+    if (optimize) {
+        b.optimize(sum);
+        b.optimize(bomb);
+        b.optimize(99);   // 없는 함수는 그냥 돌아감
+    }
+    CHECK(build(b, m));
+    *sumOut = sum;
+    *bombOut = bomb;
+}
+
+static void testOptimize() {
+    std::printf("  optimize\n");
+    ScriptModule plain, opt;
+    uint32_t sumP = 0, bombP = 0, sumO = 0, bombO = 0;
+    buildOptimizeCase(false, &plain, &sumP, &bombP);
+    buildOptimizeCase(true, &opt, &sumO, &bombO);
+    Array<uint8_t> bytesP, bytesO;
+    CHECK(plain.save(&bytesP) && opt.save(&bytesO));
+    CHECK(bytesO.size() + 8 * 8 <= bytesP.size());   // 명령이 줄었음(osum 6 이상·obomb 2 — 명령 하나 8 바이트)
+    ScriptVm vm(16 * 1024);
+    for (int32_t n = 0; n <= 20; ++n) {
+        int32_t rp = -1, ro = -2;
+        CHECK(vm.call(plain, sumP, &n, 4, &rp, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        const uint64_t stepsP = vm.lastSteps();
+        CHECK(vm.call(opt, sumO, &n, 4, &ro, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+        CHECK(rp == n * (n - 1) / 2 && ro == rp);
+        CHECK(vm.lastSteps() == stepsP);
+    }
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+    // 단계 상한: 같은 자리(뒤로 가는 점프 — 줄 6)에서 끊김
+    ScriptLimits lim;
+    lim.steps = 5;
+    int32_t n = 100, r = 0;
+    CHECK(vm.call(plain, sumP, &n, 4, &r, lim, nullptr) == ScriptStatus::STEP_LIMIT);
+    const String reportP = vm.lastReport().clone();
+    CHECK(vm.call(opt, sumO, &n, 4, &r, lim, nullptr) == ScriptStatus::STEP_LIMIT);
+    CHECK(contains(reportP, "at osum (opt.yrs:6)"));
+    CHECK(vm.lastReport() == reportP.view());
+    // 메모리 상한: 당겨진 파괴 표로 산 String 이 모두 부서짐(셈 0)
+    for (int k = 0; k < 2; ++k) {
+        ScriptBudget budget;
+        budget.limit = 4096;
+        CHECK(vm.call(k ? opt : plain, k ? bombO : bombP, nullptr, 0, nullptr, ScriptLimits{}, &budget) == ScriptStatus::MEMORY_LIMIT);
+        CHECK(budget.used == 0);
+        CHECK(contains(vm.lastReport(), "at obomb (opt.yrs:52)"));
+    }
+    setLogSink(prev, prevUser);
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -1885,6 +1978,7 @@ int main() {
     testSaveLoad();
     testNative();
     testParts();
+    testOptimize();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -251,7 +251,8 @@ namespace yr {
 
         class Gen {
         public:
-            Gen(Unit* unit, Array<yrs::Diag>* diags, const NativeTables* natives) : u_(unit), diags_(diags), n_(natives) {}
+            Gen(Unit* unit, Array<yrs::Diag>* diags, const NativeTables* natives, bool optimize)
+                : u_(unit), diags_(diags), n_(natives), optimize_(optimize) {}
 
             bool run(ScriptModule* out, uint64_t hash) {
                 b_.setSourceHash(hash);
@@ -325,6 +326,14 @@ namespace yr {
                     if (u_->decls[d].kind == Decl::Kind::PART && declInfo_[d].ok && initIndex_[d] != NONE) { partInfo(d); }
                 }
                 if (!ok_) { return false; }
+                // 몸을 다 지은 뒤(부른 함수의 프레임 칸 수까지 정해짐) 함수마다 최적화(spec-57 JO2)
+                if (optimize_) {
+                    uint32_t count = 0;   // 빌더 함수 번호는 차례로 — 가장 큰 번호 + 1
+                    for (uint32_t v : funcIndex_) { count = v != NONE && v + 1 > count ? v + 1 : count; }
+                    for (uint32_t v : initIndex_) { count = v != NONE && v + 1 > count ? v + 1 : count; }
+                    for (uint32_t v : lambdaIndex_) { count = v != NONE && v + 1 > count ? v + 1 : count; }
+                    for (uint32_t f = 0; f < count; f++) { b_.optimize(f); }
+                }
                 String why;
                 if (!b_.finish(out, &why)) {
                     // 컴파일러가 잘못 지은 것 — 원본 탓이 아님
@@ -2309,6 +2318,7 @@ namespace yr {
             Unit* u_;
             Array<yrs::Diag>* diags_;
             const NativeTables* n_ = nullptr;
+            bool optimize_ = true;
             bool ok_ = true;
             ScriptModuleBuilder b_;
             Array<TypeInfo> declInfo_;
@@ -2371,7 +2381,7 @@ namespace yr {
         for (const Source& s : sources_) { ok = yrs::parseFile(s.text.view(), s.path.view(), s.path.view(), &unit, &diags) && ok; }
         if (ok) { ok = yrs::resolve(&unit, &diags); }
         if (ok) {
-            Gen g(&unit, &diags, api_ ? &natives : nullptr);
+            Gen g(&unit, &diags, api_ ? &natives : nullptr, optimize_);
             ok = g.run(out, sourceHash());
         }
         for (const yrs::Diag& d : diags) { diags_.pushBack(yrs::formatDiag(unit, d)); }

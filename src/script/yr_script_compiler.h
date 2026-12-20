@@ -48,6 +48,8 @@ namespace yr {
         /// 원본 해시(out->sourceHash())는 경로·글을 더한 차례대로 FNV-1a 64 로 셉니다.
         bool compile(ScriptModule* out);
         const Array<String>& diagnostics() const { return diags_; }
+        /// 함수마다 바이트코드 최적화(spec-57 JO2 — ScriptModuleBuilder::optimize). 기본 켬, 끄면 지은 꼴 그대로(디버깅·맞대기용).
+        void setOptimize(bool on) { optimize_ = on; }
 
         /// 원본 해시만(캐시가 원본이 그대로인지 맞댈 때 — compile 이 적는 값과 같음).
         uint64_t sourceHash() const;
@@ -61,6 +63,7 @@ namespace yr {
         Array<String> diags_;
         const ScriptApi* api_ = nullptr;
         ScriptPermissions permissions_;
+        bool optimize_ = true;
     };
 }
 

@@ -319,6 +319,10 @@ static void testMore(Ctx& c) {
 // ---------------------------------------------------------------- ② 상한으로 끊기
 
 /// 단계 상한을 1 부터 늘려 가며 끊음: 매번 STEP_LIMIT 이거나(산 값이 파괴 표로 부서짐) OK — 끝까지 ASan 깨끗, 셈 0.
+/// 끊긴 수(단계 · 메모리) — 최적화 켜고/끄고가 같아야 함(spec-57 JO2: 단계 셈·값 셈 자리 그대로).
+static int g_abortSteps = 0;
+static int g_abortMemory = 0;
+
 static void testAbortEverywhere(Ctx& c) {
     std::printf("  abort everywhere\n");
     const uint32_t fGreet = c.fn("greet"), fStruct = c.fn("structOps"), fLam = c.fn("lambdas");
@@ -367,6 +371,8 @@ static void testAbortEverywhere(Ctx& c) {
     c.budget.limit = 0;
     CHECK(aborts >= 5 && memAborts > 20);
     std::printf("    aborts: steps %d, memory %d\n", aborts, memAborts);
+    g_abortSteps = aborts;
+    g_abortMemory = memAborts;
 }
 
 // ---------------------------------------------------------------- ③ 거부
@@ -710,25 +716,35 @@ int main(int argc, char** argv) {
     }
     const String text = readFile(argv[1]);
     CHECK(text.size() > 0);
-    ScriptCompiler compiler;
-    compiler.addSource("calc/ops.yrs", text.view());
-    Ctx c;
-    const bool ok = compiler.compile(&c.m);
-    for (const String& d : compiler.diagnostics()) { std::printf("  %s\n", d.cStr()); }
-    CHECK(ok);
-    if (ok) {
-        testArith(c);
-        testVectors(c);
-        testEnumsFlow(c);
-        testValues(c);
-        testMore(c);
-        // 중단 보고가 로그로 나감 — 끊기 시험에선 조용히
-        void* prevUser = nullptr;
-        const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
-        testAbortEverywhere(c);
-        setLogSink(prev, prevUser);
-        testSaveLoad(c, compiler);
+    // 최적화 켜고(기본)·끄고 같은 시험 — 둘 다 굽기와 같고, 끊긴 수도 같아야 함(spec-57 JO2)
+    int abortSteps[2] = {}, abortMemory[2] = {};
+    for (int pass = 0; pass < 2; ++pass) {
+        std::printf("  optimize %s\n", pass == 0 ? "on" : "off");
+        ScriptCompiler compiler;
+        compiler.setOptimize(pass == 0);
+        compiler.addSource("calc/ops.yrs", text.view());
+        Ctx c;
+        const bool ok = compiler.compile(&c.m);
+        for (const String& d : compiler.diagnostics()) { std::printf("  %s\n", d.cStr()); }
+        CHECK(ok);
+        if (ok) {
+            testArith(c);
+            testVectors(c);
+            testEnumsFlow(c);
+            testValues(c);
+            testMore(c);
+            // 중단 보고가 로그로 나감 — 끊기 시험에선 조용히
+            void* prevUser = nullptr;
+            const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+            testAbortEverywhere(c);
+            setLogSink(prev, prevUser);
+            abortSteps[pass] = g_abortSteps;
+            abortMemory[pass] = g_abortMemory;
+            if (pass == 0) { testSaveLoad(c, compiler); }
+        }
     }
+    CHECK(abortSteps[0] == abortSteps[1]);
+    CHECK(abortMemory[0] == abortMemory[1]);
     testReject();
     testApi();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

@@ -333,6 +333,7 @@ namespace yr {
         friend class ScriptVm;
         friend class ScriptModuleBuilder;
         friend class ScriptValues;
+        friend class ScriptOptimizer;
 
         struct Type {
             uint32_t size = 0;
@@ -457,6 +458,10 @@ namespace yr {
         uint32_t here(uint32_t func) const;
         /// 파괴 표 한 줄: 칸 slot 의 비싼 값이 [begin, end) 에서 산다(begin = 지은 명령 + 1, end = 부순 명령 + 1).
         void live(uint32_t func, uint16_t slot, uint16_t type, uint32_t begin, uint32_t end);
+        /// 함수 func 몸을 최적화(spec-57 JO2 — 컴파일러가 몸을 다 지은 뒤 부름. 손으로 지은 모듈은 부르지 않으면 그대로).
+        /// 임시에 계산한 뒤 MOV 로 옮기는 것을 바로 대상에 쓰기·복사 전파·죽은 쓰기 없애기, 빈 명령을 빼고 점프·줄 표·파괴 표를 다시 매김.
+        /// 실행 결과·단계 셈·중단 보고는 그대로(점프·부름은 지우지 않음). ADDR 로 주소가 나간 칸·파괴 표의 칸은 건드리지 않음.
+        void optimize(uint32_t func);
         /// 해석 부품 기술 한 줄(finish 가 타입·함수 번호·칸 범위를 검사).
         void partInfo(ScriptPartInfo&& info);
         /// 원본 해시(ScriptModule::sourceHash).
