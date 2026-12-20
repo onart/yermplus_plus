@@ -35,6 +35,7 @@ namespace yr::ui {
     Root::Root() = default;
     Root::~Root() {
         // 트리가 문서의 글을 가리키므로 문서 핸들보다 먼저 놓습니다.
+        pendingRemovals_.clear();
         top_.reset();
     }
 
@@ -1164,12 +1165,22 @@ namespace yr::ui {
 
     void Root::remove(Element* e) {
         if (dispatching_ || inputDepth_) {
-            if (!e->removing_) {
-                e->removing_ = true;
-                pendingRemovals_.pushBack(e);
-                drawDirty_ = true;
-                placeDirty_ = true;
+            if (e->removing_) { return; }
+            // 부모에서 바로 뗍니다(자식 수·배치는 지금 바뀜 — 자식을 다 지우는 돌기가 끝나게). 성분은 부르는 중인 핸들러가 있을 수 있어
+            // 입력 함수가 끝날 때 놓습니다. parent_ 는 남겨 이번 이벤트의 올리기가 이어지게 합니다(부모도 그때까지 살아 있음).
+            e->removing_ = true;
+            Element* parent = e->parent_;
+            for (size_t i = 0; i < parent->children_.size(); ++i) {
+                if (parent->children_[i].get() == e) {
+                    pendingRemovals_.pushBack(std::move(parent->children_[i]));
+                    parent->children_.erase(parent->children_.begin() + ptrdiff_t(i));
+                    break;
+                }
             }
+            parent->markLayoutDirty();
+            drawDirty_ = true;
+            placeDirty_ = true;
+            parent->onChildrenChanged();
             return;
         }
         destroy(e);
@@ -1177,13 +1188,29 @@ namespace yr::ui {
 
     void Root::flushRemovals() {
         while (!pendingRemovals_.empty()) {
-            Element* e = pendingRemovals_.back();
+            // 뺀 뒤 놓습니다. forget 이 이벤트를 줘(끌기 취소) 그 안에서 더 미뤄도 이 돌기가 받습니다.
+            UniquePtr<Element> owned = std::move(pendingRemovals_.back());
             pendingRemovals_.popBack();
-            destroy(e);   // 하위의 미룬 것도 목록에서 뺌
+            forget(owned.get());
         }
     }
 
     void Root::destroy(Element* e) {
+        forget(e);
+        Element* parent = e->parent_;
+        for (size_t i = 0; i < parent->children_.size(); ++i) {
+            if (parent->children_[i].get() == e) {
+                parent->children_.erase(parent->children_.begin() + ptrdiff_t(i));
+                break;
+            }
+        }
+        parent->markLayoutDirty();
+        drawDirty_ = true;
+        placeDirty_ = true;
+        parent->onChildrenChanged();
+    }
+
+    void Root::forget(Element* e) {
         // 갈래의 성분을 루트 상태에서 모두 뺍니다.
         Array<Element*> stack{ e };
         while (!stack.empty()) {
@@ -1196,7 +1223,6 @@ namespace yr::ui {
                 p.hover.erase(yr::removeIf(p.hover.begin(), p.hover.end(), [&](const auto& e_) { return e_ == x; }), p.hover.end());
             }
             layers_.erase(yr::removeIf(layers_.begin(), layers_.end(), [x](const Layer& l) { return l.element == x; }), layers_.end());
-            pendingRemovals_.erase(yr::removeIf(pendingRemovals_.begin(), pendingRemovals_.end(), [&](const auto& e_) { return e_ == x; }), pendingRemovals_.end());
             arranged_.erase(yr::removeIf(arranged_.begin(), arranged_.end(), [&](const auto& e_) { return e_ == x; }), arranged_.end());
             if (!x->id_.empty()) {
                 auto it = ids_.locate(x->id_);
@@ -1205,16 +1231,5 @@ namespace yr::ui {
             for (auto& c : x->children_) { stack.pushBack(c.get()); }
         }
         pointers_.erase(yr::removeIf(pointers_.begin(), pointers_.end(), [](const PointerState& p) { return p.hover.empty() && !p.capture; }), pointers_.end());
-        Element* parent = e->parent_;
-        for (size_t i = 0; i < parent->children_.size(); ++i) {
-            if (parent->children_[i].get() == e) {
-                parent->children_.erase(parent->children_.begin() + ptrdiff_t(i));
-                break;
-            }
-        }
-        parent->markLayoutDirty();
-        drawDirty_ = true;
-        placeDirty_ = true;
-        parent->onChildrenChanged();
     }
 }

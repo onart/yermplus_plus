@@ -179,10 +179,13 @@ namespace yr::ui {
         /// 포인터의 호버 사슬을 hit 의 사슬로 바꾸며 나감·들어옴을 줍니다.
         void hover(PointerState* state, Element* hit, vec2 pos);
         PointerState* pointerState(int64_t pointer, bool create);
-        /// e 갈래를 버립니다(이벤트 중이면 미룸).
+        /// e 갈래를 버립니다. 이벤트 중이면 부모에서 바로 떼어 pendingRemovals_ 가 쥐고(트리·배치에서는 바로 빠짐 — 자식 수가 줄어듦),
+        /// 루트 상태에서 빼기와 놓기는 입력 함수가 끝날 때로 미룹니다(부르는 중인 핸들러의 성분이 살아 있게).
         void remove(Element* e);
         /// e 갈래를 지금 버립니다.
         void destroy(Element* e);
+        /// e 갈래의 성분을 루트 상태(포커스·독점·호버·끌기·층·id·놓인 뒤 알림)에서 뺍니다. 부모는 건드리지 않습니다.
+        void forget(Element* e);
         /// 미룬 버리기를 합니다.
         void flushRemovals();
 
@@ -212,7 +215,8 @@ namespace yr::ui {
         /// 이벤트 처리 깊이와 공개 입력 함수 깊이(InputScope).
         uint32_t dispatching_ = 0;
         uint32_t inputDepth_ = 0;
-        Array<Element*> pendingRemovals_;
+        /// 이벤트 중에 부모에서 뗀 갈래(flushRemovals 가 루트 상태에서 빼고 놓음).
+        Array<UniquePtr<Element>> pendingRemovals_;
         /// 이번 놓기에서 사각형이 바뀐 성분 중 setArrangeNotify 를 켠 것(update 끝에 onArranged).
         Array<Element*> arranged_;
         /// key 로 본 수식키: 1 왼 Shift, 2 오른 Shift, 4 왼 Control, 8 오른 Control.

@@ -139,8 +139,9 @@ namespace yr::ui {
         /// 코드로 자식을 끝에 더합니다. registry 가 nullptr 이면 루트가 build 에 받은 표. 스타일을 풀고 배치를 더럽힙니다.
         /// 루트에 들지 않은 성분이면 nullptr. 이벤트 안에서도 됩니다.
         Element* addChild(StringView type, const Registry* registry = nullptr);
-        /// 자식(과 그 갈래)을 버립니다. 루트의 포커스·독점·호버·층·id 에서도 뺍니다. 이벤트 처리 중이면 그 입력 함수가 끝날 때 버리고,
-        /// 그때까지는 그리지도 맞지도 않습니다. 자식이 아니면 false.
+        /// 자식(과 그 갈래)을 버립니다. 루트의 포커스·독점·호버·층·id 에서도 뺍니다. 자식 목록(childCount·child)과 배치에서는 늘 바로
+        /// 빠집니다. 이벤트 처리 중이면 성분은 그 입력 함수가 끝날 때 놓고(루트 상태에서 빼기도 그때), 그때까지는 그리지도 맞지도 않으며
+        /// parent() 는 옛 부모를 가리킵니다. 자식이 아니면 false.
         bool removeChild(Element* child);
         /// 이 성분(과 그 갈래)을 같은 루트의 newParent 의 자식 index 자리(넘으면 끝)로 옮깁니다. 같은 부모 안이면 뺀 뒤의 번호입니다.
         /// 갈래를 다시 풀고(물려받는 속성이 바뀜) 옛·새 부모의 배치를 더럽히며, 두 부모에 onChildrenChanged 를 부릅니다. 포커스·독점·호버는

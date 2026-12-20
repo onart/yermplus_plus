@@ -148,6 +148,7 @@ namespace yr {
                 if (!field || !sel) { YR_LOG("[ui] no input\n"); return false; }
                 root.update();
                 if (!checkValues()) { return false; }
+                if (!checkRemoveInEvent()) { return false; }
                 // 입력칸 상태: sel 은 전부 선택(포커스를 옮겨도 남음), field 는 포커스 + 조합 중 'B'
                 root.update();
                 root.setFocus(sel);
@@ -558,6 +559,80 @@ namespace yr {
                 vinsideAt = vec2(vinside->rect().x, vinside->rect().y + vinside->rect().height * 0.5f);
                 vprogAt = vec2(vprog->rect().x, vprog->rect().y + vprog->rect().height * 0.5f);
                 if (bad == 0) { YR_LOG("[ui] values ok\n"); }
+                return bad == 0;
+            }
+
+            /// 앱 요청 E17: CLICK 안에서 판의 자식을 childCount 로 돌며 모두 지우고(removeChild) 새로 넣은 뒤 숨긴 바깥 판을 보이면,
+            /// 지운 자식이 그 입력 함수 끝까지 자식 목록에 남아 돌기가 끝나지 않았음(앱은 멈춰 판이 안 보임). 지운 자식은 목록·배치에서
+            /// 바로 빠지고, 새 자식은 그 이벤트 뒤 update 에서 놓이고 그려져야 함. 열고 닫기를 두 번(두 번째부터 지울 자식이 있음).
+            bool checkRemoveInEvent() {
+                ui::Element* top = root.top();
+                ui::Element* opener = top->addChild("button");
+                ui::Element* outer = top->addChild("panel");
+                if (!opener || !outer) { YR_LOG("[ui] e17: addChild\n"); return false; }
+                opener->setProperty("width", "40");
+                opener->setProperty("height", "20");
+                opener->setProperty("anchor", "bottom-right");
+                outer->setProperty("width", "120");
+                outer->setProperty("height", "fit");
+                outer->setProperty("anchor", "bottom-left");
+                outer->setProperty("visible", "false");
+                ui::Element* inner = outer->addChild("panel");
+                inner->setProperty("width", "fill");
+                inner->setProperty("layout", "column");
+                int bad = 0;
+                auto fail = [&](const char* what, int round) {
+                    YR_LOG("[ui] e17 round %d: %s\n", round, what);
+                    ++bad;
+                };
+                const size_t ITEMS = 3;
+                bool spun = false;      // 지우기 돌기가 상한에 닿음(고치기 전: 끝나지 않던 돌기)
+                bool countNow = true;   // 지운 뒤 그 자리에서 자식 수가 0
+                opener->setEventHandler([&](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CLICK) { return false; }
+                    size_t guard = 0;
+                    while (inner->childCount() > 0 && guard < 64) {
+                        inner->removeChild(inner->child(inner->childCount() - 1));
+                        ++guard;
+                    }
+                    spun = spun || guard >= 64;
+                    countNow = countNow && inner->childCount() == 0;
+                    for (size_t i = 0; i < ITEMS; ++i) {
+                        ui::Element* b = inner->addChild("button");
+                        b->setProperty("width", "fill");
+                        b->setProperty("height", "20");
+                    }
+                    outer->setProperty("visible", "true");
+                    return true;
+                });
+                root.update();
+                const vec2 at(opener->rect().x + opener->rect().width * 0.5f, opener->rect().y + opener->rect().height * 0.5f);
+                for (int round = 1; round <= 2; ++round) {
+                    spun = false;
+                    countNow = true;
+                    root.pointerMove(-1, at);
+                    root.pointerDown(-1, at);
+                    root.pointerUp(-1, at);
+                    root.update();
+                    if (spun) { fail("remove loop did not end (removed child stays in childCount)", round); }
+                    if (!countNow) { fail("childCount not 0 right after removeChild", round); }
+                    if (inner->childCount() != ITEMS) { fail("child count after flush", round); }
+                    if (outer->rect().height < float(ITEMS * 20) || outer->rect().width <= 0) { fail("outer panel not laid out", round); }
+                    for (size_t i = 0; i < inner->childCount(); ++i) {
+                        ui::Element* b = inner->child(i);
+                        vec2 local;
+                        if (b->rect().height <= 0 || b->rect().width <= 0) { fail("new child has no rect", round); }
+                        if (!b->toLocal(vec2(b->rect().x + 1, b->rect().y + 1), &local)) { fail("new child not placed (not drawn)", round); }
+                    }
+                    outer->setProperty("visible", "false");   // 닫기(입력 밖)
+                    root.update();
+                }
+                // 뒤 그림 검사가 그대로이게 걷어 냄(입력 밖이라 바로 버림).
+                root.pointerMove(-1, vec2(5, 5));
+                top->removeChild(outer);
+                top->removeChild(opener);
+                root.update();
+                if (bad == 0) { YR_LOG("[ui] e17 remove in event ok\n"); }
                 return bad == 0;
             }
 
