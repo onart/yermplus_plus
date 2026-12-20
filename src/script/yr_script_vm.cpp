@@ -1156,6 +1156,53 @@ namespace yr {
             }
             return extent;
         }
+        /// 살아 있음(뒤로, 고정점까지) — liveOut[i] = 다음 명령들의 in 합, in[i] = 쓰임 ∪ (liveOut[i] − 씀). 칸 집합은 words 개 u64.
+        static void liveness(const ScriptModule::Function& f, const Array<OpEffect>& effects, uint32_t words, Array<uint64_t>* liveOutP,
+                             Array<uint64_t>* inP) {
+            const uint32_t n = uint32_t(f.code.size());
+            const uint32_t frame = f.frameSlots;
+            Array<uint64_t>& liveOut = *liveOutP;
+            Array<uint64_t>& in = *inP;
+            liveOut.clear();
+            liveOut.resize(size_t(n) * words);
+            in.clear();
+            in.resize(size_t(n + 1) * words);
+            for (bool moving = true; moving;) {
+                moving = false;
+                for (uint32_t i = n; i-- > 0;) {
+                    const OpEffect& e = effects[i];
+                    uint64_t* out = liveOut.data() + size_t(i) * words;
+                    if (e.falls) {
+                        for (uint32_t w = 0; w < words; w++) { out[w] |= in[size_t(i + 1) * words + w]; }
+                    }
+                    if (e.jump) {
+                        const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
+                        const int64_t t = int64_t(i) + 1 + rel;
+                        if (t >= 0 && t <= int64_t(n)) {
+                            for (uint32_t w = 0; w < words; w++) { out[w] |= in[size_t(t) * words + w]; }
+                        }
+                    }
+                    uint64_t* inI = in.data() + size_t(i) * words;
+                    for (uint32_t w = 0; w < words; w++) {
+                        uint64_t v = out[w];
+                        if (e.def.n) {
+                            for (uint32_t s = e.def.at; s < e.def.at + e.def.n && s < frame; s++) {
+                                if ((s >> 6) == w) { v &= ~(uint64_t(1) << (s & 63)); }
+                            }
+                        }
+                        for (uint32_t k = 0; k < e.useCount; k++) {
+                            for (uint32_t s = e.uses[k].at; s < e.uses[k].at + e.uses[k].n && s < frame; s++) {
+                                if ((s >> 6) == w) { v |= uint64_t(1) << (s & 63); }
+                            }
+                        }
+                        if (v != inI[w]) {
+                            inI[w] = v;
+                            moving = true;
+                        }
+                    }
+                }
+            }
+        }
     };
 
     namespace {
@@ -1170,7 +1217,9 @@ namespace yr {
         const uint32_t frame = f.frameSlots;
         // 아주 큰 함수는 건너뜀(분석이 칸 × 명령 — 지은 꼴 그대로도 맞음)
         if (frame == 0 || f.code.size() < 2 || f.code.size() > 65536 || frame > 4096) { return; }
-        const uint32_t words = (frame + 63) / 64;
+        // 루프 빼기가 이름을 바꿀 때 프레임 끝에 새 칸을 붙임(FRESH 까지) — 칸 집합은 그만큼 넉넉히
+        const uint32_t FRESH = 32;
+        const uint32_t words = (frame + FRESH + 63) / 64;
         // 건드리지 않는 칸: ADDR 로 주소가 나간 칸(그 포인터 쓰임으로 잰 칸 수 — 모르면 가장 큰 타입)·파괴 표의 칸
         uint32_t widest = 2;
         for (const ScriptModule::Type& t : m_.types_) {
@@ -1193,200 +1242,341 @@ namespace yr {
         Array<uint8_t> target;
         Array<uint64_t> liveOut;
         Array<uint64_t> in;
-        for (int round = 0; round < 4; round++) {
-            const uint32_t n = uint32_t(f.code.size());
-            // 효과·점프 도착 자리
-            effects.clear();
-            effects.reserve(n);
-            target.clear();
-            target.resize(size_t(n) + 1);
-            for (uint32_t i = 0; i < n; i++) {
-                effects.pushBack(ScriptOptimizer::effectOf(m_, f, f.code[i]));
-                if (effects[i].jump) {
-                    const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
-                    const int64_t t = int64_t(i) + 1 + rel;
-                    if (t >= 0 && t <= int64_t(n)) { target[size_t(t)] = 1; }
+        // 판 0: 정리 → 루프 빼기 → 판 1: 다시 정리(새 칸은 frame 밖이라 정리 패스가 손대지 않음 — 보수적)
+        for (int phase = 0; phase < 2; phase++) {
+            for (int round = 0; round < 4; round++) {
+                const uint32_t n = uint32_t(f.code.size());
+                // 효과·점프 도착 자리
+                effects.clear();
+                effects.reserve(n);
+                target.clear();
+                target.resize(size_t(n) + 1);
+                for (uint32_t i = 0; i < n; i++) {
+                    effects.pushBack(ScriptOptimizer::effectOf(m_, f, f.code[i]));
+                    if (effects[i].jump) {
+                        const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
+                        const int64_t t = int64_t(i) + 1 + rel;
+                        if (t >= 0 && t <= int64_t(n)) { target[size_t(t)] = 1; }
+                    }
                 }
-            }
-            bool changed = false;
-            for (int pass = 0; pass < 3; pass++) {
-                // 살아 있음(뒤로, 고정점까지) — liveOut[i] = 다음 명령들의 in 합
-                liveOut.clear();
-                liveOut.resize(size_t(n) * words);
-                in.clear();
-                in.resize(size_t(n + 1) * words);
-                for (bool moving = true; moving;) {
-                    moving = false;
-                    for (uint32_t i = n; i-- > 0;) {
-                        const OpEffect& e = effects[i];
-                        uint64_t* out = liveOut.data() + size_t(i) * words;
-                        if (e.falls) {
-                            for (uint32_t w = 0; w < words; w++) { out[w] |= in[size_t(i + 1) * words + w]; }
-                        }
-                        if (e.jump) {
-                            const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
-                            const int64_t t = int64_t(i) + 1 + rel;
-                            if (t >= 0 && t <= int64_t(n)) {
-                                for (uint32_t w = 0; w < words; w++) { out[w] |= in[size_t(t) * words + w]; }
-                            }
-                        }
-                        // in = uses ∪ (out − def)
-                        uint64_t* inI = in.data() + size_t(i) * words;
-                        for (uint32_t w = 0; w < words; w++) {
-                            uint64_t v = out[w];
-                            if (e.def.n) {
-                                for (uint32_t s = e.def.at; s < e.def.at + e.def.n && s < frame; s++) {
-                                    if ((s >> 6) == w) { v &= ~(uint64_t(1) << (s & 63)); }
+                bool changed = false;
+                for (int pass = 0; pass < 3; pass++) {
+                    ScriptOptimizer::liveness(f, effects, words, &liveOut, &in);
+                    bool step = false;
+                    if (pass == 0) {
+                        // 임시에 계산 → MOV d, t (t 가 거기서 죽음) 를 바로 d 에
+                        for (uint32_t i = 0; i + 1 < n; i++) {
+                            // 사슬(NOT_B t; MOV u, t; MOV v, u …)은 지운 MOV 자리를 건너 다음 MOV 까지 이어서
+                            for (;;) {
+                                const OpEffect& e = effects[i];
+                                // LDB 는 칸을 먼저 지우고 포인터를 읽어 a 가 b 와 겹치면 안 됨 — 빼 둠(나머지는 피연산자를 다 읽은 뒤 씀)
+                                if (e.def.n == 0 || e.clobber.n != 0 || Op(f.code[i].op) == Op::NOP || Op(f.code[i].op) == Op::LDB) { break; }
+                                uint32_t j = i + 1;
+                                while (j < n && !target[j] && Op(f.code[j].op) == Op::NOP) { j++; }
+                                if (j >= n || target[j]) { break; }
+                                ScriptOp& mv = f.code[j];
+                                const bool isMov = Op(mv.op) == Op::MOV || Op(mv.op) == Op::MOVN;
+                                if (!isMov) { break; }
+                                const uint32_t w = Op(mv.op) == Op::MOV ? 1 : mv.c;
+                                if (mv.b != e.def.at || w != e.def.n || mv.a == mv.b) { break; }
+                                const uint32_t t = e.def.at, d = mv.a;
+                                if (d + w > frame || t + w > frame || (d < t + w && t < d + w)) { break; }
+                                bool ok = true;
+                                for (uint32_t s = 0; ok && s < w; s++) {
+                                    ok = !bitAt(pinned.data(), t + s) && !bitAt(pinned.data(), d + s) && !bitAt(liveOut.data() + size_t(j) * words, t + s);
                                 }
-                            }
-                            for (uint32_t k = 0; k < e.useCount; k++) {
-                                for (uint32_t s = e.uses[k].at; s < e.uses[k].at + e.uses[k].n && s < frame; s++) {
-                                    if ((s >> 6) == w) { v |= uint64_t(1) << (s & 63); }
-                                }
-                            }
-                            if (v != inI[w]) {
-                                inI[w] = v;
-                                moving = true;
+                                if (!ok) { break; }
+                                f.code[i].a = uint16_t(d);
+                                mv = ScriptOp();
+                                effects[i] = ScriptOptimizer::effectOf(m_, f, f.code[i]);
+                                effects[j] = OpEffect();
+                                effects[j].pure = true;
+                                step = true;
                             }
                         }
                     }
-                }
-                bool step = false;
-                if (pass == 0) {
-                    // 임시에 계산 → MOV d, t (t 가 거기서 죽음) 를 바로 d 에
-                    for (uint32_t i = 0; i + 1 < n; i++) {
-                        // 사슬(NOT_B t; MOV u, t; MOV v, u …)은 지운 MOV 자리를 건너 다음 MOV 까지 이어서
-                        for (;;) {
-                            const OpEffect& e = effects[i];
-                            // LDB 는 칸을 먼저 지우고 포인터를 읽어 a 가 b 와 겹치면 안 됨 — 빼 둠(나머지는 피연산자를 다 읽은 뒤 씀)
-                            if (e.def.n == 0 || e.clobber.n != 0 || Op(f.code[i].op) == Op::NOP || Op(f.code[i].op) == Op::LDB) { break; }
-                            uint32_t j = i + 1;
-                            while (j < n && !target[j] && Op(f.code[j].op) == Op::NOP) { j++; }
-                            if (j >= n || target[j]) { break; }
-                            ScriptOp& mv = f.code[j];
-                            const bool isMov = Op(mv.op) == Op::MOV || Op(mv.op) == Op::MOVN;
-                            if (!isMov) { break; }
-                            const uint32_t w = Op(mv.op) == Op::MOV ? 1 : mv.c;
-                            if (mv.b != e.def.at || w != e.def.n || mv.a == mv.b) { break; }
-                            const uint32_t t = e.def.at, d = mv.a;
-                            if (d + w > frame || t + w > frame || (d < t + w && t < d + w)) { break; }
-                            bool ok = true;
-                            for (uint32_t s = 0; ok && s < w; s++) {
-                                ok = !bitAt(pinned.data(), t + s) && !bitAt(pinned.data(), d + s) && !bitAt(liveOut.data() + size_t(j) * words, t + s);
+                    else if (pass == 1) {
+                        // 복사 전파: MOV a, b 뒤 같은 덩이 안에서 a 읽기를 b 로(a·b 가 다시 쓰일 때까지)
+                        for (uint32_t i = 0; i < n; i++) {
+                            const ScriptOp mv = f.code[i];
+                            if (Op(mv.op) != Op::MOV || mv.a == mv.b || mv.a >= frame || mv.b >= frame) { continue; }
+                            if (bitAt(pinned.data(), mv.a) || bitAt(pinned.data(), mv.b)) { continue; }
+                            for (uint32_t j = i + 1; j < n && !target[j]; j++) {
+                                OpEffect& e = effects[j];
+                                bool blocked = false;
+                                for (uint32_t k = 0; k < e.useCount; k++) {
+                                    const OpEffect::Range& r = e.uses[k];
+                                    if (r.n != 1 && mv.a >= r.at && mv.a < r.at + r.n) { blocked = true; }
+                                }
+                                if (blocked) { break; }
+                                ScriptOp& o = f.code[j];
+                                bool swapped = false;
+                                if ((e.singles & 1) && o.a == mv.a) {
+                                    o.a = mv.b;
+                                    swapped = true;
+                                }
+                                if ((e.singles & 2) && o.b == mv.a) {
+                                    o.b = mv.b;
+                                    swapped = true;
+                                }
+                                if ((e.singles & 4) && o.c == mv.a) {
+                                    o.c = mv.b;
+                                    swapped = true;
+                                }
+                                if (swapped) {
+                                    e = ScriptOptimizer::effectOf(m_, f, o);
+                                    step = true;
+                                }
+                                const auto hits = [&](const OpEffect::Range& r) {
+                                    return r.n && ((mv.a >= r.at && mv.a < r.at + r.n) || (mv.b >= r.at && mv.b < r.at + r.n));
+                                };
+                                if (hits(e.def) || hits(e.clobber) || !e.falls || e.jump) { break; }
                             }
-                            if (!ok) { break; }
-                            f.code[i].a = uint16_t(d);
-                            mv = ScriptOp();
-                            effects[i] = ScriptOptimizer::effectOf(m_, f, f.code[i]);
-                            effects[j] = OpEffect();
-                            effects[j].pure = true;
+                        }
+                    }
+                    else {
+                        // 죽은 쓰기(칸만 쓰는 명령의 결과를 아무도 안 읽음)·제자리 MOV
+                        for (uint32_t i = 0; i < n; i++) {
+                            const OpEffect& e = effects[i];
+                            ScriptOp& o = f.code[i];
+                            if (!e.pure || Op(o.op) == Op::NOP) { continue; }
+                            bool dead = Op(o.op) == Op::MOV && o.a == o.b;
+                            if (!dead && e.def.n && e.def.at + e.def.n <= frame) {
+                                dead = true;
+                                for (uint32_t s = e.def.at; dead && s < e.def.at + e.def.n; s++) {
+                                    dead = !bitAt(pinned.data(), s) && !bitAt(liveOut.data() + size_t(i) * words, s);
+                                }
+                            }
+                            if (!dead) { continue; }
+                            o = ScriptOp();
+                            effects[i] = OpEffect();
+                            effects[i].pure = true;
                             step = true;
                         }
                     }
+                    changed = changed || step;
                 }
-                else if (pass == 1) {
-                    // 복사 전파: MOV a, b 뒤 같은 덩이 안에서 a 읽기를 b 로(a·b 가 다시 쓰일 때까지)
-                    for (uint32_t i = 0; i < n; i++) {
-                        const ScriptOp mv = f.code[i];
-                        if (Op(mv.op) != Op::MOV || mv.a == mv.b || mv.a >= frame || mv.b >= frame) { continue; }
-                        if (bitAt(pinned.data(), mv.a) || bitAt(pinned.data(), mv.b)) { continue; }
-                        for (uint32_t j = i + 1; j < n && !target[j]; j++) {
-                            OpEffect& e = effects[j];
-                            bool blocked = false;
-                            for (uint32_t k = 0; k < e.useCount; k++) {
-                                const OpEffect::Range& r = e.uses[k];
-                                if (r.n != 1 && mv.a >= r.at && mv.a < r.at + r.n) { blocked = true; }
-                            }
-                            if (blocked) { break; }
-                            ScriptOp& o = f.code[j];
-                            bool swapped = false;
-                            if ((e.singles & 1) && o.a == mv.a) {
-                                o.a = mv.b;
-                                swapped = true;
-                            }
-                            if ((e.singles & 2) && o.b == mv.a) {
-                                o.b = mv.b;
-                                swapped = true;
-                            }
-                            if ((e.singles & 4) && o.c == mv.a) {
-                                o.c = mv.b;
-                                swapped = true;
-                            }
-                            if (swapped) {
-                                e = ScriptOptimizer::effectOf(m_, f, o);
-                                step = true;
-                            }
-                            const auto hits = [&](const OpEffect::Range& r) {
-                                return r.n && ((mv.a >= r.at && mv.a < r.at + r.n) || (mv.b >= r.at && mv.b < r.at + r.n));
-                            };
-                            if (hits(e.def) || hits(e.clobber) || !e.falls || e.jump) { break; }
+                if (!changed) { break; }
+                // 빈 명령 빼기: 새 자리 표(옛 pc → 그 자리나 뒤의 첫 남은 명령) — 점프·줄 표·파괴 표를 다시 매김
+                Array<uint32_t> map;
+                map.resize(size_t(n) + 1);
+                uint32_t kept = 0;
+                for (uint32_t i = 0; i < n; i++) {
+                    map[i] = kept;
+                    if (Op(f.code[i].op) != Op::NOP) { kept++; }
+                }
+                map[n] = kept;
+                Array<ScriptOp> code;
+                code.reserve(kept);
+                for (uint32_t i = 0; i < n; i++) {
+                    ScriptOp o = f.code[i];
+                    if (Op(o.op) == Op::NOP) { continue; }
+                    if (Op(o.op) == Op::JMP || Op(o.op) == Op::JT || Op(o.op) == Op::JF) {
+                        const int32_t rel = int32_t(uint32_t(o.b) | (uint32_t(o.c) << 16));
+                        const int64_t t = int64_t(i) + 1 + rel;
+                        if (t >= 0 && t <= int64_t(n)) {
+                            const uint32_t nrel = uint32_t(int32_t(map[size_t(t)]) - int32_t(map[i] + 1));
+                            o.b = uint16_t(nrel);
+                            o.c = uint16_t(nrel >> 16);
                         }
                     }
+                    code.pushBack(o);
                 }
-                else {
-                    // 죽은 쓰기(칸만 쓰는 명령의 결과를 아무도 안 읽음)·제자리 MOV
-                    for (uint32_t i = 0; i < n; i++) {
+                f.code = static_cast<Array<ScriptOp>&&>(code);
+                Array<ScriptModule::Line> lines;
+                for (const ScriptModule::Line& l : f.lines) {
+                    ScriptModule::Line nl;
+                    nl.pc = l.pc <= n ? map[l.pc] : kept;
+                    nl.line = l.line;
+                    if (nl.pc >= kept) { continue; }
+                    // 같은 자리로 모이면 뒤 것(그 자리 명령의 줄)이 이김
+                    if (lines.size() && lines.back().pc == nl.pc) { lines.back() = nl; }
+                    else if (!lines.size() || lines.back().line != nl.line) { lines.pushBack(nl); }
+                }
+                f.lines = static_cast<Array<ScriptModule::Line>&&>(lines);
+                for (ScriptModule::Live& l : f.live) {
+                    l.begin = l.begin <= n ? map[l.begin] : kept;
+                    l.end = l.end <= n ? map[l.end] : kept;
+                }
+            }
+            if (phase == 1) { break; }
+            // 루프 불변 빼기(spec-57 JO2b): 뒤로 가는 점프 j → t 의 몸 [t, j] 에 메모리 쓰기·부름이 없으면, 몸에서 안 바뀌는 칸만 읽는
+            // 순수 명령과 파라미터 포인터(함수에서 다시 안 씀) 읽기를 t 앞으로 옮김. 몸 안에서 t 로 오는 점프는 옮긴 명령 뒤로, 밖에서
+            // 오는 길은 옮긴 명령부터. 쓰는 칸을 몸 안에서 또 쓰거나 t 에서 살아 있으면, 그 값이 덩이 안에서 끝날 때 새 칸으로 이름을 바꿈.
+            // 쓰기는 늘 제자리 — 중단 때 메모리는 그대로, 단계(뒤로 가는 점프·부름)·float 순서도 그대로.
+            bool hoisted = false;
+            for (uint32_t moves = 0; moves < 64 && f.code.size() <= 4096; moves++) {
+                const uint32_t n = uint32_t(f.code.size());
+                effects.clear();
+                effects.reserve(n);
+                target.clear();
+                target.resize(size_t(n) + 1);
+                for (uint32_t i = 0; i < n; i++) {
+                    effects.pushBack(ScriptOptimizer::effectOf(m_, f, f.code[i]));
+                    if (effects[i].jump) {
+                        const int32_t rel = int32_t(uint32_t(f.code[i].b) | (uint32_t(f.code[i].c) << 16));
+                        const int64_t t = int64_t(i) + 1 + rel;
+                        if (t >= 0 && t <= int64_t(n)) { target[size_t(t)] = 1; }
+                    }
+                }
+                ScriptOptimizer::liveness(f, effects, words, &liveOut, &in);
+                // 함수 안에서 한 번도 안 쓰는 파라미터 칸(주소도 안 나감) — 그 포인터 읽기는 어디서 해도 같은 곳을 읽음
+                Array<uint64_t> stable;
+                stable.resize(words);
+                for (uint32_t s = 0; s < f.paramSlots && s < frame; s++) {
+                    if (!bitAt(pinned.data(), s)) { setBit(stable.data(), s); }
+                }
+                for (uint32_t i = 0; i < n; i++) {
+                    const OpEffect& e = effects[i];
+                    for (uint32_t s = e.def.at; s < e.def.at + e.def.n && s < f.paramSlots; s++) { clearBit(stable.data(), s); }
+                    for (uint32_t s = e.clobber.at; s < e.clobber.at + e.clobber.n && s < f.paramSlots; s++) { clearBit(stable.data(), s); }
+                }
+                const auto overlaps = [](const OpEffect::Range& a, const OpEffect::Range& b) {
+                    return a.n && b.n && a.at < b.at + b.n && b.at < a.at + a.n;
+                };
+                bool moved = false;
+                for (uint32_t j = 0; j < n && !moved; j++) {
+                    if (!effects[j].jump) { continue; }
+                    const int32_t relJ = int32_t(uint32_t(f.code[j].b) | (uint32_t(f.code[j].c) << 16));
+                    const int64_t tt = int64_t(j) + 1 + relJ;
+                    if (tt < 0 || tt > int64_t(j)) { continue; }
+                    const uint32_t t = uint32_t(tt);
+                    // 몸: 읽기·점프·순수만, 밖에서 몸 가운데로 들어오는 점프 없음
+                    bool clean = true;
+                    for (uint32_t k = t; clean && k <= j; k++) {
+                        switch (Op(f.code[k].op)) {
+                            case Op::LD_I8: case Op::LD_U8: case Op::LD_I16: case Op::LD_U16: case Op::LD_32: case Op::LD_64: case Op::LDB:
+                            case Op::NFIELD: case Op::PGET: case Op::PHAS: case Op::STR_LEN: case Op::STR_EQ: case Op::PCHECK:
+                            case Op::JMP: case Op::JT: case Op::JF: case Op::RET:
+                                break;
+                            default: clean = effects[k].pure; break;
+                        }
+                    }
+                    for (uint32_t k = 0; clean && k < n; k++) {
+                        if (!effects[k].jump || (k >= t && k <= j)) { continue; }
+                        const int32_t rel = int32_t(uint32_t(f.code[k].b) | (uint32_t(f.code[k].c) << 16));
+                        const int64_t tk = int64_t(k) + 1 + rel;
+                        if (tk > int64_t(t) && tk <= int64_t(j)) { clean = false; }
+                    }
+                    if (!clean) { continue; }
+                    for (uint32_t i = t; i < j && !moved; i++) {
+                        const ScriptOp o = f.code[i];
                         const OpEffect& e = effects[i];
-                        ScriptOp& o = f.code[i];
-                        if (!e.pure || Op(o.op) == Op::NOP) { continue; }
-                        bool dead = Op(o.op) == Op::MOV && o.a == o.b;
-                        if (!dead && e.def.n && e.def.at + e.def.n <= frame) {
-                            dead = true;
-                            for (uint32_t s = e.def.at; dead && s < e.def.at + e.def.n; s++) {
-                                dead = !bitAt(pinned.data(), s) && !bitAt(liveOut.data() + size_t(i) * words, s);
+                        const Op op = Op(o.op);
+                        if (op == Op::NOP || op == Op::ADDR || e.def.n == 0 || e.def.at + e.def.n > f.frameSlots) { continue; }
+                        const bool load = (op == Op::LD_I8 || op == Op::LD_U8 || op == Op::LD_I16 || op == Op::LD_U16 || op == Op::LD_32 ||
+                                           op == Op::LD_64) && o.b < f.paramSlots && bitAt(stable.data(), o.b);
+                        if (!e.pure && !load) { continue; }
+                        bool ok = true;
+                        for (uint32_t s = e.def.at; ok && s < e.def.at + e.def.n; s++) { ok = !bitAt(pinned.data(), s); }
+                        // 읽는 칸이 몸에서 안 바뀜
+                        for (uint32_t u = 0; ok && u < e.useCount; u++) {
+                            for (uint32_t k = t; ok && k <= j; k++) {
+                                ok = !overlaps(effects[k].def, e.uses[u]) && !overlaps(effects[k].clobber, e.uses[u]);
                             }
                         }
-                        if (!dead) { continue; }
-                        o = ScriptOp();
-                        effects[i] = OpEffect();
-                        effects[i].pure = true;
-                        step = true;
+                        if (!ok) { continue; }
+                        // 쓰는 칸: 몸에서 i 만 쓰고 t 에서 살아 있지 않으면 그대로
+                        bool direct = true;
+                        for (uint32_t s = e.def.at; direct && s < e.def.at + e.def.n; s++) { direct = !bitAt(in.data() + size_t(t) * words, s); }
+                        for (uint32_t k = t; direct && k <= j; k++) {
+                            direct = k == i || (!overlaps(effects[k].def, e.def) && !overlaps(effects[k].clobber, e.def));
+                        }
+                        if (!direct) {
+                            // 이름 바꾸기: 칸 하나 값이 i 뒤 같은 덩이 안에서 끝나야 함(읽는 자리를 모아 새 칸으로)
+                            if (e.def.n != 1 || f.frameSlots >= frame + FRESH || f.frameSlots >= 0xFFFF) { continue; }
+                            const uint32_t d = e.def.at;
+                            uint32_t at[16];
+                            uint8_t fields[16];
+                            uint32_t count = 0;
+                            bool ends = false;
+                            for (uint32_t k = i + 1; k <= j; k++) {
+                                if (target[k]) { break; }
+                                const OpEffect& ek = effects[k];
+                                const ScriptOp& ok2 = f.code[k];
+                                bool covered = false, other = false;
+                                for (uint32_t u = 0; u < ek.useCount; u++) {
+                                    const OpEffect::Range& r = ek.uses[u];
+                                    if (d >= r.at && d < r.at + r.n) {
+                                        covered = true;
+                                        if (r.n != 1) { other = true; }
+                                    }
+                                }
+                                uint8_t mask = 0;
+                                if ((ek.singles & 1) && ok2.a == d) { mask |= 1; }
+                                if ((ek.singles & 2) && ok2.b == d) { mask |= 2; }
+                                if ((ek.singles & 4) && ok2.c == d) { mask |= 4; }
+                                if (other || (covered && mask == 0) || (mask && count == 16)) { break; }
+                                if (mask) {
+                                    at[count] = k;
+                                    fields[count++] = mask;
+                                }
+                                const OpEffect::Range one{ d, 1 };
+                                if (overlaps(ek.def, one) || overlaps(ek.clobber, one) || !bitAt(liveOut.data() + size_t(k) * words, d)) {
+                                    ends = true;
+                                    break;
+                                }
+                                if (ek.jump || !ek.falls) { break; }
+                            }
+                            if (!ends) { continue; }
+                            const uint16_t fresh = uint16_t(f.frameSlots++);
+                            f.code[i].a = fresh;
+                            for (uint32_t c = 0; c < count; c++) {
+                                ScriptOp& u = f.code[at[c]];
+                                if (fields[c] & 1) { u.a = fresh; }
+                                if (fields[c] & 2) { u.b = fresh; }
+                                if (fields[c] & 4) { u.c = fresh; }
+                            }
+                        }
+                        // i 를 t 로: [t, i) 는 한 칸 뒤로. 점프는 옛 자리로 셈 — t 로 가는 몸 안 점프는 t + 1, 밖은 t, (t, i] 는 + 1
+                        for (uint32_t k = 0; k < n; k++) {
+                            const Op kop = Op(f.code[k].op);
+                            if (kop != Op::JMP && kop != Op::JT && kop != Op::JF) { continue; }
+                            const int32_t rel = int32_t(uint32_t(f.code[k].b) | (uint32_t(f.code[k].c) << 16));
+                            const int64_t tk = int64_t(k) + 1 + rel;
+                            if (tk < 0 || tk > int64_t(n)) { continue; }
+                            const bool inside = k >= t && k <= j;
+                            const int64_t nt = tk == int64_t(t) ? (inside ? t + 1 : t) : (tk > int64_t(t) && tk <= int64_t(i) ? tk + 1 : tk);
+                            const int64_t nk = k >= t && k < i ? k + 1 : k;
+                            const uint32_t nrel = uint32_t(int32_t(nt - (nk + 1)));
+                            f.code[k].b = uint16_t(nrel);
+                            f.code[k].c = uint16_t(nrel >> 16);
+                        }
+                        // 줄: pc 마다 줄로 펴서 같이 옮기고(옮긴 명령은 t 의 줄) 다시 묶음
+                        Array<uint32_t> lineAt;
+                        lineAt.resize(n);
+                        uint32_t li = 0, line = 0;
+                        for (uint32_t pc = 0; pc < n; pc++) {
+                            while (li < f.lines.size() && f.lines[li].pc <= pc) { line = f.lines[li++].line; }
+                            lineAt[pc] = line;
+                        }
+                        const ScriptOp movedOp = f.code[i];
+                        for (uint32_t k = i; k > t; k--) {
+                            f.code[k] = f.code[k - 1];
+                            lineAt[k] = lineAt[k - 1];
+                        }
+                        f.code[t] = movedOp;
+                        f.lines.clear();
+                        uint32_t prev = 0;
+                        for (uint32_t pc = 0; pc < n; pc++) {
+                            if (lineAt[pc] == prev) { continue; }
+                            ScriptModule::Line nl;
+                            nl.pc = pc;
+                            nl.line = lineAt[pc];
+                            f.lines.pushBack(nl);
+                            prev = lineAt[pc];
+                        }
+                        for (ScriptModule::Live& l : f.live) {
+                            if (l.begin > t && l.begin <= i) { l.begin++; }
+                            if (l.end > t && l.end <= i) { l.end++; }
+                        }
+                        moved = true;
+                        hoisted = true;
                     }
                 }
-                changed = changed || step;
+                if (!moved) { break; }
             }
-            if (!changed) { break; }
-            // 빈 명령 빼기: 새 자리 표(옛 pc → 그 자리나 뒤의 첫 남은 명령) — 점프·줄 표·파괴 표를 다시 매김
-            Array<uint32_t> map;
-            map.resize(size_t(n) + 1);
-            uint32_t kept = 0;
-            for (uint32_t i = 0; i < n; i++) {
-                map[i] = kept;
-                if (Op(f.code[i].op) != Op::NOP) { kept++; }
-            }
-            map[n] = kept;
-            Array<ScriptOp> code;
-            code.reserve(kept);
-            for (uint32_t i = 0; i < n; i++) {
-                ScriptOp o = f.code[i];
-                if (Op(o.op) == Op::NOP) { continue; }
-                if (Op(o.op) == Op::JMP || Op(o.op) == Op::JT || Op(o.op) == Op::JF) {
-                    const int32_t rel = int32_t(uint32_t(o.b) | (uint32_t(o.c) << 16));
-                    const int64_t t = int64_t(i) + 1 + rel;
-                    if (t >= 0 && t <= int64_t(n)) {
-                        const uint32_t nrel = uint32_t(int32_t(map[size_t(t)]) - int32_t(map[i] + 1));
-                        o.b = uint16_t(nrel);
-                        o.c = uint16_t(nrel >> 16);
-                    }
-                }
-                code.pushBack(o);
-            }
-            f.code = static_cast<Array<ScriptOp>&&>(code);
-            Array<ScriptModule::Line> lines;
-            for (const ScriptModule::Line& l : f.lines) {
-                ScriptModule::Line nl;
-                nl.pc = l.pc <= n ? map[l.pc] : kept;
-                nl.line = l.line;
-                if (nl.pc >= kept) { continue; }
-                // 같은 자리로 모이면 뒤 것(그 자리 명령의 줄)이 이김
-                if (lines.size() && lines.back().pc == nl.pc) { lines.back() = nl; }
-                else if (!lines.size() || lines.back().line != nl.line) { lines.pushBack(nl); }
-            }
-            f.lines = static_cast<Array<ScriptModule::Line>&&>(lines);
-            for (ScriptModule::Live& l : f.live) {
-                l.begin = l.begin <= n ? map[l.begin] : kept;
-                l.end = l.end <= n ? map[l.end] : kept;
-            }
+            if (!hoisted) { break; }
         }
     }
 

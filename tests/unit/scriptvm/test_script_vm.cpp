@@ -1963,6 +1963,119 @@ static void testOptimize() {
     setLogSink(prev, prevUser);
 }
 
+/// 루프 빼기(spec-57 JO2b) 꼴 — kind 0: 빼짐(파라미터 포인터 읽기·상수, 칸 다시 씀 → 새 칸), 1: 몸 안 쓰기, 2: 몸 안 부름,
+/// 3: 몸 안 값이 0번 도는 루프 뒤에 읽힘. 1~3 은 빼면 결과가 달라지는 꼴.
+static void buildHoistCase(int kind, bool optimize, ScriptModule* m, uint32_t* fnOut) {
+    B b;
+    const uint32_t file = b.file("hoist.yrs");
+    // inc(int32& x)
+    const uint32_t inc = b.function("hinc", file, 1, 3, B::VOID);
+    b.emit(inc, Op::LD_32, 1, 0, 0, 90);
+    b.emitImm(inc, Op::LOADI, 2, 1, 90);
+    b.emit(inc, Op::ADD_I32, 1, 1, 2, 90);
+    b.emit(inc, Op::ST_32, 0, 1, 0, 90);
+    b.emit(inc, Op::RET, 0, 0, 0, 90);
+    // lsum(int32* p, int32 n) — 칸 0 p, 1 n, 2 acc, 3 i, 4 cond, 5 임시
+    const uint32_t f = b.function("lsum", file, 2, 9, B::I32);
+    b.emitImm(f, Op::LOADI, 2, 0, 1);
+    b.emitImm(f, Op::LOADI, 3, 0, 1);
+    const uint32_t top = b.emit(f, Op::LT_I32, 4, 3, 1, 2);
+    const uint32_t jf = b.emitImm(f, Op::JF, 4, 0, 2);
+    if (kind == 1) { b.emit(f, Op::ST_32, 0, 2, 0, 3); }                     // p[0] = acc
+    if (kind == 2) {
+        b.emit(f, Op::PADD, 7, 0, 4, 3);
+        b.emit(f, Op::CALL, 7, uint16_t(inc), 0, 3);                       // ++p[1]
+    }
+    if (kind == 3) { b.emitImm(f, Op::LOADI, 2, 7, 3); }                     // acc = 7 (n == 0 이면 0 그대로)
+    else {
+        b.emit(f, Op::LD_32, 5, 0, kind == 1 ? 0 : 4, 4);                    // p[1](1 은 p[0])
+        b.emit(f, Op::ADD_I32, 2, 2, 5, 4);
+    }
+    b.emitImm(f, Op::LOADI, 5, 1, 5);
+    b.emit(f, Op::ADD_I32, 3, 3, 5, 5);
+    const uint32_t back = b.emitImm(f, Op::JMP, 0, 0, 6);
+    b.patchJump(f, back, top);
+    const uint32_t end = b.emit(f, Op::RET, 2, 0, 0, 7);
+    b.patchJump(f, jf, end);
+    if (optimize) { b.optimize(f); }
+    CHECK(build(b, m));
+    *fnOut = f;
+}
+
+static bool hasOps(const Array<uint8_t>& bytes, const ScriptOp* ops, uint32_t count) {
+    uint8_t pat[64];
+    for (uint32_t i = 0; i < count; i++) {
+        const uint16_t v[4] = { ops[i].op, ops[i].a, ops[i].b, ops[i].c };
+        for (uint32_t k = 0; k < 4; k++) {
+            pat[i * 8 + k * 2] = uint8_t(v[k]);
+            pat[i * 8 + k * 2 + 1] = uint8_t(v[k] >> 8);
+        }
+    }
+    const size_t len = size_t(count) * 8;
+    for (size_t at = 0; at + len <= bytes.size(); at++) {
+        if (std::memcmp(bytes.data() + at, pat, len) == 0) { return true; }
+    }
+    return false;
+}
+
+static void testHoist() {
+    std::printf("  hoist\n");
+    void* prevUser = nullptr;
+    const LogSink prev = setLogSink(quietSink, nullptr, &prevUser);
+    ScriptVm vm(16 * 1024);
+    for (int kind = 0; kind < 4; ++kind) {
+        ScriptModule plain, opt;
+        uint32_t fp = 0, fo = 0;
+        buildHoistCase(kind, false, &plain, &fp);
+        buildHoistCase(kind, true, &opt, &fo);
+        if (kind == 0) {
+            // 루프 앞: LD_32 새 칸(9) ← p[1], LOADI 5 ← 1 — 그다음 머리 LT
+            Array<uint8_t> bytes;
+            CHECK(opt.save(&bytes));
+            ScriptOp want[3];
+            want[0].op = uint16_t(Op::LD_32); want[0].a = 9; want[0].b = 0; want[0].c = 4;
+            want[1].op = uint16_t(Op::LOADI); want[1].a = 5; want[1].b = 1; want[1].c = 0;
+            want[2].op = uint16_t(Op::LT_I32); want[2].a = 4; want[2].b = 3; want[2].c = 1;
+            CHECK(hasOps(bytes, want, 3));
+        }
+        for (int32_t n = 0; n <= 12; ++n) {
+            int32_t cellsP[2] = { 3, 5 }, cellsO[2] = { 3, 5 };
+            uint64_t argsP[2] = {}, argsO[2] = {};
+            int32_t* pp = cellsP;
+            int32_t* po = cellsO;
+            std::memcpy(&argsP[0], &pp, sizeof(pp));
+            std::memcpy(&argsO[0], &po, sizeof(po));
+            argsP[1] = uint32_t(n);
+            argsO[1] = uint32_t(n);
+            int32_t rp = -1, ro = -2;
+            CHECK(vm.call(plain, fp, argsP, 16, &rp, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            const uint64_t stepsP = vm.lastSteps();
+            CHECK(vm.call(opt, fo, argsO, 16, &ro, ScriptLimits{}, nullptr) == ScriptStatus::OK);
+            CHECK(ro == rp && vm.lastSteps() == stepsP);
+            CHECK(cellsO[0] == cellsP[0] && cellsO[1] == cellsP[1]);
+            if (kind == 0) { CHECK(rp == 5 * n); }
+            if (kind == 3) { CHECK(rp == (n ? 7 : 0)); }
+        }
+        // 단계 상한: 같은 자리(뒤로 가는 점프 줄 6, 부름 꼴은 부름 줄 3)·같은 보고
+        int32_t cells[2] = { 3, 5 };
+        int32_t* pc = cells;
+        uint64_t args[2] = {};
+        std::memcpy(&args[0], &pc, sizeof(pc));
+        args[1] = 100;
+        ScriptLimits lim;
+        lim.steps = 4;
+        int32_t r = 0;
+        CHECK(vm.call(plain, fp, args, 16, &r, lim, nullptr) == ScriptStatus::STEP_LIMIT);
+        const String reportP = vm.lastReport().clone();
+        cells[0] = 3;
+        cells[1] = 5;
+        CHECK(vm.call(opt, fo, args, 16, &r, lim, nullptr) == ScriptStatus::STEP_LIMIT);
+        CHECK(contains(reportP, kind == 2 ? "at lsum (hoist.yrs:3)" : "at lsum (hoist.yrs:6)"));   // 2 는 부름도 단계
+        CHECK(vm.lastReport() == reportP.view());
+    }
+    setLogSink(prev, prevUser);
+}
+
 int main() {
     std::printf("unit/scriptvm\n");
     testIntSemantics();
@@ -1979,6 +2092,7 @@ int main() {
     testNative();
     testParts();
     testOptimize();
+    testHoist();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

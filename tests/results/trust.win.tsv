@@ -190,6 +190,15 @@ unit/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← s
 unit/inputbehavior	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 GENERIC_UPDATE ← src/core/yr_generic_update.cpp 외 4
 unit/debugparam	deferred	16b908c65031	2357f78c4407	2026-12-15	af0435696bdd+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 af0435696bdd+)
 unit/updateprofile	deferred	f7c8cb849c39	9d45a7cbea2b	2026-12-19	70c26ec0a9f6+	BUILD 변경 ← samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/platformer/sources.cmake (유예 커밋 70c26ec0a9f6+)
+unit/softmanager	trusted	488d9e3a59bb	4d615b904ec0+	2026-12-20	-	닿는 노드 안 바뀜
+unit/scriptvm	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
+unit/scriptc	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
+unit/scriptapi	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPT_VM ← src/script/yr_script_vm.cpp 외 4
+unit/scriptunit	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
+unit/scriptdiff	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
+unit/scriptjail	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
+unit/scriptfuzz	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
+unit/scriptperf	ran	a45987701a5f	318b82ecb8ed+	2026-12-20	-	이 트리에서 돎
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
@@ -197,7 +206,7 @@ tool/hot_reload	stale	421f74fa6847	99c7c67b8dc7	2026-12-20	-	노드 SCRIPT_VM �
 tool/cli_mcp	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_VM ← src/script/yr_script_vm.cpp 외 1
 tool/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_VM ← src/script/yr_script_vm.cpp 외 1
 tool/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_VM ← src/script/yr_script_vm.cpp 외 1
-tool/export	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_UNIT ← src/script/yr_script_runtime.cpp 외 3
+tool/export	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 SCRIPT_COMPILER ← src/script/yr_script_compiler.cpp 외 4
 tool/dynamic	excluded	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	기본 제외(manual)
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
