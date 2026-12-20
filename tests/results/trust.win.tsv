@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=eb1c840cc78e547aebe3a02556ac1d50b23c231d	commit=1fcdc8b081c27e666e4539bcd2886d2884d1ce76
-# dirty=0	date=2026-12-20T09:23:12
+# testrec_trust=1	platform=win	tree=421f74fa684736b6ceaf90baebe34469fb602578	commit=99c7c67b8dc77fbba35b2e4f13de310a4804e9fb
+# dirty=0	date=2026-12-20T09:28:33
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 10
 gpu/shadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
@@ -123,7 +123,7 @@ gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은
 gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	구조에 안 붙은 시험
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/stage	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 15
-gpu/stage2d	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
+gpu/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	감사: 구조는 믿음, 커버리지는 닿음 — A 없음
 gpu/stage2dfx	stale	f1d77e25d3f4	5e4f15319c94+	2026-12-15	-	suite 줄 바뀜
 gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 18
 gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
@@ -151,9 +151,9 @@ unit/timeline	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 GENERIC_UPDAT
 unit/debugalert	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 MATH ← src/math/yr_math.h 외 3
 unit/framestats	deferred	4fc4a3f68031	ca6953d925da+	2026-12-09	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
-unit/journal	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
+unit/journal	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
 unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 APP ← src/core/yr_app.cpp 외 20
-unit/export	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
+unit/export	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
 unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 5
 unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 6
 unit/sharedptr	deferred	f36de6c539cd	e1788499d73e	2026-12-05	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
@@ -191,7 +191,7 @@ unit/softmanager	deferred	296307c64542	c0525a65729e	2026-12-19	08faed20cba4	BUIL
 unit/scriptvm	deferred	296307c64542	c0525a65729e	2026-12-19	08faed20cba4	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 08faed20cba4)
 unit/scriptc	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 SCRIPT_FRONT ← src/script/yr_script_check.cpp 외 4
 unit/scriptapi	stale	296307c64542	c0525a65729e	2026-12-19	-	노드 STAGE_SCENE ← src/scene/yr_stage_scene.cpp 외 3
-unit/scriptunit	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
+unit/scriptunit	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
 unit/scriptdiff	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD 변경 ← cmake/YrApp.cmake cmake/YrScripting.cmake src/script/sources.cmake (유예 커밋 0124e22d777c)
 unit/scriptjail	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD 변경 ← cmake/YrApp.cmake cmake/YrScripting.cmake src/script/sources.cmake (유예 커밋 0124e22d777c)
 unit/scriptfuzz	stale	f1f3d3ce8745	0f648e797c56	2026-12-19	-	감사: 구조는 믿음, 커버리지는 닿음 — src/scene/yr_stage_scene.h 바뀜
@@ -199,12 +199,12 @@ unit/scriptperf	deferred	83318e1ef1f3	0db6e69e8a8f	2026-12-19	0124e22d777c	BUILD
 unit/vectrace	deferred	63908adfbb86	784508c38ed4+	2026-12-06	ca6953d925da+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ca6953d925da+)
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 11
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
-tool/hot_reload	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
-tool/cli_mcp	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
-tool/stage2d	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
-tool/journal	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
-tool/export	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
-tool/dynamic	ran	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	이 트리에서 돎
+tool/hot_reload	ran	421f74fa6847	99c7c67b8dc7	2026-12-20	-	이 트리에서 돎
+tool/cli_mcp	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
+tool/stage2d	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
+tool/journal	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
+tool/export	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
+tool/dynamic	trusted	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	닿는 노드 안 바뀜
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
