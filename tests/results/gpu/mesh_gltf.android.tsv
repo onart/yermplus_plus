@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/mesh_gltf	platform=android	config=Debug
 # size=640x360	frames=10	tol=8	depth_tol=1e-06
-# allow=0	suite=4e867f9af121	own=37adb1c8f3e5	tree=227eb51f2aa38b3981317cf8751505c94ec2f22c
-# commit=7a32882246f34588bea1b357e30fb86b9678a91a	dirty=0	device=SM_S918N	driver=adreno
-# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-22T18:59:49	build_s=msvc_vulkan:11,apk:287	mut=-
+# allow=0	suite=4e867f9af121	own=37adb1c8f3e5	tree=5797d072fe270ece67c13e018de3dce0a756d50c
+# commit=9b5d5a47665dd33a909479202fa51302e7f9a942	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-22T19:37:16	build_s=msvc_vulkan:13,apk:14	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	mesh_gltf_vulkan_f10	pass	0,0	631,622	0	same	4560bed065bc0848	vulkan:within	6	0	new	227eb51f2aa3	7a32882246f3	2026-12-22
-gles3	mesh_gltf_opengles3_f10	pass	0,0	260,259	0	same	4560bed065bc0848	vulkan:within	6	0	new	227eb51f2aa3	7a32882246f3	2026-12-22
+vulkan	mesh_gltf_vulkan_f10	pass	0,0	2634,2703	0	same	4560bed065bc0848	vulkan:within	6	0	same	5797d072fe27	9b5d5a47665d+	2026-12-22
+gles3	mesh_gltf_opengles3_f10	pass	0,0	1007,1008	0	same	4560bed065bc0848	vulkan:within	6	0	same	5797d072fe27	9b5d5a47665d+	2026-12-22

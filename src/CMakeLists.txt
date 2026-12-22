@@ -81,6 +81,10 @@ set_property(SOURCE ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} APPEND PROPERTY COMPI
 yr_apply_simd_flags(${YR_CORE_SOURCES})
 # 스크립트 해석 쪽(VM·엔진 API 표)은 구운 몸체와 같게 a*b+c 를 합치지 않음(cmake/YrScripting.cmake, spec-51 JR6e).
 yr_script_fp_strict(${_script_sources})
+# glTF 런타임 굽기도 도구(tools/yr_gltf)와 같은 바이트를 내야 하므로 a*b+c 를 합치지 않음(gpu/gltfimport — meshoptimizer·mikktspace 는 cmake/YrExternals.cmake).
+if(YERM_GLTF_IMPORT)
+    yr_script_fp_strict(${CMAKE_CURRENT_SOURCE_DIR}/scene/yr_gltf_import.cpp)
+endif()
 
 # ------------------------------------------------------------------ 플랫폼별 링크
 if(YR_PLATFORM STREQUAL "web")
