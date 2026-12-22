@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/animmodel	platform=android	config=Debug
+# size=640x360	frames=1,15,30,45	tol=8	depth_tol=1e-06
+# allow=240	suite=730945eb9198	own=2637536667c0	tree=2e364ac64b1beac8d08d7b8a00a1a988b96c375e
+# commit=7a32882246f34588bea1b357e30fb86b9678a91a	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-22T19:01:45	build_s=msvc_vulkan:0,apk:4	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	animmodel_vulkan_f1	pass	0,0	833,833	0	same	9f978204a9a0e15a	vulkan:allowed	33	161	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+vulkan	animmodel_vulkan_f15	pass	0,0	833,833	0	same	878c37bd229fb4a8	vulkan:allowed	25	120	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+vulkan	animmodel_vulkan_f30	pass	0,0	833,833	0	same	2ed64ffc7ca7f200	vulkan:allowed	53	80	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+vulkan	animmodel_vulkan_f45	pass	0,0	833,833	0	same	e0499f5f37029217	vulkan:allowed	61	144	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+gles3	animmodel_opengles3_f1	pass	0,0	704,718	0	same	8dc10c163b8e09f9	vulkan:allowed	33	162	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+gles3	animmodel_opengles3_f15	pass	0,0	704,718	0	same	8418e1d1d1430c16	vulkan:allowed	25	121	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+gles3	animmodel_opengles3_f30	pass	0,0	704,718	0	same	9fd8bf8695e58744	vulkan:allowed	53	80	same	2e364ac64b1b	7a32882246f3+	2026-12-22
+gles3	animmodel_opengles3_f45	pass	0,0	704,718	0	same	309784a9c2d0f2ed	vulkan:allowed	61	144	same	2e364ac64b1b	7a32882246f3+	2026-12-22
