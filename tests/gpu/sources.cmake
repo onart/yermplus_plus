@@ -90,6 +90,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_physics2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics2dreplay.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics3d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_physics3dreplay.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_subpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiperf.cpp

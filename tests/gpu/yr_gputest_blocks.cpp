@@ -39,6 +39,7 @@ namespace yr {
 #endif
 #if defined(YR_PHYSICS3D)
     GpuTestBlock* createPhysics3DBlock();
+    GpuTestBlock* createPhysics3DReplayBlock();
 #endif
     GpuTestBlock* createStage2DFxBlock();
     GpuTestBlock* createScriptBlock();
@@ -234,6 +235,7 @@ namespace yr {
 #endif
 #if defined(YR_PHYSICS3D)
         { "physics3d", "PJ2 3D physics debug draw (DebugDraw3D: faces, bounds, contact manifolds) after 150 steps: stage file of RigidBody3D + the five colliders + a compound body vs the same scene built with the Jolt API directly, halves byte-identical", createPhysics3DBlock },
+        { "physics3dreplay", "PJ5 3D room sample (samples/room3d) driven by its demo input script through real pollEvents and recorded, then replayed into a fresh game with the recorded dt: pose hash equal every frame (CPU check)", createPhysics3DReplayBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },

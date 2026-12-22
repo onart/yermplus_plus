@@ -432,7 +432,7 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP PLATFORMER_APP APP_ENTRY STORAGE
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB VECTRACE_APP LINEWARP_APP WAITCLOCK_APP PLATFORMER_APP ROOM3D_APP APP_ENTRY STORAGE
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
   work  CORE C ST PH
 
@@ -1288,7 +1288,7 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake samples/platformer/sources.cmake samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake samples/platformer/sources.cmake samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/room3d/sources.cmake samples/room3d/room3d.cmake samples/room3d/room3d_pack.cmake
   work  CORE BE WS EL SM JR PH
 
 node WEB_SHELL
@@ -1390,6 +1390,15 @@ node PLATFORMER_APP
   file  samples/platformer/*.h samples/platformer/*.cpp samples/platformer/assets/*
   test  gpu/physics2dreplay
   work  PH
+
+node ROOM3D_APP
+  what  3D 방 견본(spec-59 PJ5 — samples/room3d): 장 파일의 방(계단·경사로·한 방향 발판·오르내리는 키네마틱 발판·상자·센서 구역)을 CharacterController3D 로
+  what  걷고 뛰고 내려감(passThrough), Lit forward 그림 위에 디버그 그리기. 보기 각본(--script)·녹화·재생(--record·--replay)으로 자세 해시 맞대기.
+  what  게임 몸통 r3_game 은 GPU 시험 블록 physics3dreplay 도 씀. 애셋은 EMBED 팩 room3d(장·글 머티리얼)
+  needs APP CONTEXT WINDOW GFX UPDATE SCENE LIT STAGE STAGE_SCENE PHYSICS_WORLD3D DEBUG_DRAW3D JOLT ASSET_MANAGER FILE INPUT_REPLAY MATH TRANSFORM OWNERSHIP CONTAINERS LOG PACK_TOOL
+  file  samples/room3d/*.h samples/room3d/*.cpp samples/room3d/assets/**
+  test  gpu/physics3dreplay
+  work  PJ
 
 node GPULOCK
   what  GPU 시험 잠금 감싸개(yr_gpulock)

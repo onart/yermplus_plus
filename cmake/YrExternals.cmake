@@ -189,7 +189,8 @@ endif()
 #   결정성: CROSS_PLATFORM_DETERMINISTIC 켬(spec-59 축 10 — FMA 끔, clang 은 원본이 -ffp-contract=off).
 #   SIMD: x64 SSE4.2 기준(AVX·AVX2·F16C·LZCNT·TZCNT·FMA 끔, spec-59 축 1). arm64 NEON, 웹 wasm SIMD(YERM_WEB_SIMD 끄면 스칼라).
 #     MSVC + Ninja 면 원본이 CMAKE_VS_PLATFORM_NAME 을 못 보아 SSE4 정의를 안 내므로 PUBLIC 정의로 같게 맞춥니다(MSVC 는 /arch 없이 SSE4 intrinsic).
-#   배정밀도 끔, 예외·RTTI 끔(원본 기본), 단언은 원본 기본(Debug 에만 JPH_DEBUG), 경고를 오류로 보기 끔, IPO 끔,
+#   배정밀도 끔, 예외 끔(원본 기본), RTTI 켬(엔진과 같게 — 엔진이 Jolt 클래스를 상속해, 끄면 clang 계열(웹·android)에서 부모 typeinfo 가 없어 링크 안 됨),
+#   단언은 원본 기본(Debug 에만 JPH_DEBUG), 경고를 오류로 보기 끔, IPO 끔,
 #   GPU 연산(헤어 — DX12·VK·MTL·CPU compute) 끔, 설치 타깃 끔, MSVC 런타임은 엔진 것을 따름(CMAKE_MSVC_RUNTIME_LIBRARY).
 #   Jolt 프로파일러·ObjectStream(직렬화) 끔, 디버그 렌더러는 모든 구성에 켬(spec-59 축 11 — DebugDraw3D 로 넘김, 맥락 함수로 켜고 끔).
 #   ObjectLayer 64 비트(ObjectLayerPairFilterMask: category 32 + mask 32, spec-59 축 4 — 2D 와 같은 uint32 category·mask).
@@ -215,7 +216,7 @@ function(_yr_add_jolt)
         set(USE_WASM_SIMD OFF)
     endif()
     set(CPP_EXCEPTIONS_ENABLED OFF)
-    set(CPP_RTTI_ENABLED OFF)
+    set(CPP_RTTI_ENABLED ON)
     set(ENABLE_ALL_WARNINGS OFF)
     set(INTERPROCEDURAL_OPTIMIZATION OFF)
     set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF)
@@ -234,6 +235,10 @@ function(_yr_add_jolt)
     endif()
     if(MSVC)
         target_compile_options(Jolt PRIVATE /utf-8)
+    endif()
+    if(YR_PLATFORM STREQUAL "web")
+        # 스텝이 emscripten 기본 스택(64 KB)을 넘침. 원본의 웹 시험·예제와 같은 1 MB. Jolt 를 링크하는 앱에만 붙음.
+        target_link_options(Jolt INTERFACE "SHELL:-s STACK_SIZE=1048576")
     endif()
     set_target_properties(Jolt PROPERTIES FOLDER "externals")
 endfunction()

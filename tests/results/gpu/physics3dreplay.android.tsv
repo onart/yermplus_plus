@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/physics3dreplay	platform=android	config=Debug
+# size=640x360	frames=2200	tol=0	depth_tol=1e-06
+# allow=0	suite=95d8b0fa3dfe	own=e3cae2a740fe	tree=0e38c807c9e4e1d019723dda527f9010c0e27933
+# commit=508d3927493cdd022f93d6fb06a91e1a985754e7	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-22T20:57:55	build_s=msvc_vulkan:0,apk:3	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	physics3dreplay_vulkan_f2200	pass	0,0	3171,3009	0	same	b90a2266d925cb77	vulkan:same	0	0	same	0e38c807c9e4	508d3927493c+	2026-12-22
+gles3	physics3dreplay_opengles3_f2200	pass	0,0	2907,2452	0	same	b90a2266d925cb77	vulkan:same	0	0	same	0e38c807c9e4	508d3927493c+	2026-12-22

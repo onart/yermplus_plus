@@ -20,6 +20,8 @@
 #include "../../samples/waitclock/wc_app.h"     // 대기 루프 견본 시계 yerm_waitclock_<b>·_busy_<b> 만(samples/waitclock/waitclock.cmake, spec-49)
 #elif defined(YR_PLATFORMER)
 #include "../../samples/platformer/pf_app.h"    // 플랫포머 견본 yerm_platformer_<b> 만(samples/platformer/platformer.cmake, spec-52 PH5)
+#elif defined(YR_ROOM3D)
+#include "../../samples/room3d/r3_app.h"        // 3D 방 견본 yerm_room3d_<b> 만(samples/room3d/room3d.cmake, spec-59 PJ5)
 #elif defined(YR_APP)
 #include "yr_app_entry.h"                         // 바깥 앱(앱 리포의 yr_add_app, cmake/YrApp.cmake, spec-50 SM) 만
 #endif
@@ -49,6 +51,8 @@ namespace yr {
         const WindowCreationOptions options = wc::WaitClockApp::windowOptions(argc, argv);  // 대기 루프 견본 시계(spec-49)
 #elif defined(YR_PLATFORMER)
         const WindowCreationOptions options = pf::PlatformerApp::windowOptions(argc, argv);  // 플랫포머 견본(spec-52 PH5)
+#elif defined(YR_ROOM3D)
+        const WindowCreationOptions options = r3::Room3DApp::windowOptions(argc, argv);  // 3D 방 견본(spec-59 PJ5)
 #elif defined(YR_APP)
         const WindowCreationOptions options = app::windowOptions(argc, argv);  // 바깥 앱(spec-50 SM)
 #else
@@ -99,6 +103,8 @@ namespace yr {
         wc::WaitClockApp::start(argc, argv);
 #elif defined(YR_PLATFORMER)
         pf::PlatformerApp::start(argc, argv);
+#elif defined(YR_ROOM3D)
+        r3::Room3DApp::start(argc, argv);
 #elif defined(YR_APP)
         app::start(argc, argv);
 #endif
@@ -124,6 +130,8 @@ namespace yr {
         return wc::WaitClockApp::exitCode();
 #elif defined(YR_PLATFORMER)
         return pf::PlatformerApp::exitCode();
+#elif defined(YR_ROOM3D)
+        return r3::Room3DApp::exitCode();
 #elif defined(YR_APP)
         return app::exitCode();
 #else

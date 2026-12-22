@@ -10,6 +10,7 @@
 /android/app/build-vectrace/
 /android/app/build-linewarp/
 /android/app/build-platformer/
+/android/app/build-room3d/
 /.vs/
 /.vscode/
 CMakeUserPresets.json
