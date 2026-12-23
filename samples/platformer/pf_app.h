@@ -5,6 +5,7 @@
 // 게임은 pf_game.h. 타일을 그리고 그 위에 물리 디버그 그리기(모양·접점, G 키로 켜고 끔)를 얹습니다.
 //
 // 명령줄: [--size WxH] [--hidden] [--frames N] [--script] [--record FILE | --replay FILE]
+//   웹은 URL 쿼리 ?yr_args=... , android 는 인텐트 extra yr_args(공백으로 자름).
 //   --frames N     N 프레임 뒤 닫음.
 //   --script       보기 각본(buildDemoScript)을 합성 입력으로 넣음(실제 입력은 막음). 끝나면 닫음.
 //   --record FILE  창에 들어간 입력(실제·합성)을 녹화하고 프레임마다 자세 해시를 남겨, 닫을 때 FILE 에 씀(PC 만).

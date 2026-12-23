@@ -17,6 +17,16 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// 웹 인자: 명령줄이 없으므로 URL 쿼리 ?yr_args=... 하나를 공백으로 잘라 씁니다(라이팅 실험장·gputest 와 같은 꼴).
+EM_JS_DEPS(yr_platformer, "$stringToNewUTF8");
+EM_JS(char*, yr_platformer_query_args, (), {
+    const v = new URLSearchParams(location.search).get('yr_args');
+    return v === null ? 0 : stringToNewUTF8(v);
+});
+#endif
+
 namespace yr::pf {
     namespace {
         enum class Mode { PLAY, RECORD, REPLAY };
@@ -104,13 +114,28 @@ namespace yr::pf {
                 if (gMode == Mode::RECORD) { w.startInputRecording(&recording); }
                 if (gScript) { feeder.play(); }
                 if (gMode == Mode::REPLAY) { replay.play(); }
-                frameJob = makeUnique<Frame>(this);
+                ready = true;
                 return true;
             }
 
+            /// 만들기. WebGPU 는 장치가 비동기로 와 아직이면 프레임마다 다시 봄(onFrame).
+            void begin() {
+                if (!frameJob) { frameJob = makeUnique<Frame>(this); }
+                if (!Graphics::isDeviceReady()) { return; }
+                if (!create()) {
+                    failed = true;
+                    gExit = 1;
+                    Window::getMainWindow().close();
+                }
+            }
+
             void onFrame(Duration realDt) {
+                if (failed || finished) { return; }
+                if (!ready) { begin(); return; }
                 Window& w = Window::getMainWindow();
                 uint64_t dt = uint64_t(realDt.nanoseconds());
+                // 각본은 제 프레임 시간(1/60 초)으로: 실제 시간이면 끊긴 프레임에서 스텝이 잘려 입력과 어긋남(실행마다 길이 달라짐)
+                if (gScript && frames < script.frameDts.size()) { dt = script.frameDts[frames]; }
                 if (gMode == Mode::REPLAY) {
                     if (frames >= recorded.frameDts.size()) { return; }
                     dt = recorded.frameDts[frames];
@@ -133,6 +158,7 @@ namespace yr::pf {
                 const bool scriptDone = gScript && feeder.finished();
                 const bool replayDone = gMode == Mode::REPLAY && frames >= recorded.frameDts.size();
                 if (scriptDone || replayDone || (gFrames > 0 && int64_t(frames) >= gFrames)) {
+                    finish();
                     w.close();
                 }
             }
@@ -220,6 +246,8 @@ namespace yr::pf {
             Array<uint64_t> expected;
             uint32_t matched = 0;
             int64_t firstDiff = -1;
+            bool ready = false;    // create 가 끝남
+            bool failed = false;
         };
 
         void Frame::update(Duration dt) { app->onFrame(dt); }
@@ -237,6 +265,25 @@ namespace yr::pf {
     }
 
     WindowCreationOptions PlatformerApp::windowOptions(int argc, char** argv) {
+#ifdef __EMSCRIPTEN__
+        Array<String> words{ "yerm_platformer" };
+        if (char* query = yr_platformer_query_args()) {
+            const String q = query;
+            std::free(query);
+            size_t i = 0;
+            while (i < q.size()) {
+                while (i < q.size() && q[i] == ' ') { ++i; }
+                size_t j = i;
+                while (j < q.size() && q[j] != ' ') { ++j; }
+                if (j > i) { words.pushBack(q.substr(i, j - i)); }
+                i = j;
+            }
+        }
+        Array<char*> av;
+        for (String& w : words) { av.pushBack(&w[0]); }
+        argc = int(av.size());
+        argv = av.data();
+#endif
         for (int i = 1; i < argc; ++i) {
             if (!std::strcmp(argv[i], "--size") && i + 1 < argc) {
                 if (!parseSize(argv[++i], &gWidth, &gHeight)) { YR_LOG("[platformer] bad --size\n"); gExit = 1; }
@@ -266,11 +313,7 @@ namespace yr::pf {
     void PlatformerApp::start(int argc, char** argv) {
         (void)argc; (void)argv;
         if (gExit != 0) { Window::getMainWindow().close(); return; }
-        PlatformerMain* app = new PlatformerMain();
-        if (!app->create()) {
-            gExit = 1;
-            Window::getMainWindow().close();
-        }
+        (new PlatformerMain())->begin();   // 종료 콜백에서 스스로 지움
     }
 
     int PlatformerApp::exitCode() { return gExit; }
