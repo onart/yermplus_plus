@@ -57,6 +57,7 @@ namespace yr::r3 {
         constexpr uint64_t LIFT_BASE = 9;   // 발판 가운데 바닥 높이(1/60 m 단위, 0.15 m). 높이는 정수 / 60 — 반올림 한 번이라 FMA 로 합치는 arm64 에서도 비트가 같음
         constexpr uint32_t PLAYER_CATEGORY = 2;  // 캐릭터(장의 category) — 발밑 질의에서 뺌
         constexpr float CAMERA_BACK = 6.0f, CAMERA_UP = 3.0f;
+        constexpr float CAMERA_LIMIT = 14.4f;    // 카메라 x·z 는 벽(±15) 안쪽 — 벽을 등지면(시작 자리 포함) 벽 밖에서 벽만 보임
         constexpr float CAMERA_PITCH = 0.32175055f;   // atan(2 / 6): 발 위 1 m 를 봄
 
         /// 여덟 방향(45° 단위, 0 = +Z)의 앞 벡터 x·z. 오른쪽은 (z, −x)(왼손 Y-up).
@@ -274,7 +275,9 @@ namespace yr::r3 {
         Transform3D<>* t = cameraTransform();
         const vec3 p = playerPosition();
         const float fx = HEADING_X[heading_], fz = HEADING_Z[heading_];
-        t->setLocalPosition(vec3(p.x - fx * CAMERA_BACK, p.y + CAMERA_UP, p.z - fz * CAMERA_BACK));
+        const float x = p.x - fx * CAMERA_BACK, z = p.z - fz * CAMERA_BACK;
+        t->setLocalPosition(vec3(x < -CAMERA_LIMIT ? -CAMERA_LIMIT : x > CAMERA_LIMIT ? CAMERA_LIMIT : x, p.y + CAMERA_UP,
+                                 z < -CAMERA_LIMIT ? -CAMERA_LIMIT : z > CAMERA_LIMIT ? CAMERA_LIMIT : z));
         t->setLocalRotation(quat::rotation(vec3(0, 1, 0), float(heading_) * 0.78539816f) * quat::rotation(vec3(1, 0, 0), CAMERA_PITCH));
     }
 
