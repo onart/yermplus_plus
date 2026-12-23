@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/physics3dreplay	platform=web	config=Debug
 # size=640x360	frames=2200	tol=0	depth_tol=1e-06
-# allow=0	suite=95d8b0fa3dfe	own=e3cae2a740fe	tree=0e38c807c9e4e1d019723dda527f9010c0e27933
-# commit=508d3927493cdd022f93d6fb06a91e1a985754e7	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-22T21:00:43	build_s=msvc_vulkan:0,web_webgl:0,web_webgpu:0	mut=-
+# allow=0	suite=95d8b0fa3dfe	own=e3cae2a740fe	tree=a2336ce98aa851d2f1bbf45fc56736847f77b623
+# commit=8be9598e1fe1d705858f99dc21ecf7e1d4ffc855	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-24T08:30:12	build_s=msvc_vulkan:0,web_webgl:7,web_webgpu:6	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	physics3dreplay_webgl_f2200	pass	0,0	37084,37046	1	same	b90a2266d925cb77	vulkan:same	0	0	same	0e38c807c9e4	508d3927493c+	2026-12-22
-webgpu	physics3dreplay_webgpu_f2200	pass	0,0	37595,37612	1	same	b90a2266d925cb77	vulkan:same	0	0	same	0e38c807c9e4	508d3927493c+	2026-12-22
+webgl	physics3dreplay_webgl_f2200	pass	0,0	37062,37061	1	same	b90a2266d925cb77	vulkan:same	0	0	same	a2336ce98aa8	8be9598e1fe1	2026-12-24
+webgpu	physics3dreplay_webgpu_f2200	pass	0,0	37588,37604	1	same	b90a2266d925cb77	vulkan:same	0	0	same	a2336ce98aa8	8be9598e1fe1	2026-12-24
