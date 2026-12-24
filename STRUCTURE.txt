@@ -403,7 +403,7 @@ node WINDOW
   work  CORE Y SA IG WS EL
 
 node AUDIO
-  what  오디오 장치·믹서·재생(miniaudio)
+  what  오디오 장치·믹서·재생(miniaudio — 빌드 옵션 YERM_AUDIO)
   needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS ALGORITHM MUTEX
   file  src/audio/yr_audio.h src/audio/yr_audio.cpp
   test  gpu/pcmstream  # PcmStream 만(E2) — Voice·STREAM 은 손 청취만 했음

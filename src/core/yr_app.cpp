@@ -5,7 +5,9 @@
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
 #include "../platform/yr_storage.h"
+#if defined(YR_AUDIO)   // 빌드 옵션 YERM_AUDIO
 #include "../audio/yr_audio.h"
+#endif
 #include "yr_update.h"
 #include "yr_generic_update.h"
 #include "yr_map.h"
@@ -100,10 +102,12 @@ namespace yr {
         }
         mainWindowHolder = holder.release();
 
+#if defined(YR_AUDIO)
         AudioConfig audioConfig{};
         if(!Audio::init(audioConfig)) {   // 소리가 없어도 앱은 돕니다
             LOGWITH("Audio is disabled");
         }
+#endif
 
         // init codes
         _frameStartTime = TimePoint::now();
@@ -180,7 +184,9 @@ namespace yr {
             }
             finalizers.clear();
             ManagerManager::finalize();   // Updatee(Ticker, 수거·트림 패스)를 내리므로 Updator 보다 먼저
+#if defined(YR_AUDIO)
             Audio::free();
+#endif
             Graphics::free();             // 컴포넌트가 쥔 그래픽스 자원이 정리된 뒤, 창 파괴 전
             detail::unloadGpuProfileModule();
             Updator::finalize();
@@ -189,7 +195,9 @@ namespace yr {
             return true;
         }
 
+#if defined(YR_AUDIO)
         Audio::collect();
+#endif
         Updator::update(_frameDeltaTime, _idleCredit);
         _tickEndTime = TimePoint::now();
 #if YR_UPDATE_PROFILE

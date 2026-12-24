@@ -85,6 +85,9 @@ option(YERM_PHYSICS3D "3D 물리 모듈(spec-59 PJ)과 Jolt 를 짓습니다." O
 # 텍스처 압축 변환 모듈(spec-61 Z, basisu). OFF 면 basisu 를 짓지도 링크하지도 않습니다. 압축하지 않은(encode = none) KTX2 와 raw 글꼴은
 # 그대로 읽고, UASTC·ETC1S 텍스처(Ktx2File::open)와 BASIS 페이지 글꼴(Font::create)은 NOT_BUILT 로 거절합니다.
 option(YERM_TEXTURE_TRANSCODE "텍스처 압축 변환 모듈(UASTC·ETC1S 텍스처와 압축 글꼴 페이지)과 basisu 를 짓습니다." ON)
+# 오디오 모듈(spec-61 Z, src/audio)과 miniaudio·stb_vorbis. OFF 면 짓지도 링크하지도 않고 오디오 장치를 열지 않습니다.
+# 끈 판에서 Audio·Sound·Voice·PcmStream 을 부르는 코드는 링크되지 않습니다(나눠 쓰려면 코드 정의 YR_AUDIO).
+option(YERM_AUDIO "오디오 모듈(src/audio)과 miniaudio·stb_vorbis 를 짓습니다." ON)
 
 include(YrPlatform)
 include(YrExternals)

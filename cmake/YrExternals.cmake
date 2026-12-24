@@ -26,11 +26,12 @@ if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
     add_library(yr::glad ALIAS yr_glad)
 endif()
 
-# ---------------------------------------------------------------- miniaudio + stb_vorbis (전 플랫폼)
+# ---------------------------------------------------------------- miniaudio + stb_vorbis (전 플랫폼, YERM_AUDIO)
 # 구현부는 miniaudio_impl.c 하나에 모읍니다. stb_vorbis 는 miniaudio 의 ogg 디코더로도 쓰이고,
 # 우리 쪽에서 직접 부를 때는 STB_VORBIS_HEADER_ONLY 로 <stb/stb_vorbis.c> 를 넣습니다.
 # 설정 매크로는 miniaudio.h 를 넣는 모든 곳에서 같아야 하므로 PUBLIC 입니다.
 #   MA_NO_ENGINE, MA_NO_RESOURCE_MANAGER  노드 그래프를 우리가 직접 돌리므로 엔진은 쓰지 않음
+if(YERM_AUDIO)
 add_library(yr_miniaudio STATIC ${YR_EXTERNALS_DIR}/miniaudio/miniaudio_impl.c)
 target_include_directories(yr_miniaudio PUBLIC ${YR_EXTERNALS_DIR})
 target_compile_definitions(yr_miniaudio PUBLIC MA_NO_ENGINE MA_NO_RESOURCE_MANAGER)
@@ -46,6 +47,7 @@ if(YR_PLATFORM STREQUAL "linux")
 endif()
 set_target_properties(yr_miniaudio PROPERTIES FOLDER "externals")
 add_library(yr::miniaudio ALIAS yr_miniaudio)
+endif()
 
 # ---------------------------------------------------------------- D3D12MA (windows, D3D12 백엔드)
 # D3D12MemoryAllocator v3.2.0(GPUOpen). Vulkan 의 VMA 와 같은 자리입니다. 구현부가 cpp 하나라 정적 라이브러리로 묶습니다.

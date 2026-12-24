@@ -74,7 +74,9 @@ namespace yr {
     GpuTestBlock* createStorageArrayBlock();
     GpuTestBlock* createSetDisturbBlock();
     GpuTestBlock* createSafeAreaBlock();
+#if defined(YR_AUDIO)
     GpuTestBlock* createPcmStreamBlock();
+#endif
 #if defined(YR_GLTF_IMPORT)
     GpuTestBlock* createGltfImportBlock();
     GpuTestBlock* createMeshGltfBlock();
@@ -181,7 +183,9 @@ namespace yr {
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
         { "setdisturb", "Vulkan descriptor-set disturbance: layout A (set 0 storage) -> layout B (set 0 empty, set 1) -> A again, in a compute node and a draw pass; three bands red/green/blue + counts Vulkan validation errors (must be 0; STORAGE_BUFFER backends)", createSetDisturbBlock },
         { "safearea", "SA Window::getSafeArea self-check every frame: PC/web equal the whole window (0, 0, getSize), android inside the window and not empty (values logged); clear color only", createSafeAreaBlock },
+#if defined(YR_AUDIO)
         { "pcmstream", "E2 Audio::openPcmStream/PcmStream self-check on the real audio device: bad args, non-blocking fill to ring size, blocking writes track real time, pause/resume, flush, open-write-release on a worker thread, release while playing (440Hz tone); clear color only, skipped AUDIO without a device", createPcmStreamBlock },
+#endif
 #if defined(YR_GLTF_IMPORT)
         { "gltfimport", "spec-54 GL2 GltfImporter self-check: runtime-baked bytes of mesh_sample equal the yr_gltf tool output (built-in lit and pack lit_quantized), textures made with the tool sizes and LitMaterials, bad input (truncated, unknown extensionsRequired, missing external buffer) fails, missing/broken PNG and WebP become warnings with empty textures, cancel and pumped completion; clear color only", createGltfImportBlock },
         { "animmodel", "spec-58 AN5 runtime glTF animation end to end: CesiumMan and Fox .glb imported with GltfImporter (clip counts and names, findClip, spawnAnimated puts an Animator3D on the root), spawned four times and bound with bindSpawned; the left half is compute skinned (Skinning), the right half vertex skinned (skinned LitMaterial copies) shifted by exactly half the screen, both driven at a fixed 1/30 s; Fox crossfades Walk to Run at frame 20 over 0.5 s; the halves must match (lit, shadow map); YR_ANIM_RT=1 draws CesiumMan with RAY_QUERY shadows on a back wall and checks the shadow rows follow the posed model (deforming BLAS refit); size 640x360", createAnimModelBlock },

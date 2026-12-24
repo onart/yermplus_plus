@@ -9,9 +9,13 @@ yr_glob_headers(_core_headers core)
 yr_read_sources(_plat_sources platform)
 yr_glob_headers(_plat_headers platform)
 
-# 오디오. 전 플랫폼 공통 구현 하나(miniaudio 가 플랫폼을 가림)입니다.
-yr_read_sources(_audio_sources audio)
-yr_glob_headers(_audio_headers audio)
+# 오디오(YERM_AUDIO). 전 플랫폼 공통 구현 하나(miniaudio 가 플랫폼을 가림)입니다.
+set(_audio_sources "")
+set(_audio_headers "")
+if(YERM_AUDIO)
+    yr_read_sources(_audio_sources audio)
+    yr_glob_headers(_audio_headers audio)
+endif()
 
 # 수학. SIMD 단계별 소스(<모듈>_<단계>.cpp)가 들어 있어 아래 yr_apply_simd_flags 를 받습니다.
 yr_read_sources(_math_sources math)
@@ -107,12 +111,19 @@ else()
         list(APPEND YR_PLATFORM_LINK imm32 comdlg32 shell32 ole32)
     endif()
 endif()
-# 오디오(miniaudio)는 전 플랫폼 공통입니다.
-list(APPEND YR_PLATFORM_LINK yr::miniaudio)
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4 yr::monocypher)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_TEXTURE_TRANSCODE·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
+# 오디오(spec-61 Z, YERM_AUDIO)의 miniaudio. 부르는 엔진 코드는 core/yr_app.cpp.
+if(YERM_AUDIO)
+    list(APPEND YR_PLATFORM_LINK yr::miniaudio)
+    target_compile_definitions(yr_common INTERFACE YR_AUDIO)
+elseif(YR_PLATFORM STREQUAL "linux")
+    # 스레드·dl·m 은 miniaudio 가 끌고 오던 것(엔진 작업 풀 등도 씀)
+    find_package(Threads REQUIRED)
+    list(APPEND YR_PLATFORM_LINK Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
 # 텍스처 압축 변환(spec-61 Z, YERM_TEXTURE_TRANSCODE)의 basisu. 쓰는 소스는 core/yr_ktx2.cpp·font/yr_font.cpp.
 if(YERM_TEXTURE_TRANSCODE)
     list(APPEND YR_PLATFORM_LINK yr::basisu)

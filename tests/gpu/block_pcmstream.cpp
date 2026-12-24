@@ -9,6 +9,7 @@
 //      위치가 늘고, 그 스레드에서 놓음.
 //   ⑦ 재생 중에 핸들을 놓아도 됨(빈 핸들이 되고 이후 부름은 아무것도 안 함).
 // 소리는 440Hz 사인(작게)이라 들으면 삐 소리가 납니다. 귀로 듣는 확인은 이 블록 밖입니다.
+#if defined(YR_AUDIO)   // YERM_AUDIO 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "../../src/audio/yr_audio.h"
 #include "../../src/core/yr_array.h"
@@ -197,3 +198,4 @@ namespace yr {
 
     GpuTestBlock* createPcmStreamBlock() { return new PcmStreamBlock; }
 }
+#endif // YR_AUDIO
