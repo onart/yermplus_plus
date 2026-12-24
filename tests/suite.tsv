@@ -234,6 +234,7 @@ tool	stage2d	-	-	-	-	-	-	-	-	툴 2D 장(spec-53 J2D-3): 일괄 모드로 2D 만 
 tool	journal	-	-	-	-	-	-	-	-	툴 장 저널(T6): 저장 = 이어 붙이기·다시 하기·거꾸로 줄·정리·바뀜 신호, vulkan
 tool	export	-	-	-	-	-	-	-	-	툴 게임 내보내기(T8): --export → 산출 폴더·내보낸 exe 캡처·다시 내보내기·실패 그대로, vulkan(VS 필요, 첫 회 엔진 Release 빌드 수 분)
 tool	dynamic	-	-	-	-	-	-	-	manual	툴 동적 꼴(T5) — windows-dynamic-debug 빌드와 VS 게임 빌드가 있어야 함
+tool	app_repo	-	-	-	-	-	-	-	-	앱 리포 꼴(spec-50 SM, 앱 요청 E27): 엔진을 add_subdirectory + yr_add_app 한 최소 앱을 모듈 옵션 셋(glTF·물리 2D·3D) 모두 켬·모두 끔으로 지어 링크·정의·실행 확인, d3d11(VS·전역 도구 필요, 첫 회 엔진 빌드 두 벌)
 tool	lightlab	-	-	-	-	-	-	-	-	라이팅 실험장(spec-27 LL ④d): PC 네 백엔드 숨긴 창 스모크(--frames 120)·길 순회(--cycle 8, 고를 수 있는 조합 전부 세움 — failed·alerts 0)
 tool	workmap	-	-	-	-	-	-	-	-	작업 지도 생성기(spec-44 WM): 가짜 STRUCTURE·queue 로 칸·선·상태·줄·브랜치 노드·같은 바이트
 tool	lsp	-	-	-	-	-	-	-	-	굽는 스크립트 언어 서버(spec-37 JId): yr_scripting --lsp 를 stdio 로 몰아 능력·스텁 캐시·의미 토큰·완성·정의로 가기·고장 진단·--stub-dir·스텁 신선도, GPU 없음
