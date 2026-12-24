@@ -31,7 +31,7 @@ static void run(FrameWindow& w, Duration* t, int n, Duration interval, Duration 
 }
 
 int main() {
-    static FrameWindow w0;   // 칸이 커서 static
+    static FrameWindow w0;
     {
         const FrameStats s = w0.stats();   // 빈 창
         CHECK(s.fps == 0 && s.frameTime.nanoseconds() == 0 && s.waitTime.nanoseconds() == 0 && s.maxFrameTime.nanoseconds() == 0);
@@ -183,6 +183,31 @@ int main() {
         const FrameStats s2 = w.stats();
         CHECK(near(s2.fps, 100.0f, 0.01f));
         CHECK(s2.maxFrameTime == ms(10));
+    }
+    {
+        // 칸 늘리기: 고리가 돌아 head 가 가운데인 채로 가득 차 늘어나도 차례와 합이 그대로(FIRST 를 넘고 또 넘음)
+        static FrameWindow w;
+        Duration t{};
+        run(w, &t, 230, ms(10), {});                // 창 100 개, head 는 돌아간 자리
+        int64_t sum = 0;
+        const int n = static_cast<int>(FrameWindow::FIRST) * 5;
+        for (int i = 0; i < n; ++i) {               // 1..n us — 1 초 안이라 앞의 10 ms 프레임도 남음
+            t += us(i + 1);
+            w.push(t, us(i + 1), {}, ns(i));
+            sum += (i + 1) * 1000LL;
+        }
+        // 1..640 us 의 합 205.12 ms → 10 ms 프레임은 끝이 마지막 − 1 초 뒤인 80 개(79.488 번째까지)
+        const int old = static_cast<int>((1'000'000'000LL - sum + 10'000'000LL - 1) / 10'000'000LL);
+        const FrameStats s = w.stats();
+        CHECK(old == 80);
+        CHECK(s.frameTime == ns((sum + old * 10'000'000LL) / (n + old)));
+        CHECK(s.fenceWaitTime == ns((n - 1) / 2));  // 펜스는 새 프레임만 0..n-1 ns
+        CHECK(s.maxFrameTime == ms(10));
+        CHECK(s.p90FrameTime == ms(10));            // 720 개 중 648 번째(느린 80 개는 641 번째부터)
+        // 창이 지나면 옛것부터 차례로 빠짐: 마지막 새 프레임과 이번 긴 프레임만 남음
+        t += ns(1'000'000'000 - 1'000 * n);         // 창의 경계 = 끝에서 두 번째 새 프레임의 끝(딱 걸린 것은 빠짐)
+        w.push(t, ns(1'000'000'000 - 1'000 * n), {});
+        CHECK(w.stats().fenceWaitTime == ns(n - 1));
     }
     {
         // FrameWait: 감싼 시간이 모이고(잠 뒤의 빈 범위가 덮어쓰지 않음) take 가 비움

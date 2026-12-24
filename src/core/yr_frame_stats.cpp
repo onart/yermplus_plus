@@ -38,15 +38,20 @@ namespace yr::detail {
         if (w < 0) { w = 0; }
         if (w > iv) { w = iv; }
         const int64_t fc = fence.nanoseconds();   // 음수 = 재지 않음
-        if (count == CAPACITY) {
+        if (count == frames.size() && count < CAPACITY) {
+            // 처음이거나 가득 참: 칸을 늘리고, 고리에서 앞으로 돌아온 몫 [0, head) 을 옛 끝 뒤로 이어 붙임
+            frames.resize(count ? count * 2 : FIRST);
+            for (size_t i = 0; i < head; ++i) { frames[count + i] = frames[i]; }
+        }
+        else if (count == CAPACITY) {
             sumInterval -= frames[head].interval;
             sumWork -= frames[head].work;
             sumIdle -= frames[head].idle;
             if (frames[head].fence >= 0) { sumFence -= frames[head].fence; --fenceCount; }
-            head = (head + 1) % CAPACITY;
+            head = (head + 1) % frames.size();
             --count;
         }
-        const size_t slot = (head + count) % CAPACITY;
+        const size_t slot = (head + count) % frames.size();
         frames[slot] = { end.nanoseconds(), iv, iv - w, fc, id };
         ++count;
         sumInterval += iv;
@@ -60,7 +65,7 @@ namespace yr::detail {
             sumWork -= frames[head].work;
             sumIdle -= frames[head].idle;
             if (frames[head].fence >= 0) { sumFence -= frames[head].fence; --fenceCount; }
-            head = (head + 1) % CAPACITY;
+            head = (head + 1) % frames.size();
             --count;
         }
     }
@@ -75,19 +80,19 @@ namespace yr::detail {
         s.idleTime = Duration::ns(sumIdle / n);
         if (fenceCount) { s.fenceWaitTime = Duration::ns(sumFence / static_cast<int64_t>(fenceCount)); }
         // 최대와 백분위(최근 순위): 프레임 시간을 복사해 nthElement 두 번 — 90 자리 뒤쪽은 그보다 작지 않으므로 99 는 그 뒤에서만 찾음
-        static thread_local int64_t work[CAPACITY];
+        Array<int64_t> work(count);
         int64_t mx = 0;
         for (size_t i = 0; i < count; ++i) {
-            const int64_t wk = frames[(head + i) % CAPACITY].work;
+            const int64_t wk = frames[(head + i) % frames.size()].work;
             work[i] = wk;
             if (wk > mx) { mx = wk; }
         }
         s.maxFrameTime = Duration::ns(mx);
         const size_t k90 = (count * 90 + 99) / 100 - 1;
         const size_t k99 = (count * 99 + 99) / 100 - 1;
-        yr::nthElement(work, work + k90, work + count);
+        yr::nthElement(work.data(), work.data() + k90, work.data() + count);
         s.p90FrameTime = Duration::ns(work[k90]);
-        yr::nthElement(work + k90, work + k99, work + count);
+        yr::nthElement(work.data() + k90, work.data() + k99, work.data() + count);
         s.p99FrameTime = Duration::ns(work[k99]);
         return s;
     }

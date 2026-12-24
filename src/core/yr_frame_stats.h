@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "yr_array.h"
 #include "yr_time.h"
 
 namespace yr {
@@ -59,10 +60,12 @@ namespace yr {
         };
 
         /// 최근 1 초 창. 시각은 아무 기준에서 잰 Duration(엔진은 TimePoint 의 기원에서, 시험은 가짜 시계).
-        /// 창이 가득 차면(초당 CAPACITY 프레임 넘음) 가장 오래된 것부터 빠져 창이 1 초보다 짧아집니다.
+        /// 칸은 첫 push 때 FIRST 개로 시작해 1 초 안 프레임이 그보다 많을 때만 두 배씩 늘고(줄지는 않음), CAPACITY 에서 멈춥니다(spec-61).
+        /// 거기서도 가득 차면(초당 CAPACITY 프레임 넘음) 가장 오래된 것부터 빠져 창이 1 초보다 짧아집니다.
         class FrameWindow {
         public:
-            static constexpr size_t CAPACITY = 4096;
+            static constexpr size_t FIRST = 128;        // 120 fps 까지 그대로
+            static constexpr size_t CAPACITY = 4096;    // FIRST 의 2 의 거듭제곱 배
             static constexpr Duration SPAN = Duration::s(1);
             /// 프레임 하나: end 에 끝났고 간격 interval, 그 안의 대기 wait(간격보다 크면 간격으로 자름), 펜스 대기 fence(음수 = 재지 않음),
             /// 잔 시간 idle(spec-49 EL — 간격에서 빼고 따로 셈, wait 에는 넣지 않음).
@@ -71,7 +74,7 @@ namespace yr {
             FrameStats stats() const;
         private:
             struct Frame { int64_t end, interval, work, fence, idle; };
-            Frame frames[CAPACITY]{};
+            Array<Frame> frames;    // 고리(size() = 지금 칸 수)
             size_t head = 0;    // 가장 오래된 칸
             size_t count = 0;
             int64_t sumInterval = 0, sumWork = 0, sumFence = 0, sumIdle = 0;

@@ -25,7 +25,7 @@ set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTI
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
-cl %FLAGS% /Fe:"%OUT%\test_framestats.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_framestats.cpp" "%FRAMESTATS_SRC%\yr_frame_stats.cpp" "%ROOT%\src\core\yr_time.cpp" || exit /b 1
+cl %FLAGS% /Fe:"%OUT%\test_framestats.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_framestats.cpp" "%FRAMESTATS_SRC%\yr_frame_stats.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
 if "%MODE%"=="mut" exit /b 0
 "%OUT%\test_framestats.exe"
 exit /b %ERRORLEVEL%

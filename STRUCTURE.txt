@@ -174,7 +174,7 @@ node HARDWARE
 
 node FRAME_STATS
   what  Context::frameStats(평균 FPS·프레임 시간·대기·백분위)
-  needs TIME ALGORITHM
+  needs TIME ALGORITHM CONTAINERS
   file  src/core/yr_frame_stats.h src/core/yr_frame_stats.cpp
   test  unit/framestats gpu/framestats
   work  FS
