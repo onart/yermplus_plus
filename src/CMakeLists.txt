@@ -113,21 +113,23 @@ list(APPEND YR_PLATFORM_LINK yr::miniaudio)
 list(APPEND YR_PLATFORM_LINK yr::basisu)
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4 yr::monocypher)
+# 아래 모듈이 켜졌는지 알리는 정의(YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
 # glTF 가져오기(spec-54 GL, YERM_GLTF_IMPORT)의 meshoptimizer·mikktspace.
 if(YERM_GLTF_IMPORT)
     list(APPEND YR_PLATFORM_LINK yr::meshopt yr::mikk)
     # 켜졌는지 코드가 알게(gpu 시험 블록 gltfimport 등)
-    add_compile_definitions(YR_GLTF_IMPORT)
+    target_compile_definitions(yr_common INTERFACE YR_GLTF_IMPORT)
 endif()
 # 2D 물리(spec-52 PH, YERM_PHYSICS2D)의 Box2D.
 if(YERM_PHYSICS2D)
     list(APPEND YR_PLATFORM_LINK yr::box2d)
-    add_compile_definitions(YR_PHYSICS2D)
+    target_compile_definitions(yr_common INTERFACE YR_PHYSICS2D)
 endif()
 # 3D 물리(spec-59 PJ, YERM_PHYSICS3D)의 Jolt.
 if(YERM_PHYSICS3D)
     list(APPEND YR_PLATFORM_LINK yr::jolt)
-    add_compile_definitions(YR_PHYSICS3D)
+    target_compile_definitions(yr_common INTERFACE YR_PHYSICS3D)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
