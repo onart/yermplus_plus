@@ -27,7 +27,8 @@ namespace yr::ui {
     void DrawList::add(const Element& e, const Quad& q) {
         if (!e.root_ || e.drawSerial_ != e.root_->drawSerial_) { return; }   // 마지막 변환 셈에서 빠진 성분(숨김·클립 밖 등)
         const Rect& r = q.rect;
-        const float values[11] = { r.x, r.y, r.width, r.height, q.u0, q.v0, q.u1, q.v1, q.sdfEdge, q.insetU, q.insetV };
+        const float values[16] = { r.x, r.y, r.width, r.height, q.u0, q.v0, q.u1, q.v1, q.sdfEdge, q.insetU, q.insetV,
+                                   q.cornerRadius[0], q.cornerRadius[1], q.cornerRadius[2], q.cornerRadius[3], q.strokeWidth };
         for (float v : values) {
             if (!std::isfinite(v)) { return; }
         }
@@ -59,16 +60,24 @@ namespace yr::ui {
         }
 
         // 인스턴스: pos0 (원점, x 축) · pos1 (y 축, 클립 원점) · 클립 축 둘 · uv · 매개변수(종류, SDF 경계, 묶기 inset u·v) · 색.
+        // 둥근 사각형은 uv 자리에 반경 넷, 매개변수에 (종류, 테두리 두께, 반너비, 반높이).
         float kind;
         if (q.kind == ItemKind::COLOR) { kind = 0.0f; }
         else if (q.kind == ItemKind::BITMAP_GLYPH) { kind = 1.0f; }
         else if (q.kind == ItemKind::SDF_GLYPH) { kind = 2.0f; }
+        else if (q.kind == ItemKind::ROUND_RECT) { kind = 3.0f; }
         else {
             YR_DEBUG_ALERT("DrawList::add: 모르는 항목 종류", static_cast<uint32_t>(q.kind));
             return;
         }
-        const float f[20] = { o.x, o.y, ax, ay, bx, by, clip[0], clip[1], clip[2], clip[3], clip[4], clip[5],
+        float f[20] = { o.x, o.y, ax, ay, bx, by, clip[0], clip[1], clip[2], clip[3], clip[4], clip[5],
                               q.u0, q.v0, q.u1, q.v1, kind, q.sdfEdge, q.insetU, q.insetV };
+        if (q.kind == ItemKind::ROUND_RECT) {
+            for (int k = 0; k < 4; ++k) { f[12 + k] = yr::max(q.cornerRadius[k], 0.0f); }
+            f[17] = yr::max(q.strokeWidth, 0.0f);
+            f[18] = r.width * 0.5f;
+            f[19] = r.height * 0.5f;
+        }
         const float alpha = std::round(float(q.color >> 24) * e.drawOpacity_);
         const uint8_t rgba[4] = { uint8_t(q.color), uint8_t(q.color >> 8), uint8_t(q.color >> 16), uint8_t(yr::clamp(alpha, 0.0f, 255.0f)) };
         const size_t at = instances_.size();
@@ -86,7 +95,8 @@ namespace yr::ui {
 
     void DrawList::addScreen(const Quad& q) {
         const Rect& r = q.rect;
-        const float values[11] = { r.x, r.y, r.width, r.height, q.u0, q.v0, q.u1, q.v1, q.sdfEdge, q.insetU, q.insetV };
+        const float values[16] = { r.x, r.y, r.width, r.height, q.u0, q.v0, q.u1, q.v1, q.sdfEdge, q.insetU, q.insetV,
+                                   q.cornerRadius[0], q.cornerRadius[1], q.cornerRadius[2], q.cornerRadius[3], q.strokeWidth };
         for (float v : values) {
             if (!std::isfinite(v)) { return; }
         }
@@ -99,12 +109,19 @@ namespace yr::ui {
         if (q.kind == ItemKind::COLOR) { kind = 0.0f; }
         else if (q.kind == ItemKind::BITMAP_GLYPH) { kind = 1.0f; }
         else if (q.kind == ItemKind::SDF_GLYPH) { kind = 2.0f; }
+        else if (q.kind == ItemKind::ROUND_RECT) { kind = 3.0f; }
         else {
             YR_DEBUG_ALERT("DrawList::addScreen: 모르는 항목 종류", static_cast<uint32_t>(q.kind));
             return;
         }
-        const float f[20] = { px, r.y, ax, ay, bx, by, 0.5f, 0.5f, 0, 0, 0, 0,
+        float f[20] = { px, r.y, ax, ay, bx, by, 0.5f, 0.5f, 0, 0, 0, 0,
                               q.u0, q.v0, q.u1, q.v1, kind, q.sdfEdge, q.insetU, q.insetV };
+        if (q.kind == ItemKind::ROUND_RECT) {
+            for (int k = 0; k < 4; ++k) { f[12 + k] = yr::max(q.cornerRadius[k], 0.0f); }
+            f[17] = yr::max(q.strokeWidth, 0.0f);
+            f[18] = r.width * 0.5f;
+            f[19] = r.height * 0.5f;
+        }
         const uint8_t rgba[4] = { uint8_t(q.color), uint8_t(q.color >> 8), uint8_t(q.color >> 16), uint8_t(q.color >> 24) };
         const size_t at = instances_.size();
         instances_.resize(at + INSTANCE_STRIDE);

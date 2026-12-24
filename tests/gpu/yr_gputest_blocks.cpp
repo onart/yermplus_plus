@@ -55,6 +55,7 @@ namespace yr {
     GpuTestBlock* createDeferredPerfBlock();
     GpuTestBlock* createUiBlock();
     GpuTestBlock* createUiPerfBlock();
+    GpuTestBlock* createUiRadiusBlock();
     GpuTestBlock* createDebugParamBlock();
     GpuTestBlock* createInputGenBlock();
     GpuTestBlock* createTextAreaBlock();
@@ -160,6 +161,7 @@ namespace yr {
         { "deferred_tm", "S7d built-in deferred chain, TONEMAPPED (3 subpasses, result in attachment 0) vs forward", createDeferredTonemappedBlock },
         { "deferredperf", "S7e frame times: forward / forward+ / deferred chain / deferred + clusters x light count x HDR/TONEMAPPED (measurement; --frames 1000, YR_CHAIN_UNMERGED=1 for Vulkan unmerged)", createDeferredPerfBlock },
         { "ui", "P3 UI root -> draw list -> UI renderer: 9-slice, clip (axis-aligned and rotated), rotation, scale, opacity, bitmap/SDF glyphs, checks hand-placed pixels (640x360; YR_UI_NOBATCH=1: one draw per item, same image)", createUiBlock },
+        { "uiradius", "E28 UI radius/border-width/border-color: uniform and per-corner radii, pill, proportional shrink, translucent, rotated, clipped, scaled, thick and fractional borders, checks every pixel against supersampled CPU coverage (640x360)", createUiRadiusBlock },
         { "debugparam", "spec-11 M3 Debug Parameter table -> DebugParamView UI tree -> UI renderer: tree order, fake pointer edits applied through the request queue, code requests followed by the UI, drop/order rebuild only the changed group, checks hand-placed pixels (640x360)", createDebugParamBlock },
         { "inputgen", "spec-42 IG-0 synthetic input through the real pollEvents -> ui::Input -> TextField with real input blocked: click focus, text, composition and commit, backspace, Ctrl+V answered by injected clipboard, blur commits composition and cancels the window one (CPU self check, clear only)", createInputGenBlock },
         { "inputreplay", "spec-42 IG-1 record input through the real pollEvents (inputgen script into a first UI, dt 16 ms), save/load the recording, replay it on the timeline into a second UI built from the same document: field text, focus and window composition match the recorded frame every frame, clipboard answer comes from the recording (CPU self check, clear only)", createInputReplayBlock },

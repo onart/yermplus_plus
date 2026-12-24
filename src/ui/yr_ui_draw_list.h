@@ -11,6 +11,7 @@
 // 항목: 사각형 하나 = 인스턴스 하나(널 메시 정점 넷). 텍스처·종류·색·uv·샘플링 묶기와, 성분의 변환을 곱한 화면 평행사변형, 클립 좌표를 듭니다.
 //   addRegion 은 구획의 텍셀 반, addGlyphs 는 페이지의 텍셀 반으로 묶습니다.
 //   COLOR         텍스처 × 색(텍스처가 없으면 흰색 = 단색 사각형).
+//   ROUND_RECT    단색 둥근 사각형(cornerRadius) 또는 그 안쪽 테두리 띠(strokeWidth > 0). 텍스처를 쓰지 않습니다. 경계는 화면 픽셀 한 폭.
 //   BITMAP_GLYPH  텍스처 .r 을 덮임으로(글꼴 비트맵 페이지). SDF_GLYPH  .r 을 거리로(경계 값 sdfEdge, 화면 픽셀 한 폭).
 // 좌표: 항목 사각형은 성분의 놓인 좌표(Element::rect() 와 같은 대상 픽셀)이고, 성분의 그리기 변환(회전·배율·offset, 위에서 물려받은 것)을
 //   곱해 넣습니다. 그 변환·클립·투명도는 루트가 마지막 buildDrawList 에서 그 성분에 센 값입니다. 그때 건너뛴 성분(숨김·투명도 0·
@@ -37,7 +38,7 @@ namespace yr::ui {
     class Root;
     class Renderer;
 
-    enum class ItemKind : uint8_t { COLOR, BITMAP_GLYPH, SDF_GLYPH };
+    enum class ItemKind : uint8_t { COLOR, BITMAP_GLYPH, SDF_GLYPH, ROUND_RECT };
 
     /// 항목 하나(DrawList::add). 이름이 gfx 의 yr::DrawItem 과 겹치지 않게 Quad 입니다.
     struct Quad {
@@ -55,7 +56,11 @@ namespace yr::ui {
         float insetU = 0, insetV = 0;
         /// 돌린 글자(GlyphQuad::rotated 의 uv 대응: 화면 왼쪽 위 = (u0, v1), 오른쪽 위 = (u0, v0)).
         bool rotated = false;
-        /// nullptr 이면 흰색(COLOR 만 뜻이 있음). 목록이 핸들을 복사해 쥡니다.
+        /// ROUND_RECT 의 모서리 반경(rect 와 같은 단위: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래). 짧은 변의 반을 넘으면 넷을 같은 비율로 줄입니다.
+        float cornerRadius[4] = { 0, 0, 0, 0 };
+        /// ROUND_RECT: 0 이면 속을 채우고, 크면 경계에서 안쪽으로 이만큼의 띠만 그립니다.
+        float strokeWidth = 0;
+        /// nullptr 이면 흰색(COLOR·ROUND_RECT 만 뜻이 있음). 목록이 핸들을 복사해 쥡니다.
         const Texture* texture = nullptr;
     };
 

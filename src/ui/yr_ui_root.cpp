@@ -208,7 +208,8 @@ namespace yr::ui {
             Layout L;
             float rotation = 0, scale = 1, opacity = 1;
             vec2 offset{ 0, 0 };
-            uint32_t background = 0, tint = 0xFFFFFFFFu;
+            uint32_t background = 0, tint = 0xFFFFFFFFu, borderColor = 0;
+            float radius[4] = { 0, 0, 0, 0 }, borderWidth = 0;
             bool hasBackground = false, clip = false, focusable = false, enabled = true;
             HitMode hit = e->parent_ ? HitMode::SELF : HitMode::PASS;   // 최상위는 대상 전체라 기본 통과
             CursorShape cursor = CursorShape::ARROW;
@@ -273,7 +274,7 @@ namespace yr::ui {
                     if (Values::parseFloats(p.value, v, 2) == 2) { offset = vec2{ v[0], v[1] }; }
                     else { bad = true; }
                 }
-                else if (p.name == "background" || p.name == "tint") {
+                else if (p.name == "background" || p.name == "tint" || p.name == "border-color") {
                     float c[4];
                     if (Values::parseColor(p.value, c)) {
                         uint32_t packed = 0;
@@ -282,10 +283,19 @@ namespace yr::ui {
                             background = packed;
                             hasBackground = true;
                         }
-                        else { tint = packed; }
+                        else if (p.name == "tint") { tint = packed; }
+                        else { borderColor = packed; }
                     }
                     else { bad = true; }
                 }
+                else if (p.name == "radius") {
+                    float v[4];
+                    const int n = Values::parseFloats(p.value, v, 4);
+                    bad = n != 1 && n != 4;
+                    for (int k = 0; k < n && !bad; ++k) { bad = v[k] < 0; }
+                    for (int k = 0; k < 4 && !bad; ++k) { radius[k] = v[n == 1 ? 0 : k]; }
+                }
+                else if (p.name == "border-width") { bad = !Values::parseFloat(p.value, &borderWidth) || borderWidth < 0; }
                 else if (p.name == "clip") {
                     if (p.value == "true") { clip = true; }
                     else if (p.value == "false") { clip = false; }
@@ -335,7 +345,8 @@ namespace yr::ui {
                     if (p.name == "rotation") { rotation = 0; }
                     if (p.name == "scale") { scale = 1; }
                     if (p.name == "opacity") { opacity = 1; }
-                    // background·tint·clip·image·hit·cursor·focusable·enabled 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
+                    if (p.name == "border-width") { borderWidth = 0; }
+                    // background·tint·border-color·radius·clip·image·hit·cursor·focusable·enabled 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
                 }
             }
             // enabled 와 disabled 클래스를 맞춥니다. 클래스가 바뀌면 선택자가 달라지므로 이 성분을 한 번 더 풉니다
@@ -355,6 +366,9 @@ namespace yr::ui {
             e->background_ = background;
             e->hasBackground_ = hasBackground;
             e->tint_ = tint;
+            for (int k = 0; k < 4; ++k) { e->radius_[k] = radius[k]; }
+            e->borderWidth_ = borderWidth;
+            e->borderColor_ = borderColor;
             e->clip_ = clip;
             e->hit_ = hit;
             e->cursor_ = cursor;
@@ -736,15 +750,33 @@ namespace yr::ui {
 
     void Root::draw(Element* e, DrawList* list) {
         if (e->drawSerial_ != drawSerial_) { return; }   // 이번 변환 셈에서 빠진 갈래
-        // 자기 그림: 배경 → 그림 → 내용 → 자식(층으로 올린 것은 빼고).
+        // 자기 그림: 배경 → 그림 → 테두리 → 내용 → 자식(층으로 올린 것은 빼고).
         const Rect& r = e->rect_;
+        const float s = scale(), border = e->borderWidth_ * s;
         if (e->hasBackground_) {
             Quad q;
             q.rect = r;
             q.color = e->background_;
+            const float* rad = e->radius_;
+            if (rad[0] > 0 || rad[1] > 0 || rad[2] > 0 || rad[3] > 0) {
+                q.kind = ItemKind::ROUND_RECT;
+                // 불투명한 테두리가 덮을 자리는 테두리 폭의 반(짧은 변의 1/4 까지)만큼 물립니다(둥근 경계 픽셀에서 배경색이 테두리 밖으로 비치지 않게).
+                const float inset = (e->borderColor_ >> 24) == 255 && e->drawOpacity_ >= 1 ? yr::min(border * 0.5f, yr::min(r.width, r.height) * 0.25f) : 0.0f;
+                q.rect = Rect{ r.x + inset, r.y + inset, r.width - inset * 2, r.height - inset * 2 };
+                for (int k = 0; k < 4; ++k) { q.cornerRadius[k] = yr::max(rad[k] * s - inset, 0.0f); }
+            }
             list->add(*e, q);
         }
-        if (e->imageRegion_) { list->addRegion(*e, r, *e->imageAtlas_, *e->imageRegion_, scale(), e->tint_); }
+        if (e->imageRegion_) { list->addRegion(*e, r, *e->imageAtlas_, *e->imageRegion_, s, e->tint_); }
+        if (border > 0 && (e->borderColor_ >> 24)) {
+            Quad q;
+            q.kind = ItemKind::ROUND_RECT;
+            q.rect = r;
+            q.color = e->borderColor_;
+            q.strokeWidth = border;
+            for (int k = 0; k < 4; ++k) { q.cornerRadius[k] = e->radius_[k] * s; }
+            list->add(*e, q);
+        }
         e->drawContent(list);
         for (auto& c : e->children_) {
             if (!c->layered_) { draw(c.get(), list); }

@@ -51,6 +51,7 @@ gpu	deferred	-	-	1	0	0	-	-	-	같음
 gpu	deferred_tm	-	-	1	0	0	-	-	android_tol:3	같음
 gpu	deferredperf	-	1000	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	ui	-	-	8	0	0	-	-	-	glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
+gpu	uiradius	-	-	1	0	0	-	-	-	둥근 경계의 덮임(미분 길이로 나눈 거리)이 셰이더 컴파일러마다 8비트 반올림에서 다를 수 있음
 gpu	uiperf	-	121	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	debugparam	-	-	2	0	0	-	-	-	Debug Parameter UI 미러링(spec-11 M3) — 블록 안 CPU 검사 + 손으로 센 픽셀
 gpu	inputgen	-	-	0	0	0	-	-	-	합성 입력(spec-42 IG-0) → 실제 pollEvents → ui::Input → 입력칸, 실제 입력 막음 — 블록 자기 검사가 판정, 그림은 지움 색뿐

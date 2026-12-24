@@ -3171,7 +3171,7 @@ namespace yr::ui {
                     p->addClass("dock-preview");
                     p->setProperty("hit", "none");
                     p->setProperty("visible", "false");
-                    // 테두리: 얇은 띠 넷(클래스 dock-preview-edge — 색은 스타일, 두께는 2 UI 단위 고정). P 에 border 속성이 없어 아이로 둠.
+                    // 테두리: 얇은 띠 넷(클래스 dock-preview-edge — 색은 스타일, 두께는 2 UI 단위 고정). border 속성(E28)이 생기기 전 꼴 — 아이로 둠.
                     static const char* const EDGES[4][3] = { { "top", "fill", "2" }, { "bottom", "fill", "2" }, { "left", "2", "fill" }, { "right", "2", "fill" } };
                     for (const auto& e : EDGES) {
                         if (Element* edge = p->addChild("panel")) {
