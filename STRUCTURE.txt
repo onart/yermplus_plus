@@ -1287,7 +1287,7 @@ node UI_RENDERER
 #     A 의 셰이더 항목은 실행 중 쓴 것이 아니라 판을 고르는 코드가 include 하는 모든 판이라 넓음).
 
 node BUILD
-  what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
+  what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake) — 켤 엔진 모듈 목록 YERM_MODULES(spec-61)
   file  CMakeLists.txt CMakePresets.json cmake/*.cmake cmake/yr_cl_deps.c src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake samples/vectrace/sources.cmake samples/vectrace/vectrace.cmake samples/linewarp/sources.cmake samples/linewarp/linewarp.cmake samples/waitclock/sources.cmake samples/waitclock/waitclock.cmake samples/platformer/sources.cmake samples/platformer/platformer.cmake samples/platformer/platformer_pack.cmake samples/room3d/sources.cmake samples/room3d/room3d.cmake samples/room3d/room3d_pack.cmake samples/min2d/min2d.cmake
   work  CORE BE WS EL SM JR PH
 
