@@ -717,8 +717,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/min2d/min2d.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
-# 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이 있어야 함(spec-61).
-if(YR_PLATFORM STREQUAL "windows" AND YERM_LIGHT2D)
+# 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이 있어야 함(spec-61). 게임 내보내기(YERM_EXPORT_CODE)는 툴 대상 없이
+# 게임 exe 만 만들므로 모듈과 상관없이 들어감.
+if(YR_PLATFORM STREQUAL "windows" AND (YERM_LIGHT2D OR YERM_EXPORT_CODE))
     include(${CMAKE_CURRENT_LIST_DIR}/../tool/ouroboros/ouroboros.cmake)
 elseif(YR_PLATFORM STREQUAL "windows")
     message(STATUS "YERM_LIGHT2D 가 꺼져 있어 저작도구 ouroboros 대상을 만들지 않습니다")

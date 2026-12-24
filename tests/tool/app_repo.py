@@ -7,10 +7,12 @@ engine is this checkout) and, for the module options (OPTIONS below) all ON and 
   2. the app source sees the module definitions (YR_<MODULE> of each YERM_<MODULE>) exactly when the options are ON
      (#error otherwise); the link fails when a module's empty script API table meets the real one
   3. runs it with a hidden window for three frames -> "[hello] ok", exit 0
+  4. YERM_MODULES (spec-61 Z2), configure only, one build folder in turn: presets, module names, ',' and ';', an unknown name (fails),
+     an empty list (back to the options); the app side sees the same YERM_<MODULE> values
 The two forms build at the same time, each with half of the cores, in build/app_repo/<on|off>-<backend>-<config> (kept: later runs
 build only what changed, about ten seconds; the first run compiles the engine twice - three to six minutes, by the load of the machine).
 
-  python tests/tool/app_repo.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12|gl3] [--modules on|off|both]
+  python tests/tool/app_repo.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12|gl3] [--modules on|off|both|list]
 
 Needs Visual Studio and the host tools in the global folder (scripts/tools.bat). Only running the app holds the GPU test lock
 (tools/yr_gpulock, shared: behaviour test). Exit code 0 = all good.
@@ -34,7 +36,19 @@ TOP = """cmake_minimum_required(VERSION 3.21)
 project(yerm_app_repo C CXX)
 add_subdirectory("%s" engine)
 add_subdirectory(apps/hello)
+set(_seen "")
+foreach(m GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D)
+    if(YERM_${m})
+        list(APPEND _seen ${m})
+    endif()
+endforeach()
+message(STATUS "app sees: ${_seen}")
 """
+
+ALL = "GLTF_IMPORT;PHYSICS2D;PHYSICS3D;TEXTURE_TRANSCODE;AUDIO;LIGHT2D"
+LISTS = [("MIN2D", ""), ("BASE3D;PHYSICS3D", "PHYSICS3D;TEXTURE_TRANSCODE;AUDIO"), ("LIGHT2D,AUDIO", "AUDIO;LIGHT2D"), ("ALL", ALL),
+         ("MIN3D", None), ("", ALL)]   # (YERM_MODULES, modules on - None: the configure fails)
+
 
 APP = "yr_add_app(hello SOURCES hello.cpp BACKENDS %s)\ntarget_compile_definitions(hello_%s PRIVATE EXPECT_MODULES=${EXPECT_MODULES})\n"
 
@@ -161,25 +175,44 @@ def form(vs, on, args, jobs):
     print("%s: %.0f s" % (name, time.time() - t0), flush=True)
 
 
+def lists(vs, args):
+    t0 = time.time()
+    cm = os.path.join(vs, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake")
+    cmake, ninja = os.path.join(cm, "CMake", "bin", "cmake.exe"), os.path.join(cm, "Ninja", "ninja.exe")
+    build = os.path.join(OUT, "list-%s-%s" % (args.backend, args.config.lower()))
+    for value, want in LISTS:
+        ok, out = step(vs, '"%s" -S "%s" -B "%s" -G Ninja "-DCMAKE_MAKE_PROGRAM=%s" -DCMAKE_BUILD_TYPE=%s -DEXPECT_MODULES=0 "-DYERM_MODULES=%s"'
+                       % (cmake, os.path.join(OUT, "src"), build, ninja, args.config, value), 300)
+        got = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith(("-- yerm modules:", "-- app sees:"))]
+        if want is None:
+            check(not ok and "unknown name '%s'" % value in out, "list %s is refused\n%s" % (value, tail(out)))
+        else:
+            check(ok and got == [want, want], "list '%s': %s, want %s\n%s" % (value, got, want, "" if ok else tail(out)))
+    print("list: %.0f s" % (time.time() - t0), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="Debug", choices=["Debug", "Release"])
     ap.add_argument("--backend", default="d3d11", choices=["vulkan", "d3d11", "d3d12", "gl3"])
-    ap.add_argument("--modules", default="both", choices=["on", "off", "both"])
+    ap.add_argument("--modules", default="both", choices=["on", "off", "both", "list"])
     args = ap.parse_args()
     src = os.path.join(OUT, "src")
     write(os.path.join(src, "CMakeLists.txt"), TOP % ROOT.replace("\\", "/"))
     write(os.path.join(src, "apps", "hello", "CMakeLists.txt"), APP % (args.backend, args.backend))
     write(os.path.join(src, "apps", "hello", "hello.cpp"), HELLO)
     vs = find_vs()
-    forms = {"on": [True], "off": [False], "both": [True, False]}[args.modules]
-    jobs = max(1, (os.cpu_count() or 2) // len(forms))
+    forms = {"on": [True], "off": [False], "both": [True, False], "list": []}[args.modules]
+    jobs = max(1, (os.cpu_count() or 2) // max(1, len(forms)))
     threads = [threading.Thread(target=form, args=(vs, on, args, jobs)) for on in forms]
+    listing = args.modules in ("both", "list")
+    if listing:
+        threads.append(threading.Thread(target=lists, args=(vs, args)))
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    want = 4 * len(forms)
+    want = 4 * len(forms) + (len(LISTS) if listing else 0)
     if not FAILS and CHECKS[0] != want:   # a form that died early is not a pass
         FAILS.append("checks")
         print("FAIL only %d of %d checks ran" % (CHECKS[0], want), flush=True)

@@ -12,10 +12,12 @@ namespace yr::tool {
     StageView::StageView() = default;
 
     StageView::~StageView() {
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         lighting_.clearTarget();
         lighting_.setGBufferNode(nullptr);
         if (gbuffer_) { view2d_.removeTarget(gbuffer_.get()); }
         if (comp_) { compView_.removeTarget(comp_.get()); }
+#endif
         if (node_) { view_.removeTarget(node_.get()); }
         if (node2d_) { view2d_.removeTarget(node2d_.get()); }
     }
@@ -45,6 +47,7 @@ namespace yr::tool {
             return false;
         }
         view2d_.addScene(&scene2d_);
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         // HL 조명(J2D-4): 조명 패스와 그 결과를 얹을 화면 고정 스프라이트(보기 카메라 없음 — 월드 = 화면 픽셀)
         if (!lighting_.create() || !compMaterial_.create(sprite_, SpriteMode::BLENDED)) {
             LOGERROR("[tool] view: Lighting2D", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
@@ -53,9 +56,11 @@ namespace yr::tool {
         lighting_.setView(&view2d_);
         compItem_.setMaterial(&compMaterial_);
         compView_.addScene(&compScene_);
+#endif
         return true;
     }
 
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
     bool StageView::buildLit(const RenderPass& pass3d) {
         const uint32_t width = width_, height = height_;
         const float margin = view2d_.getHeightMargin();
@@ -134,6 +139,7 @@ namespace yr::tool {
         if (node2d_) { node2d_->setPredecessor(1, comp_.get()); }
         return true;
     }
+#endif
 
     PassGraph* StageView::resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old, UniquePtr<PassGraph>* old2d) {
         RenderPassCreationOptions o;
@@ -187,7 +193,9 @@ namespace yr::tool {
         node2d_ = std::move(fresh2d);
         width_ = width;
         height_ = height;
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         if (!buildLit(pass)) { LOGERROR("[tool] viewport: HL 조명 노드 없이 그림"); }
+#endif
         return node_.get();
     }
 
@@ -204,14 +212,18 @@ namespace yr::tool {
         }
         const StageCamera* cam = nullptr;
         const StageCamera2D* cam2d = nullptr;
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         const StageLighting2D* lighting = nullptr;
+#endif
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView v = stage.nodeView(i);
             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
             if (!lighting) {
                 const auto l = v.entity.getComponent<StageLighting2D, NEVER, 0, Reap::MarkCompact>();
                 if (l) { lighting = l.operator->(); }
             }
+#endif
             if (!cam2d) {
                 const auto c = v.entity.getComponent<StageCamera2D>();
                 if (c && c->rig) { cam2d = c.operator->(); }
@@ -246,6 +258,7 @@ namespace yr::tool {
             view2d_.camera.detach();
             attached2d_ = nullptr;
         }
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         // HL 조명 설정: 장의 첫 Lighting2D(없으면 그 기본값). 여유 띠가 바뀌면 G 버퍼 크기가 달라져 조명 노드를 새로.
         {
             const StageLighting2D defaults;
@@ -256,6 +269,7 @@ namespace yr::tool {
                 LOGERROR("[tool] viewport: HL 조명 노드 없이 그림");
             }
         }
+#endif
         if (tool) {
             tool->apply(&toolTransform_);
             if (attached_ != &toolTransform_) {

@@ -3492,6 +3492,7 @@ namespace yr::tool {
                         plan.engineSource = GameBuild::engineSource();
                         plan.visualStudio = settings.visualStudio.clone();
                         plan.packSteps = project.packSteps.clone();
+                        plan.modules = project.exportModules.clone();
                         plan.project = String((std::filesystem::u8path(project.folder.cStr()) / Project::FILE_NAME).u8string().c_str());
                         plan.scriptKey = settings.scriptKey.clone();
                         exportDirNow = plan.exportDir.clone();

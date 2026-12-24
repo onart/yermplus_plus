@@ -255,6 +255,14 @@ int main() {
         CHECK(Project::parse(StringView("{\"export\":{\"packSteps\":[]}}"), StringView("g"), &p, &why) == Project::Result::OK && p.packSteps.empty());
         CHECK(Project::parse(StringView("{\"export\":{\"packSteps\":[\"zip\"]}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("export.packSteps zip"));
         CHECK(Project::parse(StringView("{\"export\":{\"packSteps\":\"copy\"}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        // 게임에 넣을 엔진 모듈(spec-61 Z2)
+        CHECK(Project::parse(StringView("{\"export\":{\"modules\":[\"MIN2D\",\"AUDIO\"]}}"), StringView("g"), &p, &why) == Project::Result::OK && p.exportModules == String("MIN2D,AUDIO"));
+        CHECK(p.packSteps == String("copy,stripShaders") && p.write().view().find(StringView("packSteps")) == String::NPOS);
+        CHECK(Project::parse(p.write().view(), StringView("g"), &back, &why) == Project::Result::OK && back.exportModules == p.exportModules);
+        CHECK(Project::parse(StringView("{\"version\":1}"), StringView("g"), &p, &why) == Project::Result::OK && p.exportModules.empty());
+        CHECK(Project::parse(StringView("{\"export\":{\"modules\":[]}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("export.modules"));
+        CHECK(Project::parse(StringView("{\"export\":{\"modules\":[\"audio\"]}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("export.modules audio"));
+        CHECK(Project::parse(StringView("{\"export\":{\"modules\":\"ALL\"}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
         CHECK(Project::parse(StringView("{\"export\":{\"zip\":true}}"), StringView("g"), &p, &why) == Project::Result::UNKNOWN_FIELD && why == String("export.zip"));
         CHECK(Project::parse(StringView("{\"export\":{\"folder\":\"\"}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
         CHECK(Project::parse(StringView("{\"export\":[]}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);

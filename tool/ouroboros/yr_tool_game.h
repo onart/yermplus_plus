@@ -129,6 +129,8 @@ namespace yr::tool {
             DeepCopyString visualStudio;
             /// 내보내기 판(T8): 프로젝트 code/ 폴더와 exe 이름. exportCode 가 비면 게임 DLL 빌드(T5).
             DeepCopyString exportCode, exportName;
+            /// 내보내기 판이 넣을 엔진 모듈(YERM_MODULES — 쉼표로 이음, 빈 글이면 모두).
+            DeepCopyString exportModules;
             /// 프로젝트 파일(절대 경로 — -DYERM_PROJECT_FILE). 굽는 스크립트 생성기가 "parts" 표를 읽습니다(spec-37 JIa). 비면 넘기지 않음.
             DeepCopyString project;
         };

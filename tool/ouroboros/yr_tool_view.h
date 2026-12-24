@@ -14,6 +14,7 @@
 // HL 조명(spec-53 J2D-4): LIT 2D 항목은 G 버퍼 노드(화면 + 여유 띠, SpritePipeline::gbuffer)에 그려지고 Lighting2D 가 화면 크기 조명 노드에
 //   씁니다(빛 받는 것이 없는 픽셀은 알파 0). 섞기 노드가 그 결과를 3D 그림 위에 BLENDED 스프라이트 하나로 얹은 뒤 2D 노드가 이어 그립니다.
 //   설정은 장의 첫 Lighting2D 부품(없으면 그 기본값 — 환경광 0·그림자 없음·여유 띠 0.125). 여유 띠가 바뀌면 조명 노드들을 새로 만듭니다.
+//   2D 라이트 모듈을 끈 판(YERM_LIGHT2D OFF — 내보낸 게임의 export.modules)에는 조명 노드가 없고 2D 노드가 3D 노드 뒤에 바로 잇습니다.
 //   사슬: 3D → G 버퍼 → 조명 → 섞기(3D 색 빌림) → 2D(3D 색 빌림) = last().
 
 #include <cstdint>
@@ -78,8 +79,10 @@ namespace yr::tool {
         const Lens& lens() const noexcept { return lens_; }
 
     private:
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         /// 조명 노드 셋(G 버퍼·조명·섞기)을 지금 크기·여유 띠로 새로 만들고 잇습니다(옛것은 retired_ 로). pass3d 는 3D 노드의 패스.
         bool buildLit(const RenderPass& pass3d);
+#endif
 
         Scene3D<> scene_;
         View3D view_;
@@ -121,8 +124,10 @@ namespace yr::tool {
         };
         Array<Retired> retired_;
         uint32_t ticks_ = 0;
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
         /// 노드보다 먼저 소멸(타깃 노드의 기록 콜백을 비움).
         Lighting2D lighting_;
+#endif
     };
 }
 

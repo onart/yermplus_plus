@@ -250,7 +250,7 @@ def run_backend(static_exe, dyn_dir, backend, config, lock_cmp, vs):
         if gui is None:
             return
         st = status() or {}
-        check((st.get("game") or {}).get("loaded") is True and (st.get("game") or {}).get("abi") == 1, tag + "status.game loaded: %s" % st.get("game"))
+        check((st.get("game") or {}).get("loaded") is True and (st.get("game") or {}).get("abi") == 2, tag + "status.game loaded: %s" % st.get("game"))
         attach([{"id": 1, "op": "command.apply", "args": {"commands": [{"cmd": "setField", "node": sp, "part": "Spin", "field": "speed", "after": 3.5}]}},
                 {"id": 2, "op": "op.save"}])
         src = os.path.join(sg_dyn, "code", "sample_parts.cpp")

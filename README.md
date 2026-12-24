@@ -210,7 +210,8 @@ JDK 17이 필요합니다. `android/app/build.gradle`이 리포 루트의 `CMake
 product flavor(`vulkan` / `gles3`)가 `-DYERM_ANDROID_BACKEND=`로 넘깁니다. 제너레이터는
 Android Gradle Plugin이 정합니다.
 
-모듈 옵션 같은 CMake 옵션은 `-Pyrcmake="YERM_AUDIO=OFF;YERM_LIGHT2D=OFF"` 처럼 이름=값을 `;` 로 이어 넘깁니다.
+모듈 옵션 같은 CMake 옵션은 `-Pyrcmake="YERM_AUDIO=OFF;YERM_LIGHT2D=OFF"` 처럼 이름=값을 `;` 로 이어 넘깁니다
+(모듈 목록은 쉼표로: `-Pyrcmake="YERM_MODULES=MIN2D,AUDIO"`).
 
 ## 앱 리포에서 서브모듈로 (spec-50 SM)
 
@@ -221,6 +222,10 @@ Android Gradle Plugin이 정합니다.
 - 앱은 `yr_add_app(<이름> SOURCES … [ASSETS <폴더>] [SHADERS <묶음…>] [PACKS <팩…>] [BACKENDS …])`(`cmake/YrApp.cmake`)로 만들고,
   앱 소스가 `yr::app::windowOptions`·`start`·`exitCode`(`src/core/yr_app_entry.h`)를 정의합니다. 셰이더·팩·텍스처는 앱 폴더 기준
   경로로 `yr_add_shaders`·`yr_add_pack` 등을 불러 앱 리포 빌드 폴더에 굽습니다. 엔진 루트는 `YERM_ROOT`.
+- 쓰지 않는 엔진 모듈은 `YERM_MODULES` 에 켤 것만 적어 뺍니다(예: `-DYERM_MODULES="MIN2D;AUDIO"` 또는 `add_subdirectory(engine)` 앞의
+  `set`). 프리셋은 `MIN2D`(여섯 모두 끔)·`BASE3D`(텍스처 압축 변환·오디오)·`ALL`, 모듈 이름은 최상위 `CMakeLists.txt` 의 모듈 옵션에서
+  `YERM_` 을 뺀 것(`GLTF_IMPORT`·`PHYSICS2D`·`PHYSICS3D`·`TEXTURE_TRANSCODE`·`AUDIO`·`LIGHT2D`)입니다. 비우면 옵션마다 정합니다(기본 모두 켬).
+  툴의 게임 내보내기는 `project.yrproject` 의 `"export": { "modules": ["MIN2D", "AUDIO"] }` 를 씁니다.
 - 호스트 도구는 앱 리포마다 짓지 않고 전역 폴더 `YERM_TOOLS_DIR`(기본 `%USERPROFILE%\.yerm\tools`)의
   `<도구>/<해시>/bin` 을 나눠 씁니다(`cmake/YrTools.cmake`). 해시는 도구가 실제로 읽은 엔진 파일 목록(`inputs.txt`)으로 정하므로
   엔진 커밋이 달라도 도구 입력이 같으면 같은 판입니다. 빠진 판은 `scripts/tools.bat`(·`tools.sh`)이 짓습니다 — 구성이 없는 도구를

@@ -57,6 +57,8 @@ namespace yr::tool {
             DeepCopyString build, engineSource, visualStudio;
             /// 팩 단계 이름(쉼표로 이음 — 스레드로 넘기는 깊은 사본).
             DeepCopyString packSteps;
+            /// 게임에 넣을 엔진 모듈(Project::exportModules — 빈 글이면 모두).
+            DeepCopyString modules;
             /// 프로젝트 파일(절대 경로 — 굽는 스크립트의 "parts" 표, GameBuild::Plan::project).
             DeepCopyString project;
             /// 해석 단위 원본 묶음 서명 씨앗 파일(툴 설정 "scriptKey", 비면 서명 안 함).

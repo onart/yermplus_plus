@@ -75,6 +75,36 @@ option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다."
 # DLL yerm_engine_<b>, 툴 ouroboros_<b>·호스트 yerm_host_<b>·게임 DLL(yr_add_game_dll)이 그것을 씁니다. GPU 시험 앱·게임마다 툴 exe 는
 # 정적 꼴에서만 만듭니다. Windows PC 개발만 — android·웹은 무시하고 늘 정적. 빌드 폴더는 프리셋 windows-dynamic-* 로 따로 둡니다.
 option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(동적 꼴, 저작도구가 게임 DLL 을 올림)." OFF)
+# 켤 모듈 목록(spec-61 Z2): 프리셋과 모듈 이름을 ';'(또는 ',')로 이어 적으면 적은 것만 켜고 아래 모듈 옵션 값은 보지 않습니다. 비우면 옵션마다.
+#   프리셋  MIN2D = 여섯 모두 끔 | BASE3D = TEXTURE_TRANSCODE·AUDIO | ALL = 여섯 모두
+#   모듈    아래 옵션 이름에서 YERM_ 을 뺀 것. 예: -DYERM_MODULES="MIN2D;AUDIO;PHYSICS2D"
+# 툴 내보내기는 project.yrproject 의 "export".modules 를 이리로 넘깁니다(이름 표는 tool/ouroboros/yr_tool_project.h 의 MODULES 와 같게).
+set(YERM_MODULES "" CACHE STRING "켤 모듈 목록(MIN2D·BASE3D·ALL·모듈 이름). 비우면 모듈 옵션마다 정합니다.")
+set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D)
+if(YERM_MODULES)
+    string(REPLACE "," ";" _modules "${YERM_MODULES}")
+    # 캐시가 아니라 보통 변수로 켜고 끔(option() 이 그대로 둠 — CMP0077). 목록을 비우면 옵션 값으로 돌아갑니다.
+    foreach(m ${YR_MODULES})
+        set(YERM_${m} OFF)
+    endforeach()
+    foreach(n ${_modules})
+        string(STRIP "${n}" n)
+        if(n STREQUAL "MIN2D")
+            set(_on "")
+        elseif(n STREQUAL "BASE3D")
+            set(_on TEXTURE_TRANSCODE AUDIO)
+        elseif(n STREQUAL "ALL")
+            set(_on ${YR_MODULES})
+        elseif(n IN_LIST YR_MODULES)
+            set(_on ${n})
+        else()
+            message(FATAL_ERROR "YERM_MODULES: unknown name '${n}' (presets MIN2D BASE3D ALL, modules ${YR_MODULES})")
+        endif()
+        foreach(m ${_on})
+            set(YERM_${m} ON)
+        endforeach()
+    endforeach()
+endif()
 # glTF 가져오기 모듈(spec-54 GL, src/scene/yr_gltf_import). 엔진 소스는 앱마다 파일 단위로 들어가므로, 쓰지 않는 앱은 OFF 로 이 모듈과
 # cgltf·meshoptimizer·mikktspace 를 짓지도 링크하지도 않습니다.
 option(YERM_GLTF_IMPORT "glTF 가져오기 모듈(spec-54 GL)과 cgltf·meshoptimizer·mikktspace 를 짓습니다." ON)
@@ -91,6 +121,13 @@ option(YERM_AUDIO "오디오 모듈(src/audio)과 miniaudio·stb_vorbis 를 짓�
 # 2D 라이트 모듈(spec-61 Z, scene/yr_light2d — 높이 라이팅 spec-32). OFF 면 조명 패스 Lighting2D 와 2D 빌트인의 LIT 셰이더 판이 빠집니다.
 # 끈 판에서 Lighting2D 를 부르는 코드는 링크되지 않고, LIT 머티리얼은 코드에서 false, .yrmat2d 에서 NOT_BUILT 입니다(나눠 쓰려면 코드 정의 YR_LIGHT2D).
 option(YERM_LIGHT2D "2D 라이트 모듈(Lighting2D 와 LIT 머티리얼)을 짓습니다." ON)
+set(_modules "")
+foreach(m ${YR_MODULES})
+    if(YERM_${m})
+        list(APPEND _modules ${m})
+    endif()
+endforeach()
+message(STATUS "yerm modules: ${_modules}")
 
 include(YrPlatform)
 include(YrExternals)
@@ -113,6 +150,7 @@ yr_report_backends()
 #   CMAKE_*_CL_SHOWINCLUDES_PREFIX               ninja 는 최상위 디렉터리의 것만 읽음(cmake/YrMsvcDeps.cmake)
 #   CMAKE_*_COMPILER_LAUNCHER                    앱 대상도 접두어를 UTF-8 로 바꾸는 런처 yr_cl_deps 를 거치게(cmake/YrMsvcDeps.cmake)
 #   CMAKE_*_OUTPUT_DIRECTORY                     앱 exe 가 엔진의 DLL(yr_gpuprofile 등)과 같은 bin/$<CONFIG> 에 놓이게
+#   YERM_<모듈>                                  켠 모듈(YERM_MODULES 는 보통 변수로 정함) — 앱 쪽 CMake 가 읽을 수 있게
 #   YERM_ROOT·YR_PLATFORM·YR_ENGINE_DYNAMIC      앱 쪽에서 부르는 yr_add_app·yr_add_shaders 류가 읽음
 if(NOT PROJECT_IS_TOP_LEVEL)
     foreach(v YERM_ROOT YR_PLATFORM YR_ENGINE_DYNAMIC CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_CXX_FLAGS
@@ -120,5 +158,8 @@ if(NOT PROJECT_IS_TOP_LEVEL)
               CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
               CMAKE_RUNTIME_OUTPUT_DIRECTORY CMAKE_ARCHIVE_OUTPUT_DIRECTORY CMAKE_LIBRARY_OUTPUT_DIRECTORY)
         set(${v} "${${v}}" PARENT_SCOPE)
+    endforeach()
+    foreach(m ${YR_MODULES})
+        set(YERM_${m} ${YERM_${m}} PARENT_SCOPE)
     endforeach()
 endif()

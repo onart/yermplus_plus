@@ -22,7 +22,8 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) headless with --exp
   G  a hidden tool holding the project -> --export is refused (exit 1, error project_open); bad arguments -> exit 2
   H  a project with no code/ (app request E21: engine parts only) exports and its exe runs (--hidden --frames 3 -> 0); the same project
      exported again through MCP stage_operate op.export (E20): the call waits, returns every step ok and exportDir, writes the exe;
-     op.export target android is refused
+     op.export target android is refused. The project has "export".modules ["MIN2D"] (spec-61 Z2): the engine build reports no module on
+     and the exe is smaller than Sample.exe (all modules)
 Every tool and game process this script starts is stopped at the end. The first export builds the engine in Release
 (build/export-vulkan in the project copy — minutes); the later ones reuse it.
 
@@ -345,7 +346,7 @@ def main():
         os.makedirs(os.path.join(bare, "assets", "stages"))
         with open(os.path.join(bare, "project.yrproject"), "w", encoding="utf-8") as f:
             json.dump({"version": 1, "name": "Bare", "assets": "assets", "source": "source", "code": "code", "build": "static",
-                       "firstStage": "stages/bare.yrstage"}, f, indent=2)
+                       "firstStage": "stages/bare.yrstage", "export": {"modules": ["MIN2D"]}}, f, indent=2)
         with open(os.path.join(bare, "assets", "stages", "bare.yrstage"), "w", encoding="utf-8") as f:
             json.dump({"stage": 1, "nodes": [{"key": "ground", "parts": [{"type": "Transform", "position": [0, 0, 0]},
                                                                        {"type": "RenderItem", "mesh": "yr:plane 4 4"}]}]}, f, indent=2)
@@ -353,6 +354,11 @@ def main():
         code, out, err = run_export(bare)
         check(code == 0 and steps(out) == want, "H code-less export exit %d lines %s %s" % (code, steps(out), err[-1500:] if code else ""))
         check(os.path.isfile(bare_exe), "H Bare.exe")
+        listed = [l.split("yerm modules:", 1)[1].strip() for l in err.splitlines() if "yerm modules:" in l]
+        check(listed == [""] and " modules MIN2D" in err, "H export.modules MIN2D reaches the engine build (all six modules off) %s" % listed)
+        if os.path.isfile(bare_exe):
+            print("  Bare.exe (MIN2D) %d bytes, Sample.exe (all modules) %d bytes" % (os.path.getsize(bare_exe), os.path.getsize(exe_out)), flush=True)
+            check(os.path.getsize(bare_exe) < os.path.getsize(exe_out), "H MIN2D exe is smaller")
         if os.path.isfile(bare_exe):
             g = subprocess.run([bare_exe, "--hidden", "--frames", "3"], capture_output=True, timeout=120, env=env)
             check(g.returncode == 0, "H exported code-less exe exit %d" % g.returncode)

@@ -10,6 +10,7 @@
 //                    WINDOWS_EXPORT_ALL_SYMBOLS 로 내보내므로 표식이 없습니다.
 //   YR_ENGINE_ABI    엔진 판 번호. 엔진 헤더(레이아웃·템플릿)가 바뀌면 올립니다. 게임 DLL 의 디딤(yrGameEntry)이 지은 때의 판을
 //                    돌려주고 툴이 견줍니다(다르면 올리지 않음).
+//   YR_ENGINE_MODULES  켠 모듈의 비트(최상위 CMake 의 모듈 옵션, spec-61). 게임 DLL 과 툴의 엔진이 다르면 올리지 않습니다.
 //
 // 모듈마다 한 벌 생기는 템플릿 정적(typeId·애셋 로더 열쇠·컴포넌트 Manager·셀 풀 — 함수 지역 static 과 static inline 멤버)은 동적 꼴에서
 // 엔진이 내보내는 이름 표에서 모듈마다 첫 호출 한 번 찾아 지역에 둡니다(뒤로는 지금과 같은 읽기). 이름은 typeid(T).name() 입니다.
@@ -29,7 +30,40 @@
 #   define YR_ENGINE_DATA
 #endif
 
-#define YR_ENGINE_ABI 1
+#define YR_ENGINE_ABI 2
+
+#if defined(YR_GLTF_IMPORT)
+#   define YR_ENGINE_MODULE_GLTF_IMPORT 1u
+#else
+#   define YR_ENGINE_MODULE_GLTF_IMPORT 0u
+#endif
+#if defined(YR_PHYSICS2D)
+#   define YR_ENGINE_MODULE_PHYSICS2D 2u
+#else
+#   define YR_ENGINE_MODULE_PHYSICS2D 0u
+#endif
+#if defined(YR_PHYSICS3D)
+#   define YR_ENGINE_MODULE_PHYSICS3D 4u
+#else
+#   define YR_ENGINE_MODULE_PHYSICS3D 0u
+#endif
+#if defined(YR_TEXTURE_TRANSCODE)
+#   define YR_ENGINE_MODULE_TEXTURE_TRANSCODE 8u
+#else
+#   define YR_ENGINE_MODULE_TEXTURE_TRANSCODE 0u
+#endif
+#if defined(YR_AUDIO)
+#   define YR_ENGINE_MODULE_AUDIO 16u
+#else
+#   define YR_ENGINE_MODULE_AUDIO 0u
+#endif
+#if defined(YR_LIGHT2D)
+#   define YR_ENGINE_MODULE_LIGHT2D 32u
+#else
+#   define YR_ENGINE_MODULE_LIGHT2D 0u
+#endif
+#define YR_ENGINE_MODULES (YR_ENGINE_MODULE_GLTF_IMPORT | YR_ENGINE_MODULE_PHYSICS2D | YR_ENGINE_MODULE_PHYSICS3D | \
+                           YR_ENGINE_MODULE_TEXTURE_TRANSCODE | YR_ENGINE_MODULE_AUDIO | YR_ENGINE_MODULE_LIGHT2D)
 
 namespace yr {
     class StageRegistry;
@@ -38,6 +72,8 @@ namespace yr {
     struct GameEntry {
         /// 게임 DLL 을 지은 엔진 판(YR_ENGINE_ABI).
         uint32_t abi;
+        /// 게임 DLL 을 지은 엔진의 켠 모듈(YR_ENGINE_MODULES).
+        uint32_t modules;
         /// 게임 부품 등록 함수(yr::game::registerParts).
         void (*registerParts)(StageRegistry& registry);
     };

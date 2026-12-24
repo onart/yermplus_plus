@@ -129,6 +129,24 @@ namespace yr::tool {
                         }
                         p.packSteps = std::move(steps);
                     }
+                    else if (ek == "modules") {
+                        if (!ev.isArray() || ev.size() == 0) {
+                            *detail = "export.modules";
+                            return Result::BAD_FIELD;
+                        }
+                        String modules;
+                        for (size_t n = 0; n < ev.size(); ++n) {
+                            const String name = ev.at(n).isString() ? String(ev.at(n).asString()) : String();
+                            bool known = false;
+                            for (const char* k2 : MODULES) { known = known || name == k2; }
+                            if (!known) {
+                                *detail = "export.modules " + name;
+                                return Result::BAD_FIELD;
+                            }
+                            modules += (n ? "," : "") + name;
+                        }
+                        p.exportModules = std::move(modules);
+                    }
                     else {
                         *detail = "export." + String(ek);
                         return Result::UNKNOWN_FIELD;
@@ -349,7 +367,7 @@ namespace yr::tool {
         if (!firstStage.empty()) { j["firstStage"] = firstStage.cStr(); }
         // 내보내기 칸은 기본과 다를 때만
         const bool defaultSteps = packSteps == "copy,stripShaders";
-        if (exportFolder != "export" || !exportBackend.empty() || !defaultSteps) {
+        if (exportFolder != "export" || !exportBackend.empty() || !defaultSteps || !exportModules.empty()) {
             Json e = Json::object();
             if (exportFolder != "export") { e["folder"] = exportFolder.cStr(); }
             if (!exportBackend.empty()) { e["backend"] = exportBackend.cStr(); }
@@ -362,6 +380,16 @@ namespace yr::tool {
                     at = end + 1;
                 }
                 e["packSteps"] = std::move(steps);
+            }
+            if (!exportModules.empty()) {
+                Json modules = Json::array();
+                for (size_t at = 0; at < exportModules.size();) {
+                    size_t end = exportModules.find(',', at);
+                    if (end == String::NPOS) { end = exportModules.size(); }
+                    modules.pushBack(exportModules.substr(at, end - at).cStr());
+                    at = end + 1;
+                }
+                e["modules"] = std::move(modules);
             }
             j["export"] = std::move(e);
         }

@@ -16,6 +16,8 @@
 //       "folder": "export",       산출 자리(폴더 기준). 그 아래 windows-<백엔드>/·symbols/windows-<백엔드>/
 //       "backend": "vulkan",      내보낼 백엔드(비면 툴의 백엔드 — 축 3)
 //       "packSteps": ["copy", "stripShaders"]   팩 단계 목록(순서대로, P4): copy(옮김)·stripShaders(백엔드 블롭만 — spec-26)·amalgamate·stripUnused(자리 — 고르면 내보내기 실패)
+//       "modules": ["MIN2D", "AUDIO"]   게임에 넣을 엔진 모듈(spec-61 — 최상위 CMake 의 YERM_MODULES: 프리셋 MIN2D·BASE3D·ALL 과 모듈 이름). 적은 것만
+//                                 들어가고, 칸이 없으면 모두. 빈 목록은 열기 실패(아무것도 안 켜려면 MIN2D). 툴 자신은 이 칸을 보지 않음
 //     },
 //     "parts": {                  (선택) 스크립트 부품(spec-37 JIa)의 갱신 성질 — 부품 이름마다, 빠진 칸·빠진 부품은 C++ 기본값
 //       "Spin": { "period": 0, "priority": 10, "reap": "MarkCompact" }
@@ -81,6 +83,10 @@ namespace yr::tool {
         String exportFolder = "export", exportBackend, packSteps = "copy,stripShaders";
         /// 팩 단계 이름(P4): copy·stripShaders(spec-26) 실구현, 나머지는 자리.
         static constexpr const char* PACK_STEPS[4] = { "copy", "stripShaders", "amalgamate", "stripUnused" };
+        /// 게임에 넣을 엔진 모듈(MODULES 의 이름만, 쉼표로 이음 — 빈 글이면 칸 없음 = 모두).
+        String exportModules;
+        /// 최상위 CMakeLists.txt 의 YERM_MODULES 가 받는 이름(프리셋 셋 + 모듈). 모듈을 더하면 함께 고칩니다.
+        static constexpr const char* MODULES[9] = { "MIN2D", "BASE3D", "ALL", "GLTF_IMPORT", "PHYSICS2D", "PHYSICS3D", "TEXTURE_TRANSCODE", "AUDIO", "LIGHT2D" };
 
         /// 스크립트 부품 하나의 갱신 성질("parts" 의 한 줄). 기본값은 C++ registerPart 의 기본값과 같습니다.
         struct PartMeta {

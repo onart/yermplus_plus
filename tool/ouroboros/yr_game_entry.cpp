@@ -10,6 +10,6 @@ namespace yr::game {
 }
 
 extern "C" __declspec(dllexport) const yr::GameEntry* yrGameEntry() {
-    static const yr::GameEntry entry{ YR_ENGINE_ABI, +[](yr::StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); } };
+    static const yr::GameEntry entry{ YR_ENGINE_ABI, YR_ENGINE_MODULES, +[](yr::StageRegistry& r) { yr::game::registerParts(r); yr::game::registerHardParts(r); } };
     return &entry;
 }
