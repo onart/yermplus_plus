@@ -415,6 +415,9 @@ namespace yr::ui {
         step_ = 0;
         thumbWidth_ = -1;
         hasFillColor_ = hasThumbColor_ = false;
+        hasFillRadius_ = false;
+        for (float& r : fillRadius_) { r = 0; }
+        for (float& r : thumbRadius_) { r = 0; }
         fillAtlas_ = thumbAtlas_ = nullptr;
         fillRegion_ = thumbRegion_ = nullptr;
         place_ = ValuePlace::END;
@@ -422,7 +425,7 @@ namespace yr::ui {
         valueWidth_ = 48;
         valueEdit_ = true;
         const Document* doc = root() ? root()->document() : nullptr;
-        for (const char* name : { "min", "max", "step", "thumb-width", "fill-color", "thumb-color", "fill-image", "thumb-image", "value-place", "value-show",
+        for (const char* name : { "min", "max", "step", "thumb-width", "fill-color", "thumb-color", "fill-image", "thumb-image", "fill-radius", "thumb-radius", "value-place", "value-show",
                                   "value-width", "value-edit" }) {
             const StringView n = name;
             const StringView v = property(n, &found);
@@ -452,6 +455,14 @@ namespace yr::ui {
             else if (n == "value-edit") {
                 if (v == "true" || v == "false") { valueEdit_ = v == "true"; }
                 else { bad = true; }
+            }
+            else if (n == "fill-radius" || n == "thumb-radius") {
+                float four[4];
+                const int count = Values::parseFloats(v, four, 4);
+                bad = count != 1 && count != 4;
+                for (int k = 0; k < count && !bad; ++k) { bad = four[k] < 0; }
+                for (int k = 0; k < 4 && !bad; ++k) { (n == "fill-radius" ? fillRadius_ : thumbRadius_)[k] = four[count == 1 ? 0 : k]; }
+                if (n == "fill-radius" && !bad) { hasFillRadius_ = true; }
             }
             else if (n == "fill-color" || n == "thumb-color") {
                 float c[4];
@@ -562,6 +573,26 @@ namespace yr::ui {
             Quad q;
             q.rect = fill;
             q.color = fillColor_;
+            // 채움의 반경: fill-radius, 없으면 바탕의 radius 에서 padding 을 뺀 것(바탕 안쪽 곡선과 나란하게). 막대의 짧은 변 반까지 줄입니다.
+            float most = 0;
+            if (hasFillRadius_) {
+                for (int k = 0; k < 4; ++k) { q.cornerRadius[k] = fillRadius_[k] * s; }
+            }
+            else {
+                const float* rad = radius();
+                const float top = yr::max(yr::max(rad[0], rad[1]), yr::max(rad[2], rad[3])) * s;
+                const float shrink = top > 0 ? yr::min(1.0f, yr::min(rc.width, rc.height) * 0.5f / top) : 0.0f;
+                const float pads[4] = { yr::max(pd.left, pd.top), yr::max(pd.right, pd.top), yr::max(pd.right, pd.bottom), yr::max(pd.left, pd.bottom) };
+                for (int k = 0; k < 4; ++k) { q.cornerRadius[k] = yr::max((rad[k] * shrink - pads[k]) * s, 0.0f); }
+            }
+            for (float c : q.cornerRadius) { most = yr::max(most, c); }
+            if (most > 0) {
+                q.kind = ItemKind::ROUND_RECT;
+                const float limit = yr::min(1.0f, yr::min(bw, bh) * 0.5f / most);
+                for (float& c : q.cornerRadius) { c *= limit; }
+                // 짧은 채움도 모양을 지키게 둥근 양 끝이 들어갈 너비까지는 늘립니다. 값이 최소면 그리지 않습니다(너비 0 은 add 가 뺌).
+                q.rect.width = t > 0 ? yr::max(fill.width, most * limit * 2.0f) : 0.0f;
+            }
             list->add(*this, q);
         }
         if (fillRegion_) { list->addRegion(*this, fill, *fillAtlas_, *fillRegion_, s, 0xFFFFFFFFu); }
@@ -569,6 +600,10 @@ namespace yr::ui {
             Quad q;
             q.rect = thumb;
             q.color = thumbColor_;
+            for (int k = 0; k < 4; ++k) {
+                q.cornerRadius[k] = thumbRadius_[k] * s;
+                if (thumbRadius_[k] > 0) { q.kind = ItemKind::ROUND_RECT; }
+            }
             list->add(*this, q);
         }
         if (thumbRegion_) { list->addRegion(*this, thumb, *thumbAtlas_, *thumbRegion_, s, 0xFFFFFFFFu); }
@@ -767,13 +802,15 @@ namespace yr::ui {
         min_ = 0;
         max_ = 1;
         hasFillColor_ = false;
+        hasFillRadius_ = false;
+        for (float& r : fillRadius_) { r = 0; }
         fillAtlas_ = nullptr;
         fillRegion_ = nullptr;
         place_ = ValuePlace::INSIDE;
         show_ = ValueShow::ALWAYS;
         valueWidth_ = 48;
         const Document* doc = root() ? root()->document() : nullptr;
-        for (const char* name : { "min", "max", "fill-color", "fill-image", "value-place", "value-show", "value-width" }) {
+        for (const char* name : { "min", "max", "fill-color", "fill-image", "fill-radius", "value-place", "value-show", "value-width" }) {
             const StringView n = name;
             const StringView v = property(n, &found);
             if (!found) { continue; }
@@ -798,6 +835,14 @@ namespace yr::ui {
                 else if (v == "active") { show_ = ValueShow::ACTIVE; }
                 else if (v == "never") { show_ = ValueShow::NEVER; }
                 else { bad = true; }
+            }
+            else if (n == "fill-radius") {
+                float four[4];
+                const int count = Values::parseFloats(v, four, 4);
+                bad = count != 1 && count != 4;
+                for (int k = 0; k < count && !bad; ++k) { bad = four[k] < 0; }
+                for (int k = 0; k < 4 && !bad; ++k) { fillRadius_[k] = four[count == 1 ? 0 : k]; }
+                if (!bad) { hasFillRadius_ = true; }
             }
             else if (n == "fill-color") {
                 float c[4];
@@ -886,6 +931,26 @@ namespace yr::ui {
             Quad q;
             q.rect = fill;
             q.color = fillColor_;
+            // 채움의 반경: fill-radius, 없으면 바탕의 radius 에서 padding 을 뺀 것(바탕 안쪽 곡선과 나란하게). 막대의 짧은 변 반까지 줄입니다.
+            float most = 0;
+            if (hasFillRadius_) {
+                for (int k = 0; k < 4; ++k) { q.cornerRadius[k] = fillRadius_[k] * s; }
+            }
+            else {
+                const float* rad = radius();
+                const float top = yr::max(yr::max(rad[0], rad[1]), yr::max(rad[2], rad[3])) * s;
+                const float shrink = top > 0 ? yr::min(1.0f, yr::min(rc.width, rc.height) * 0.5f / top) : 0.0f;
+                const float pads[4] = { yr::max(pd.left, pd.top), yr::max(pd.right, pd.top), yr::max(pd.right, pd.bottom), yr::max(pd.left, pd.bottom) };
+                for (int k = 0; k < 4; ++k) { q.cornerRadius[k] = yr::max((rad[k] * shrink - pads[k]) * s, 0.0f); }
+            }
+            for (float c : q.cornerRadius) { most = yr::max(most, c); }
+            if (most > 0) {
+                q.kind = ItemKind::ROUND_RECT;
+                const float limit = yr::min(1.0f, yr::min(bw, bh) * 0.5f / most);
+                for (float& c : q.cornerRadius) { c *= limit; }
+                // 짧은 채움도 모양을 지키게 둥근 양 끝이 들어갈 너비까지는 늘립니다. 값이 최소면 그리지 않습니다(너비 0 은 add 가 뺌).
+                q.rect.width = t > 0 ? yr::max(fill.width, most * limit * 2.0f) : 0.0f;
+            }
             list->add(*this, q);
         }
         if (fillRegion_) { list->addRegion(*this, fill, *fillAtlas_, *fillRegion_, s, 0xFFFFFFFFu); }

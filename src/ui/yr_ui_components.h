@@ -29,6 +29,9 @@
 // slider    가로 슬라이더. 누르고 끌거나 포커스 중 LEFT·RIGHT(step, step 이 0 이면 범위의 1/10)로 값을 바꿈 → CHANGE. 누름·끌기는 먹음.
 //   min·max·value·step  기본 0·1·0·0(0 이면 이어짐).
 //   fill-color·fill-image  막대 왼쪽부터 손잡이 가운데까지.   thumb-color·thumb-image·thumb-width  손잡이(너비 기본 = 내용 상자 높이).
+//   fill-radius·thumb-radius  채움(fill-color)·손잡이(thumb-color)의 모서리 반경("모두" / 네 값, radius 와 같은 꼴). fill-radius 가 없으면 바탕의
+//               radius 에서 padding 을 뺀 반경을 따르고(네모로 두려면 0), thumb-radius 는 기본 0(999 면 원). 둥근 채움은 짧아도 모양을 지키게
+//               둥근 양 끝이 들어갈 너비 밑으로 줄지 않고, 값이 min 이면 그리지 않습니다. 그림(fill-image·thumb-image)에는 쓰지 않습니다.
 //   값 글(spec-28 UV — 글꼴은 text 와 같은 속성 font·font-size·font-mode·text-color, 글꼴이 없으면 글은 그리지 않음):
 //     value-place  thumb(손잡이 위에 겹침) / inside(막대 안 가운데) / end(오른쪽 끝 칸 — 기본). end 면 막대는 내용 상자에서 칸을 뺀 너비.
 //     value-show   always(기본) / active(hover·끄는 동안·입력 중) / never.   value-width  end 칸 너비(UI 단위, 기본 48).
@@ -42,7 +45,7 @@
 //     Escape 는 취소. 마우스·터치는 포인터 번호(마우스 -1)로 가립니다(플랫폼으로 고르지 않음).
 //     value-edit  false 면 직접 입력을 끕니다(기본 true): end 칸을 눌러도 아무 일 없고, 두 번·길게 누름은 보통 끌기, CONFIRM 은 먹지
 //     않습니다. 이미 입력 중이면 그 입력은 끝날 때까지 갑니다.
-// progress  진행 막대. min·max·value, fill-color·fill-image(막대 왼쪽부터 값만큼).
+// progress  진행 막대. min·max·value, fill-color·fill-image(막대 왼쪽부터 값만큼), fill-radius(slider 와 같음).
 //   값 글: slider 와 같은 속성(value-place 기본 inside — thumb 는 채움 끝 위), 더해 percent  true 면 (value − min)/(max − min) × 100 에 "%"
 //   (precision 이 없으면 0). active 는 hover 일 때. 직접 입력은 없음.
 // scroll    세로 스크롤 목록. 자식(행)을 세로로 쌓고(layout 은 늘 column, gap 은 씀) 늘 자릅니다. 스크롤은 자식을 그리기 전용으로 옮겨 다시
@@ -284,6 +287,8 @@ namespace yr::ui {
         String valueText_;
         float thumbWidth_ = -1;   // UI 단위, 음수면 내용 상자 높이
         uint32_t fillColor_ = 0, thumbColor_ = 0;
+        float fillRadius_[4] = { 0, 0, 0, 0 }, thumbRadius_[4] = { 0, 0, 0, 0 };   // UI 단위
+        bool hasFillRadius_ = false;   // 없으면 바탕의 radius 를 따름
         bool hasFillColor_ = false, hasThumbColor_ = false;
         const Atlas* fillAtlas_ = nullptr;
         const Atlas::Region* fillRegion_ = nullptr;
@@ -315,6 +320,8 @@ namespace yr::ui {
         String formatted_;
         String valueText_;
         uint32_t fillColor_ = 0;
+        float fillRadius_[4] = { 0, 0, 0, 0 };   // UI 단위
+        bool hasFillRadius_ = false;   // 없으면 바탕의 radius 를 따름
         bool hasFillColor_ = false;
         const Atlas* fillAtlas_ = nullptr;
         const Atlas::Region* fillRegion_ = nullptr;

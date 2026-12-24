@@ -159,6 +159,8 @@ namespace yr::ui {
         /// 코드가 속성을 넣습니다(맨 위 우선순위). 이 성분과 하위를 다시 풀고 배치를 더럽힙니다.
         void setProperty(StringView name, StringView value);
         const Layout& layout() const noexcept { return layout_; }
+        /// radius 속성(UI 단위: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래 — 줄이기 전 값 넷).
+        const float* radius() const noexcept { return radius_; }
 
         // ---- 배치 결과 ----
         /// 놓인 사각형(화면 픽셀, 대상 기준이 아니라 대상의 좌표계 — Root::setTarget 의 원점을 더한 것). 루트의 update 뒤에 맞습니다.

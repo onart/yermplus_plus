@@ -1,7 +1,8 @@
-// uiradius 블록(앱 요청 E28): UI 성분의 radius·border-width·border-color 를 루트 → 그리기 목록 → UI 렌더러로 그리고 CPU 기준과 비교합니다.
+// uiradius 블록(앱 요청 E28·E29): UI 성분의 radius·border-width·border-color 를 루트 → 그리기 목록 → UI 렌더러로 그리고 CPU 기준과 비교합니다.
 // 장면(지움 (16, 24, 40), 640×360): 반경 하나·넷, 알약(짧은 변의 반을 넘는 반경), 넘친 네 반경의 비율 줄이기, 테두리 + 배경, 테두리만,
 //   반투명 배경·테두리, 반경 없는 테두리, 돌린 것, 부모 클립에 잘린 것, 투명도 + 배율, 사각형보다 두꺼운 테두리, 소수 자리에 놓인 것,
 //   색 없는 테두리(그리지 않음), 틀린 반경(값 둘 — 기본값 0).
+//   게이지(E29): 바탕을 따르는 채움 50%·1%(최소 너비)·0%(없음)·100%(padding 만큼 뺀 반경), fill-radius 0·네 값, 원 손잡이, 값 0 의 슬라이더.
 // 기준: 픽셀마다 8×8 점이 도형 안·테두리 안인지를 원과 사각형으로 가려 덮임을 셉니다(셰이더의 거리 식을 쓰지 않음).
 // 검사: 경계에서 떨어진 픽셀은 성분 차 TOLERANCE, 경계 픽셀은 EDGE_TOLERANCE(거리 한 폭의 덮임과 넓이의 차), 단색뿐이라 그리기 한 번.
 #include "yr_gputest.h"
@@ -44,6 +45,14 @@ namespace yr {
             "  <box id=\"between\" width=\"61.3\" height=\"40.7\" margin=\"230.25 0 0 300.5\" background=\"#a0ff40\" radius=\"9\" border-width=\"2.5\" border-color=\"#402080\"/>\n"
             "  <box id=\"colorless\" width=\"60\" height=\"40\" margin=\"230 0 0 400\" background=\"#808080\" radius=\"8\" border-width=\"5\"/>\n"
             "  <box id=\"wrong\" width=\"60\" height=\"40\" margin=\"230 0 0 500\" background=\"#8080c0\" radius=\"8 4\"/>\n"
+            "  <progress id=\"half\" width=\"100\" height=\"20\" margin=\"310 0 0 160\" background=\"#303030\" fill-color=\"#40a0ff\" radius=\"999\" value=\"0.5\"/>\n"
+            "  <progress id=\"sliver\" width=\"100\" height=\"20\" margin=\"310 0 0 270\" background=\"#303030\" fill-color=\"#40a0ff\" radius=\"999\" value=\"0.01\"/>\n"
+            "  <progress id=\"empty\" width=\"100\" height=\"20\" margin=\"310 0 0 380\" background=\"#303030\" fill-color=\"#40a0ff\" radius=\"999\" value=\"0\"/>\n"
+            "  <progress id=\"padded\" width=\"100\" height=\"20\" margin=\"310 0 0 490\" background=\"#303030\" fill-color=\"#40a0ff\" radius=\"8\" padding=\"4\" value=\"1\"/>\n"
+            "  <progress id=\"flat\" width=\"100\" height=\"20\" margin=\"335 0 0 160\" background=\"#303030\" fill-color=\"#40a0ff\" radius=\"6\" fill-radius=\"0\" value=\"0.3\"/>\n"
+            "  <progress id=\"own\" width=\"100\" height=\"20\" margin=\"335 0 0 270\" background=\"#303030\" fill-color=\"#40a0ff\" fill-radius=\"6 0 0 6\" value=\"0.4\"/>\n"
+            "  <slider id=\"knob\" width=\"100\" height=\"20\" margin=\"335 0 0 380\" background=\"#303030\" fill-color=\"#40a0ff\" thumb-color=\"#ffe060\" radius=\"999\" thumb-radius=\"999\" value=\"0.25\"/>\n"
+            "  <slider id=\"start\" width=\"100\" height=\"20\" margin=\"335 0 0 490\" background=\"#303030\" fill-color=\"#40a0ff\" thumb-color=\"#ffe060\" radius=\"999\" thumb-radius=\"3\" thumb-width=\"6\" value=\"0\"/>\n"
             "</ui>\n";
 
         /// 기준 값(문서와 같은 차례). 색은 #rrggbbaa, 반경은 왼쪽 위부터 시계 방향(줄이기 전).
@@ -54,6 +63,8 @@ namespace yr {
             float borderWidth;
             float rotation, scale, opacity;
             bool clipped;
+            /// 게이지의 채움·손잡이: 성분 사각형 안의 (x, y, 너비, 높이). 너비 0 이면 성분 사각형 그대로.
+            float box[4] = { 0, 0, 0, 0 };
         };
         const Shape SHAPES[] = {
             { "one", 0x40c080ffu, 0, { 12, 12, 12, 12 }, 0, 0, 1, 1, false },
@@ -71,6 +82,23 @@ namespace yr {
             { "between", 0xa0ff40ffu, 0x402080ffu, { 9, 9, 9, 9 }, 2.5f, 0, 1, 1, false },
             { "colorless", 0x808080ffu, 0, { 8, 8, 8, 8 }, 0, 0, 1, 1, false },
             { "wrong", 0x8080c0ffu, 0, { 0, 0, 0, 0 }, 0, 0, 1, 1, false },
+            // 게이지(E29): 바탕 → 채움 → 손잡이. empty·start 는 값이 min 이라 채움 없음.
+            { "half", 0x303030ffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false },
+            { "half", 0x40a0ffffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false, { 0, 0, 50, 20 } },
+            { "sliver", 0x303030ffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false },
+            { "sliver", 0x40a0ffffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false, { 0, 0, 20, 20 } },
+            { "empty", 0x303030ffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false },
+            { "padded", 0x303030ffu, 0, { 8, 8, 8, 8 }, 0, 0, 1, 1, false },
+            { "padded", 0x40a0ffffu, 0, { 4, 4, 4, 4 }, 0, 0, 1, 1, false, { 4, 4, 92, 12 } },
+            { "flat", 0x303030ffu, 0, { 6, 6, 6, 6 }, 0, 0, 1, 1, false },
+            { "flat", 0x40a0ffffu, 0, { 0, 0, 0, 0 }, 0, 0, 1, 1, false, { 0, 0, 30, 20 } },
+            { "own", 0x303030ffu, 0, { 0, 0, 0, 0 }, 0, 0, 1, 1, false },
+            { "own", 0x40a0ffffu, 0, { 6, 0, 0, 6 }, 0, 0, 1, 1, false, { 0, 0, 40, 20 } },
+            { "knob", 0x303030ffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false },
+            { "knob", 0x40a0ffffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false, { 0, 0, 30, 20 } },
+            { "knob", 0xffe060ffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false, { 20, 0, 20, 20 } },
+            { "start", 0x303030ffu, 0, { 10, 10, 10, 10 }, 0, 0, 1, 1, false },
+            { "start", 0xffe060ffu, 0, { 3, 3, 3, 3 }, 0, 0, 1, 1, false, { 0, 0, 6, 20 } },
         };
         constexpr uint32_t SHAPE_COUNT = uint32_t(sizeof(SHAPES) / sizeof(SHAPES[0]));
 
@@ -178,7 +206,8 @@ namespace yr {
             /// 픽셀 (x, y) 에 도형 i 를 덮어 칠합니다. 닿았으면 true, 경계가 이 픽셀 가까이(1 픽셀) 지나면 edge.
             bool cover(uint32_t i, float x, float y, float* c, bool& edge) const {
                 const Shape& s = SHAPES[i];
-                const ui::Rect& r = elements[i]->rect();
+                ui::Rect r = elements[i]->rect();
+                if (s.box[2] > 0) { r = ui::Rect{ r.x + s.box[0], r.y + s.box[1], s.box[2], s.box[3] }; }
                 const float mx = r.x + r.width * 0.5f, my = r.y + r.height * 0.5f;
                 const float reach = (r.width + r.height) * 0.5f * s.scale + 2.0f;
                 if (std::abs(x - mx) > reach || std::abs(y - my) > reach) { return false; }
