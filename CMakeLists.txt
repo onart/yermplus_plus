@@ -82,6 +82,9 @@ option(YERM_GLTF_IMPORT "glTF 가져오기 모듈(spec-54 GL)과 cgltf·meshopti
 option(YERM_PHYSICS2D "2D 물리 모듈(spec-52 PH)과 Box2D 를 짓습니다." ON)
 # 3D 물리 모듈(spec-59 PJ)과 Jolt. 쓰지 않는 앱은 OFF 로 짓지도 링크하지도 않습니다.
 option(YERM_PHYSICS3D "3D 물리 모듈(spec-59 PJ)과 Jolt 를 짓습니다." ON)
+# 텍스처 압축 변환 모듈(spec-61 Z, basisu). OFF 면 basisu 를 짓지도 링크하지도 않습니다. 압축하지 않은(encode = none) KTX2 와 raw 글꼴은
+# 그대로 읽고, UASTC·ETC1S 텍스처(Ktx2File::open)와 BASIS 페이지 글꼴(Font::create)은 NOT_BUILT 로 거절합니다.
+option(YERM_TEXTURE_TRANSCODE "텍스처 압축 변환 모듈(UASTC·ETC1S 텍스처와 압축 글꼴 페이지)과 basisu 를 짓습니다." ON)
 
 include(YrPlatform)
 include(YrExternals)

@@ -1089,7 +1089,7 @@ node ASSET_MANAGER
   work  K
 
 node TEXTURE_ASSET
-  what  텍스처 애셋·KTX2(UASTC·ETC1S·원시, basis 풀기)
+  what  텍스처 애셋·KTX2(UASTC·ETC1S·원시, basis 풀기 — YERM_TEXTURE_TRANSCODE 를 끄면 원시만)
   needs ASSET_MANAGER GFX BASISU ZSTD ALGORITHM
   file  src/core/yr_texture_asset.h src/core/yr_ktx2.h src/core/yr_ktx2.cpp
   test  gpu/ktx2
@@ -1170,7 +1170,7 @@ node FONT_FORMAT
   work  H
 
 node FONT
-  what  글꼴(비트맵·SDF 페이지, basis 페이지 풀기, 대체 글꼴)
+  what  글꼴(비트맵·SDF 페이지, basis 페이지 풀기 — YERM_TEXTURE_TRANSCODE 를 끄면 원시 페이지만, 대체 글꼴)
   needs FONT_FORMAT GFX BASISU LOG ALGORITHM
   file  src/font/yr_font.h src/font/yr_font.cpp
   work  H

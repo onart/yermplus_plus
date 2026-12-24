@@ -69,6 +69,8 @@ namespace yr {
             TRANSCODE_FAILED,
             /// 텍스처 생성 실패. Graphics::lastResult()·lastReason() 을 보십시오.
             GRAPHICS,
+            /// BASIS 페이지가 있는데 이 빌드에 텍스처 압축 변환 모듈이 없음(빌드 옵션 YERM_TEXTURE_TRANSCODE).
+            NOT_BUILT,
         };
 
         Font() = default;

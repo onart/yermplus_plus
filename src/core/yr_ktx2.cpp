@@ -4,6 +4,7 @@
 
 #include <zstd/zstd.h>
 
+#if defined(YR_TEXTURE_TRANSCODE)   // YERM_TEXTURE_TRANSCODE 를 끄면 RAW 만 읽음
 // basisu 헤더는 원본 그대로 둡니다(yr_font.cpp 와 같이 이 include 에서만 경고를 끔).
 #if defined(_MSC_VER) && !defined(__clang__)
 #   pragma warning(push, 0)
@@ -19,6 +20,7 @@
 #elif defined(__clang__) || defined(__GNUC__)
 #   pragma GCC diagnostic pop
 #endif
+#endif // YR_TEXTURE_TRANSCODE
 
 #include "yr_algorithm.h"
 #include <cstring>
@@ -103,6 +105,7 @@ namespace yr {
             }
         }
 
+#if defined(YR_TEXTURE_TRANSCODE)
         basist::transcoder_texture_format basisTarget(TextureFormat base) {
             switch(base) {
                 case TextureFormat::ASTC_4X4_UNORM: return basist::transcoder_texture_format::cTFASTC_LDR_4x4_RGBA;
@@ -111,6 +114,7 @@ namespace yr {
                 default: return basist::transcoder_texture_format::cTFRGBA32;
             }
         }
+#endif
 
         /// 밉 m 의 바이트 수(엔진 규칙: 블록 단위, 4 보다 작은 밉도 블록 하나).
         uint64_t imageBytes(TextureFormat f, uint32_t width, uint32_t height, uint32_t mip) {
@@ -119,10 +123,12 @@ namespace yr {
             return uint64_t((w + bw - 1) / bw) * ((h + bh - 1) / bh) * formatBytes(f);
         }
 
+#if defined(YR_TEXTURE_TRANSCODE)
         void initBasis() {
             static const bool done = (basist::basisu_transcoder_init(), true);   // 표 초기화는 한 번(정적 지역 변수의 초기화는 스레드 안전)
             (void)done;
         }
+#endif
     }
 
     const uint8_t* Ktx2File::levelData(const Level& l) const {
@@ -192,6 +198,12 @@ namespace yr {
         else {
             return Result::UNSUPPORTED;   // UASTC HDR 등 다른 색 모델
         }
+#if !defined(YR_TEXTURE_TRANSCODE)
+        if(f.content_ != Content::RAW) {
+            LOGWITH("Ktx2File::open: ETC1S/UASTC texture, but this build has no texture transcoder (YERM_TEXTURE_TRANSCODE=OFF)");
+            return Result::NOT_BUILT;
+        }
+#endif
 
         // 레벨 색인과 레벨 크기.
         const uint32_t images = f.layers_ * faceCount;
@@ -286,6 +298,9 @@ namespace yr {
             }
             return Result::OK;
         }
+#if !defined(YR_TEXTURE_TRANSCODE)
+        return Result::NOT_BUILT;   // open 이 RAW 만 받으므로 오지 않음
+#else
         const TextureFormat base = transcodeBase(target);
         if(base == TextureFormat::NONE || (isCompressedFormat(target) && (width_ % 4 != 0 || height_ % 4 != 0))) { return Result::NO_FORMAT; }
         initBasis();
@@ -336,6 +351,7 @@ namespace yr {
         }
         *out = std::move(pixels);
         return Result::OK;
+#endif
     }
 
     Ktx2File::Result Ktx2File::createTexture(Texture* out, const TextureFormat* formats, uint32_t count) const {

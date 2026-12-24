@@ -6,6 +6,7 @@
 //   ETC1S  BasisLZ 초압축(vkFormat 0, DFD 색 모델 ETC1S). basisu 변환기로 대상 포맷으로 바꿉니다.
 //   UASTC  UASTC LDR 4×4(vkFormat 0, DFD 색 모델 UASTC, 초압축 없음 또는 zstd). basisu 변환기로 바꿉니다.
 // 범위: 2D·2D 배열·큐브, 밉, LDR. 3D·큐브 배열·HDR(UASTC HDR·BC6H·float 포맷)·zlib 초압축은 UNSUPPORTED 입니다.
+// 빌드 옵션 YERM_TEXTURE_TRANSCODE(코드 정의 YR_TEXTURE_TRANSCODE, 기본 ON)를 끄면 basisu 가 빠지고 RAW 만 읽습니다(ETC1S·UASTC 는 open 이 NOT_BUILT).
 // 키·값 메타데이터는 읽지 않습니다. 레벨 수 0(런타임 밉 생성 요청)은 밉 1 로 봅니다.
 //
 //   Ktx2File f;
@@ -52,6 +53,8 @@ namespace yr {
             TRANSCODE_FAILED,
             /// 텍스처 생성 실패. Graphics::lastResult()·lastReason() 을 보십시오.
             GRAPHICS,
+            /// 내용이 ETC1S·UASTC 인데 이 빌드에 텍스처 압축 변환 모듈이 없음(빌드 옵션 YERM_TEXTURE_TRANSCODE).
+            NOT_BUILT,
         };
         enum class Content { RAW, ETC1S, UASTC };
 

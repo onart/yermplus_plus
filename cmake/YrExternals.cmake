@@ -57,10 +57,11 @@ if(YR_PLATFORM STREQUAL "windows")
     add_library(yr::d3d12ma ALIAS yr_d3d12ma)
 endif()
 
-# ---------------------------------------------------------------- basisu 변환기 (전 플랫폼)
+# ---------------------------------------------------------------- basisu 변환기 (전 플랫폼, YERM_TEXTURE_TRANSCODE)
 # Basis Universal v2_50(Binomial LLC, Apache-2.0, NOTICE 함께)의 transcoder/ 만 둡니다. 인코더는 굽는 도구(H3) 몫입니다.
 # KTX2 는 끕니다(zstd 를 들이지 않음, 글꼴 페이지는 .basis 그대로 — yr_font_format.h). 엔진이 내지 않는 대상(PVRTC·ATC·FXT1)도 끕니다.
 # KTX2 두 매크로는 헤더도 보므로 PUBLIC, 나머지는 구현부만 보므로 PRIVATE 입니다. 원본은 고치지 않고 경고는 끕니다.
+if(YERM_TEXTURE_TRANSCODE)
 add_library(yr_basisu STATIC ${YR_EXTERNALS_DIR}/basisu/transcoder/basisu_transcoder.cpp)
 target_include_directories(yr_basisu PUBLIC ${YR_EXTERNALS_DIR})
 target_compile_definitions(yr_basisu PUBLIC BASISD_SUPPORT_KTX2=0 BASISD_SUPPORT_KTX2_ZSTD=0
@@ -73,6 +74,7 @@ else()
 endif()
 set_target_properties(yr_basisu PROPERTIES FOLDER "externals")
 add_library(yr::basisu ALIAS yr_basisu)
+endif()
 
 # ---------------------------------------------------------------- zstd 풀기 (전 플랫폼)
 # zstd v1.5.7(Meta, BSD, 릴리스 tar.gz 를 내려받아 lib/ 의 common·compress·decompress 와 머리 셋만 둠). 런타임은 풀기만 빌드하고

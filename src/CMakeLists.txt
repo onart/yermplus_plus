@@ -109,12 +109,15 @@ else()
 endif()
 # 오디오(miniaudio)는 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::miniaudio)
-# 글꼴 페이지 변환기(basisu)도 전 플랫폼 공통입니다.
-list(APPEND YR_PLATFORM_LINK yr::basisu)
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4 yr::monocypher)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 아래 모듈이 켜졌는지 알리는 정의(YR_TEXTURE_TRANSCODE·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
+# 텍스처 압축 변환(spec-61 Z, YERM_TEXTURE_TRANSCODE)의 basisu. 쓰는 소스는 core/yr_ktx2.cpp·font/yr_font.cpp.
+if(YERM_TEXTURE_TRANSCODE)
+    list(APPEND YR_PLATFORM_LINK yr::basisu)
+    target_compile_definitions(yr_common INTERFACE YR_TEXTURE_TRANSCODE)
+endif()
 # glTF 가져오기(spec-54 GL, YERM_GLTF_IMPORT)의 meshoptimizer·mikktspace.
 if(YERM_GLTF_IMPORT)
     list(APPEND YR_PLATFORM_LINK yr::meshopt yr::mikk)

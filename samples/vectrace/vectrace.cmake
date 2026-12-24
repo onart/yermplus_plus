@@ -78,6 +78,9 @@ if(YR_PLATFORM STREQUAL "web")
         "libc++abi (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libcxxabi/LICENSE.TXT"
         "compiler-rt (Apache-2.0 WITH LLVM-exception)|${EMSCRIPTEN_ROOT_PATH}/system/lib/compiler-rt/LICENSE.TXT"
         "musl libc (MIT)|${EMSCRIPTEN_ROOT_PATH}/system/lib/libc/musl/COPYRIGHT")
+    if(NOT YERM_TEXTURE_TRANSCODE)
+        list(FILTER VECTRACE_LICENSE_FILES EXCLUDE REGEX "^Basis Universal")   # basisu 가 링크되지 않음(spec-61 Z)
+    endif()
     set(_vt_licenses "벡터 트레이스 — 함께 실린 소프트웨어·글꼴의 라이선스 고지
 ")
     foreach(e ${VECTRACE_LICENSE_FILES})

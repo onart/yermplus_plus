@@ -2,6 +2,7 @@
 
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
+#if defined(YR_TEXTURE_TRANSCODE)   // YERM_TEXTURE_TRANSCODE 를 끄면 RAW 페이지만 읽음
 // basisu 헤더는 원본 그대로 둡니다. 주석의 비 UTF-8 바이트(C4828)와 외부 코드의 경고를 이 include 에서만 끕니다.
 #if defined(_MSC_VER) && !defined(__clang__)
 #   pragma warning(push, 0)
@@ -17,6 +18,7 @@
 #elif defined(__clang__) || defined(__GNUC__)
 #   pragma GCC diagnostic pop
 #endif
+#endif // YR_TEXTURE_TRANSCODE
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -44,6 +46,12 @@ namespace yr {
             return total;
         }
 
+        /// 목록에 둘 수 있는 변환 대상인가(변환 모듈이 없는 빌드도 목록 검사는 같음).
+        bool isPageTarget(TextureFormat f) {
+            return f == TextureFormat::BC4_UNORM || f == TextureFormat::EAC_R11_UNORM || f == TextureFormat::ASTC_4X4_UNORM || f == TextureFormat::R8_UNORM;
+        }
+
+#if defined(YR_TEXTURE_TRANSCODE)
         /// 목록에 둘 수 있는 변환 대상과 그 basisu 대상. 아니면 false.
         bool basisTarget(TextureFormat f, basist::transcoder_texture_format* out) {
             if(f == TextureFormat::BC4_UNORM) { *out = basist::transcoder_texture_format::cTFBC4_R; return true; }
@@ -57,6 +65,7 @@ namespace yr {
             static const bool done = (basist::basisu_transcoder_init(), true);   // 표 초기화는 한 번(정적 지역 변수의 초기화는 스레드 안전)
             (void)done;
         }
+#endif
     }
 
     Font::Result Font::create(const FontCreationOptions& o, Font* out) {
@@ -151,21 +160,25 @@ namespace yr {
         // ---- 변환 대상(BASIS 페이지가 있을 때만) ----
         const auto firstBasis = yr::findIf(pages.begin(), pages.end(), [](const FontPage& p) { return p.encoding == FontPageEncoding::BASIS; });
         const bool anyBasis = firstBasis != pages.end();
+#if defined(YR_TEXTURE_TRANSCODE)
         if(anyBasis) { initBasis(); }
+#endif
         // 기본 표: UASTC 파일은 ASTC 를 맨 앞으로(UASTC → ASTC 4×4 는 거의 무손실, S23 실측에서 BC4·EAC 평균 오차의 0.4 배, spec-10 H6).
         // 모드는 첫 BASIS 페이지의 것(굽는 도구는 파일 하나를 한 모드로 구움). 머리가 깨졌으면 아래 페이지 검사가 CORRUPT 로 거릅니다.
         bool uastc = false;
+#if defined(YR_TEXTURE_TRANSCODE)
         if(anyBasis && !o.formats) {
             basist::basisu_transcoder peek;
             const uint8_t* src = bytes + firstBasis->offset;
             uastc = peek.validate_header(src, firstBasis->size) && peek.get_basis_tex_format(src, firstBasis->size) == basist::basis_tex_format::cUASTC_LDR_4x4;
         }
+#endif
         const TextureFormat* list = o.formats ? o.formats : uastc ? FONT_UASTC_DEFAULT_FORMATS : FONT_DEFAULT_FORMATS;
         const uint32_t listCount = o.formats ? o.formatCount : uint32_t(uastc ? std::size(FONT_UASTC_DEFAULT_FORMATS) : std::size(FONT_DEFAULT_FORMATS));
-        basist::transcoder_texture_format unused;
         for(uint32_t i = 0; i < listCount; ++i) {
-            if(!basisTarget(list[i], &unused)) { return Result::INVALID_ARGUMENT; }
+            if(!isPageTarget(list[i])) { return Result::INVALID_ARGUMENT; }
         }
+#if defined(YR_TEXTURE_TRANSCODE)
         TextureFormat target = TextureFormat::NONE;
         basist::transcoder_texture_format basisFormat = basist::transcoder_texture_format::cTFRGBA32;
         if(anyBasis) {
@@ -177,6 +190,12 @@ namespace yr {
             }
             if(target == TextureFormat::NONE) { return Result::NO_FORMAT; }
         }
+#else
+        if(anyBasis) {
+            LOGWITH("Font::create: compressed (BASIS) pages, but this build has no texture transcoder (YERM_TEXTURE_TRANSCODE=OFF)");
+            return Result::NOT_BUILT;
+        }
+#endif
         for(const FontPage& p : pages) {
             if(p.encoding == FontPageEncoding::RAW && !Graphics::supportsFormat(static_cast<TextureFormat>(p.format), FormatUsage::SAMPLED)) {
                 return Result::NO_FORMAT;
@@ -199,6 +218,7 @@ namespace yr {
                 to.mipLevels = p.mipLevels;
                 to.data = src;
             }
+#if defined(YR_TEXTURE_TRANSCODE)
             else {
                 // 2D 한 장, ETC1S 또는 UASTC LDR 4×4, 크기·밉이 페이지와 맞는지 basisu 머리로 봅니다. 머리·자료의 CRC16 도 봅니다(파일 한 번 훑기).
                 basist::basisu_transcoder t;
@@ -235,6 +255,7 @@ namespace yr {
                 to.mipLevels = info.m_total_levels;
                 to.data = pixels.data();
             }
+#endif
             Texture tex = Graphics::createTexture(to);
             if(!tex) { return Result::GRAPHICS; }   // 결과·원인은 Graphics 에 남음
             f.pages_.pushBack(std::move(tex));
