@@ -1045,10 +1045,15 @@ namespace yr {
     CursorShape Window::cursor() const { return gui.cursor; }
 
     void setAndroidApp(void* app){
-        if(!gui.app) gui.app = (android_app*)app;
-        if(gui.app && !mainLooper.load(std::memory_order_relaxed)){
-            ALooper_acquire(gui.app->looper);   // 프로세스가 끝날 때까지 쥠(다른 스레드의 wake 가 늦게 와도 살아 있게)
-            mainLooper.store(gui.app->looper, std::memory_order_release);
+        // 같은 프로세스에서 android_main 이 다시 돌 수 있습니다(액티비티만 다시 만들어짐 — 시스템 색 바뀜 등). 그때는 스레드도 루퍼도 새것이라
+        // 매번 바꿉니다(앱 요청 E31 — 처음 것만 쥐어 Context::wake 가 옛 루퍼를 깨웠음).
+        // 다만 옛 창이 아직 있으면(액티비티 둘이 겹침 — 새 태스크로 또 띄움 등) 그 앱이 돌고 있는 것이라 그대로 둡니다. 새 쪽은 창을 못 만들고 끝납니다.
+        if(gui.instance) return;
+        gui.app = (android_app*)app;
+        ALooper* const looper = gui.app->looper;
+        if(mainLooper.load(std::memory_order_relaxed) != looper){
+            ALooper_acquire(looper);   // 놓지 않음: 다른 스레드의 늦은 wake 가 옛 루퍼를 쥐고 있을 수 있음(다시 도는 횟수만큼만 남음)
+            mainLooper.store(looper, std::memory_order_release);
         }
     }
 
