@@ -12,6 +12,8 @@
 namespace yr
 {
     void setAndroidApp(void*);
+    bool beginAndroidMain(void*);   // yr_gui_mobile.cpp
+    void endAndroidMain(void*);
 } // namespace yr
 
 #if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE) || defined(YR_LINEWARP) || defined(YR_PLATFORMER) || defined(YR_ROOM3D)
@@ -51,7 +53,11 @@ namespace {
 // GameActivity의 native_app_glue가 이 함수를 호출합니다.
 // 로드할 .so 이름은 매니페스트의 android.app.lib_name이 결정하고, 그 값은
 // gradle product flavor(vulkan / gles3)가 채웁니다.
+//
+// 글루의 UI 스레드는 수명 명령(시작·멈춤·표면·파괴)을 보낼 때마다 이 스레드가 처리하기를 끝없이 기다립니다. 그래서 액티비티가 파괴되기
+// 전에 이 함수가 끝나면 화면이 멈춥니다(ANR). 앱의 앞뒤를 beginAndroidMain·endAndroidMain 이 지킵니다(yr_gui_mobile.cpp).
 extern "C" void android_main(android_app* app) {
+    if(!yr::beginAndroidMain(app)) return;
     yr::setAndroidApp(app);
     yr::detail::setStorageAndroidApp(app);   // 앱 쓰기 폴더(spec-55 ST)
 #if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB) || defined(YR_VECTRACE) || defined(YR_LINEWARP) || defined(YR_PLATFORMER) || defined(YR_ROOM3D)
@@ -93,4 +99,5 @@ extern "C" void android_main(android_app* app) {
 #else
     yr::Context::appMain(0, nullptr);
 #endif
+    yr::endAndroidMain(app);
 }

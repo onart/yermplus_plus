@@ -74,6 +74,29 @@ namespace yr {
         if(ALooper* l = mainLooper.load(std::memory_order_acquire)) ALooper_wake(l);
     }
 
+    // ---- android_main 의 차례 ----
+    // 한 프로세스에 액티비티가 겹치면(앞 것이 파괴되기 전에 새것이 뜸) android_main 도 둘이 함께 돕니다. 엔진 상태는 하나라 한 번에
+    // 하나만 돌고, 나중에 뜬 쪽이 이깁니다: 앞 앱은 다음 pollEvents 에서 닫히고, 새 쪽은 그동안 명령에 답하며 기다립니다.
+    static std::atomic<uint32_t> latestMain{0};    // 가장 나중에 뜬 android_main 의 번호(1 부터)
+    static std::atomic<uint32_t> runningMain{0};   // 지금 앱을 돌리는 번호. 0 = 없음
+
+    /// 더 나중에 뜬 android_main 이 기다림 → 이 앱은 닫혀야 함. 앱을 돌리는 스레드에서.
+    static bool superseded(){
+        return latestMain.load(std::memory_order_acquire) != runningMain.load(std::memory_order_relaxed);
+    }
+
+    /// 앱이 돌지 않는 동안 명령 하나를 기다려 답하고, 쌓인 입력은 버립니다.
+    static void pumpIdle(android_app* app, int timeoutMs){
+        int events;
+        android_poll_source* source = nullptr;
+        if(ALooper_pollOnce(timeoutMs, nullptr, &events, (void**)&source) >= 0 && source) source->process(app, source);
+        if(android_input_buffer* ib = android_app_swap_input_buffers(app)){
+            android_app_clear_key_events(ib);
+            android_app_clear_motion_events(ib);
+        }
+        app->textInputState = 0;
+    }
+
 #if defined(YR_USE_GLES3)
     static bool createEGL(){
         gui.eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -568,6 +591,10 @@ namespace yr {
             gui.surfaceLost = true;
         }
 
+        // 차례를 기다리는 동안(beginAndroidMain) 지나간 상태. 기다리지 않았으면 명령이 아직 파이프에 있어 둘 다 기본값입니다.
+        gui.minimized = gui.app->activityState == APP_CMD_STOP;
+        gui.active = gui.app->userData != nullptr;
+
         detail::notifyResize(*gui.input, gui.width, gui.height);   // 첫 크기는 기록만(표면이 없으면 0)
 
         gui.instance = new Window;
@@ -582,6 +609,7 @@ namespace yr {
 
     bool Window::pollEvents(){
         if(!isValid()) return true;
+        if(superseded()) gui.closed = true;
         if(gui.closed){
             return true;
         }
@@ -1047,14 +1075,47 @@ namespace yr {
     void setAndroidApp(void* app){
         // 같은 프로세스에서 android_main 이 다시 돌 수 있습니다(액티비티만 다시 만들어짐 — 시스템 색 바뀜 등). 그때는 스레드도 루퍼도 새것이라
         // 매번 바꿉니다(앱 요청 E31 — 처음 것만 쥐어 Context::wake 가 옛 루퍼를 깨웠음).
-        // 다만 옛 창이 아직 있으면(액티비티 둘이 겹침 — 새 태스크로 또 띄움 등) 그 앱이 돌고 있는 것이라 그대로 둡니다. 새 쪽은 창을 못 만들고 끝납니다.
-        if(gui.instance) return;
         gui.app = (android_app*)app;
         ALooper* const looper = gui.app->looper;
         if(mainLooper.load(std::memory_order_relaxed) != looper){
             ALooper_acquire(looper);   // 놓지 않음: 다른 스레드의 늦은 wake 가 옛 루퍼를 쥐고 있을 수 있음(다시 도는 횟수만큼만 남음)
             mainLooper.store(looper, std::memory_order_release);
         }
+    }
+
+    /// 이 android_main 이 앱을 돌릴 차례를 기다립니다(위 「android_main 의 차례」). false 면 기다리는 사이 액티비티가 파괴됐거나 더 나중 것이
+    /// 떠서 돌리지 않음 — 이미 뒷정리까지 했으니 그대로 끝내면 됩니다.
+    bool beginAndroidMain(void* p){
+        android_app* app = (android_app*)p;
+        const uint32_t me = latestMain.fetch_add(1, std::memory_order_acq_rel) + 1;
+        uint32_t none = 0;
+        if(runningMain.compare_exchange_strong(none, me, std::memory_order_acq_rel)) return true;
+        LOGWITH("another android_main is running: closing it and waiting");
+        app->onAppCmd = [](android_app* a, int32_t cmd){   // 초점만 기억(Window::create 가 읽음)
+            if(cmd == APP_CMD_GAINED_FOCUS) a->userData = a;
+            else if(cmd == APP_CMD_LOST_FOCUS) a->userData = nullptr;
+        };
+        bool mine = false;
+        while(!mine && !app->destroyRequested && latestMain.load(std::memory_order_acquire) == me){
+            detail::signalWindowEvents();   // 대기 꼴로 잠든 앞 앱이 superseded 를 보게(막 시작하는 중이면 루퍼가 아직 없어 되풀이)
+            pumpIdle(app, 10);
+            none = 0;
+            mine = runningMain.compare_exchange_strong(none, me, std::memory_order_acq_rel);
+        }
+        app->onAppCmd = nullptr;
+        if(mine) return true;
+        if(!app->destroyRequested) GameActivity_finish(app->activity);
+        while(!app->destroyRequested) pumpIdle(app, -1);
+        return false;
+    }
+
+    /// 앱이 끝난 뒤(스스로 닫음·시작 실패 포함) 차례를 넘기고, 액티비티를 닫게 한 다음 파괴될 때까지 명령에 답합니다.
+    void endAndroidMain(void* p){
+        android_app* app = (android_app*)p;
+        app->onAppCmd = nullptr;
+        runningMain.store(0, std::memory_order_release);
+        if(!app->destroyRequested) GameActivity_finish(app->activity);
+        while(!app->destroyRequested) pumpIdle(app, -1);
     }
 
     void* detail::androidApp(){
@@ -1071,7 +1132,7 @@ namespace yr {
     // 시간 제한은 밀리초(올림).
     void detail::waitWindowEvents(TimePoint until, bool timed){
         for(;;){
-            if(detail::wakePending() || gui.closed || !gui.app || gui.app->destroyRequested || gui.app->textInputState || gui.editorAction) return;
+            if(detail::wakePending() || gui.closed || superseded() || !gui.app || gui.app->destroyRequested || gui.app->textInputState || gui.editorAction) return;
             int timeoutMs = -1;
             if(timed){
                 const Duration d = until - TimePoint::now();
