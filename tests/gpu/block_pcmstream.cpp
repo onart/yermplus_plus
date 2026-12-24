@@ -7,6 +7,8 @@
 //   ⑤ flush 뒤 위치·남은 양이 0 이고, 바로 다시 쓸 수 있음.
 //   ⑥ 작업 스레드에서 48kHz 스테레오 F32(링 0.1 초)를 열고 200ms 막는 쓰기: 받아들인 양이 (0.1 + 0.2) 초어치쯤, 걸린 시간 150~400ms,
 //      위치가 늘고, 그 스레드에서 놓음.
+//   ⓪ 소리를 내기 전에는 장치가 돌지 않고(웹은 돎), ①의 실패도 돌리지 않음. ②에서 열면 돎(앱 요청 E32).
+//   ④-2 장치를 멈춰 두면(android 의 안 보이는 동안과 같은 길) 위치가 멈추고 링이 차면 쓰기가 0, 풀면 이어서 늚.
 //   ⑦ 재생 중에 핸들을 놓아도 됨(빈 핸들이 되고 이후 부름은 아무것도 안 함).
 // 소리는 440Hz 사인(작게)이라 들으면 삐 소리가 납니다. 귀로 듣는 확인은 이 블록 밖입니다.
 #if defined(YR_AUDIO)   // YERM_AUDIO 를 끄면 블록이 없음
@@ -78,6 +80,12 @@ namespace yr {
                 for (uint32_t i = 0; i < tone.size(); ++i) {
                     tone[i] = int16_t(2000.0 * std::sin(6.283185307179586 * 440.0 * double(i) / double(RATE)));
                 }
+#if defined(YR_PLATFORM_WEB)
+                constexpr bool RUNS_BEFORE_SOUND = true;
+#else
+                constexpr bool RUNS_BEFORE_SOUND = false;
+#endif
+                if (detail::audioDeviceRunning() != RUNS_BEFORE_SOUND) { fail("device state before the first sound"); }
                 PcmStreamOptions opts(0, RATE, 1, PcmFormat::S16);
                 opts.bufferSeconds = 0.2f;
                 PcmStream s = Audio::openPcmStream(opts);
@@ -85,6 +93,7 @@ namespace yr {
                     fail("open 44100 mono s16");
                     return;
                 }
+                if (!detail::audioDeviceRunning()) { fail("device not started by the first stream"); }
                 const TimePoint t0 = TimePoint::now();
                 const uint32_t first = s.write(tone.data(), RATE, 0);
                 const uint64_t ring = uint64_t(double(graphRate) * 0.2);
@@ -119,6 +128,22 @@ namespace yr {
                 const uint64_t p2 = s.position();
                 YR_LOG("[pcmstream] pause %llu -> %llu, resume -> %llu\n", (unsigned long long)p0, (unsigned long long)p1, (unsigned long long)p2);
                 if (s.isPaused() || p2 <= p1) { fail("did not resume"); }
+
+                // ④-2 장치 멈춤
+                detail::suspendAudioDevice(true);
+                if (detail::audioDeviceRunning()) { fail("device running while suspended"); }
+                while (s.write(tone.data(), RATE / 10, 0) != 0) {}   // 링을 채움
+                const uint64_t d0 = s.position();
+                sleepFor(Duration::ms(150));
+                const uint64_t d1 = s.position();
+                if (d1 != d0) { fail("position moved while the device is suspended"); }
+                if (s.write(tone.data(), RATE / 10, 20) != 0) { fail("full ring accepted a write while suspended"); }
+                detail::suspendAudioDevice(false);
+                if (!detail::audioDeviceRunning()) { fail("device did not restart"); }
+                sleepFor(Duration::ms(100));
+                const uint64_t d2 = s.position();
+                YR_LOG("[pcmstream] suspend %llu -> %llu, restart -> %llu\n", (unsigned long long)d0, (unsigned long long)d1, (unsigned long long)d2);
+                if (d2 <= d1) { fail("position did not continue after restart"); }
 
                 // ⑤ flush
                 s.flush();

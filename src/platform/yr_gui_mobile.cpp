@@ -1061,6 +1061,10 @@ namespace yr {
         return gui.app;
     }
 
+    bool detail::androidStopped(){
+        return gui.minimized;
+    }
+
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
     // 대기 루프(spec-49 EL). 루퍼에 걸린 것(명령·입력 — glue 가 파이프에 씀)이 있으면 처리하지 않고 돌아옵니다 — 처리는 pollEvents 가
     // beginInputFrame 뒤에 합니다(초점 잃음의 떼기가 이번 프레임 것이 되게). 루퍼의 파이프는 읽을 때까지 계속 깨어 있습니다.

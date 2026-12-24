@@ -221,14 +221,27 @@ namespace yr {
         static float masterVolume();
         /// 그래프 샘플레이트. 오디오가 없으면 0.
         static uint32_t sampleRate();
+        /// android: 앱이 화면에서 완전히 사라진 동안(STOP ~ START)에도 장치를 돌릴지. 기본 false — 장치를 멈추고(배터리), 재생은 그 자리에서
+        /// 멈췄다가 다시 보이면 이어집니다. 그동안 PcmStream::write 는 링이 차면 timeoutMs 까지 기다린 뒤 돌아옵니다.
+        /// 다른 플랫폼은 최소화·탭 숨김에 장치를 멈추지 않으므로 아무 일도 하지 않습니다. 오디오가 없으면 무시합니다.
+        static void setBackgroundPlayback(bool on);
     private:
-        /// 장치와 그래프를 만들고 재생을 시작합니다. 실패하면 아무것도 남기지 않고 false.
+        /// 장치와 그래프를 만듭니다. 장치는 첫 play·openPcmStream 때 돌기 시작합니다(웹은 지금 — 자동 재생 잠금 때문, 앱 요청 E32).
+        /// 실패하면 아무것도 남기지 않고 false.
         static bool init(const AudioConfig& config);
         /// 끝난 음성을 그래프에서 떼고 음원을 놓은 뒤, 스트리밍 음성의 링 버퍼를 채웁니다. Context 가 프레임마다 부릅니다.
+        /// android 는 앱이 사라지고 다시 보이는 데 맞춰 장치도 멈추고 돌립니다(setBackgroundPlayback).
         static void collect();
         /// 장치를 멈추고 전부 해제합니다. 두 번 불러도 됩니다.
         static void free();
     };
+
+    namespace detail {
+        /// 장치가 돌고 있는가(시험이 씀).
+        bool audioDeviceRunning();
+        /// 장치를 멈춰 두거나 풉니다. 풀 때는 소리를 낸 적이 있어야 다시 돕니다. android 는 Audio::collect 가 정하고, 그 밖에는 시험만 씁니다.
+        void suspendAudioDevice(bool suspend);
+    }
 }
 
 #endif // YR_AUDIO_H_

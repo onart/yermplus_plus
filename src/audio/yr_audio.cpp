@@ -6,6 +6,9 @@
 #include "../core/yr_system.h"
 #include "../core/yr_time.h"
 #include "../platform/yr_file.h"
+#if defined(YR_PLATFORM_ANDROID)
+#include "../platform/yr_gui_internal.h"   // androidStopped
+#endif
 
 #include <miniaudio/miniaudio.h>
 #define STB_VORBIS_HEADER_ONLY
@@ -472,6 +475,13 @@ namespace yr {
             ma_device device{};
             bool graphInitialized = false;
             bool deviceInitialized = false;
+            // 장치 돌리기(앱 요청 E32): deviceWanted 이고 deviceSuspended 가 아닐 때만 돕니다. openPcmStream 이 아무 스레드에서나 오므로 잠금 아래.
+            // 장치 스레드(dataCallback)는 이 잠금을 잡지 않습니다(멈춤이 그 콜백이 끝나기를 기다림).
+            Mutex deviceLock;
+            bool deviceWanted = false;      // 소리를 낸 적 있음(한 번 서면 그대로)
+            bool deviceSuspended = false;   // 앱이 안 보임
+            bool deviceRunning = false;
+            bool backgroundPlayback = false;   // tick 스레드 전용
             uint32_t sampleRate = 0;
             uint64_t streamFrames = 0;                        // 스트리밍 링 버퍼 프레임 수
             Array<UniquePtr<Submix>> submixes;   // 노드 주소가 움직이면 안 되므로 각각 할당
@@ -504,6 +514,49 @@ namespace yr {
             }
 #endif
             ma_node_graph_read_pcm_frames(&s->graph, output, frameCount, nullptr);
+        }
+
+        bool openDevice(AudioState* s) {
+            ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+            cfg.playback.format = ma_format_f32;
+            cfg.playback.channels = CHANNELS;
+            cfg.sampleRate = s->sampleRate;
+            cfg.dataCallback = dataCallback;
+            cfg.pUserData = s;
+            s->deviceInitialized = ma_device_init(nullptr, &cfg, &s->device) == MA_SUCCESS;
+            return s->deviceInitialized;
+        }
+
+        /// 장치를 지금 깃발에 맞춰 돌리거나 멈춥니다. deviceLock 을 쥐고 부릅니다.
+        void syncDevice(AudioState* s) {
+            const bool want = s->deviceWanted && !s->deviceSuspended;
+            if (want == s->deviceRunning) { return; }
+            if (!want) {
+                if (ma_device_stop(&s->device) != MA_SUCCESS) { LOGWITH("Failed to stop audio device"); }
+                s->deviceRunning = false;
+                return;
+            }
+            if (s->deviceInitialized && ma_device_start(&s->device) == MA_SUCCESS) {
+                s->deviceRunning = true;
+                return;
+            }
+            // 멈춰 있는 동안 출력 장치가 바뀌었으면(이어폰을 뽑는 등) 열어 둔 것이 못 쓰게 될 수 있으므로 새로 엽니다.
+            if (s->deviceInitialized) {
+                ma_device_uninit(&s->device);
+                s->deviceInitialized = false;
+            }
+            if (openDevice(s) && ma_device_start(&s->device) == MA_SUCCESS) {
+                s->deviceRunning = true;
+                return;
+            }
+            LOGWITH("Failed to start audio device");   // 다음 play·openPcmStream 이 다시 시도
+        }
+
+        /// 소리를 붙인 뒤 부릅니다(붙인 것의 첫 프레임부터 나게). 아무 스레드에서나.
+        void wantDevice() {
+            LockGuard<Mutex> lock(state->deviceLock);
+            state->deviceWanted = true;
+            syncDevice(state);
         }
 
         VoiceNode* acquireVoice() {
@@ -868,28 +921,47 @@ namespace yr {
             ma_node_attach_output_bus(&s->submixes.back()->base, 0, endpoint, 0);
         }
 
-        ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
-        deviceConfig.playback.format = ma_format_f32;
-        deviceConfig.playback.channels = CHANNELS;
-        deviceConfig.sampleRate = config.sampleRate;
-        deviceConfig.dataCallback = dataCallback;
-        deviceConfig.pUserData = s;
-        if (ma_device_init(nullptr, &deviceConfig, &s->device) != MA_SUCCESS) {
+        if (!openDevice(s)) {
             LOGWITH("Failed to open audio device");
             return false;
         }
-        s->deviceInitialized = true;
+#if defined(YR_PLATFORM_WEB)
+        // 웹은 여기서 돌립니다: miniaudio 가 첫 손짓 때 '돌고 있는' 장치만 자동 재생 잠금을 풀고 그 뒤로는 듣지 않습니다.
         if (ma_device_start(&s->device) != MA_SUCCESS) {
             LOGWITH("Failed to start audio device");
             return false;
         }
+        s->deviceWanted = true;
+        s->deviceRunning = true;
+#endif
 
         state = owner.release();
         return true;
     }
 
+    void Audio::setBackgroundPlayback(bool on) {
+        if (state) { state->backgroundPlayback = on; }   // 반영은 다음 collect
+    }
+
+    bool detail::audioDeviceRunning() {
+        if (!state) { return false; }
+        LockGuard<Mutex> lock(state->deviceLock);
+        return state->deviceRunning;
+    }
+
+    void detail::suspendAudioDevice(bool suspend) {
+        if (!state) { return; }
+        LockGuard<Mutex> lock(state->deviceLock);
+        if (state->deviceSuspended == suspend) { return; }
+        state->deviceSuspended = suspend;
+        syncDevice(state);
+    }
+
     void Audio::collect() {
         if (!state) { return; }
+#if defined(YR_PLATFORM_ANDROID)
+        detail::suspendAudioDevice(detail::androidStopped() && !state->backgroundPlayback);
+#endif
         auto& busy = state->busy;
         for (size_t i = 0; i < busy.size();) {
             VoiceNode* v = busy[i];
@@ -960,6 +1032,7 @@ namespace yr {
             return {};
         }
         state->busy.pushBack(v);
+        wantDevice();
         return options.fireAndForget ? Voice() : Voice(v);
     }
 
@@ -1000,8 +1073,11 @@ namespace yr {
             destroyPcmNode(p);
             return {};
         }
-        LockGuard<Mutex> lock(state->pcmLock);
-        state->pcmStreams.pushBack(std::move(node));
+        {
+            LockGuard<Mutex> lock(state->pcmLock);
+            state->pcmStreams.pushBack(std::move(node));
+        }
+        wantDevice();
         return PcmStream(p);
     }
 

@@ -404,9 +404,9 @@ node WINDOW
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio — 빌드 옵션 YERM_AUDIO)
-  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS ALGORITHM MUTEX
+  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS ALGORITHM MUTEX WINDOW
   file  src/audio/yr_audio.h src/audio/yr_audio.cpp
-  test  gpu/pcmstream  # PcmStream 만(E2) — Voice·STREAM 은 손 청취만 했음
+  test  gpu/pcmstream  # PcmStream(E2)·장치 돌림과 멈춤(E32) 만 — Voice·STREAM 은 손 청취만 했음
   work  CORE
 
 node AUDIO_ADPCM

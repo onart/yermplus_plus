@@ -90,6 +90,8 @@ namespace yr::detail {
 #if defined(YR_PLATFORM_ANDROID)
     /// 진입점이 넘긴 android_app*. 창보다 먼저 있으므로 창 없이도 씁니다(asset 읽기 등).
     void* androidApp();
+    /// 화면에서 완전히 사라진 동안(APP_CMD_STOP ~ START) true. tick 스레드.
+    bool androidStopped();
 #endif
 
     // ---- 입력 상태 (yr_input.cpp) ----------------------------------------------------------------
