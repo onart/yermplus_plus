@@ -426,7 +426,8 @@ namespace yr {
             uint32_t passPairs = 0;
         };
 
-        /// 월드를 만들고(첫 월드면 길이 단위를 잠금) 스텝 작업을 등록합니다.
+        /// 월드를 만들고(첫 월드면 길이 단위를 잠금) 스텝 작업을 등록합니다. 동시에 살아 있는 월드는 16 개까지(B2_MAX_WORLDS,
+        /// cmake/YrExternals.cmake) — 넘으면 경고를 남기고 handle() 이 0 인 빈 맥락이 됩니다(부품은 받되 몸·모양을 만들지 않고 스텝·질의는 아무것도 하지 않음).
         PhysicsWorld2D();
         ~PhysicsWorld2D();
         PhysicsWorld2D(const PhysicsWorld2D&) = delete;

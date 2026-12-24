@@ -182,6 +182,9 @@ if(YERM_PHYSICS2D)
         # 원본 소스는 BOM 없는 UTF-8(island.c·timer.c 의 주석 글자) — 시스템 코드 페이지로 읽지 않게(C4819)
         target_compile_options(box2d PRIVATE /utf-8)
     endif()
+    # 월드 자리는 정적 배열(하나 약 2.8 KB): 원본 기본 128 이면 물리를 안 쓰는 앱에도 349 KB 가 남아 16 으로 줄임(spec-61).
+    # constants.h 가 #ifndef 로 열어 둔 정의라 원본은 그대로. 공개 헤더의 값이라 PUBLIC.
+    target_compile_definitions(box2d PUBLIC B2_MAX_WORLDS=16)
     set_target_properties(box2d PROPERTIES FOLDER "externals")
     add_library(yr::box2d ALIAS box2d)
 endif()

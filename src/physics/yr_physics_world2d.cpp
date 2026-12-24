@@ -523,8 +523,11 @@ namespace yr {
         def.gravity = toB2(gravity_);
         def.workerCount = 1;   // 작업 콜백 없이 단일 스레드(축 9-1)
         pools->world = rawOf(b2CreateWorld(&def));
-        // oneWay 모양만 사전 풀이를 켬(축 6-2). 풀 주소는 맥락이 사는 동안 그대로.
-        b2World_SetPreSolveCallback(worldIdOf(pools->world), &preSolve, &preContinuous, pools.get());
+        if (pools->world) {
+            // oneWay 모양만 사전 풀이를 켬(축 6-2). 풀 주소는 맥락이 사는 동안 그대로.
+            b2World_SetPreSolveCallback(worldIdOf(pools->world), &preSolve, &preContinuous, pools.get());
+        }
+        else { LOGWARN("[physics2d] world could not be created (too many alive), this context does nothing; limit:", int(B2_MAX_WORLDS)); }
         impl_->stepper = makeUnique<Impl::Stepper>(this, period_);
         impl_->tickEnd = makeUnique<Impl::TickEnd>(this);
     }

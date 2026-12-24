@@ -25,9 +25,9 @@ for /f "usebackq tokens=*" %%i in (`call "%VSWHERE%" -latest -property installat
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
-set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /DYR_USE_D3D11 /DYR_PHYSICS2D /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\externals /I%ROOT%\externals\box2d\include"
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /DYR_USE_D3D11 /DYR_PHYSICS2D /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\externals /I%ROOT%\externals\box2d\include /DB2_MAX_WORLDS=16"
 set "CFLAGS=/nologo /W0 /DNDEBUG /DZSTD_DISABLE_ASM /DZSTD_LEGACY_SUPPORT=0 /I%ROOT%\externals"
-set "BFLAGS=/nologo /W0 /std:c17 /TC /utf-8 /DNDEBUG /DB2_ENABLE_ASSERT /I%ROOT%\externals\box2d\include /I%ROOT%\externals\box2d\src"
+set "BFLAGS=/nologo /W0 /std:c17 /TC /utf-8 /DNDEBUG /DB2_ENABLE_ASSERT /DB2_MAX_WORLDS=16 /I%ROOT%\externals\box2d\include /I%ROOT%\externals\box2d\src"
 if "%MODE%"=="mut" set "MODE_FLAGS=release"
 if "%MODE%"=="release" set "MODE_FLAGS=release"
 if "%MODE_FLAGS%"=="release" (

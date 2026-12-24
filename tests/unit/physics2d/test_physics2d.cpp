@@ -101,6 +101,34 @@ static void testUnits() {
     }
 }
 
+// ---------------------------------------------------------------- 월드 한도(B2_MAX_WORLDS 16, spec-61)
+
+static void testWorldLimit() {
+    {
+        PhysicsWorld2D worlds[B2_MAX_WORLDS];
+        for (const PhysicsWorld2D& w : worlds) { CHECK(w.handle() != 0); }
+        // 한도를 넘긴 맥락은 비어 있음: 부품은 받되 몸을 만들지 않고, 스텝·질의·값 정하기는 아무것도 하지 않음
+        Rig over;
+        CHECK(over.physics.handle() == 0);
+        Stage s;
+        CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+            { "key": "ball", "parts": [ { "type": "Transform2D", "position": [3, 4] }, { "type": "RigidBody2D" }, { "type": "CircleCollider2D", "radius": 10 } ] }
+        ] })"), over.reg));
+        over.physics.setGravity(vec2(0, 100));
+        CHECK(over.physics.setHitEventThreshold(1.0f));
+        for (int i = 0; i < 10; ++i) { over.physics.step(); }
+        over.physics.flush();
+        CHECK(body(s, "ball")->handle() == 0 && over.physics.stats().steps == 0);
+        CHECK(near(globalPos(t2(s, "ball")).y, 4.0f, 0.0f));
+        PhysicsHit2D hit;
+        Array<PhysicsHit2D> hits;
+        CHECK(!over.physics.rayCast(vec2(-50, 4), vec2(50, 4), &hit) && over.physics.overlapCircle(vec2(3, 4), 5.0f, &hits) == 0);
+    }
+    reap();
+    PhysicsWorld2D again;   // 자리가 돌아옴
+    CHECK(again.handle() != 0);
+}
+
 // ---------------------------------------------------------------- 떨어져 내려앉기·이벤트
 
 static const char* DROP = R"({ "stage": 1, "nodes": [
@@ -1054,6 +1082,7 @@ static void addTileAssets(MemoryPack& pack) {
 
 int main() {
     testUnits();
+    testWorldLimit();
     testDrop();
     testSync();
     testShapes();

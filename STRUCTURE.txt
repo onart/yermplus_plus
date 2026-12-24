@@ -1586,7 +1586,7 @@ node MIKKTSPACE
   file  externals/mikktspace/**
   work  K6 GL
 node BOX2D
-  what  Box2D v3.2.0(github.com/erincatto/box2d 태그 v3.2.0 의 include/·src/·LICENSE·CMakeLists.txt, 고치지 않음 — spec-52 PH)
+  what  Box2D v3.2.0(github.com/erincatto/box2d 태그 v3.2.0 의 include/·src/·LICENSE·CMakeLists.txt, 고치지 않음 — spec-52 PH), 월드 자리는 B2_MAX_WORLDS=16 정의로 줄임(spec-61)
   file  externals/box2d/**
   work  PH
 node JOLT
