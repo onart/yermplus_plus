@@ -132,7 +132,7 @@ if(YERM_GLTF_IMPORT)
         endif()
         set_target_properties(${t} PROPERTIES FOLDER "externals")
         # 런타임 굽기가 도구(MSVC — 합치지 않음)와 같은 바이트를 내야 함(gpu/gltfimport): clang·gcc 의 기본 FMA 합침(-ffp-contract=on)이면
-        # arm64 에서 MikkTSpace 접선 등이 1 ulp 어긋남(S23, 2026-12-22 — 접선을 만드는 sphere 만 다름). 원본은 고치지 않음.
+        # arm64 에서 접선을 만드는 sphere 의 바이트가 다름(S23, 2026-12-22 — 끄면 같음, 어긋난 칸은 MikkTSpace 접선으로 추정). 원본은 고치지 않음.
         if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
             if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
                 target_compile_options(${t} PRIVATE /clang:-ffp-contract=off)
