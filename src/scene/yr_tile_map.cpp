@@ -18,6 +18,9 @@ namespace yr {
             YR_DEBUG_ALERT("TileMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (mode_ == SpriteMode::LIT) { LOGWARN("[sprite] TileMaterial: LIT is not built (YERM_LIGHT2D is OFF)"); return false; }
+#endif
         if (mode_ == SpriteMode::LIT && maskOn) { YR_DEBUG_ALERT("TileMaterial::create: LIT 는 마스크와 함께 쓰지 않음(먼저 setMask(nullptr))"); return false; }
         UniformBuffer ub = block;
         if (!ub) {
@@ -40,12 +43,7 @@ namespace yr {
         kind = mode_ == SpriteMode::LIT ? pipeline.gbuffer() : pipeline.pass();
         white = pipeline.white;
         defaultSampler = pipeline.defaultSampler;
-        vertex = pipeline.tileVertex;
-        fragment = pipeline.tileFragment;
-        maskVertex = pipeline.tileMaskVertex;
-        maskFragment = pipeline.tileMaskFragment;
-        litVertex = pipeline.tileLitVertex;
-        litFragment = pipeline.tileLitFragment;
+        shaders = pipeline.shaders;
         ShaderResourceSet s;
         if (!makeSet(&s) || !applyPass()) {
             block = prevBlock;
@@ -68,8 +66,8 @@ namespace yr {
         po.instanceAttributeCount = 1;
         po.instanceStride = TileChunkBatch::INSTANCE_STRIDE;
         const bool lit = mode == SpriteMode::LIT;
-        po.vertexShader = lit ? &litVertex : maskOn ? &maskVertex : &vertex;
-        po.fragmentShader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
+        po.vertexShader = &shaders->get(lit ? detail::SpriteShader::TILE_LIT_VERT : maskOn ? detail::SpriteShader::TILE_MASK_VERT : detail::SpriteShader::TILE_VERT);
+        po.fragmentShader = &shaders->get(lit ? detail::SpriteShader::TILE_LIT_FRAG : maskOn ? detail::SpriteShader::TILE_MASK_FRAG : detail::SpriteShader::TILE_FRAG);
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -91,7 +89,7 @@ namespace yr {
         // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
         const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
         ShaderResourceSetCreationOptions o;
-        o.shader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
+        o.shader = &shaders->get(lit ? detail::SpriteShader::TILE_LIT_FRAG : maskOn ? detail::SpriteShader::TILE_MASK_FRAG : detail::SpriteShader::TILE_FRAG);
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;

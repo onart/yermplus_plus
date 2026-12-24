@@ -11,6 +11,7 @@
 //   노드  gbuffer2d(G 버퍼 패스) · light2d.shadow(누적 compute) · light2d.seed·light2d.step(fragment 길 표본·걸음 열) ·
 //         light2d(조명 패스 = 시험 틀 타깃). 합 = 이 다섯의 합.
 //   결과  끝(passed)에 YR_LOG: 단계마다 노드별 ms·합·배분 배율(shadowScale·directionalShadowScale)·끈 빛 수. 그림은 마지막 단계라 대조하지 않음(noref).
+#if defined(YR_LIGHT2D)   // YERM_LIGHT2D 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_gfx.h"
@@ -236,3 +237,4 @@ namespace yr {
 
     GpuTestBlock* createHlPerfBlock() { return new HlPerfBlock(); }
 }
+#endif // YR_LIGHT2D

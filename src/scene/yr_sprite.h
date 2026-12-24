@@ -28,6 +28,7 @@
 
 #include "yr_material.h"
 #include "yr_mask2d.h"
+#include "../core/yr_shared_ptr.h"
 #include "../math/yr_math.h"
 
 #include <cstdint>
@@ -42,6 +43,30 @@ namespace yr {
     class NineSliceMaterial;
     class TileMaterial;
 
+    namespace detail {
+        /// 2D 빌트인 셰이더 모듈의 번호(src/shaders/sprite/, SpriteShaders::get 의 표와 같은 차례). LIT 판(spec-32 HLa)은 맨 뒤.
+        enum class SpriteShader : uint8_t {
+            SPRITE_VERT, SPRITE_FRAG, GLYPH_VERT, GLYPH_SNAP_VERT, GLYPH_BITMAP_FRAG, GLYPH_SDF_FRAG, SDF_SHAPE_VERT, SDF_SHAPE_FRAG,
+            POLYLINE_VERT, POLYLINE_FRAG, POLYGON_VERT, POLYGON_FRAG, NINE_SLICE_VERT, TILE_VERT, TILE_FRAG, SDF_SHAPE_GRADIENT_VERT,
+            SDF_SHAPE_GRADIENT_FRAG, POLYLINE_GRADIENT_VERT, POLYLINE_GRADIENT_FRAG, POLYGON_GRADIENT_VERT, POLYGON_GRADIENT_FRAG,
+            SDF_SHAPE_MASK_VERT, SDF_SHAPE_MASK_FRAG, SDF_SHAPE_GRADIENT_MASK_VERT, SDF_SHAPE_GRADIENT_MASK_FRAG, POLYLINE_MASK_VERT,
+            POLYLINE_MASK_FRAG, POLYLINE_GRADIENT_MASK_VERT, POLYLINE_GRADIENT_MASK_FRAG, POLYGON_MASK_VERT, POLYGON_MASK_FRAG,
+            POLYGON_GRADIENT_MASK_VERT, POLYGON_GRADIENT_MASK_FRAG, SPRITE_MASK_VERT, SPRITE_MASK_FRAG, NINE_SLICE_MASK_VERT, TILE_MASK_VERT,
+            TILE_MASK_FRAG, GLYPH_MASK_VERT, GLYPH_SNAP_MASK_VERT, GLYPH_BITMAP_MASK_FRAG, GLYPH_SDF_MASK_FRAG,
+            SPRITE_LIT_VERT, SPRITE_LIT_FRAG, NINE_SLICE_LIT_VERT, TILE_LIT_VERT, TILE_LIT_FRAG, SDF_SHAPE_LIT_FRAG, POLYLINE_LIT_FRAG,
+            POLYGON_LIT_FRAG,
+            COUNT,
+        };
+        /// 2D 빌트인의 셰이더 모듈. SpritePipeline 과 그것으로 만든 머티리얼이 나눠 쥡니다(spec-61: 쓰지 않는 판은 만들지 않음). tick 스레드 전용.
+        class SpriteShaders {
+        public:
+            /// 처음 부를 때 만듭니다. 만들지 못하면 빈 핸들(다음에 부르면 다시 해 봄)이고, 그것으로 만드는 세트·파이프라인이 실패합니다.
+            const ShaderModule& get(SpriteShader id);
+        private:
+            ShaderModule modules[uint32_t(SpriteShader::COUNT)];
+        };
+    }
+
     /// 2D 빌트인의 종류 하나와 셰이더 모듈(스프라이트·글자·SDF 도형·폴리라인·다각형 — scene/yr_shape2d.h, 9-slice — scene/yr_nine_slice.h, 타일맵 — scene/yr_tile_map.h), 텍스처 없는 스프라이트가 쓰는 흰 1×1 텍스처.
     class SpritePipeline {
     public:
@@ -50,7 +75,7 @@ namespace yr {
         SpritePipeline(const SpritePipeline&) = delete;
         SpritePipeline& operator=(const SpritePipeline&) = delete;
 
-        /// 종류를 등록하고(처음 한 번) 셰이더 모듈·흰 텍스처를 만듭니다. 이미 만들었으면 아무것도 하지 않고 true.
+        /// 종류를 등록하고(처음 한 번) 흰 텍스처를 만듭니다. 셰이더 모듈은 머티리얼이 그 판을 처음 쓸 때 만듭니다(그때 못 만들면 머티리얼 쪽이 실패). 이미 만들었으면 아무것도 하지 않고 true.
         /// 실패하면 만든 것을 버리고 false 이고 다시 부를 수 있습니다(종류는 다시 등록하지 않음). 디바이스가 없거나 잃었으면(DEVICE_LOST)
         /// 조용히, 그 밖에는 디버그에서 알립니다.
         bool create();
@@ -72,56 +97,8 @@ namespace yr {
 
         ScenePass kind;
         ScenePass gbufferKind;
-        ShaderModule spriteVertex;
-        ShaderModule spriteFragment;
-        ShaderModule glyphVertex;
-        ShaderModule glyphSnapVertex;
-        ShaderModule glyphBitmapFragment;
-        ShaderModule glyphSdfFragment;
-        ShaderModule sdfShapeVertex;
-        ShaderModule sdfShapeFragment;
-        ShaderModule polylineVertex;
-        ShaderModule polylineFragment;
-        ShaderModule polygonVertex;
-        ShaderModule polygonFragment;
-        ShaderModule nineSliceVertex;
-        ShaderModule tileVertex;
-        ShaderModule tileFragment;
-        ShaderModule sdfShapeGradientVertex;
-        ShaderModule sdfShapeGradientFragment;
-        ShaderModule polylineGradientVertex;
-        ShaderModule polylineGradientFragment;
-        ShaderModule polygonGradientVertex;
-        ShaderModule polygonGradientFragment;
-        ShaderModule sdfShapeMaskVertex;
-        ShaderModule sdfShapeMaskFragment;
-        ShaderModule sdfShapeGradientMaskVertex;
-        ShaderModule sdfShapeGradientMaskFragment;
-        ShaderModule polylineMaskVertex;
-        ShaderModule polylineMaskFragment;
-        ShaderModule polylineGradientMaskVertex;
-        ShaderModule polylineGradientMaskFragment;
-        ShaderModule polygonMaskVertex;
-        ShaderModule polygonMaskFragment;
-        ShaderModule polygonGradientMaskVertex;
-        ShaderModule polygonGradientMaskFragment;
-        ShaderModule spriteMaskVertex;
-        ShaderModule spriteMaskFragment;
-        ShaderModule nineSliceMaskVertex;
-        ShaderModule tileMaskVertex;
-        ShaderModule tileMaskFragment;
-        ShaderModule glyphMaskVertex;
-        ShaderModule glyphSnapMaskVertex;
-        ShaderModule glyphBitmapMaskFragment;
-        ShaderModule glyphSdfMaskFragment;
-        ShaderModule spriteLitVertex;      // LIT 판(spec-32 HLa)
-        ShaderModule spriteLitFragment;
-        ShaderModule nineSliceLitVertex;
-        ShaderModule tileLitVertex;
-        ShaderModule tileLitFragment;
-        ShaderModule sdfShapeLitFragment;
-        ShaderModule polylineLitFragment;
-        ShaderModule polygonLitFragment;
+        /// 셰이더 모듈(머티리얼이 처음 쓸 때 만들고 나눠 씀).
+        SharedPtr<detail::SpriteShaders> shaders;
         Texture white;
         /// 마스크 판 세트에서 한쪽 샘플러만 줄 때 다른 쪽에 쓰는 것(SamplerCreationOptions{}, yr_mask2d.h 머리말 "샘플러").
         Sampler defaultSampler;
@@ -134,7 +111,7 @@ namespace yr {
         /// 보통 알파 블렌드(AlphaBlend::normal, 곱하지 않은 알파).
         BLENDED,
         /// 빛 받음(spec-32 HLa, scene/yr_light2d.h): pass() 대신 gbuffer() 종류에 G 버퍼 칸 셋을 씁니다(알파 0.5 미만은 버림, 블렌드 없음).
-        /// 마스크와 함께 쓰지 않습니다(setMask 가 거절).
+        /// 마스크와 함께 쓰지 않습니다(setMask 가 거절). 빌드 옵션 YERM_LIGHT2D(코드 정의 YR_LIGHT2D, 기본 ON)를 끄면 create 가 false.
         LIT,
     };
 
@@ -180,7 +157,7 @@ namespace yr {
         };
         Texture white;          // 텍스처가 없을 때 쓰는 것(pipeline 에서 받음)
         Sampler defaultSampler;
-        ShaderModule vertex, fragment, maskVertex, maskFragment, litVertex, litFragment;
+        SharedPtr<detail::SpriteShaders> shaders;
         ScenePass kind;
         Texture litTextures[3];   // 법선·높이·스페큘러(LIT, 없으면 빈 핸들)
         Texture texture;

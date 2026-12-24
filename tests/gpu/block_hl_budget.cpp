@@ -4,6 +4,7 @@
 //   프레임 2  예산 BUDGET(배율만 낮춤) — 끈 빛 0, 배율 < 1
 // 검사: 프레임마다 shadowScale·shadowDroppedCount 가 같은 입력(블록이 Lighting2D 와 같은 식으로 센 원 해상도·중요도)의 allocate 와 같은가,
 // 프레임 2 그림이 같은 배정의 CPU 주 경로(hl_shadow_cpu.h Horizon::assignFixed)와 4 픽셀마다 성분 차 3 까지(넘는 픽셀 0.5% 까지)인가.
+#if defined(YR_LIGHT2D)   // YERM_LIGHT2D 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "hl_shadow_cpu.h"
 #include "../../src/core/yr_gfx.h"
@@ -233,3 +234,4 @@ namespace yr {
 
     GpuTestBlock* createHlBudgetBlock() { return new HlBudgetBlock(); }
 }
+#endif // YR_LIGHT2D

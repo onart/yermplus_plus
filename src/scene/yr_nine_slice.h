@@ -88,7 +88,7 @@ namespace yr {
         };
         Texture white;
         Sampler defaultSampler;
-        ShaderModule vertex, fragment, maskVertex, maskFragment, litVertex, litFragment;
+        SharedPtr<detail::SpriteShaders> shaders;
         ScenePass kind;
         Texture litTextures[3];   // 법선·높이·스페큘러(LIT, 없으면 빈 핸들)
         Texture texture;

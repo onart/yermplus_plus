@@ -111,6 +111,9 @@ namespace yr {
             a.mode = SpriteMode(m);
         }
         if (!supports(a.kind, a.mode)) { return Result::BAD_MODE; }
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (a.mode == SpriteMode::LIT) { return Result::NOT_BUILT; }
+#endif
         if (const Json* custom = doc.find("custom")) {
             // 커스텀: kind 와 custom 만
             size_t len = 0;

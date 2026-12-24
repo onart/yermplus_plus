@@ -51,6 +51,8 @@
 //           lighting.setTarget(&hdrNode, 0);                           // 화면 크기, gbufferNode 를 선행으로
 //           view.addTarget(&overlayNode, 0, &pipe.pass(), 1);          // 반투명·빛 안 받는 것은 그 위에(누적 LOAD)
 //   스레드  전부 tick 스레드(record 는 기록 콜백).
+//   빌드    옵션 YERM_LIGHT2D(코드 정의 YR_LIGHT2D, 기본 ON)를 끄면 Lighting2D 를 짓지 않아 부르는 코드는 링크되지 않고, LIT 머티리얼은
+//           만들 수 없습니다(코드는 false + 경고, .yrmat2d 는 NOT_BUILT). 광원 등록(SceneLight2D)과 장 부품 값은 그대로 받습니다.
 
 #include "yr_scene.h"
 #include "../core/yr_array.h"

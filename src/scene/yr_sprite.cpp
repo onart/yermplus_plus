@@ -44,6 +44,7 @@
 #include "sprite/glyph_snap_mask_vert_yrsh.h"
 #include "sprite/glyph_bitmap_mask_frag_yrsh.h"
 #include "sprite/glyph_sdf_mask_frag_yrsh.h"
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
 #include "sprite/sprite_lit_vert_yrsh.h"
 #include "sprite/sprite_lit_frag_yrsh.h"
 #include "sprite/nine_slice_lit_vert_yrsh.h"
@@ -52,27 +53,16 @@
 #include "sprite/sdf_shape_lit_frag_yrsh.h"
 #include "sprite/polyline_lit_frag_yrsh.h"
 #include "sprite/polygon_lit_frag_yrsh.h"
+#endif
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 
 namespace yr {
-    bool SpritePipeline::create() {
-        if (isCreated()) { return true; }
-        if (!kind.isValid()) {
-            const ScenePass k = ScenePass::create(ViewSortOrder::BACK_TO_FRONT);
-            if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
-            kind = k;
-        }
-        if (!gbufferKind.isValid()) {   // LIT 의 G 버퍼 종류(spec-32 HLa), 보기가 여유 띠로 넓혀 그림
-            const ScenePass k = ScenePass::create(ViewSortOrder::BACK_TO_FRONT);
-            if (!k.isValid()) { return false; }
-            detail::markHeightMarginPass(k);
-            gbufferKind = k;
-        }
-        constexpr uint32_t MODULES = 50;
-        const struct { const uint8_t* data; size_t size; } sources[MODULES] = {
+    const ShaderModule& detail::SpriteShaders::get(SpriteShader id) {
+        // SpriteShader 차례. LIT 판은 맨 뒤(YERM_LIGHT2D 를 끄면 없음 — 머티리얼이 LIT 를 먼저 거절)
+        static const struct { const uint8_t* data; size_t size; } SOURCES[] = {
             { sprite_vert_yrsh, sprite_vert_yrsh_size },
             { sprite_frag_yrsh, sprite_frag_yrsh_size },
             { glyph_vert_yrsh, glyph_vert_yrsh_size },
@@ -115,6 +105,7 @@ namespace yr {
             { glyph_snap_mask_vert_yrsh, glyph_snap_mask_vert_yrsh_size },
             { glyph_bitmap_mask_frag_yrsh, glyph_bitmap_mask_frag_yrsh_size },
             { glyph_sdf_mask_frag_yrsh, glyph_sdf_mask_frag_yrsh_size },
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
             { sprite_lit_vert_yrsh, sprite_lit_vert_yrsh_size },
             { sprite_lit_frag_yrsh, sprite_lit_frag_yrsh_size },
             { nine_slice_lit_vert_yrsh, nine_slice_lit_vert_yrsh_size },
@@ -123,15 +114,39 @@ namespace yr {
             { sdf_shape_lit_frag_yrsh, sdf_shape_lit_frag_yrsh_size },
             { polyline_lit_frag_yrsh, polyline_lit_frag_yrsh_size },
             { polygon_lit_frag_yrsh, polygon_lit_frag_yrsh_size },
+#endif
         };
-        ShaderModule modules[MODULES];
-        bool ok = true;
-        for (uint32_t i = 0; i < MODULES && ok; ++i) {
+        constexpr uint32_t SOURCE_COUNT = sizeof(SOURCES) / sizeof(SOURCES[0]);
+#if defined(YR_LIGHT2D)
+        static_assert(SOURCE_COUNT == uint32_t(SpriteShader::COUNT), "SOURCES 는 SpriteShader 와 같은 차례·개수");
+#else
+        static_assert(SOURCE_COUNT == uint32_t(SpriteShader::SPRITE_LIT_VERT), "LIT 판만 빠짐");
+#endif
+        ShaderModule& m = modules[uint32_t(id)];
+        if (!m && uint32_t(id) < SOURCE_COUNT) {
             ShaderModuleCreationOptions so;
-            so.data = sources[i].data;
-            so.size = sources[i].size;
-            modules[i] = Graphics::createShaderModule(so);
-            ok = static_cast<bool>(modules[i]);
+            so.data = SOURCES[uint32_t(id)].data;
+            so.size = SOURCES[uint32_t(id)].size;
+            m = Graphics::createShaderModule(so);
+            if (!m && Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("2D 빌트인 셰이더를 만들지 못함", uint32_t(id), static_cast<uint32_t>(Graphics::lastResult()));
+            }
+        }
+        return m;
+    }
+
+    bool SpritePipeline::create() {
+        if (isCreated()) { return true; }
+        if (!kind.isValid()) {
+            const ScenePass k = ScenePass::create(ViewSortOrder::BACK_TO_FRONT);
+            if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
+            kind = k;
+        }
+        if (!gbufferKind.isValid()) {   // LIT 의 G 버퍼 종류(spec-32 HLa), 보기가 여유 띠로 넓혀 그림
+            const ScenePass k = ScenePass::create(ViewSortOrder::BACK_TO_FRONT);
+            if (!k.isValid()) { return false; }
+            detail::markHeightMarginPass(k);
+            gbufferKind = k;
         }
         static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
         TextureCreationOptions to;
@@ -139,64 +154,15 @@ namespace yr {
         to.width = 1;
         to.height = 1;
         to.data = WHITE;
-        const Texture w = ok ? Graphics::createTexture(to) : Texture();
+        const Texture w = Graphics::createTexture(to);
         const Sampler ds = w ? Graphics::createSampler(SamplerCreationOptions()) : Sampler();
         if (!w || !ds) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("SpritePipeline::create: 셰이더·텍스처를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("SpritePipeline::create: 텍스처·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
-        spriteVertex = modules[0];
-        spriteFragment = modules[1];
-        glyphVertex = modules[2];
-        glyphSnapVertex = modules[3];
-        glyphBitmapFragment = modules[4];
-        glyphSdfFragment = modules[5];
-        sdfShapeVertex = modules[6];
-        sdfShapeFragment = modules[7];
-        polylineVertex = modules[8];
-        polylineFragment = modules[9];
-        polygonVertex = modules[10];
-        polygonFragment = modules[11];
-        nineSliceVertex = modules[12];
-        tileVertex = modules[13];
-        tileFragment = modules[14];
-        sdfShapeGradientVertex = modules[15];
-        sdfShapeGradientFragment = modules[16];
-        polylineGradientVertex = modules[17];
-        polylineGradientFragment = modules[18];
-        polygonGradientVertex = modules[19];
-        polygonGradientFragment = modules[20];
-        sdfShapeMaskVertex = modules[21];
-        sdfShapeMaskFragment = modules[22];
-        sdfShapeGradientMaskVertex = modules[23];
-        sdfShapeGradientMaskFragment = modules[24];
-        polylineMaskVertex = modules[25];
-        polylineMaskFragment = modules[26];
-        polylineGradientMaskVertex = modules[27];
-        polylineGradientMaskFragment = modules[28];
-        polygonMaskVertex = modules[29];
-        polygonMaskFragment = modules[30];
-        polygonGradientMaskVertex = modules[31];
-        polygonGradientMaskFragment = modules[32];
-        spriteMaskVertex = modules[33];
-        spriteMaskFragment = modules[34];
-        nineSliceMaskVertex = modules[35];
-        tileMaskVertex = modules[36];
-        tileMaskFragment = modules[37];
-        glyphMaskVertex = modules[38];
-        glyphSnapMaskVertex = modules[39];
-        glyphBitmapMaskFragment = modules[40];
-        glyphSdfMaskFragment = modules[41];
-        spriteLitVertex = modules[42];
-        spriteLitFragment = modules[43];
-        nineSliceLitVertex = modules[44];
-        tileLitVertex = modules[45];
-        tileLitFragment = modules[46];
-        sdfShapeLitFragment = modules[47];
-        polylineLitFragment = modules[48];
-        polygonLitFragment = modules[49];
+        shaders = makeShared<detail::SpriteShaders>();   // 모듈은 머티리얼이 처음 쓸 때 만듦
         white = w;
         defaultSampler = ds;
         return true;
@@ -208,6 +174,9 @@ namespace yr {
             YR_DEBUG_ALERT("SpriteMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (mode_ == SpriteMode::LIT) { LOGWARN("[sprite] SpriteMaterial: LIT is not built (YERM_LIGHT2D is OFF)"); return false; }
+#endif
         if (mode_ == SpriteMode::LIT && maskOn) { YR_DEBUG_ALERT("SpriteMaterial::create: LIT 는 마스크와 함께 쓰지 않음(먼저 setMask(nullptr))"); return false; }
         UniformBuffer ub = colorBuffer;
         if (!ub) {
@@ -231,12 +200,7 @@ namespace yr {
         kind = mode_ == SpriteMode::LIT ? pipeline.gbuffer() : pipeline.pass();
         white = pipeline.white;
         defaultSampler = pipeline.defaultSampler;
-        vertex = pipeline.spriteVertex;
-        maskVertex = pipeline.spriteMaskVertex;
-        fragment = pipeline.spriteFragment;
-        maskFragment = pipeline.spriteMaskFragment;
-        litVertex = pipeline.spriteLitVertex;
-        litFragment = pipeline.spriteLitFragment;
+        shaders = pipeline.shaders;
         ShaderResourceSet s;
         if (!makeSet(&s) || !applyPass()) {
             colorBuffer = prevBuffer;
@@ -260,7 +224,7 @@ namespace yr {
         // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
         const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
         ShaderResourceSetCreationOptions o;
-        o.shader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
+        o.shader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
@@ -294,8 +258,8 @@ namespace yr {
         po.instanceStride = SpriteBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
         const bool lit = mode == SpriteMode::LIT;
-        po.vertexShader = lit ? &litVertex : maskOn ? &maskVertex : &vertex;
-        po.fragmentShader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
+        po.vertexShader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_VERT : maskOn ? detail::SpriteShader::SPRITE_MASK_VERT : detail::SpriteShader::SPRITE_VERT);
+        po.fragmentShader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;

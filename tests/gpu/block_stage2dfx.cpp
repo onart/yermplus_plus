@@ -4,6 +4,7 @@
 // 텍스처·글꼴·타일맵은 stage2d 블록과 같은 팩(spriteanim·textarea·tilemap)과 블록 안 메모리 팩입니다. 매 프레임 도는 것(TileMap)은 애니 없는
 // 타일셋이라 dt 와 무관합니다.
 // 검사: 두 절반의 모든 바이트가 같음, 그려진 픽셀이 넉넉히 있음, 장이 READY·칸 오류 0·빛 셋·Lighting2D 값이 맞음.
+#if defined(YR_LIGHT2D)   // YERM_LIGHT2D 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
@@ -563,3 +564,4 @@ namespace yr {
 
     GpuTestBlock* createStage2DFxBlock() { return new Stage2DFxBlock(); }
 }
+#endif // YR_LIGHT2D

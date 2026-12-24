@@ -13,6 +13,9 @@ namespace yr {
             YR_DEBUG_ALERT("NineSliceMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (mode_ == SpriteMode::LIT) { LOGWARN("[sprite] NineSliceMaterial: LIT is not built (YERM_LIGHT2D is OFF)"); return false; }
+#endif
         if (mode_ == SpriteMode::LIT && maskOn) { YR_DEBUG_ALERT("NineSliceMaterial::create: LIT 는 마스크와 함께 쓰지 않음(먼저 setMask(nullptr))"); return false; }
         UniformBuffer ub = colorBuffer;
         if (!ub) {
@@ -36,12 +39,7 @@ namespace yr {
         kind = mode_ == SpriteMode::LIT ? pipeline.gbuffer() : pipeline.pass();
         white = pipeline.white;
         defaultSampler = pipeline.defaultSampler;
-        vertex = pipeline.nineSliceVertex;
-        maskVertex = pipeline.nineSliceMaskVertex;
-        fragment = pipeline.spriteFragment;
-        maskFragment = pipeline.spriteMaskFragment;
-        litVertex = pipeline.nineSliceLitVertex;
-        litFragment = pipeline.spriteLitFragment;
+        shaders = pipeline.shaders;
         ShaderResourceSet s;
         if (!makeSet(&s) || !applyPass()) {
             colorBuffer = prevBuffer;
@@ -65,7 +63,7 @@ namespace yr {
         // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
         const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
         ShaderResourceSetCreationOptions o;
-        o.shader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
+        o.shader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
@@ -101,8 +99,8 @@ namespace yr {
         po.instanceStride = NineSliceBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_LIST;
         const bool lit = mode == SpriteMode::LIT;
-        po.vertexShader = lit ? &litVertex : maskOn ? &maskVertex : &vertex;
-        po.fragmentShader = lit ? &litFragment : maskOn ? &maskFragment : &fragment;
+        po.vertexShader = &shaders->get(lit ? detail::SpriteShader::NINE_SLICE_LIT_VERT : maskOn ? detail::SpriteShader::NINE_SLICE_MASK_VERT : detail::SpriteShader::NINE_SLICE_VERT);
+        po.fragmentShader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;

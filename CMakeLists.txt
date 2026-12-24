@@ -88,6 +88,9 @@ option(YERM_TEXTURE_TRANSCODE "텍스처 압축 변환 모듈(UASTC·ETC1S 텍�
 # 오디오 모듈(spec-61 Z, src/audio)과 miniaudio·stb_vorbis. OFF 면 짓지도 링크하지도 않고 오디오 장치를 열지 않습니다.
 # 끈 판에서 Audio·Sound·Voice·PcmStream 을 부르는 코드는 링크되지 않습니다(나눠 쓰려면 코드 정의 YR_AUDIO).
 option(YERM_AUDIO "오디오 모듈(src/audio)과 miniaudio·stb_vorbis 를 짓습니다." ON)
+# 2D 라이트 모듈(spec-61 Z, scene/yr_light2d — 높이 라이팅 spec-32). OFF 면 조명 패스 Lighting2D 와 2D 빌트인의 LIT 셰이더 판이 빠집니다.
+# 끈 판에서 Lighting2D 를 부르는 코드는 링크되지 않고, LIT 머티리얼은 코드에서 false, .yrmat2d 에서 NOT_BUILT 입니다(나눠 쓰려면 코드 정의 YR_LIGHT2D).
+option(YERM_LIGHT2D "2D 라이트 모듈(Lighting2D 와 LIT 머티리얼)을 짓습니다." ON)
 
 include(YrPlatform)
 include(YrExternals)

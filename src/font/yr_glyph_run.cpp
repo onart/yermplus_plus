@@ -22,8 +22,8 @@ namespace yr {
         }
         const bool sdf = strike.mode == FontStrikeMode::SDF;
         const Texture tex = font.page(page);
-        const ShaderModule& fragment = sdf ? pipeline.glyphSdfFragment : pipeline.glyphBitmapFragment;
-        const ShaderModule& maskFragment = sdf ? pipeline.glyphSdfMaskFragment : pipeline.glyphBitmapMaskFragment;
+        const ShaderModule& fragment = pipeline.shaders->get(sdf ? (maskOn ? detail::SpriteShader::GLYPH_SDF_MASK_FRAG : detail::SpriteShader::GLYPH_SDF_FRAG)
+                                                                 : (maskOn ? detail::SpriteShader::GLYPH_BITMAP_MASK_FRAG : detail::SpriteShader::GLYPH_BITMAP_FRAG));
         Params p = params;
         p.values = vec4(sdf ? strike.sdfOnEdge : 0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -34,7 +34,7 @@ namespace yr {
         const UniformBuffer ub = Graphics::createUniformBuffer(uo);
         ShaderResourceSet s;
         defaultSampler = pipeline.defaultSampler;
-        if (ub && tex) { makeSet(ub, tex, fragment, maskFragment, &s); }
+        if (ub && tex) { makeSet(ub, tex, fragment, &s); }
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("GlyphMaterial::create: 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
@@ -54,8 +54,9 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 4;
         po.instanceStride = GlyphRun::INSTANCE_STRIDE;
-        po.vertexShader = maskOn ? (snap_ ? &pipeline.glyphSnapMaskVertex : &pipeline.glyphMaskVertex) : (snap_ ? &pipeline.glyphSnapVertex : &pipeline.glyphVertex);
-        po.fragmentShader = maskOn ? &maskFragment : &fragment;
+        po.vertexShader = &pipeline.shaders->get(maskOn ? (snap_ ? detail::SpriteShader::GLYPH_SNAP_MASK_VERT : detail::SpriteShader::GLYPH_MASK_VERT)
+                                                        : (snap_ ? detail::SpriteShader::GLYPH_SNAP_VERT : detail::SpriteShader::GLYPH_VERT));
+        po.fragmentShader = &fragment;
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -64,12 +65,7 @@ namespace yr {
         if (!setPass(pipeline.pass(), po)) { return false; }
         params = p;
         kind = pipeline.pass();
-        vertexShader = pipeline.glyphVertex;
-        snapVertexShader = pipeline.glyphSnapVertex;
-        fragmentShader = fragment;
-        maskVertexShader = pipeline.glyphMaskVertex;
-        maskSnapVertexShader = pipeline.glyphSnapMaskVertex;
-        maskFragmentShader = maskFragment;
+        shaders = pipeline.shaders;
         pageTexture = tex;
         paramBuffer = ub;
         mode = strike.mode;
@@ -103,8 +99,11 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 4;
         po.instanceStride = GlyphRun::INSTANCE_STRIDE;
-        po.vertexShader = maskOn ? (snapOn ? &maskSnapVertexShader : &maskVertexShader) : (snapOn ? &snapVertexShader : &vertexShader);
-        po.fragmentShader = maskOn ? &maskFragmentShader : &fragmentShader;
+        const bool sdf = mode == FontStrikeMode::SDF;
+        po.vertexShader = &shaders->get(maskOn ? (snapOn ? detail::SpriteShader::GLYPH_SNAP_MASK_VERT : detail::SpriteShader::GLYPH_MASK_VERT)
+                                               : (snapOn ? detail::SpriteShader::GLYPH_SNAP_VERT : detail::SpriteShader::GLYPH_VERT));
+        po.fragmentShader = &shaders->get(sdf ? (maskOn ? detail::SpriteShader::GLYPH_SDF_MASK_FRAG : detail::SpriteShader::GLYPH_SDF_FRAG)
+                                              : (maskOn ? detail::SpriteShader::GLYPH_BITMAP_MASK_FRAG : detail::SpriteShader::GLYPH_BITMAP_FRAG));
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -113,12 +112,12 @@ namespace yr {
         return setPass(kind, po);
     }
 
-    bool GlyphMaterial::makeSet(const UniformBuffer& ub, const Texture& page, const ShaderModule& frag, const ShaderModule& maskFrag, ShaderResourceSet* out) const {
+    bool GlyphMaterial::makeSet(const UniformBuffer& ub, const Texture& page, const ShaderModule& frag, ShaderResourceSet* out) const {
         const UniformBuffer* ubs[1] = { &ub };
         const Texture* ts[2] = { &page, &maskTexture };
         const Sampler* ss[1] = { &defaultSampler };   // 마스크 판: 페이지·마스크가 나눔(LINEAR — 페이지 기본과 같음)
         ShaderResourceSetCreationOptions o;
-        o.shader = maskOn ? &maskFrag : &frag;
+        o.shader = &frag;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
@@ -149,7 +148,10 @@ namespace yr {
         if (!paramBuffer) { return true; }
         if (m && !paramBuffer.update(&params)) { return false; }
         ShaderResourceSet s;
-        if (!makeSet(paramBuffer, pageTexture, fragmentShader, maskFragmentShader, &s)) {
+        const bool sdf = mode == FontStrikeMode::SDF;
+        const ShaderModule& fragment = shaders->get(sdf ? (maskOn ? detail::SpriteShader::GLYPH_SDF_MASK_FRAG : detail::SpriteShader::GLYPH_SDF_FRAG)
+                                                        : (maskOn ? detail::SpriteShader::GLYPH_BITMAP_MASK_FRAG : detail::SpriteShader::GLYPH_BITMAP_FRAG));
+        if (!makeSet(paramBuffer, pageTexture, fragment, &s)) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("GlyphMaterial::setMask: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }

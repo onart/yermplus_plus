@@ -139,9 +139,7 @@ namespace yr {
         bool litOn = false;
         ScenePass kind;
         ScenePass litKind;          // SpritePipeline::gbuffer
-        ShaderModule litFragment;
-        /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
-        ShaderModule vertices[4], fragments[4];
+        SharedPtr<detail::SpriteShaders> shaders;
     };
 
     /// 도형 묶음: 도형 여럿을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨). tick 스레드 전용.
@@ -286,9 +284,7 @@ namespace yr {
         bool litOn = false;
         ScenePass kind;
         ScenePass litKind;          // SpritePipeline::gbuffer
-        ShaderModule litFragment;
-        /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
-        ShaderModule vertices[4], fragments[4];
+        SharedPtr<detail::SpriteShaders> shaders;
     };
 
     /// 폴리라인 묶음: 폴리라인 여럿의 구간을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다(구간 순서 = 넣은 순서).
@@ -409,9 +405,7 @@ namespace yr {
         bool litOn = false;
         ScenePass kind;
         ScenePass litKind;          // SpritePipeline::gbuffer
-        ShaderModule litFragment;
-        /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
-        ShaderModule vertices[4], fragments[4];
+        SharedPtr<detail::SpriteShaders> shaders;
     };
 
     /// 다각형 묶음: 다각형 여럿을 삼각화해 정점·인덱스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨).

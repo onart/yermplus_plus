@@ -5,7 +5,6 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_data_pipeline.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gradient2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_lit.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_light2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_light2d_tiles.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_lit_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_mask2d.cpp
@@ -51,4 +50,8 @@ set(YR_SOURCES
 # glTF 가져오기(spec-54 GL) — 최상위 옵션 YERM_GLTF_IMPORT.
 if(YERM_GLTF_IMPORT)
     list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/yr_gltf_import.cpp ${CMAKE_CURRENT_LIST_DIR}/yr_gltf_importer.cpp)
+endif()
+# 2D 조명 패스(YERM_LIGHT2D). 빛 배정(yr_light2d_tiles.cpp)은 단위 시험도 써서 늘 짓습니다.
+if(YERM_LIGHT2D)
+    list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/yr_light2d.cpp)
 endif()

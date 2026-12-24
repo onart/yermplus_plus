@@ -85,6 +85,8 @@ namespace yr {
             BAD_VALUE,
             /// 빛 입력 텍스처 의존을 얻지 못함(로더 create, J2D-4).
             TEXTURE_DEPENDENCY,
+            /// mode 가 LIT 인데 2D 라이트 모듈을 짓지 않은 판(빌드 옵션 YERM_LIGHT2D OFF, 코드 정의 YR_LIGHT2D).
+            NOT_BUILT,
         };
 
         /// 빌트인 경로 앞머리.

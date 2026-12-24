@@ -70,22 +70,17 @@ namespace yr {
         colorBuffer = ub;
         kind = pipeline.pass();
         litKind = pipeline.gbuffer();
-        litFragment = pipeline.sdfShapeLitFragment;
-        vertices[0] = pipeline.sdfShapeVertex;
-        fragments[0] = pipeline.sdfShapeFragment;
-        vertices[1] = pipeline.sdfShapeGradientVertex;
-        fragments[1] = pipeline.sdfShapeGradientFragment;
-        vertices[2] = pipeline.sdfShapeMaskVertex;
-        fragments[2] = pipeline.sdfShapeMaskFragment;
-        vertices[3] = pipeline.sdfShapeGradientMaskVertex;
-        fragments[3] = pipeline.sdfShapeGradientMaskFragment;
+        shaders = pipeline.shaders;
         if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
         return true;
     }
 
     bool ShapeMaterial::usePipeline() {
+        // 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다)
+        static constexpr detail::SpriteShader VERTICES[4] = { detail::SpriteShader::SDF_SHAPE_VERT, detail::SpriteShader::SDF_SHAPE_GRADIENT_VERT, detail::SpriteShader::SDF_SHAPE_MASK_VERT, detail::SpriteShader::SDF_SHAPE_GRADIENT_MASK_VERT };
+        static constexpr detail::SpriteShader FRAGMENTS[4] = { detail::SpriteShader::SDF_SHAPE_FRAG, detail::SpriteShader::SDF_SHAPE_GRADIENT_FRAG, detail::SpriteShader::SDF_SHAPE_MASK_FRAG, detail::SpriteShader::SDF_SHAPE_GRADIENT_MASK_FRAG };
         const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
-        const ShaderModule& frag = litOn ? litFragment : fragments[variant];
+        const ShaderModule& frag = shaders->get(litOn ? detail::SpriteShader::SDF_SHAPE_LIT_FRAG : FRAGMENTS[variant]);
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* ts[1] = { &maskTexture };
         const Sampler* ss[1] = { &maskSampler };
@@ -121,7 +116,7 @@ namespace yr {
         po.instanceAttributeCount = 6;
         po.instanceStride = ShapeBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
-        po.vertexShader = &vertices[variant];
+        po.vertexShader = &shaders->get(VERTICES[variant]);
         po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -157,6 +152,9 @@ namespace yr {
     }
 
     bool ShapeMaterial::setLit(bool on) {
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (on) { LOGWARN("[shape2d] ShapeMaterial: LIT is not built (YERM_LIGHT2D is OFF)"); return false; }
+#endif
         if (on && (gradientOn || maskOn)) { YR_DEBUG_ALERT("ShapeMaterial::setLit: 그라디언트·마스크와 함께 쓰지 않음"); return false; }
         if (on == litOn) { return true; }
         litOn = on;
@@ -326,22 +324,17 @@ namespace yr {
         colorBuffer = ub;
         kind = pipeline.pass();
         litKind = pipeline.gbuffer();
-        litFragment = pipeline.polylineLitFragment;
-        vertices[0] = pipeline.polylineVertex;
-        fragments[0] = pipeline.polylineFragment;
-        vertices[1] = pipeline.polylineGradientVertex;
-        fragments[1] = pipeline.polylineGradientFragment;
-        vertices[2] = pipeline.polylineMaskVertex;
-        fragments[2] = pipeline.polylineMaskFragment;
-        vertices[3] = pipeline.polylineGradientMaskVertex;
-        fragments[3] = pipeline.polylineGradientMaskFragment;
+        shaders = pipeline.shaders;
         if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
         return true;
     }
 
     bool PolylineMaterial::usePipeline() {
+        // 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다)
+        static constexpr detail::SpriteShader VERTICES[4] = { detail::SpriteShader::POLYLINE_VERT, detail::SpriteShader::POLYLINE_GRADIENT_VERT, detail::SpriteShader::POLYLINE_MASK_VERT, detail::SpriteShader::POLYLINE_GRADIENT_MASK_VERT };
+        static constexpr detail::SpriteShader FRAGMENTS[4] = { detail::SpriteShader::POLYLINE_FRAG, detail::SpriteShader::POLYLINE_GRADIENT_FRAG, detail::SpriteShader::POLYLINE_MASK_FRAG, detail::SpriteShader::POLYLINE_GRADIENT_MASK_FRAG };
         const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
-        const ShaderModule& frag = litOn ? litFragment : fragments[variant];
+        const ShaderModule& frag = shaders->get(litOn ? detail::SpriteShader::POLYLINE_LIT_FRAG : FRAGMENTS[variant]);
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* ts[1] = { &maskTexture };
         const Sampler* ss[1] = { &maskSampler };
@@ -375,7 +368,7 @@ namespace yr {
         po.instanceAttributeCount = 4;
         po.instanceStride = PolylineBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
-        po.vertexShader = &vertices[variant];
+        po.vertexShader = &shaders->get(VERTICES[variant]);
         po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -411,6 +404,9 @@ namespace yr {
     }
 
     bool PolylineMaterial::setLit(bool on) {
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (on) { LOGWARN("[shape2d] PolylineMaterial: LIT is not built (YERM_LIGHT2D is OFF)"); return false; }
+#endif
         if (on && (gradientOn || maskOn)) { YR_DEBUG_ALERT("PolylineMaterial::setLit: 그라디언트·마스크와 함께 쓰지 않음"); return false; }
         if (on == litOn) { return true; }
         litOn = on;
@@ -604,22 +600,17 @@ namespace yr {
         colorBuffer = ub;
         kind = pipeline.pass();
         litKind = pipeline.gbuffer();
-        litFragment = pipeline.polygonLitFragment;
-        vertices[0] = pipeline.polygonVertex;
-        fragments[0] = pipeline.polygonFragment;
-        vertices[1] = pipeline.polygonGradientVertex;
-        fragments[1] = pipeline.polygonGradientFragment;
-        vertices[2] = pipeline.polygonMaskVertex;
-        fragments[2] = pipeline.polygonMaskFragment;
-        vertices[3] = pipeline.polygonGradientMaskVertex;
-        fragments[3] = pipeline.polygonGradientMaskFragment;
+        shaders = pipeline.shaders;
         if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
         return true;
     }
 
     bool PolygonMaterial::usePipeline() {
+        // 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다)
+        static constexpr detail::SpriteShader VERTICES[4] = { detail::SpriteShader::POLYGON_VERT, detail::SpriteShader::POLYGON_GRADIENT_VERT, detail::SpriteShader::POLYGON_MASK_VERT, detail::SpriteShader::POLYGON_GRADIENT_MASK_VERT };
+        static constexpr detail::SpriteShader FRAGMENTS[4] = { detail::SpriteShader::POLYGON_FRAG, detail::SpriteShader::POLYGON_GRADIENT_FRAG, detail::SpriteShader::POLYGON_MASK_FRAG, detail::SpriteShader::POLYGON_GRADIENT_MASK_FRAG };
         const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
-        const ShaderModule& frag = litOn ? litFragment : fragments[variant];
+        const ShaderModule& frag = shaders->get(litOn ? detail::SpriteShader::POLYGON_LIT_FRAG : FRAGMENTS[variant]);
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* ts[1] = { &maskTexture };
         const Sampler* ss[1] = { &maskSampler };
@@ -653,7 +644,7 @@ namespace yr {
         po.vertexAttributeCount = 4;
         po.vertexStride = PolygonBatch::VERTEX_STRIDE;
         po.topology = Topology::TRIANGLE_LIST;
-        po.vertexShader = &vertices[variant];
+        po.vertexShader = &shaders->get(VERTICES[variant]);
         po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -689,6 +680,9 @@ namespace yr {
     }
 
     bool PolygonMaterial::setLit(bool on) {
+#if !defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
+        if (on) { LOGWARN("[shape2d] PolygonMaterial: LIT is not built (YERM_LIGHT2D is OFF)"); return false; }
+#endif
         if (on && (gradientOn || maskOn)) { YR_DEBUG_ALERT("PolygonMaterial::setLit: 그라디언트·마스크와 함께 쓰지 않음"); return false; }
         if (on == litOn) { return true; }
         litOn = on;

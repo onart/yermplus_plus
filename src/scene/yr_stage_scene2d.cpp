@@ -232,9 +232,11 @@ namespace yr {
         return true;
     }
 
+#if defined(YR_LIGHT2D)   // 빌드 옵션 YERM_LIGHT2D
     bool StageLighting2D::applyTo(Lighting2D& lighting, View2D& view) const {
         return lighting.setAmbient(ambient) && lighting.setShadowMode(shadow) && view.setHeightMargin(heightMargin);
     }
+#endif
 
     bool StageGradient2D::build(Gradient2D* out, bool* on) const {
         *on = false;

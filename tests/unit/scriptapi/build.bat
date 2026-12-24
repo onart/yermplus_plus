@@ -23,7 +23,7 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
 rem The scene headers need a backend macro (clip convention); D3D11 is arbitrary (same as unit/stage).
-set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /DYR_USE_D3D11 /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\externals"
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DNDEBUG /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /DYR_LIGHT2D /DYR_USE_D3D11 /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\externals"
 set "CFLAGS=/nologo /W0 /DNDEBUG /DZSTD_DISABLE_ASM /DZSTD_LEGACY_SUPPORT=0 /I%ROOT%\externals"
 if "%MODE%"=="release" (
     set "FLAGS=%FLAGS% /O2 /MT"

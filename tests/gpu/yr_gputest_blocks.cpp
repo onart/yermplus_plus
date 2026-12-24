@@ -24,10 +24,12 @@ namespace yr {
     GpuTestBlock* createGradient2DBlock();
     GpuTestBlock* createScissor2DBlock();
     GpuTestBlock* createMask2DBlock();
+#if defined(YR_LIGHT2D)
     GpuTestBlock* createHlLitBlock();
     GpuTestBlock* createHlShadowBlock();
     GpuTestBlock* createHlBudgetBlock();
     GpuTestBlock* createHlPerfBlock();
+#endif
     GpuTestBlock* createOs2dPerfBlock();
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
@@ -41,7 +43,9 @@ namespace yr {
     GpuTestBlock* createPhysics3DBlock();
     GpuTestBlock* createPhysics3DReplayBlock();
 #endif
+#if defined(YR_LIGHT2D)
     GpuTestBlock* createStage2DFxBlock();
+#endif
     GpuTestBlock* createScriptBlock();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
@@ -145,10 +149,12 @@ namespace yr {
         { "gradient2d", "OS3a gradient fill variants of the shape materials (ShapeMaterial/PolygonMaterial/PolylineMaterial::setGradient): linear pad with three stops, radial ellipse reflect with untouched stroke, angular with a hard stop and a transparent stop, polyline linear repeat, gradient set before create then turned off; checks every pixel against Gradient2D::colorAt", createGradient2DBlock },
         { "scissor2d", "OS3b per-item scissor rectangles (RenderItem2DBase::setScissorRect, TileMapRenderer::setScissorRect): screen-fixed rectangles under a moving camera, off-screen clipping, zero-area and non-overlapping items skipped (View2D::scissorCulledCount); checks every pixel", createScissor2DBlock },
         { "mask2d", "OS3c alpha mask variants of all 2D built-in materials (setMask on sprite, 9-slice, tile map, SDF shape, SDF shape with gradient, polygon, polyline, glyph): red/alpha channel, invert, mask set before create then cleared, outside the mask rectangle; checks every pixel", createMask2DBlock },
+#if defined(YR_LIGHT2D)
         { "hl_lit", "HLa 2D height lighting without shadows: LIT variants of sprite (tilted normal map plain/rotated/flipped, height map with derived normals), 9-slice, tile map (flips rotate the normal atlas), SDF shape, polygon, polyline write a G-buffer with a 12.5% height margin; Lighting2D shades directional, point and spot lights with Lambert, GGX and ambient; checks every pixel against a CPU reference with the same quantization", createHlLitBlock },
         { "hl_shadow", "HLb height-field shadow reference (Lighting2D Shadow2DMode::REFERENCE: Vogel disk samples marched through the G-buffer heights): pillars, wall, slope and an off-screen pillar in the margin under point, spot and directional lights with source sizes; checks every 4th pixel against the same CPU reference and logs the R16F simulation of the main path (polar cumulative minimum, rotated sweep) in fp32 and fp16", createHlShadowBlock },
         { "hl_budget", "HLe shadow atlas budget allocation (detail::ShadowAtlas2D::allocate): twelve point lights under HORIZON with a budget that drops some lights (frame 1) and one that only lowers the common scale (frame 2); checks shadowScale and shadowDroppedCount against allocate on the same inputs and the frame 2 image against the CPU main path with the same allocation", createHlBudgetBlock },
         { "hlperf", "HLg 2D height-lighting shadow measurement (no pass criterion): ground, 200 pillars and 40 walls under a directional light plus 1/16/256 point and spot lights; phases over time for HORIZON compute, HORIZON fragment and REFERENCE (1/16 only, 1 sample) with per-node GPU ms (gbuffer2d, light2d.shadow, light2d.seed, light2d.step, light2d) and allocation scales", createHlPerfBlock },
+#endif
         { "os2dperf", "OS1f 2D builtin measurement (no pass criterion): SDF mixed/sorted/split, polylines mixed joins vs miter, polygons, sprites, sprite anim group, nine-slice; phases over time with GPU scopes per phase, CPU upload/record times (YR_OS2DPERF_SCALE)", createOs2dPerfBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },
@@ -234,7 +240,9 @@ namespace yr {
         { "msaaperf", "G9a MSAA frame time and target memory per sample count 1/2/4/8 (measurement; --frames 200, YR_MSAAPERF_TRIS, YR_VK_NO_LAZY=1)", createMsaaPerfBlock },
         { "stage", "J2 stage file (built-in parts, yr:plane/yr:box shapes, material assets from an embedded pack) vs the same scene placed by code, forward Lit TONEMAPPED, halves byte-identical", createStageBlock },
         { "stage2d", "J2D-2 2D stage file (every 1st-stage 2D built-in part, .yrmat2d material assets, Camera2D from an embedded pack) vs the same scene placed by code, halves byte-identical", createStage2DBlock },
+#if defined(YR_LIGHT2D)
         { "stage2dfx", "J2D-4 2D stage passes and effects (LIT .yrmat2d light textures, Light2D x3, Lighting2D HORIZON, scissor, Mask2D on sprite/shape/text/tile map) vs the same scene placed by code, halves byte-identical", createStage2DFxBlock },
+#endif
 #if defined(YR_PHYSICS2D)
         { "physics2d", "PH2 2D physics debug draw (shapes, contact points) after 150 steps: stage file of RigidBody2D + the five colliders vs the same scene built with the Box2D API directly, halves byte-identical", createPhysics2DBlock },
         { "physics2dreplay", "PH5 platformer sample (samples/platformer) driven by its demo input script through real pollEvents and recorded, then replayed into a fresh game with the recorded dt: pose hash equal every frame (CPU check)", createPhysics2DReplayBlock },

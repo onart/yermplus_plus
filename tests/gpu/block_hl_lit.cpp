@@ -14,6 +14,7 @@
 // 스폿 방향은 Transform2D direction (0, −1))가 놓고, G 버퍼·Lighting2D 배선과 거절 길은 블록 코드에 남습니다.
 // 검사: 객체 상자 가장자리 2 px 안은 빼고 성분 차 TOLERANCE 까지. setup 에서 거절 길(LIT + 마스크, setLit ↔ 그라디언트, 잘못된 띠·고도각,
 // 겹친 광원 등록)과 빛 수(lightCount 3)를 봅니다.
+#if defined(YR_LIGHT2D)   // YERM_LIGHT2D 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_transform.h"
@@ -332,3 +333,4 @@ namespace yr {
 
     GpuTestBlock* createHlLitBlock() { return new HlLitBlock(); }
 }
+#endif // YR_LIGHT2D

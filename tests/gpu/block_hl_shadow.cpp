@@ -17,6 +17,7 @@
 // 프레임 1 은 예산을 700k 칸으로 줄여 배분이 배율을 낮추는지(shadowScale < 1, 끈 빛 0 — HLe) 보고 프레임 2 부터 기본 예산으로 되돌림.
 // 판 hl_shadow_horizon_fragment(YR_HL_SHADOW=horizon_fragment, spec-32 HLd): 같은 것을 Horizon2DPath::FRAGMENT(텍스처 ping-pong)로 —
 // CPU 주 경로도 후보 기울기를 반정밀도로 견줌.
+#if defined(YR_LIGHT2D)   // YERM_LIGHT2D 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "hl_shadow_cpu.h"
 #include "../../src/core/yr_gfx.h"
@@ -366,3 +367,4 @@ namespace yr {
 
     GpuTestBlock* createHlShadowBlock() { return new HlShadowBlock(); }
 }
+#endif // YR_LIGHT2D

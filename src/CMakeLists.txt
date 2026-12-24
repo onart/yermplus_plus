@@ -113,7 +113,7 @@ else()
 endif()
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4 yr::monocypher)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
 # 오디오(spec-61 Z, YERM_AUDIO)의 miniaudio. 부르는 엔진 코드는 core/yr_app.cpp.
 if(YERM_AUDIO)
@@ -128,6 +128,10 @@ endif()
 if(YERM_TEXTURE_TRANSCODE)
     list(APPEND YR_PLATFORM_LINK yr::basisu)
     target_compile_definitions(yr_common INTERFACE YR_TEXTURE_TRANSCODE)
+endif()
+# 2D 라이트(spec-61 Z, YERM_LIGHT2D). 조명 패스 scene/yr_light2d.cpp 와 2D 빌트인의 LIT 셰이더 판.
+if(YERM_LIGHT2D)
+    target_compile_definitions(yr_common INTERFACE YR_LIGHT2D)
 endif()
 # glTF 가져오기(spec-54 GL, YERM_GLTF_IMPORT)의 meshoptimizer·mikktspace.
 if(YERM_GLTF_IMPORT)
@@ -713,6 +717,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/min2d/min2d.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
-if(YR_PLATFORM STREQUAL "windows")
+# 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이 있어야 함(spec-61).
+if(YR_PLATFORM STREQUAL "windows" AND YERM_LIGHT2D)
     include(${CMAKE_CURRENT_LIST_DIR}/../tool/ouroboros/ouroboros.cmake)
+elseif(YR_PLATFORM STREQUAL "windows")
+    message(STATUS "YERM_LIGHT2D 가 꺼져 있어 저작도구 ouroboros 대상을 만들지 않습니다")
 endif()

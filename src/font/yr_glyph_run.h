@@ -56,7 +56,7 @@ namespace yr {
         const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
-        bool makeSet(const UniformBuffer& ub, const Texture& page, const ShaderModule& frag, const ShaderModule& maskFrag, ShaderResourceSet* out) const;
+        bool makeSet(const UniformBuffer& ub, const Texture& page, const ShaderModule& frag, ShaderResourceSet* out) const;
         bool applyPass(bool snapOn);
         struct alignas(16) Params {
             vec4 color{ 1, 1, 1, 1 };
@@ -65,12 +65,7 @@ namespace yr {
         };
         Params params;
         ScenePass kind;
-        ShaderModule vertexShader;       // 스냅 없음
-        ShaderModule snapVertexShader;
-        ShaderModule fragmentShader;     // 모드의 것(세트 2 레이아웃의 출처)
-        ShaderModule maskVertexShader;
-        ShaderModule maskSnapVertexShader;
-        ShaderModule maskFragmentShader;
+        SharedPtr<detail::SpriteShaders> shaders;
         Texture pageTexture;             // 세트가 가리키는 것(샘플러는 페이지의 기본)
         Sampler defaultSampler;
         Texture maskTexture;
