@@ -13,6 +13,9 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) on a copy of tests/
   E  --mcp with no tool open serves by itself (hidden window): status says headless, op.open, capture, stdin close -> exit 0.
   F  (same MCP) easy inserts (app requests E18·E19): the stage_command description shows the fragment form, a failed command says why
      (fields under 'fields' -> BAD_VALUE and the right form; missing node), addNode with a child, addPart (value, child kept, twice refused, undo).
+  G  (app requests E23-E26): a child added without an id keeps its id and its later edits after save and reopen (addNode, replace); unknown
+     fields, unknown parts and values of the wrong kind are refused with the reason and leave the stage alone, a missing asset is a warning;
+     the addNode example of the description works as written; setField failures name the wanted form and the node's parts.
 Every tool process this script starts is stopped at the end.
 
   python tests/tool/cli_mcp.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12]
@@ -308,6 +311,103 @@ def main():
             check(not [p for p in parts if p["type"] == "Spin"], "F E19 undo removes the added part")
         code, err = m.close()
         check(code == 0, "E mcp exit on stdin close (got %s)" % code)
+
+        # ---- G: 자식 번호의 저널·거절·까닭(앱 요청 E23~E26)
+        def tool(name, arguments):
+            res = m.call("tools/call", {"name": name, "arguments": arguments})["result"]
+            text = res["content"][0]["text"]
+            return res["isError"], (text if res["isError"] else json.loads(text)), text
+
+        def start():
+            mcp = Mcp()
+            mcp.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t7", "version": "1"}})
+            return mcp
+
+        def tree():
+            return tool("stage_query", {"op": "query.tree"})[1]["nodes"]
+
+        def ids(key):
+            return [n["id"] for n in tree() if n["key"] == key]
+
+        def value(node, part, field):
+            err_, r, _ = tool("stage_query", {"op": "query.node", "args": {"id": node}})
+            for p in [] if err_ else r["parts"]:
+                for f in p["fields"]:
+                    if p["type"] == part and f["name"] == field:
+                        return f["value"]
+            return None
+
+        def dot(x):
+            return {"key": "g_dot", "parts": [{"type": "Transform2D", "position": [x, 0]}]}
+
+        m = start()
+        err_, _, text = tool("stage_operate", {"op": "op.open", "args": {"path": "stages/demo.yrstage"}})
+        check(not err_, "G open: %s" % text[:300])
+        # E23: 번호 없이 넣은 자식을 고치고 저장
+        err_, _, text = tool("stage_command", {"commands": [{"cmd": "addNode", "key": "g_group", "parts": [{"type": "Transform2D"}], "children": [dot(1)]}]})
+        check(not err_, "G E23 addNode: %s" % text[:300])
+        first = ids("g_dot")
+        err_, _, text = tool("stage_command", {"commands": [{"cmd": "setField", "node": first[0], "part": "Transform2D", "field": "position", "after": [7, 8]}]})
+        check(not err_, "G E23 setField on the child: %s" % text[:300])
+        # 외부 replace 도 같음(다른 갈래)
+        tool("stage_command", {"commands": [{"cmd": "addNode", "key": "g_rep", "parts": [{"type": "Transform2D"}]}]})
+        rep = ids("g_rep")[0]
+        after = {"stage": 1, "nodes": [{"key": "g_rep", "parts": [{"type": "Transform2D"}], "children": [{"key": "g_leaf", "parts": [{"type": "Transform2D"}]}]}]}
+        err_, _, text = tool("stage_command", {"commands": [{"cmd": "replace", "node": rep, "after": after}]})
+        check(not err_, "G E23 replace: %s" % text[:300])
+        leaf = ids("g_leaf")
+        check(ids("g_rep") == [rep], "G E23 replace keeps the node id")
+        err_, _, text = tool("stage_command", {"commands": [{"cmd": "setField", "node": leaf[0], "part": "Transform2D", "field": "position", "after": [3, 4]}]})
+        check(not err_, "G E23 setField on the replaced child: %s" % text[:300])
+        err_, _, text = tool("stage_operate", {"op": "op.save"})
+        check(not err_, "G E23 save: %s" % text[:300])
+        code, err = m.close()
+        check(code == 0, "G exit after save (got %s)" % code)
+
+        m = start()
+        err_, _, text = tool("stage_operate", {"op": "op.open", "args": {"path": "stages/demo.yrstage"}})
+        check(not err_, "G E23 reopen: %s" % text[:300])
+        check(ids("g_dot") == first and value(first[0], "Transform2D", "position") == [7, 8], "G E23 addNode child keeps id and edit after reopen: %s -> %s" % (first, ids("g_dot")))
+        check(ids("g_leaf") == leaf and value(leaf[0], "Transform2D", "position") == [3, 4], "G E23 replace child keeps id and edit after reopen: %s -> %s" % (leaf, ids("g_leaf")))
+
+        # E24: 모르는 칸·부품, 안 맞는 값은 거절하고 장은 그대로
+        before = tree()
+        shape = {"type": "Shape", "shape": "ELLIPSE", "size": [30, 40]}
+        for what, part, words in [("unknown field", dict(shape, nope=3), ["no field Shape.nope", "size"]),
+                                  ("string size", dict(shape, size="big"), ["Shape.size needs an array of 2 numbers", "'big'"]),
+                                  ("three numbers", {"type": "Transform2D", "position": [1, 2, 3]}, ["Transform2D.position needs an array of 2 numbers", "3 numbers"]),
+                                  ("unknown enum", dict(shape, shape="CIRCLE"), ["Shape.shape needs one of", "'ELLIPSE'"]),
+                                  ("unknown part", {"type": "Nope"}, ["no part type 'Nope'"])]:
+            frag = {"stage": 1, "nodes": [{"key": "g_bad", "parts": [part]}]}
+            for cmd in [{"cmd": "addNode", "key": "g_bad", "parts": [part]}, {"cmd": "insert", "fragment": frag},
+                        {"cmd": "addNode", "key": "g_bad", "parts": [], "children": [{"parts": [part]}]}, {"cmd": "replace", "node": rep, "after": frag}]:
+                err_, _, text = tool("stage_command", {"commands": [cmd]})
+                check(err_ and all(w in text for w in words) and "nothing was applied" in text, "G E24 %s by %s: %s" % (what, cmd["cmd"], text[:300]))
+        err_, _, text = tool("stage_command", {"commands": [{"cmd": "addPart", "node": rep, "part": dict(shape, nope=3)}]})
+        check(err_ and "no field Shape.nope" in text, "G E24 addPart: %s" % text[:300])
+        check(tree() == before, "G E24 refused commands leave the stage alone")
+        err_, r, text = tool("stage_command", {"commands": [{"cmd": "addNode", "key": "g_warn", "parts": [{"type": "Transform2D"}, dict(shape, material="nope/none.yrmat")]}]})
+        check(not err_ and "ASSET_FAILED" in "".join(r.get("warnings", [])), "G E24 missing asset is a warning: %s" % text[:300])
+
+        # E25: 설명의 addNode 예를 그대로
+        r = m.call("tools/list")
+        desc = [t["description"] for t in r["result"]["tools"] if t["name"] == "stage_command"][0]
+        check("parts:[{type:'Transform2D', position:[10,20]}, {type:'Shape', shape:'ELLIPSE', size:[30,40]}]" in desc, "G E25 description has the real example")
+        err_, r, text = tool("stage_command", {"commands": [{"cmd": "addNode", "key": "g_ex", "parts": [{"type": "Transform2D", "position": [10, 20]}, shape]}]})
+        check(not err_ and "warnings" not in r, "G E25 the example works: %s" % text[:300])
+        ex = ids("g_ex")
+        check(ex and value(ex[0], "Shape", "size") == [30, 40] and value(ex[0], "Shape", "shape") == "ELLIPSE", "G E25 example values")
+
+        # E26: setField 실패 답
+        for part, field, after, words in [("Shape", "color", "red", ["Shape.color needs an array of 4 numbers", "'red'"]),
+                                          ("Shape", "color", [1, 0, 0], ["Shape.color needs an array of 4 numbers", "3 numbers"]),
+                                          ("Shape", "colour", [1, 0, 0, 1], ["no field Shape.colour", "strokeColor", "parts of this node: Transform2D, Shape"]),
+                                          ("Circle", "color", [1, 0, 0, 1], ["parts of this node: Transform2D, Shape"]),
+                                          ("Spin", "speed", 1, ["parts of this node: Transform2D, Shape"])]:
+            err_, _, text = tool("stage_command", {"commands": [{"cmd": "setField", "node": ex[0], "part": part, "field": field, "after": after}]})
+            check(err_ and all(w in text for w in words), "G E26 %s.%s: %s" % (part, field, text[:400]))
+        code, err = m.close()
+        check(code == 0, "G mcp exit (got %s)" % code)
     finally:
         for p in procs:
             if p.poll() is None:

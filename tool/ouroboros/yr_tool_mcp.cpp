@@ -90,14 +90,16 @@ namespace yr::tool {
                   "Apply edit commands as one undo step (all or nothing; the person sees it at once). Each command is an object: "
                   "{cmd:'setField', node, part, field, after} | {cmd:'setKey', node, after} | {cmd:'insert', parent?, position?, fragment} | "
                   "{cmd:'remove', node} | {cmd:'move', node, toParent, toPosition?} | {cmd:'replace', node, after} | {cmd:'group', commands} | "
-                  "{cmd:'addNode', parent?, position?, key?, parts:[{type, field: value, ...}], children?:[{key?, parts, children?}]} "
-                  "(the easy way to add a node; it gets a fresh id) | {cmd:'addPart', node, part:{type, field: value, ...}}. "
+                  "{cmd:'addNode', parent?, position?, key?, parts:[{type:'Transform2D', position:[10,20]}, "
+                  "{type:'Shape', shape:'ELLIPSE', size:[30,40]}], children?:[{key?, parts, children?}]} "
+                  "(the easy way to add a node; it and its children get fresh ids) | {cmd:'addPart', node, part:{type:'Shape', color:[1,0,0,1]}}. "
                   "node/parent are hex ids from query.tree ('' = top). Values use the stage file form: number, [numbers], bool, string, "
                   "'@path' for a node reference. 'before' values may be left out. fragment is a stage file {stage:1, nodes:[one root]}, "
                   "as an object or a JSON string; fields go straight on each part object (no 'fields' object) and id may be left out "
                   "(a fresh one is given), e.g. {cmd:'insert', parent:'', fragment:{stage:1, nodes:[{key:'box', parts:["
                   "{type:'Transform2D', position:[0,0]}, {type:'Shape', color:[1,0,0,1]}]}]}}. "
-                  "A failed call says why (the first failing command and the reason)." },
+                  "An unknown part, unknown field or a value of the wrong kind fails the call. A failed call says why (the first failing command and "
+                  "the reason) and applies nothing; 'warnings' in a good answer lists what was dropped while placing (a missing asset, an unknown '@path')." },
                 { "inputSchema", Json{ { "type", "object" },
                                        { "properties", Json{ { "commands", Json{ { "type", "array" }, { "items", Json{ { "type", "object" } } } } } } },
                                        { "required", Json::array({ "commands" }) } } } });

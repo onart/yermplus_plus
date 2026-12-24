@@ -4,11 +4,188 @@
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_json.h"
 
+#include <cmath>
 #include <cstdio>
 #include <utility>
 #include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
+
+    // ---------------------------------------------------------------- 값 꼴(앱 요청 E24·E26)
+
+    namespace {
+        /// 배열 칸의 원소 너비(배열 칸이 아니면 0).
+        uint8_t listWidth(StageFieldType t) {
+            return t == StageFieldType::FLOAT_ARRAY ? 1 : t == StageFieldType::VEC2_ARRAY ? 2 : t == StageFieldType::VEC4_ARRAY ? 4 : 0;
+        }
+
+        /// 값의 꼴이 칸 형식에 맞는지(Stage 의 놓기·setField 와 같은 판정). 참조가 풀리는지·접근자가 받는지는 보지 않습니다.
+        bool fits(const StageFieldDesc& fd, const StageValue& v) {
+            const bool one = v.kind == StageValue::Kind::NUMBERS && v.count == 1;
+            const double n = v.numbers[0];
+            switch (fd.type) {
+                case StageFieldType::BOOL: return v.kind == StageValue::Kind::BOOL;
+                case StageFieldType::INT32: return one && std::floor(n) == n && n >= -2147483648.0 && n <= 2147483647.0;
+                case StageFieldType::UINT32: return one && std::floor(n) == n && n >= 0.0 && n <= 4294967295.0;
+                case StageFieldType::FLOAT: return one;
+                case StageFieldType::VEC2: return v.kind == StageValue::Kind::NUMBERS && v.count == 2;
+                case StageFieldType::VEC3: return v.kind == StageValue::Kind::NUMBERS && v.count == 3;
+                case StageFieldType::VEC4:
+                case StageFieldType::QUAT: return v.kind == StageValue::Kind::NUMBERS && v.count == 4;
+                case StageFieldType::STRING:
+                case StageFieldType::ASSET: return v.kind == StageValue::Kind::STRING;
+                case StageFieldType::ENUM:
+                    if (v.kind != StageValue::Kind::STRING) { return false; }
+                    for (const StageEnumName& e : fd.enumNames) { if (v.text == e.name) { return true; } }
+                    return false;
+                case StageFieldType::NODE_REF: return v.kind == StageValue::Kind::REF || v.kind == StageValue::Kind::ENTITY;
+                case StageFieldType::FLOAT_ARRAY:
+                case StageFieldType::VEC2_ARRAY:
+                case StageFieldType::VEC4_ARRAY:
+                    return (v.kind == StageValue::Kind::LIST && (v.count == listWidth(fd.type) || v.list.empty()))
+                        || (fd.type == StageFieldType::FLOAT_ARRAY && v.kind == StageValue::Kind::NUMBERS);
+                default: return true;   // 모르는 형식은 장이 가림
+            }
+        }
+
+        /// 칸이 받는 값(영어). command 면 setField 의 꼴(배열 칸이 조각과 다름).
+        String wanted(const StageFieldDesc& fd, bool command) {
+            switch (fd.type) {
+                case StageFieldType::BOOL: return "true or false";
+                case StageFieldType::INT32: return "a whole number";
+                case StageFieldType::UINT32: return "a whole number, 0 or more";
+                case StageFieldType::FLOAT: return "a number";
+                case StageFieldType::VEC2: return "an array of 2 numbers";
+                case StageFieldType::VEC3: return "an array of 3 numbers";
+                case StageFieldType::VEC4: return "an array of 4 numbers";
+                case StageFieldType::QUAT: return "an array of 4 numbers (quaternion)";
+                case StageFieldType::STRING: return "a string";
+                case StageFieldType::ASSET: return "an asset path string";
+                case StageFieldType::NODE_REF: return "a node reference string '@path'";
+                case StageFieldType::ENUM: {
+                    String out = "one of";
+                    bool first = true;
+                    for (const StageEnumName& e : fd.enumNames) {
+                        out += first ? " '" : ", '";
+                        out += e.name;
+                        out += "'";
+                        first = false;
+                    }
+                    return out;
+                }
+                default: break;
+            }
+            const uint8_t w = listWidth(fd.type);
+            if (!w) { return "another kind of value"; }
+            if (command) { return "{list:" + String::number(unsigned(w)) + ", values:[" + (w == 1 ? "a, b" : w == 2 ? "x0, y0, x1, y1" : "x0, y0, z0, w0") + ", ...]}"; }
+            return w == 1 ? "an array of numbers" : "an array of arrays of " + String::number(unsigned(w)) + " numbers";
+        }
+
+        String numbersText(size_t n) { return n == 1 ? String("a number") : "an array of " + String::number(n) + " numbers"; }
+
+        /// 받은 값(영어).
+        String given(const StageValue& v) {
+            switch (v.kind) {
+                case StageValue::Kind::NUMBERS: return v.count == 1 ? String::number(v.numbers[0]) : numbersText(v.count);
+                case StageValue::Kind::BOOL: return "true or false";
+                case StageValue::Kind::STRING: return String("the string '") + v.text.cStr() + "'";
+                case StageValue::Kind::REF: return String("the node reference '@") + v.text.cStr() + "'";
+                case StageValue::Kind::LIST:
+                    if (v.list.empty()) { return "an empty array"; }
+                    return v.count <= 1 ? numbersText(v.list.size()) : "an array of arrays of " + String::number(unsigned(v.count)) + " numbers";
+                default: return "null";
+            }
+        }
+
+        String misfit(const StageRegistry::Part& part, const StageFieldDesc& fd, const StageValue& v, bool command) {
+            return part.name + "." + fd.name.cStr() + " needs " + wanted(fd, command) + ", got " + given(v);
+        }
+
+        String fieldNames(const StageRegistry::Part& part) {
+            String out;
+            for (const StageFieldDesc& f : part.fields) {
+                if (!out.empty()) { out += ", "; }
+                out += f.name.cStr();
+            }
+            return out;
+        }
+
+        /// 조각의 부품·칸·값을 모두 맞춰 봅니다. 문제마다 한 토막(앞의 여섯까지), 없으면 빈 글. 읽히지 않는 조각도 빈 글(prepare 가 까닭을 냄).
+        String problems(StringView fragment, const StageRegistry& registry) {
+            StageRecord record;
+            uint32_t line = 0;
+            if (StageRecord::parse(fragment.data(), fragment.size(), &record, &line) != StageRecord::Result::OK) { return String(); }
+            String out;
+            size_t count = 0;
+            auto add = [&](const String& one) {
+                if (++count > 6) { return; }
+                if (!out.empty()) { out += "; "; }
+                out += one;
+            };
+            auto fieldsOf = [&](StringView type, const auto& fields) {
+                const StageRegistry::Part* part = registry.find(type);
+                if (!part) {
+                    add("no part type '" + String(type) + "' (query.parts lists them)");
+                    return;
+                }
+                for (const StageFieldRecord& f : fields) {
+                    const StageFieldDesc* fd = nullptr;
+                    for (const StageFieldDesc& c : part->fields) {
+                        if (c.name == f.name) { fd = &c; }
+                        for (const auto& old : c.oldNames) { if (old == f.name) { fd = &c; } }
+                    }
+                    if (!fd) { add("no field " + part->name + "." + f.name.cStr() + " (fields: " + fieldNames(*part) + ")"); }
+                    else if (!fits(*fd, f.value)) { add(misfit(*part, *fd, f.value, false)); }
+                }
+            };
+            for (const StageNodeRecord& n : record.nodes) {
+                for (const StagePartRecord& p : n.parts) { fieldsOf(p.type, p.fields); }
+                for (const StageOverrideRecord& o : n.overrides) { fieldsOf(o.type, o.fields); }
+            }
+            if (count > 6) { out += "; and " + String::number(count - 6) + " more"; }
+            return out;
+        }
+
+        /// 놓으면서 버려진 것이 있으면 그 글(Stage::insert 바로 뒤에 부름).
+        String dropped(const Stage& s) {
+            if (!s.failures()) { return String(); }
+            return String::number(s.failures()) + " problem(s) while placing, last: " + Stage::reasonName(s.lastReason())
+                 + " - a part or value was dropped (missing asset, unknown '@path' or a value the part refused; see query.log)";
+        }
+    }
+
+    String partNames(StageDoc& doc, uint64_t node) {
+        const uint32_t at = doc.stage().findId(0, node);
+        String out;
+        if (at == Stage::NONE) { return out; }
+        const Stage::NodeView v = doc.stage().nodeView(at);
+        for (uint32_t k = 0; k < v.partCount; ++k) {
+            if (!out.empty()) { out += ", "; }
+            out += v.part(k)->name;
+        }
+        return out;
+    }
+
+    bool InsertCommand::check(const StageRegistry& registry) {
+        if (removing) { return true; }
+        why = problems(fragment, registry);
+        return why.empty();
+    }
+
+    bool ReplaceCommand::check(const StageRegistry& registry) {
+        why = problems(partToAdd.empty() ? after.clone() : "{\"stage\":1,\"nodes\":[{\"parts\":[" + partToAdd + "]}]}", registry);
+        return why.empty();
+    }
+
+    bool GroupCommand::check(const StageRegistry& registry) {
+        for (size_t i = 0; i < commands.size(); ++i) {
+            if (commands[i]->check(registry)) { continue; }
+            failedAt = i;
+            why = commands[i]->why.clone();
+            return false;
+        }
+        return true;
+    }
 
     // ---------------------------------------------------------------- SetFieldCommand
 
@@ -46,6 +223,15 @@ namespace yr::tool {
                     return false;
                 }
                 v.entity = s.nodeView(t).entity;
+            }
+        }
+        // 꼴이 안 맞는 값은 장에 닿기 전에 막습니다(다시 놓는 칸은 안 맞는 값이면 그 칸을 버린 채 노드를 놓음 — 앱 요청 E24·E26)
+        if (const StageRegistry::Part* desc = doc.registry().find(part)) {
+            for (const StageFieldDesc& fd : desc->fields) {
+                if (fd.name != field || fits(fd, v)) { continue; }
+                why = misfit(*desc, fd, v, true);
+                LOGWARN("[tool] setField:", why);
+                return false;
             }
         }
         const bool ok = s.setField(at, part, field, v, doc.registry(), doc.assets());
@@ -223,6 +409,7 @@ namespace yr::tool {
             why = String("insert failed: ") + Stage::reasonName(s.lastReason()) + " (key already used next to it, or the parent is read-only?)";
             return false;
         }
+        warning = dropped(s);
         doc.assignIds();
         return true;
     }
@@ -353,6 +540,7 @@ namespace yr::tool {
             doc.assignIds();
             return false;
         }
+        warning = dropped(s);
         doc.assignIds();
         return true;
     }
@@ -379,8 +567,15 @@ namespace yr::tool {
     // ---------------------------------------------------------------- GroupCommand
 
     bool GroupCommand::apply(StageDoc& doc) {
+        warning = String();
         for (size_t i = 0; i < commands.size(); ++i) {
-            if (commands[i]->prepare(doc) && commands[i]->apply(doc)) { continue; }
+            if (commands[i]->prepare(doc) && commands[i]->apply(doc)) {
+                if (!commands[i]->warning.empty()) {
+                    if (!warning.empty()) { warning += "; "; }
+                    warning += "command " + String::number(i) + ": " + commands[i]->warning;
+                }
+                continue;
+            }
             // 중간 실패: 앞의 것을 거꾸로 되돌림(묶음은 전부 아니면 없음 — 축 12-2)
             failedAt = i;
             why = commands[i]->why.clone();
@@ -443,7 +638,7 @@ namespace yr::tool {
             StageValue v;
             if (!s.getField(at, part, field, &v)) {
                 LOGWARN("[tool] setField: no such field", part, field);
-                why = "the node has no field " + part + "." + field + " (see query.node for its parts and fields)";
+                why = "the node has no field " + part + "." + field + " (parts of this node: " + partNames(doc, node) + ")";
                 return false;
             }
             if (isReference) {
@@ -511,10 +706,14 @@ namespace yr::tool {
             why = "insert: the fragment needs exactly one root node in 'nodes', got " + String::number(roots) + " (use one insert per node, or children)";
             return false;
         }
-        if (record.nodes[0].id == 0) {
-            record.nodes[0].id = node ? node : doc.freshId();
-            fragment = record.write();
+        // 번호 없는 노드마다 번호를 조각에 적습니다. 자식을 비워 두면 놓을 때마다 새 번호가 되어, 저널을 다시 할 때 뒤 명령이 못 찾음(E23)
+        bool numbered = false;
+        for (size_t i = 0; i < record.nodes.size(); ++i) {
+            if (record.nodes[i].id) { continue; }
+            record.nodes[i].id = i == 0 && node ? node : doc.freshId();
+            numbered = true;
         }
+        if (numbered) { fragment = record.write(); }
         if (node && record.nodes[0].id != node) {
             LOGWARN("[tool] insert: node differs from the fragment root id", node, record.nodes[0].id);
             why = "insert: 'node' differs from the fragment root id (leave both out for a fresh id)";
@@ -523,6 +722,15 @@ namespace yr::tool {
         if (doc.stage().findId(0, record.nodes[0].id) != Stage::NONE) {
             LOGWARN("[tool] insert: the id is already in the stage", record.nodes[0].id);
             why = "insert: the root id is already in the stage (leave 'id' out for a fresh one)";
+            return false;
+        }
+        // 겹친 자식 번호도 놓은 뒤 새로 매겨져 저널과 어긋남
+        for (size_t i = 1; i < record.nodes.size(); ++i) {
+            bool used = doc.stage().findId(0, record.nodes[i].id) != Stage::NONE;
+            for (size_t k = 0; k < i && !used; ++k) { used = record.nodes[k].id == record.nodes[i].id; }
+            if (!used) { continue; }
+            LOGWARN("[tool] insert: a child id is already used", record.nodes[i].id);
+            why = "insert: a child id is already used (leave 'id' out for fresh ones)";
             return false;
         }
         node = record.nodes[0].id;
@@ -549,6 +757,20 @@ namespace yr::tool {
     }
 
     bool ReplaceCommand::prepare(StageDoc& doc) {
+        if (partToAdd.empty()) {
+            // 외부 replace 의 번호 없는 노드도 조각에 번호를 적음(뿌리 = 바꾸는 노드 그대로 — insert 와 같은 까닭, E23). 안 읽히면 apply 가 까닭을 냄
+            StageRecord record;
+            uint32_t line = 0;
+            if (StageRecord::parse(after.data(), after.size(), &record, &line) == StageRecord::Result::OK) {
+                bool numbered = false;
+                for (size_t i = 0; i < record.nodes.size(); ++i) {
+                    if (record.nodes[i].id) { continue; }
+                    record.nodes[i].id = i == 0 ? node : doc.freshId();
+                    numbered = true;
+                }
+                if (numbered) { after = record.write(); }
+            }
+        }
         if (hasBefore && partToAdd.empty()) { return true; }
         const uint32_t at = doc.stage().findId(0, node);
         if (at == Stage::NONE) {
@@ -712,6 +934,8 @@ namespace yr::tool {
             }
             if (!desc) {
                 *error = "setField: no field " + part + "." + field;
+                if (p) { *error += " (fields: " + fieldNames(*p) + ")"; }
+                else { *error += " ('part' is a part type name)"; }
                 return nullptr;
             }
             if (!j.contains("after")) {
@@ -777,14 +1001,14 @@ namespace yr::tool {
                 }
                 else if (v.isArray()) {
                     if (v.empty() || v.size() > 4) {
-                        *error = String("setField: \"") + names[k] + "\" needs 1 to 4 numbers";
+                        *error = String("setField: \"") + names[k] + "\": " + part + "." + field + " needs " + wanted(*desc, true) + ", got an array of " + String::number(v.size());
                         return nullptr;
                     }
                     out.kind = StageValue::Kind::NUMBERS;
                     out.count = uint8_t(v.size());
                     for (size_t i = 0; i < v.size(); ++i) {
                         if (!v.at(i).isNumber()) {
-                            *error = String("setField: \"") + names[k] + "\" needs numbers";
+                            *error = String("setField: \"") + names[k] + "\": " + part + "." + field + " needs " + wanted(*desc, true) + ", got an array with something else in it";
                             return nullptr;
                         }
                         out.numbers[i] = v.at(i).asDouble();
@@ -829,7 +1053,7 @@ namespace yr::tool {
                     }
                 }
                 else if (!v.isNull()) {
-                    *error = String("setField: \"") + names[k] + "\" is not a field value";
+                    *error = String("setField: \"") + names[k] + "\": " + part + "." + field + " needs " + wanted(*desc, true) + ", got an object";
                     return nullptr;
                 }
             }

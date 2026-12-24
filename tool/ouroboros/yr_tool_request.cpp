@@ -430,7 +430,19 @@ namespace yr::tool {
                 for (size_t k = 0; k < a["commands"].size() && !bad; ++k) {
                     UniquePtr<Command> c = Command::fromJson(a["commands"].at(k), doc->registry(), &error);
                     if (!c) {
+                        // 없는 부품·칸이면 그 노드가 든 부품을 알려 줌(앱 요청 E26)
+                        const Json& one = a["commands"].at(k);
+                        uint64_t id = 0;
+                        if (one.isObject() && one["cmd"].isString() && String(one["cmd"].asString()) == "setField" && one["node"].isString() && parseHex(one["node"], &id)) {
+                            const String names = partNames(*doc, id);
+                            if (!names.empty()) { error += "; parts of this node: " + names; }
+                        }
                         fail(RequestError::BAD_ARGS, "command " + String::number(k) + ": " + error);
+                        bad = true;
+                    }
+                    else if (!c->check(doc->registry())) {
+                        // 모르는 부품·칸, 안 맞는 값: 버리고 놓지 않고 거절(앱 요청 E24)
+                        fail(RequestError::COMMAND_FAILED, "command " + String::number(k) + " (" + a["commands"].at(k)["cmd"].asString() + ") failed: " + c->why + "; nothing was applied");
                         bad = true;
                     }
                     else { group->commands.pushBack(std::move(c)); }
@@ -438,9 +450,7 @@ namespace yr::tool {
                 if (bad) { continue; }
                 if (!group->apply(*doc)) {
                     const size_t at = group->failedAt;
-                    const String line = group->commands[at]->toJson();
-                    const Json c = Json::parse(line.data(), line.size());
-                    fail(RequestError::COMMAND_FAILED, "command " + String::number(at) + " (" + (c.isObject() && c.contains("cmd") ? c["cmd"].asString() : String("?"))
+                    fail(RequestError::COMMAND_FAILED, "command " + String::number(at) + " (" + a["commands"].at(at)["cmd"].asString()
                                                            + ") failed: " + (group->why.empty() ? String("see query.log") : group->why.clone())
                                                            + "; nothing was applied");
                     host_.changed();
@@ -449,6 +459,7 @@ namespace yr::tool {
                 Array<uint64_t> touched;
                 group->touches(&touched);
                 for (uint64_t t : touched) { pending_.insert(t); }
+                const String warning = group->warning.clone();
                 const size_t n = group->commands.size();
                 if (n == 1) { doc->history().push(std::move(group->commands[0]), false, r.source); }
                 else { doc->history().push(std::move(group), false, r.source); }
@@ -457,7 +468,9 @@ namespace yr::tool {
                 for (uint64_t t : touched) { unique.insert(t); }
                 for (uint64_t t : unique) { ids.pushBack(hex(t).cStr()); }
                 host_.changed();
-                ok(Json{ { "applied", n }, { "nodes", std::move(ids) }, { "position", doc->history().position() } });
+                Json done = Json{ { "applied", n }, { "nodes", std::move(ids) }, { "position", doc->history().position() } };
+                if (!warning.empty()) { done["warnings"] = Json::array({ warning.cStr() }); }
+                ok(std::move(done));
             }
             else if (r.op.startsWith("command.")) { fail(RequestError::UNKNOWN_OP, "unknown command op " + r.op); }
 

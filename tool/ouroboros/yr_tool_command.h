@@ -63,7 +63,16 @@ namespace yr::tool {
 
         /// 마지막 실패 까닭(영어 한 줄 — 외부 요청의 결과 글, 앱 요청 E18). prepare·apply 가 false 를 낼 때 씁니다(묶음은 실패한 명령의 것).
         String why;
+        /// 했지만 버려진 것(없는 애셋, 못 푼 "@경로", 부품이 거절한 값)이 있으면 그 글(영어 한 줄 — 외부 요청 결과의 warnings, 앱 요청 E24).
+        String warning;
+
+        /// 외부 명령이 준 조각의 부품·칸 이름과 값 꼴을 registry 와 맞춰 봅니다(앱 요청 E24 — 장은 모르는 칸을 알리고 버린 채 놓음).
+        /// 안 맞으면 false 와 why. 저널을 다시 할 때는 부르지 않습니다(옛 저널의 모르는 칸 때문에 뒤 줄까지 잃지 않게).
+        virtual bool check(const StageRegistry&) { return true; }
     };
+
+    /// 노드의 부품 이름을 ", " 로 이은 글(외부 요청의 실패 답 — 앱 요청 E26). 없는 노드·부품 없는 노드면 빈 글.
+    String partNames(StageDoc& doc, uint64_t node);
 
     class SetFieldCommand final : public Command {
     public:
@@ -113,8 +122,10 @@ namespace yr::tool {
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         String toJson() const override;
-        /// 넣기: 조각의 뿌리가 하나인지 보고, 번호가 없으면 새 번호를 매겨 조각에 씁니다(node = 그 번호). 빼기는 그대로.
+        /// 넣기: 조각의 뿌리가 하나인지 보고, 번호 없는 노드마다(자식까지) 새 번호를 매겨 조각에 씁니다(node = 뿌리 번호). 빼기는 그대로.
+        /// 자식 번호도 조각에 있어야 저널을 다시 할 때 같은 번호가 되어 뒤 명령이 그 노드를 찾습니다(앱 요청 E23).
         bool prepare(StageDoc& doc) override;
+        bool check(const StageRegistry& registry) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         bool removing = false;
@@ -149,6 +160,7 @@ namespace yr::tool {
         String toJson() const override;
         bool prepare(StageDoc& doc) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
+        bool check(const StageRegistry& registry) override;
 
         uint64_t node;
         String what, before, after;
@@ -166,6 +178,7 @@ namespace yr::tool {
         bool revert(StageDoc& doc) override;
         /// {"cmd":"group","what":…,"commands":[…]}.
         String toJson() const override;
+        bool check(const StageRegistry& registry) override;
         void touches(Array<uint64_t>* out) const override {
             for (const UniquePtr<Command>& c : commands) { c->touches(out); }
         }
