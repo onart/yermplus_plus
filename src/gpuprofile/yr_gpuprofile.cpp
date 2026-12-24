@@ -52,6 +52,8 @@ namespace yr::gpuprofile {
             bool warnedNodes = false, warnedScopes = false, warnedNames = false, warnedDrop = false, warnedScopeBackend = false, warnedCompare = false;
         };
         State* g = nullptr;   // 진입 때 만듦(큰 표 — 정적 초기화 순서 걱정 없이)
+        // 모듈이 내려갈 때(dlclose·FreeLibrary) 놓음. android 는 같은 프로세스에서 앱을 다시 켤 때마다 모듈을 다시 올려, 안 놓으면 약 8 MB 씩 쌓임(E35).
+        struct StateRelease { ~StateRelease() { delete g; g = nullptr; } } stateRelease;
 
         void log(const char* line) {
             if(g && g->hostSet && g->host.log) g->host.log(line);
