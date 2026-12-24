@@ -210,6 +210,8 @@ JDK 17이 필요합니다. `android/app/build.gradle`이 리포 루트의 `CMake
 product flavor(`vulkan` / `gles3`)가 `-DYERM_ANDROID_BACKEND=`로 넘깁니다. 제너레이터는
 Android Gradle Plugin이 정합니다.
 
+모듈 옵션 같은 CMake 옵션은 `-Pyrcmake="YERM_AUDIO=OFF;YERM_LIGHT2D=OFF"` 처럼 이름=값을 `;` 로 이어 넘깁니다.
+
 ## 앱 리포에서 서브모듈로 (spec-50 SM)
 
 새 앱은 이 리포가 아니라 앱 리포에서 짓습니다. 앱 리포가 최상위이고 이 엔진을 `engine/` 서브모듈로 물어

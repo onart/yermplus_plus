@@ -57,6 +57,9 @@ if (yrMin2D && (yrGpuTest || yrGpuTestWait || yrLightLab || yrVecTrace || yrLine
 if (yrMin2D) {
     project.layout.buildDirectory.set(file('build-min2d'))
 }
+// CMake 옵션 넘기기(spec-61): -Pyrcmake="YERM_AUDIO=OFF;YERM_LIGHT2D=OFF" — 이름=값을 ';' 로 이음(모듈 옵션은 루트 CMakeLists.txt). 어느 앱과도 함께 씁니다.
+def yrCMake = project.hasProperty('yrcmake') ? project.property('yrcmake').toString().split(';').collect { it.trim() }.findAll { it } : []
+yrCMake.each { if (!(it ==~ /\w+=.*/)) { throw new GradleException("-Pyrcmake 는 이름=값 꼴이어야 합니다: ${it}") } }
 // 홈 화면 이름: 벡터 트레이스·선 비틀기 앱만 따로(사용자 2026-12-05), 나머지는 res 의 app_name.
 def yrLabel = yrVecTrace ? '벡터 트레이스' : yrLineWarp ? '선 비틀기' : '@string/app_name'
 def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrGpuTestWait ? "yerm_gputest_wait_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : yrPlatformer ? "yerm_platformer_${b}" : yrRoom3d ? "yerm_room3d_${b}" : yrMin2D ? "min2d_${b}" : "yerm_${b}" }
@@ -87,6 +90,7 @@ android {
             cmake {
                 // 16KB 페이지 기기: 우리 .so 의 LOAD 세그먼트를 16KB 로 정렬(NDK r27 옵션, r28 부터는 기본).
                 arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                yrCMake.each { arguments "-D${it}".toString() }
             }
         }
     }
