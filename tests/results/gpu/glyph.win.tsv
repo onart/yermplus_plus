@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/glyph	platform=win	config=Debug
 # size=640x360	frames=10	tol=8	depth_tol=0
-# allow=0	suite=e02e83061d97	own=71e985293ab5	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:15:06	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=e02e83061d97	own=71e985293ab5	tree=cab81a0b5bb420720c8d26ecb1593409cb9cc199
+# commit=3f1043a9773b50bdb8d971eec4139900a9b0602a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-24T19:32:48	build_s=msvc_vulkan:129,msvc_d3d11:44,msvc_d3d12:40,msvc_gl3:35	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	glyph_vulkan_f10	pass	0,0	115,120	0	same	d63e9b14cee55148	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	glyph_d3d11_f10	pass	0,0	104,102	0	same	060d06610a7c2603	within	8	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	glyph_d3d12_f10	pass	0,0	109,109	0	same	060d06610a7c2603	within	8	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	glyph_opengl3_f10	pass	0,0	102,99	0	same	d63e9b14cee55148	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	glyph_vulkan_f10	pass	0,0	112,116	0	same	d63e9b14cee55148	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	glyph_d3d11_f10	pass	0,0	104,106	0	same	060d06610a7c2603	within	8	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	glyph_d3d12_f10	pass	0,0	120,122	0	same	060d06610a7c2603	within	8	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	glyph_opengl3_f10	pass	0,0	112,103	0	same	d63e9b14cee55148	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24

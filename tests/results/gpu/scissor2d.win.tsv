@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/scissor2d	platform=win	config=Debug
 # size=640x360	frames=1,3	tol=0	depth_tol=0
-# allow=0	suite=0db05b783eb2	own=dbd4361419bf	tree=f1d77e25d3f4586b9ebf7131b758e05b1d34366f
-# commit=5e4f15319c9468eaea353bc353ea9f7a245e9b23	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-15T21:52:26	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=0db05b783eb2	own=dbd4361419bf	tree=cab81a0b5bb420720c8d26ecb1593409cb9cc199
+# commit=3f1043a9773b50bdb8d971eec4139900a9b0602a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-24T19:31:07	build_s=msvc_vulkan:129,msvc_d3d11:44,msvc_d3d12:40,msvc_gl3:35	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	scissor2d_vulkan_f1	pass	0,0	230,211	0	same	96984be7ea95779a	ref	-	-	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-vulkan	scissor2d_vulkan_f3	pass	0,0	230,211	0	same	71d620aaea73825b	ref	-	-	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-d3d11	scissor2d_d3d11_f1	pass	0,0	172,178	0	same	96984be7ea95779a	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-d3d11	scissor2d_d3d11_f3	pass	0,0	172,178	0	same	71d620aaea73825b	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-d3d12	scissor2d_d3d12_f1	pass	0,0	185,180	0	same	96984be7ea95779a	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-d3d12	scissor2d_d3d12_f3	pass	0,0	185,180	0	same	71d620aaea73825b	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-gl3	scissor2d_opengl3_f1	pass	0,0	167,169	0	same	96984be7ea95779a	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-gl3	scissor2d_opengl3_f3	pass	0,0	167,169	0	same	71d620aaea73825b	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
+vulkan	scissor2d_vulkan_f1	pass	0,0	193,191	0	same	96984be7ea95779a	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+vulkan	scissor2d_vulkan_f3	pass	0,0	193,191	0	same	71d620aaea73825b	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	scissor2d_d3d11_f1	pass	0,0	165,168	0	same	96984be7ea95779a	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	scissor2d_d3d11_f3	pass	0,0	165,168	0	same	71d620aaea73825b	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	scissor2d_d3d12_f1	pass	0,0	189,187	0	same	96984be7ea95779a	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	scissor2d_d3d12_f3	pass	0,0	189,187	0	same	71d620aaea73825b	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	scissor2d_opengl3_f1	pass	0,0	174,177	0	same	96984be7ea95779a	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	scissor2d_opengl3_f3	pass	0,0	174,177	0	same	71d620aaea73825b	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24

@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/gradient2d	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=004ea57a83d6	own=b4d48f17d405	tree=f1d77e25d3f4586b9ebf7131b758e05b1d34366f
-# commit=5e4f15319c9468eaea353bc353ea9f7a245e9b23	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-15T21:52:20	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=004ea57a83d6	own=b4d48f17d405	tree=cab81a0b5bb420720c8d26ecb1593409cb9cc199
+# commit=3f1043a9773b50bdb8d971eec4139900a9b0602a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-24T19:31:00	build_s=msvc_vulkan:129,msvc_d3d11:44,msvc_d3d12:40,msvc_gl3:35	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	gradient2d_vulkan_f10	pass	0,0	350,373	1	same	7d9e6db532c70a44	ref	-	-	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-d3d11	gradient2d_d3d11_f10	pass	0,0	333,329	1	same	a18b2d5eaa3cf940	within	1	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-d3d12	gradient2d_d3d12_f10	pass	0,0	345,449	1	same	7d9e6db532c70a44	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
-gl3	gradient2d_opengl3_f10	pass	0,0	360,345	1	same	7d9e6db532c70a44	same	0	0	same	f1d77e25d3f4	5e4f15319c94+	2026-12-15
+vulkan	gradient2d_vulkan_f10	pass	0,0	351,347	1	same	7d9e6db532c70a44	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	gradient2d_d3d11_f10	pass	0,0	327,322	1	same	a18b2d5eaa3cf940	within	1	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	gradient2d_d3d12_f10	pass	0,0	349,345	1	same	7d9e6db532c70a44	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	gradient2d_opengl3_f10	pass	0,0	327,328	1	same	7d9e6db532c70a44	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24

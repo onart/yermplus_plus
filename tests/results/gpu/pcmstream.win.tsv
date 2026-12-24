@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/pcmstream	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=2b1b5d35da98	own=66a5e2e4de0c	tree=b66cddef4b50549d05854c4e873b8468a16f77d9
-# commit=81238002eaee04338eafd9878e54eaaf80ef403f	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-19T10:01:05	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:9,msvc_gl3:5	mut=-
+# allow=0	suite=2b1b5d35da98	own=27ed49e0263b	tree=cab81a0b5bb420720c8d26ecb1593409cb9cc199
+# commit=3f1043a9773b50bdb8d971eec4139900a9b0602a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-24T19:33:32	build_s=msvc_vulkan:129,msvc_d3d11:44,msvc_d3d12:40,msvc_gl3:35	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	pcmstream_vulkan_f10	pass	0,0	1148,1129	0	same	d31e6c271e10431f	ref	-	-	new	b66cddef4b50	81238002eaee	2026-12-19
-d3d11	pcmstream_d3d11_f10	pass	0,0	1154,1135	0	same	d31e6c271e10431f	same	0	0	new	b66cddef4b50	81238002eaee	2026-12-19
-d3d12	pcmstream_d3d12_f10	pass	0,0	1142,1130	0	same	d31e6c271e10431f	same	0	0	new	b66cddef4b50	81238002eaee	2026-12-19
-gl3	pcmstream_opengl3_f10	pass	0,0	1146,1127	0	same	d31e6c271e10431f	same	0	0	new	b66cddef4b50	81238002eaee	2026-12-19
+vulkan	pcmstream_vulkan_f10	pass	0,0	1135,1145	0	same	d31e6c271e10431f	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	pcmstream_d3d11_f10	pass	0,0	1118,1118	0	same	d31e6c271e10431f	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	pcmstream_d3d12_f10	pass	0,0	1141,1136	0	same	d31e6c271e10431f	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	pcmstream_opengl3_f10	pass	0,0	1128,1122	0	same	d31e6c271e10431f	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24

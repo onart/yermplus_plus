@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/tilemap	platform=win	config=Debug
 # size=640x360	frames=1,3	tol=0	depth_tol=0
-# allow=0	suite=bf2b6701af4d	own=14ebead8dcfe	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:13:14	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=bf2b6701af4d	own=14ebead8dcfe	tree=cab81a0b5bb420720c8d26ecb1593409cb9cc199
+# commit=3f1043a9773b50bdb8d971eec4139900a9b0602a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-24T19:30:47	build_s=msvc_vulkan:129,msvc_d3d11:44,msvc_d3d12:40,msvc_gl3:35	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	tilemap_vulkan_f1	pass	0,0	207,200	0	same	1ac5dca528dab06c	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-vulkan	tilemap_vulkan_f3	pass	0,0	207,200	0	same	2a229abc40c0dddf	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	tilemap_d3d11_f1	pass	0,0	195,196	0	same	1ac5dca528dab06c	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	tilemap_d3d11_f3	pass	0,0	195,196	0	same	2a229abc40c0dddf	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	tilemap_d3d12_f1	pass	0,0	210,224	0	same	1ac5dca528dab06c	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d12	tilemap_d3d12_f3	pass	0,0	210,224	0	same	2a229abc40c0dddf	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	tilemap_opengl3_f1	pass	0,0	195,190	0	same	1ac5dca528dab06c	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-gl3	tilemap_opengl3_f3	pass	0,0	195,190	0	same	2a229abc40c0dddf	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	tilemap_vulkan_f1	pass	0,0	221,210	0	same	1ac5dca528dab06c	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+vulkan	tilemap_vulkan_f3	pass	0,0	221,210	0	same	2a229abc40c0dddf	ref	-	-	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	tilemap_d3d11_f1	pass	0,0	193,190	0	same	1ac5dca528dab06c	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d11	tilemap_d3d11_f3	pass	0,0	193,190	0	same	2a229abc40c0dddf	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	tilemap_d3d12_f1	pass	0,0	225,225	0	same	1ac5dca528dab06c	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+d3d12	tilemap_d3d12_f3	pass	0,0	225,225	0	same	2a229abc40c0dddf	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	tilemap_opengl3_f1	pass	0,0	200,198	0	same	1ac5dca528dab06c	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
+gl3	tilemap_opengl3_f3	pass	0,0	200,198	0	same	2a229abc40c0dddf	same	0	0	same	cab81a0b5bb4	3f1043a9773b	2026-12-24
