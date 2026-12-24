@@ -2,9 +2,9 @@
 
 An app repository takes the engine as a submodule (add_subdirectory) and makes its apps with yr_add_app (cmake/YrApp.cmake): the engine
 sources are compiled in the app's own directory, not under src/. This writes the smallest such repository in build/app_repo/src (the
-engine is this checkout) and, for the module options (YERM_GLTF_IMPORT, YERM_PHYSICS2D, YERM_PHYSICS3D) all ON and all OFF:
+engine is this checkout) and, for the module options (OPTIONS below) all ON and all OFF:
   1. configures (no engine targets: YERM_ENGINE_TARGETS is OFF in this form) and builds hello_<backend> - compile and link
-  2. the app source sees the module definitions (YR_GLTF_IMPORT, YR_PHYSICS2D, YR_PHYSICS3D) exactly when the options are ON
+  2. the app source sees the module definitions (YR_<MODULE> of each YERM_<MODULE>) exactly when the options are ON
      (#error otherwise); the link fails when a module's empty script API table meets the real one
   3. runs it with a hidden window for three frames -> "[hello] ok", exit 0
 The two forms build at the same time, each with half of the cores, in build/app_repo/<on|off>-<backend>-<config> (kept: later runs
@@ -25,7 +25,7 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "build", "app_repo")
-OPTIONS = ["YERM_GLTF_IMPORT", "YERM_PHYSICS2D", "YERM_PHYSICS3D"]
+OPTIONS = ["YERM_GLTF_IMPORT", "YERM_PHYSICS2D", "YERM_PHYSICS3D", "YERM_TEXTURE_TRANSCODE", "YERM_AUDIO", "YERM_LIGHT2D"]
 FAILS = []
 CHECKS = [0]
 GUARD = threading.Lock()
@@ -46,10 +46,12 @@ HELLO = """#include "core/yr_app_entry.h"
 #include <cstdio>
 
 #if EXPECT_MODULES
-#if !defined(YR_GLTF_IMPORT) || !defined(YR_PHYSICS2D) || !defined(YR_PHYSICS3D)
+#if !defined(YR_GLTF_IMPORT) || !defined(YR_PHYSICS2D) || !defined(YR_PHYSICS3D) || !defined(YR_TEXTURE_TRANSCODE) || !defined(YR_AUDIO) || \
+    !defined(YR_LIGHT2D)
 #error "a module option is ON but its definition does not reach the app"
 #endif
-#elif defined(YR_GLTF_IMPORT) || defined(YR_PHYSICS2D) || defined(YR_PHYSICS3D)
+#elif defined(YR_GLTF_IMPORT) || defined(YR_PHYSICS2D) || defined(YR_PHYSICS3D) || defined(YR_TEXTURE_TRANSCODE) || defined(YR_AUDIO) || \
+    defined(YR_LIGHT2D)
 #error "a module option is OFF but its definition reaches the app"
 #endif
 
