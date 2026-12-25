@@ -223,22 +223,22 @@ namespace yr {
         /// 단계 하강. D 가 템플릿 인자라 제수가 컴파일 타임 상수로 접힙니다.
         template<size_t D>
         static T* descend(void* node, size_t i) {
-            constexpr size_t at = D;   // RX 접근을 상수 문맥에 묶습니다
-            const size_t k = (i / RX.stride[at]) % RX.count[at];
+            constexpr size_t AT = D;   // RX 접근을 상수 문맥에 묶습니다
+            const size_t k = (i / RX.stride[AT]) % RX.count[AT];
             if constexpr (D + 1 == LEVELS) { return static_cast<T*>(node) + k; }
             else { return descend<D + 1>(static_cast<void**>(node)[k], i); }
         }
 
         template<size_t D>
         T* climb(void** link, size_t i) {
-            constexpr size_t at = D;
+            constexpr size_t AT = D;
             if constexpr (D + 1 == LEVELS) {
                 if (!*link) { *link = newLeaf(); }
-                return static_cast<T*>(*link) + (i / RX.stride[at]) % RX.count[at];
+                return static_cast<T*>(*link) + (i / RX.stride[AT]) % RX.count[AT];
             }
             else {
-                if (!*link) { *link = new void* [RX.count[at]](); }
-                return climb<D + 1>(static_cast<void**>(*link) + (i / RX.stride[at]) % RX.count[at], i);
+                if (!*link) { *link = new void* [RX.count[AT]](); }
+                return climb<D + 1>(static_cast<void**>(*link) + (i / RX.stride[AT]) % RX.count[AT], i);
             }
         }
 
@@ -268,7 +268,7 @@ namespace yr {
         template<size_t D>
         static bool prune(void*& node, size_t base, size_t keep) {
             if (!node) { return true; }
-            constexpr size_t at = D;
+            constexpr size_t AT = D;
             if constexpr (D + 1 == LEVELS) {
                 if (base >= keep) { deleteLeaf(node); node = nullptr; return true; }
                 return false;
@@ -276,8 +276,8 @@ namespace yr {
             else {
                 void** tbl = static_cast<void**>(node);
                 bool allEmpty = true;
-                for (size_t k = 0; k < RX.count[at]; ++k) {
-                    if (!prune<D + 1>(tbl[k], base + k * RX.stride[at], keep)) { allEmpty = false; }
+                for (size_t k = 0; k < RX.count[AT]; ++k) {
+                    if (!prune<D + 1>(tbl[k], base + k * RX.stride[AT], keep)) { allEmpty = false; }
                 }
                 if (allEmpty) { delete[] tbl; node = nullptr; return true; }
                 return false;

@@ -20,14 +20,13 @@ namespace yr {
     };
 
     namespace {
-        using ns = Duration;
 
         // 튜닝값. 계약이 아니라서 밖으로 내보내지 않습니다.
-        constexpr ns BASE_TICK = Duration::ns(1'000);          // 주기 양자화 기준 (1µs — 60Hz 16,667µs 같은 주기를 담음)
-        constexpr ns MAX_DT = Duration::ns(250'000'000);       // 죽음의 나선 방지용 전역 상한 (250ms)
-        constexpr ns IDLE_INTERVAL = Duration::ns(16'666'667); // 표시가 없을 때 쉬는 최대 간격 (60Hz)
+        constexpr Duration BASE_TICK = Duration::ns(1'000);          // 주기 양자화 기준 (1µs — 60Hz 16,667µs 같은 주기를 담음)
+        constexpr Duration MAX_DT = Duration::ns(250'000'000);       // 죽음의 나선 방지용 전역 상한 (250ms)
+        constexpr Duration IDLE_INTERVAL = Duration::ns(16'666'667); // 표시가 없을 때 쉬는 최대 간격 (60Hz)
 
-        ns logicalNow{};        // 지금 실행 중인 호출의 논리 시각. 호출 밖에서는 마지막 프레임의 끝.
+        Duration logicalNow{};        // 지금 실행 중인 호출의 논리 시각. 호출 밖에서는 마지막 프레임의 끝.
         uint32_t nextSeq = 0;
 
         Array<UpdateSlot*> heap;      // 최소 힙. (due, priority, seq) 오름차순
@@ -65,14 +64,14 @@ namespace yr {
 #endif
 
         // 양자화는 내림. 주기가 의도보다 길어지는 것보다 짧아지는 쪽이 예측하기 쉽습니다.
-        ns quantize(ns p){
-            if(p <= ns::zero()) return ns::zero();
-            ns q = BASE_TICK * (p / BASE_TICK);
+        Duration quantize(Duration p){
+            if(p <= Duration::zero()) return Duration::zero();
+            Duration q = BASE_TICK * (p / BASE_TICK);
             return q.nanoseconds() ? q : BASE_TICK;   // 1틱 미만은 1틱으로
         }
     }
 
-    ns Updator::now(){ return logicalNow; }
+    Duration Updator::now(){ return logicalNow; }
 
     // ---- 대기 루프의 원인·홀드(spec-49 EL) ----
     // Context(yr_app.cpp)의 것이지만 여기 둡니다 — Updator 가 주기 작업에서 TIMER 를 더하고, 단위 시험은 yr_app.cpp 없이 이 파일을 링크합니다.
@@ -122,7 +121,7 @@ namespace yr {
 
     void Updator::notifyNoPresent(){ noPresent = true; }
 
-    bool Updator::nextDue(ns* fromNow){
+    bool Updator::nextDue(Duration* fromNow){
         checkThread("Updator::nextDue");
         while(!heap.empty() && !heap.front()->owner){
             yr::popHeap(heap.begin(), heap.end(), Later{});
@@ -134,7 +133,7 @@ namespace yr {
         return true;
     }
 
-    Updatee::Updatee(ns period, int priority){
+    Updatee::Updatee(Duration period, int priority){
         checkThread("Updatee::Updatee");
         internal = new UpdateSlot{};
         internal->owner = this;
@@ -142,7 +141,7 @@ namespace yr {
         internal->priority = priority;
         internal->seq = nextSeq++;
 
-        if(internal->period == ns::zero()){
+        if(internal->period == Duration::zero()){
             perFrame.pushBack(internal);
             perFrameDirty = true;
             return;
@@ -159,19 +158,19 @@ namespace yr {
         internal->owner = nullptr;   // 슬롯 해제는 스케줄러가 합니다
     }
 
-    void Updator::update(ns dt, ns idle){
+    void Updator::update(Duration dt, Duration idle){
         checkThread("Updator::update");
         const TimePoint wallStart = TimePoint::now();
         noPresent = false;
         presented = false;
-        if(dt < ns::zero()) dt = ns::zero();
-        if(idle < ns::zero()) idle = ns::zero();
+        if(dt < Duration::zero()) dt = Duration::zero();
+        if(idle < Duration::zero()) idle = Duration::zero();
         if(idle > dt)       idle = dt;
-        ns busy = dt - idle;                      // 잔 시간 밖(클램프 대상)
+        Duration busy = dt - idle;                      // 잔 시간 밖(클램프 대상)
         if(busy > MAX_DT)   busy = MAX_DT;
         if(dt > MAX_DT)     dt = MAX_DT;          // 전역 클램프(프레임 작업이 받는 dt)
 
-        const ns frameEnd = logicalNow + busy + idle;   // 잔 시간은 클램프 밖(spec-49 EL — 예정 시각까지 잤으면 그 작업이 이번에 돎)
+        const Duration frameEnd = logicalNow + busy + idle;   // 잔 시간은 클램프 밖(spec-49 EL — 예정 시각까지 잤으면 그 작업이 이번에 돎)
 
         // 1) 주기 작업 — 마감 시각 순. 프레임 경계는 상한으로만 등장하므로,
         //    경과 시간을 어떻게 쪼개든 같은 호출 수열이 나옵니다.
@@ -183,7 +182,7 @@ namespace yr {
             if(!s->owner){ delete s; continue; }   // 묘비 회수
             detail::addWakeReason(WakeReason::TIMER);   // 이번 tick 의 원인(spec-49 EL). 프레임 작업보다 먼저라 그쪽에서 보임
 
-            const ns at = s->due;
+            const Duration at = s->due;
             s->due += s->period;                   // at + period. = now + period 로 쓰면 위상이 드리프트합니다
 
             // update() 가 새 Updatee 를 등록하거나 자기를 파괴할 수 있으므로 먼저 되돌립니다.
@@ -259,7 +258,7 @@ namespace yr {
         perFrameDirty = false;
         noPresent = false;
         presented = false;
-        logicalNow = ns::zero();
+        logicalNow = Duration::zero();
         if(holdCount){ LOGWITH("FrameHold", holdCount, "should have been released"); }
         pendingWake.store(0);
         tickReasons = 0;

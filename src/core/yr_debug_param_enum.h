@@ -19,16 +19,16 @@ namespace yr::detail {
                 return nullptr;
             }
             else {
-                constexpr auto entries = magic_enum::enum_entries<E>();
-                static DebugParamEnumName names[entries.size()];
+                constexpr auto ENTRIES = magic_enum::enum_entries<E>();
+                static DebugParamEnumName names[ENTRIES.size()];
                 static bool filled = false;
                 if (!filled) {
                     filled = true;
-                    for (size_t i = 0; i < entries.size(); ++i) {
-                        names[i] = DebugParamEnumName{ entries[i].second.data(), uint32_t(entries[i].second.size()), int64_t(entries[i].first) };
+                    for (size_t i = 0; i < ENTRIES.size(); ++i) {
+                        names[i] = DebugParamEnumName{ ENTRIES[i].second.data(), uint32_t(ENTRIES[i].second.size()), int64_t(ENTRIES[i].first) };
                     }
                 }
-                *count = uint32_t(entries.size());
+                *count = uint32_t(ENTRIES.size());
                 return names;
             }
         }

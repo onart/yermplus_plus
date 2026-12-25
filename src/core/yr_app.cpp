@@ -24,23 +24,23 @@ namespace yr {
     };
     
     static MainWindowHolder* mainWindowHolder{};
-    static int64_t _frame = 1;
-    static TimePoint _frameStartTime = TimePoint::now();
+    static int64_t frame_ = 1;
+    static TimePoint frameStartTime_ = TimePoint::now();
     static MultiMap<uint64_t, Function<void()>> finalizers;
-    static Duration _frameDeltaTime;
-    static TimePoint _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
-    static detail::FrameWindow _frameWindow;
-    static const HardwareInfo _hardware = detail::detectHardware();
+    static Duration frameDeltaTime_;
+    static TimePoint tickEndTime_ = frameStartTime_;   // 지난 tick 의 끝(tick 사이 = 대기)
+    static detail::FrameWindow frameWindow_;
+    static const HardwareInfo hardware_ = detail::detectHardware();
 
     // ---- 대기 루프(spec-49 EL). 원인·홀드 상태는 yr_update.cpp(단위 시험이 이 파일 없이 Updator 를 링크) ----
-    static Duration _idleTime{};        // 이번 tick 앞에서 잔 시간
-    static Duration _idleCredit{};      // 그 가운데 Updator 의 논리 시각이 클램프 밖에서 나아갈 몫(계획한 잠 길이까지)
+    static Duration idleTime_{};        // 이번 tick 앞에서 잔 시간
+    static Duration idleCredit_{};      // 그 가운데 Updator 의 논리 시각이 클램프 밖에서 나아갈 몫(계획한 잠 길이까지)
 #if defined(YR_WAIT_LOOP) && defined(YR_PLATFORM_WEB)
     // 웹은 막아 기다리지 못해 잠이 여러 tick 에 걸칩니다(멈춘 메인 루프 — detail::pauseWindowEvents). 처음 잠든 때와 그때 계획한 깰 시각.
-    static bool _sleeping = false;
-    static TimePoint _sleepStart{};
-    static TimePoint _sleepUntil{};
-    static bool _sleepTimed = false;
+    static bool sleeping_ = false;
+    static TimePoint sleepStart_{};
+    static TimePoint sleepUntil_{};
+    static bool sleepTimed_ = false;
 #endif
 
     void Context::wake(){
@@ -49,17 +49,17 @@ namespace yr {
     }
 
     Duration Context::idleTime(){
-        return _idleTime;
+        return idleTime_;
     }
 
     const TimePoint Context::startTime = TimePoint::now();
-    const int64_t& Context::frameSN = _frame;
-    const TimePoint& Context::frameStartTime = _frameStartTime;
-    const Duration& Context::frameDeltaTime = _frameDeltaTime;
-    const HardwareInfo& Context::hardware = _hardware;
+    const int64_t& Context::frameSN = frame_;
+    const TimePoint& Context::frameStartTime = frameStartTime_;
+    const Duration& Context::frameDeltaTime = frameDeltaTime_;
+    const HardwareInfo& Context::hardware = hardware_;
 
     FrameStats Context::frameStats(){
-        return _frameWindow.stats();
+        return frameWindow_.stats();
     }
 
     Duration Context::timeSinceExec(){
@@ -110,8 +110,8 @@ namespace yr {
 #endif
 
         // init codes
-        _frameStartTime = TimePoint::now();
-        _tickEndTime = _frameStartTime;
+        frameStartTime_ = TimePoint::now();
+        tickEndTime_ = frameStartTime_;
         detail::FrameWait::take();   // 시작 전의 대기는 버림
         detail::FrameWait::takeFence();
         detail::wakeNextTick(WakeReason::WINDOW);   // 첫 tick 은 반드시 한 장(spec-49 EL)
@@ -121,33 +121,33 @@ namespace yr {
     bool Context::tick(){
         // 대기 꼴(spec-49 EL): 쥔 홀드도 쌓인 원인도 없으면 창 사건·wake·다음 주기 예정 시각까지 잡니다.
         // 예정 시각은 Updator 의 논리 시각 차이를 지난 tick 끝(= 지난 update 끝)에서 실시간으로 옮긴 것입니다(notifyNoPresent 의 잠과 같은 셈).
-        _idleTime = Duration::zero();
-        _idleCredit = Duration::zero();
+        idleTime_ = Duration::zero();
+        idleCredit_ = Duration::zero();
 #if defined(YR_WAIT_LOOP) && defined(YR_PLATFORM_WEB)
         // 웹: 잘 때는 메인 루프를 멈추고 이 tick 을 그냥 끝냅니다. 다시 켜진 tick(입력·크기·JS 쪽 값·예정 시각·wake)이 잔 시간을 셉니다.
         if(detail::takeWebWake()) detail::wakeNextTick(WakeReason::ENGINE);
         if(detail::frameHoldCount() == 0 && !detail::wakePending()){
             Duration due{};
             const bool timed = Updator::nextDue(&due);
-            const TimePoint until = _tickEndTime + due;
+            const TimePoint until = tickEndTime_ + due;
             const TimePoint now = TimePoint::now();
-            if(!_sleeping){
-                _sleepStart = now;
-                _sleepUntil = until;
-                _sleepTimed = timed;
+            if(!sleeping_){
+                sleepStart_ = now;
+                sleepUntil_ = until;
+                sleepTimed_ = timed;
             }
             if(detail::pauseWindowEvents(until, timed)){
-                _sleeping = true;
+                sleeping_ = true;
                 return false;
             }
         }
-        if(_sleeping){
-            _sleeping = false;
-            _idleTime = TimePoint::now() - _sleepStart;
-            _idleCredit = _idleTime;
-            if(_sleepTimed){
-                const Duration planned = _sleepUntil - _sleepStart;
-                if(_idleCredit > planned) _idleCredit = planned > Duration::zero() ? planned : Duration::zero();
+        if(sleeping_){
+            sleeping_ = false;
+            idleTime_ = TimePoint::now() - sleepStart_;
+            idleCredit_ = idleTime_;
+            if(sleepTimed_){
+                const Duration planned = sleepUntil_ - sleepStart_;
+                if(idleCredit_ > planned) idleCredit_ = planned > Duration::zero() ? planned : Duration::zero();
             }
         }
 #elif defined(YR_WAIT_LOOP)
@@ -155,24 +155,24 @@ namespace yr {
             const TimePoint sleepStart = TimePoint::now();
             Duration due{};
             const bool timed = Updator::nextDue(&due);
-            detail::waitWindowEvents(_tickEndTime + due, timed);
-            _idleTime = TimePoint::now() - sleepStart;
+            detail::waitWindowEvents(tickEndTime_ + due, timed);
+            idleTime_ = TimePoint::now() - sleepStart;
             // 논리 시각은 예정 시각까지만 잔 시간으로 나아갑니다(절전 복귀처럼 넘게 잤으면 넘은 몫은 클램프 대상). 예정이 없으면 잔 만큼 모두.
-            _idleCredit = _idleTime;
+            idleCredit_ = idleTime_;
             if(timed){
-                const Duration planned = _tickEndTime + due - sleepStart;
-                if(_idleCredit > planned) _idleCredit = planned > Duration::zero() ? planned : Duration::zero();
+                const Duration planned = tickEndTime_ + due - sleepStart;
+                if(idleCredit_ > planned) idleCredit_ = planned > Duration::zero() ? planned : Duration::zero();
             }
         }
 #endif
         const TimePoint tp = TimePoint::now();
-        _frameDeltaTime = tp - _frameStartTime;
-        _frameStartTime = tp;
-        ++_frame;
+        frameDeltaTime_ = tp - frameStartTime_;
+        frameStartTime_ = tp;
+        ++frame_;
         // 지난 프레임(지난 tick 시작 → 지금): 대기 = 그 tick 안의 대기 + tick 사이(잔 시간은 빼고 따로 — FrameStats::idleTime)
-        _frameWindow.push(tp - startTime, _frameDeltaTime,
-                          detail::FrameWait::take() + (tp - _tickEndTime) - _idleTime,
-                          detail::FrameWait::takeFence(), _idleTime);
+        frameWindow_.push(tp - startTime, frameDeltaTime_,
+                          detail::FrameWait::take() + (tp - tickEndTime_) - idleTime_,
+                          detail::FrameWait::takeFence(), idleTime_);
         detail::beginWakeReasons();
         detail::gpuProfileFrameEnd();   // 지난 프레임을 다 냈음 — 늦게 읽기(spec-29 GT)
 
@@ -199,10 +199,10 @@ namespace yr {
 #if defined(YR_AUDIO)
         Audio::collect();
 #endif
-        Updator::update(_frameDeltaTime, _idleCredit);
-        _tickEndTime = TimePoint::now();
+        Updator::update(frameDeltaTime_, idleCredit_);
+        tickEndTime_ = TimePoint::now();
 #if YR_UPDATE_PROFILE
-        if(detail::updateProfileOn) detail::foldUpdateProfile(_tickEndTime - startTime);   // 이 tick 에 쌓인 Manager 시간을 EMA 로(spec-45 V)
+        if(detail::updateProfileOn) detail::foldUpdateProfile(tickEndTime_ - startTime);   // 이 tick 에 쌓인 Manager 시간을 EMA 로(spec-45 V)
 #endif
 
         return false;
