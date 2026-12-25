@@ -3,6 +3,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_camera_rig2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_cluster.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_data_pipeline.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_deferred.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gradient2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_lit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_light2d_tiles.cpp
@@ -12,6 +13,9 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_nine_slice.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_occlusion.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_scene2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_scene_accel.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_scene_occluder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_seed_fill.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_seed_fill_gpu.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_line_fill.cpp
@@ -19,11 +23,13 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_line_warp_blend.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_line_warp_cover.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_warp_kernel.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_shadow_map.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_shape2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite_anim.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite_anim_renderer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite_sheet.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tonemap.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_triangulate.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tile_map.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_anim_clip.cpp

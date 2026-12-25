@@ -1,4 +1,5 @@
 #include "yr_probe_gi.h"
+#include "yr_lit.h"
 #include "yr_scene.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
@@ -9,6 +10,8 @@
 #include "scene/probe_shade_comp_yrsh.h"
 #include "scene/probe_volume_select_comp_yrsh.h"
 #include "scene/probe_volume_shade_comp_yrsh.h"
+#include "scene/deferred_lighting_vert_yrsh.h"
+#include "scene/deferred_probe_frag_yrsh.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -908,5 +911,129 @@ namespace yr {
         pass.bindSet(2, borderSets[1]);
         pass.push(grid, sizeof(grid));
         pass.dispatch((columns * cell + 7) / 8, (rows * cell + 7) / 8);
+    }
+
+    // ================================================================ ProbeIndirectLighting(선언은 yr_lit.h)
+
+    ProbeIndirectLighting::~ProbeIndirectLighting() {
+        if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+    }
+
+    bool ProbeIndirectLighting::create(const LitPipeline& pipeline) {
+        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR) {
+            YR_DEBUG_ALERT("ProbeIndirectLighting::create: 만들지 않았거나 HDR 이 아닌 LitPipeline");
+            return false;
+        }
+        if (isCreated()) { return true; }
+        ShaderModuleCreationOptions so;
+        so.data = deferred_lighting_vert_yrsh;
+        so.size = deferred_lighting_vert_yrsh_size;
+        ShaderModule vs = Graphics::createShaderModule(so);
+        so.data = deferred_probe_frag_yrsh;
+        so.size = deferred_probe_frag_yrsh_size;
+        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        SamplerCreationOptions sa;
+        sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+        Sampler smp = fs ? Graphics::createSampler(sa) : Sampler();
+        if (!smp) { return false; }   // 프로브 판 블롭이 없는 백엔드는 조용히(원인은 lastResult)
+        vertexShader = vs;
+        fragmentShader = fs;
+        nearest = smp;
+        cache.clear();
+        sourceSet = ShaderResourceSet();
+        return true;
+    }
+
+    bool ProbeIndirectLighting::setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth) {
+        if (!isCreated() || !accumulation || !baseColor || !normal || !depth) {
+            YR_DEBUG_ALERT("ProbeIndirectLighting::setSources: 만들기 전이거나 빈 텍스처");
+            return false;
+        }
+        const Texture* t[4] = { &accumulation, &baseColor, &normal, &depth };
+        const Sampler* s[1] = { &nearest };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &fragmentShader;
+        o.set = 0;
+        o.textures = t;
+        o.textureCount = 4;
+        o.samplers = s;
+        o.samplerCount = 1;
+        ShaderResourceSet made = Graphics::createShaderResourceSet(o);
+        if (!made) { return false; }
+        sourceSet = made;
+        return true;
+    }
+
+    void ProbeIndirectLighting::setView(const View3D* view_, uint32_t sceneIndex_) {
+        view = view_;
+        sceneIndex = sceneIndex_;
+    }
+
+    bool ProbeIndirectLighting::setTarget(PassGraph* node_, int key_) {
+        if (!node_) { YR_DEBUG_ALERT("ProbeIndirectLighting::setTarget: nullptr"); return false; }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("ProbeIndirectLighting::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        node = node_;
+        key = key_;
+        return true;
+    }
+
+    void ProbeIndirectLighting::clearTarget() {
+        if (node && hasSuccessor(node)) {
+            if (node->getRecorder() == this) { node->setRecorder(nullptr); }
+            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+        }
+        node = nullptr;
+    }
+
+    void ProbeIndirectLighting::execute() {
+        if (!node || !isCreated()) { return; }
+        const TargetLayout layout = node->getPass().targetLayout();
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { return; }
+        }
+        PipelineCreationOptions po;
+        po.vertexShader = &vertexShader;
+        po.fragmentShader = &fragmentShader;
+        po.cullMode = Culling::NONE;
+        po.depthStencil.depthTest = false;
+        po.depthStencil.depthWrite = false;
+        po.targets = layout;
+        Cached c{ layout, Graphics::createPipeline(po) };
+        if (!c.pipeline) {
+            if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }
+            YR_DEBUG_ALERT("ProbeIndirectLighting: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+        }
+        cache.pushBack(std::move(c));
+    }
+
+    void ProbeIndirectLighting::record(RenderPass& pass) {
+        if (!sourceSet || !view || !view->probeViewSet()) { return; }
+        const TargetLayout layout = pass.targetLayout();
+        const Cached* cached = nullptr;
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { cached = &c; break; }
+        }
+        if (!cached || !cached->pipeline) { return; }
+        const uint32_t slot = view->viewSlot(pass, sceneIndex);
+        const ClipConvention c = pass.clipConvention();
+        const float params[4] = {
+            float(pass.rotationQuarters()),
+            (c == ClipConvention::Z_MINUS1 || c == ClipConvention::Z_MINUS1_Y_FLIPPED) ? 1.0f : 0.0f,
+            0.0f,
+            0.0f,
+        };
+        DrawItem d;
+        d.pipeline = &cached->pipeline;
+        d.sets[0] = &sourceSet;
+        d.sets[1] = &view->probeViewSet();
+        d.dynamicIndices = &slot;
+        d.dynamicIndexCount = 1;
+        d.push = params;
+        d.pushSize = sizeof(params);
+        d.count = 3;
+        pass.record(d);
     }
 }

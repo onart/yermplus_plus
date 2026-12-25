@@ -14,6 +14,9 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_root.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_style.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_syntax.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ui_text_area.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ui_text_field.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ui_tool_components.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_values.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_xml.cpp
 )

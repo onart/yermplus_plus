@@ -692,7 +692,7 @@ node LIMITS
 node SCENE
   what  렌더 씬 핵심: Scene3D·View3D(등록·정렬·기록·실행)·RenderItem·SceneLight·ScenePass·Material 바탕, 씬 기하 셰이더
   needs GFX TRANSFORM MATH EXEC_GRAPH LOG OCCLUSION ALGORITHM
-  file  src/scene/yr_scene.h src/scene/yr_scene.cpp src/scene/yr_material.h src/scene/yr_material.cpp src/shaders/scene/scene_geometry.glsl
+  file  src/scene/yr_scene.h src/scene/yr_scene.cpp src/scene/yr_scene_occluder.cpp src/scene/yr_material.h src/scene/yr_material.cpp src/shaders/scene/scene_geometry.glsl
   test  gpu/proxybox
   work  S
 
@@ -700,8 +700,7 @@ node SCENE_2D
   what  2D 씬(Scene2D·View2D·RenderItem2D)
   needs SCENE
   sym   src/scene/yr_scene.h Scene2DBase View2D RenderItem2DBase Scene2D SceneLight2DBase SceneLight2D SceneLightData2D
-  sym   src/scene/yr_scene.cpp Scene2DBase::* View2D::* RenderItem2DBase::* Scene2D<*>::* SceneLight2DBase::*
-  file  src/shaders/sprite/view2d_layout.glsl
+  file  src/scene/yr_scene2d.cpp src/shaders/sprite/view2d_layout.glsl
   test  gpu/scissor2d gpu/os2dperf
   work  S H
 
@@ -894,15 +893,14 @@ node TONEMAP
   what  ToneMapper(HDR → 화면)
   needs LIT
   sym   src/scene/yr_lit.h ToneMapper
-  sym   src/scene/yr_lit.cpp ToneMapper::*
-  file  src/shaders/scene/tonemap*
+  file  src/scene/yr_tonemap.cpp src/shaders/scene/tonemap*
   work  S
 
 node SHADOW_MAP
   what  그림자 맵(ShadowAtlas·CSM)
   needs SCENE LIT
-  sym   src/scene/yr_scene.cpp ShadowAtlas::* View3D::setShadowAtlas SceneLightBase::setShadow
-  file  src/shaders/scene/visibility_shadowmap.glsl
+  sym   src/scene/yr_scene.cpp View3D::setShadowAtlas SceneLightBase::setShadow
+  file  src/scene/yr_shadow_map.cpp src/shaders/scene/visibility_shadowmap.glsl
   test  gpu/shadow
   work  S
 
@@ -918,8 +916,8 @@ node DEFERRED
   what  deferred(DeferredLighting·G-buffer 판·사슬 옵션)
   needs LIT TONEMAP SUBPASS_CHAIN
   sym   src/scene/yr_lit.h DeferredLighting
-  sym   src/scene/yr_lit.cpp DeferredLighting::* LitPipeline::gbuffer*
-  file  src/shaders/scene/deferred_lighting* src/shaders/scene/gbuffer* src/shaders/scene/lit_gbuffer*
+  sym   src/scene/yr_lit.cpp LitPipeline::gbuffer*
+  file  src/scene/yr_deferred.cpp src/shaders/scene/deferred_lighting* src/shaders/scene/gbuffer* src/shaders/scene/lit_gbuffer*
   test  gpu/gbuffer gpu/gbuffer_tm gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm gpu/deferredperf
   work  S
 
@@ -927,7 +925,7 @@ node OCCLUSION
   what  CPU 가림(OcclusionBuffer·SceneOccluder, S5)
   needs MATH SIMD LOG ALGORITHM
   file  src/scene/yr_occlusion.h src/scene/yr_occlusion.cpp
-  sym   src/scene/yr_scene.cpp SceneOccluderBase::* Scene3DBase::*Occluder* View3D::setOcclusion*
+  sym   src/scene/yr_scene.cpp View3D::setOcclusion*
   test  # 없음(빈틈) — S5 는 시험 블록·단위 시험이 남지 않음
   work  S
 
@@ -941,7 +939,7 @@ node VIEW_RAY
 node SCENE_ACCEL
   what  SceneAccelBuilder(RT 셋이 쓰는 씬 가속 구조)
   needs SCENE RAY_QUERY
-  sym   src/scene/yr_scene.cpp SceneAccelBuilder::*
+  file  src/scene/yr_scene_accel.cpp
   work  RT
 
 node RAY_SHADOW
@@ -965,7 +963,6 @@ node PROBE_GI
   needs LIT DEFERRED COMPUTE STORAGE_TEXTURE SCENE_ACCEL VIEW_RAY ALGORITHM
   file  src/scene/yr_probe_gi.h src/scene/yr_probe_gi.cpp src/shaders/scene/probe_* src/shaders/scene/lit_probe* src/shaders/scene/deferred_probe*
   sym   src/scene/yr_lit.h ProbeIndirectLighting
-  sym   src/scene/yr_lit.cpp ProbeIndirectLighting::*
   sym   src/scene/yr_scene.cpp View3D::setProbeGI
   test  gpu/probesynth gpu/probegi gpu/probeconv gpu/rtmaskgi gpu/probeperf
   work  RT
@@ -1001,7 +998,6 @@ node AMBIENT_OCCLUSION
   needs SCENE LIT TEMPORAL PROBE_GI DEFERRED VIEW_RAY TONEMAP LOG   # PROBE_GI: ProbeNormalEncoding·프로브+AO 판, DEFERRED: gbuffer.glsl·deferred_lighting.vert, TONEMAP: tonemap.vert
   file  src/scene/yr_ambient_occlusion.h src/scene/yr_ambient_occlusion.cpp src/shaders/scene/ao_* src/shaders/scene/lit_screen.* src/shaders/scene/lit_probe_screen.* src/shaders/scene/deferred_screen*
   sym   src/scene/yr_lit.h ScreenSpaceComposite
-  sym   src/scene/yr_lit.cpp ScreenSpaceComposite::*
   sym   src/scene/yr_scene.cpp View3D::setAmbientOcclusion
   test  gpu/ssao gpu/ssaolit gpu/ssaolit_deferred gpu/ssaolit_probe gpu/ssaolit_deferred_probe gpu/screenperf
   work  RT
@@ -1256,16 +1252,15 @@ node UI_TOOL_COMPONENTS
   what  툴용 성분(Split·TabGroup·ContextMenu·TreeView·NumberField·Viewport, T1~T3)
   needs UI_COMPONENTS
   sym   src/ui/yr_ui_components.h Split TabGroup ContextMenu TreeView NumberField Viewport
-  sym   src/ui/yr_ui_components.cpp Split::* TabGroup::* ContextMenu::* TreeView::* NumberField::* Viewport::*
+  file  src/ui/yr_ui_tool_components.cpp
   test  tool/capture
   work  C
 
 node UI_INPUT
   what  글 받는 성분 바탕(TextInput)·입력칸(TextField)과 창 입력 잇기(소프트 키보드·조합·캐럿·클립보드, P6·ME)
   needs UI_COMPONENTS TEXT_INPUT WINDOW ALGORITHM
-  file  src/ui/yr_ui_input.h src/ui/yr_ui_input.cpp
+  file  src/ui/yr_ui_input.h src/ui/yr_ui_input.cpp src/ui/yr_ui_text_field.cpp
   sym   src/ui/yr_ui_components.h TextInput TextField Input
-  sym   src/ui/yr_ui_components.cpp TextInput::* TextField::*
   test  gpu/inputgen   # 합성 입력(spec-42 IG-0)으로 입력칸이 받는 쪽 — 손조합기·한/영 키·android 입력칸은 손 확인으로 남음(P 남은 것)
   work  P ME
 
@@ -1280,7 +1275,7 @@ node UI_TEXT_AREA
   what  여러 줄 글 편집기(TextArea — 줄 배열·되돌리기·고정폭 칸 배치·보이는 줄만 그리기·스크롤 막대, spec-48 ME)
   needs UI_INPUT UI_COMPONENTS UI_CORE UI_SYNTAX FONT TIME ALGORITHM
   sym   src/ui/yr_ui_components.h TextArea TextPosition TextMark
-  sym   src/ui/yr_ui_components.cpp TextArea::* TEXT_AREA_WIDE
+  file  src/ui/yr_ui_text_area.cpp
   test  gpu/textarea gpu/textareainput   # 편집 CPU 검사·그림·합성 입력 — 실제 IME·android 손 확인은 남은 것
   work  ME
 

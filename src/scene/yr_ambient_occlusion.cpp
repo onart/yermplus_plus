@@ -1,4 +1,5 @@
 #include "yr_ambient_occlusion.h"
+#include "yr_lit.h"
 #include "yr_scene.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
@@ -7,6 +8,13 @@
 #include "scene/ao_blur_frag_yrsh.h"
 #include "scene/ao_temporal_frag_yrsh.h"
 #include "scene/ao_upsample_frag_yrsh.h"
+#include "scene/deferred_lighting_vert_yrsh.h"
+#include "scene/deferred_screen_frag_yrsh.h"
+#include "scene/deferred_screen_probe_frag_yrsh.h"
+#include "scene/deferred_screen_ssr_frag_yrsh.h"
+#include "scene/deferred_screen_ao_ssr_frag_yrsh.h"
+#include "scene/deferred_screen_probe_ssr_frag_yrsh.h"
+#include "scene/deferred_screen_probe_ao_ssr_frag_yrsh.h"
 
 #include <cmath>
 
@@ -314,6 +322,158 @@ namespace yr {
             d.pipeline = &o.upsamplePipeline;
             d.sets[0] = &o.upsampleSets[o.current];
         }
+        pass.record(d);
+    }
+
+    // ================================================================ ScreenSpaceComposite(선언은 yr_lit.h)
+
+    ScreenSpaceComposite::~ScreenSpaceComposite() {
+        if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+    }
+
+    bool ScreenSpaceComposite::create(const LitPipeline& pipeline) {
+        // 합성은 가림·반사만(접촉은 조명 패스 — 머리말 "접촉 판 deferred")
+        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR
+            || !(pipeline.getScreenSpace() & (BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION) | LitScreenSpace::REFLECTION)).any()) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::create: 만들지 않았거나 HDR·가림·반사 효과가 아닌 LitPipeline");
+            return false;
+        }
+        const bool probes_ = pipeline.getIndirectMode() == LitIndirectMode::PROBES;
+        const BitFlags<LitScreenSpace> screen_ = pipeline.getScreenSpace();
+        if (isCreated() && probes_ == probes && screen_ == screen) { return true; }
+        const bool aoOn = screen_.has(LitScreenSpace::AMBIENT_OCCLUSION), ssrOn = screen_.has(LitScreenSpace::REFLECTION);
+        ShaderModuleCreationOptions so;
+        so.data = deferred_lighting_vert_yrsh;
+        so.size = deferred_lighting_vert_yrsh_size;
+        ShaderModule vs = Graphics::createShaderModule(so);
+        if (probes_ && aoOn && ssrOn) { so.data = deferred_screen_probe_ao_ssr_frag_yrsh; so.size = deferred_screen_probe_ao_ssr_frag_yrsh_size; }
+        else if (probes_ && ssrOn) { so.data = deferred_screen_probe_ssr_frag_yrsh; so.size = deferred_screen_probe_ssr_frag_yrsh_size; }
+        else if (probes_) { so.data = deferred_screen_probe_frag_yrsh; so.size = deferred_screen_probe_frag_yrsh_size; }
+        else if (aoOn && ssrOn) { so.data = deferred_screen_ao_ssr_frag_yrsh; so.size = deferred_screen_ao_ssr_frag_yrsh_size; }
+        else if (ssrOn) { so.data = deferred_screen_ssr_frag_yrsh; so.size = deferred_screen_ssr_frag_yrsh_size; }
+        else { so.data = deferred_screen_frag_yrsh; so.size = deferred_screen_frag_yrsh_size; }
+        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        SamplerCreationOptions sa;
+        sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+        Sampler smp = fs ? Graphics::createSampler(sa) : Sampler();
+        if (!smp) {
+            // 프로브 판 블롭이 없는 백엔드는 조용히(원인은 lastResult)
+            if (!probes_ && Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("ScreenSpaceComposite::create: 셰이더·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        vertexShader = vs;
+        fragmentShader = fs;
+        nearest = smp;
+        probes = probes_;
+        screen = screen_;
+        cache.clear();
+        sourceSet = ShaderResourceSet();
+        return true;
+    }
+
+    bool ScreenSpaceComposite::setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth,
+                                          const Texture& occlusion, const Texture& material, const Texture& reflection) {
+        const bool aoOn = screen.has(LitScreenSpace::AMBIENT_OCCLUSION), ssrOn = screen.has(LitScreenSpace::REFLECTION);
+        if (!isCreated() || !accumulation || !baseColor || !normal || !depth || (aoOn && !occlusion) || (ssrOn && (!material || !reflection))) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::setSources: 만들기 전이거나 판에 필요한 텍스처가 빔");
+            return false;
+        }
+        // 세트 0 배치(deferred_screen_main.glsl): 누적, 기본색, 법선·거칠기, 깊이[, 가림][, 재질, 반사]
+        const Texture* t[7] = { &accumulation, &baseColor, &normal, &depth };
+        uint32_t count = 4;
+        if (aoOn) { t[count++] = &occlusion; }
+        if (ssrOn) {
+            t[count++] = &material;
+            t[count++] = &reflection;
+        }
+        const Sampler* s[1] = { &nearest };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &fragmentShader;
+        o.set = 0;
+        o.textures = t;
+        o.textureCount = count;
+        o.samplers = s;
+        o.samplerCount = 1;
+        ShaderResourceSet made = Graphics::createShaderResourceSet(o);
+        if (!made) { return false; }
+        sourceSet = made;
+        return true;
+    }
+
+    void ScreenSpaceComposite::setView(const View3D* view_, uint32_t sceneIndex_) {
+        view = view_;
+        sceneIndex = sceneIndex_;
+    }
+
+    bool ScreenSpaceComposite::setTarget(PassGraph* node_, int key_) {
+        if (!node_) { YR_DEBUG_ALERT("ScreenSpaceComposite::setTarget: nullptr"); return false; }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("ScreenSpaceComposite::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        node = node_;
+        key = key_;
+        return true;
+    }
+
+    void ScreenSpaceComposite::clearTarget() {
+        if (node && hasSuccessor(node)) {
+            if (node->getRecorder() == this) { node->setRecorder(nullptr); }
+            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+        }
+        node = nullptr;
+    }
+
+    void ScreenSpaceComposite::execute() {
+        if (!node || !isCreated()) { return; }
+        const TargetLayout layout = node->getPass().targetLayout();
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { return; }
+        }
+        PipelineCreationOptions po;
+        po.vertexShader = &vertexShader;
+        po.fragmentShader = &fragmentShader;
+        po.cullMode = Culling::NONE;
+        po.depthStencil.depthTest = false;
+        po.depthStencil.depthWrite = false;
+        po.targets = layout;
+        Cached c{ layout, Graphics::createPipeline(po) };
+        if (!c.pipeline) {
+            if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }
+            YR_DEBUG_ALERT("ScreenSpaceComposite: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+        }
+        cache.pushBack(std::move(c));
+    }
+
+    void ScreenSpaceComposite::record(RenderPass& pass) {
+        if (!sourceSet || !view) { return; }
+        const ShaderResourceSet& viewSet = probes ? view->probeViewSet() : view->viewSet();
+        if (!viewSet) { return; }
+        const TargetLayout layout = pass.targetLayout();
+        const Cached* cached = nullptr;
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { cached = &c; break; }
+        }
+        if (!cached || !cached->pipeline) { return; }
+        const uint32_t slot = view->viewSlot(pass, sceneIndex);
+        const ClipConvention c = pass.clipConvention();
+        const float params[4] = {
+            float(pass.rotationQuarters()),
+            (c == ClipConvention::Z_MINUS1 || c == ClipConvention::Z_MINUS1_Y_FLIPPED) ? 1.0f : 0.0f,
+            0.0f,
+            0.0f,
+        };
+        DrawItem d;
+        d.pipeline = &cached->pipeline;
+        d.sets[0] = &sourceSet;
+        d.sets[1] = &viewSet;
+        d.dynamicIndices = &slot;
+        d.dynamicIndexCount = 1;
+        d.push = params;
+        d.pushSize = sizeof(params);
+        d.count = 3;
         pass.record(d);
     }
 }
