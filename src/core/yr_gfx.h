@@ -69,7 +69,7 @@ namespace yr {
         void clearDeviceLost() noexcept;
         /// Context::tick 이 창 사건 뒤, 갱신 앞에 부릅니다. 잃었으면 회수하고 기다리던 읽기를 DEVICE_LOST 로 부른 뒤 onDeviceLost 를 알립니다.
         void processDeviceLost();
-        /// 회수한 디바이스를 다시 만들고 onDeviceRestored 를 알립니다(tick 스레드). 디바이스가 있거나 만들지 못하면 false.
+        /// 회수한 디바이스를 다시 만들고 onDeviceRestored 를 알립니다(tick 스레드). DeviceLostPolicy::RECREATE 가 씁니다. 디바이스가 있거나 만들지 못하면 false.
         bool restoreDevice();
         /// 잃은 디바이스의 핸들 o 를 묶으려 함: 객체마다 한 번만 남깁니다(릴리스에서도). 빈 핸들(nullptr)이면 아무것도 안 함. 어느 스레드에서나.
         void logStaleHandle(const GfxObject* o, const char* kind) noexcept;
@@ -99,25 +99,10 @@ namespace yr {
         uint32_t recordThreads = 0;
     };
 
-    /// 디바이스를 잃었을 때와 되살렸을 때의 알림(spec-62). 상속해 살아 있는 동안 받습니다. tick 스레드 전용이고, 우선순위가 작을수록 먼저,
-    /// 같으면 만든 순서로 부릅니다(앱의 기본은 0, 엔진 빌트인은 음수를 씁니다). 알리는 중에 만들거나 지워도 되고,
-    /// 알리는 중에 만든 것은 다음 알림부터 받습니다.
-    ///
-    /// 잃으면 엔진이 GPU 자원을 모두 회수합니다. 그 전에 만든 핸들은 빈 껍데기가 되어, 묶으면 그 자리를 비우고(그 그리기는 건너뜀) 한 번
-    /// 로그를 남깁니다. GPU 에만 있던 내용(쌓아 그린 캔버스 등)은 되살릴 수 없으므로, 필요하면 앱이 평소 CPU 사본을 남겨야 합니다.
-    class DeviceListener {
-    public:
-        explicit DeviceListener(int priority = 0);
-        virtual ~DeviceListener();
-        DeviceListener(const DeviceListener&) = delete;
-        DeviceListener& operator=(const DeviceListener&) = delete;
-        /// GPU 자원을 모두 회수한 직후. 디바이스가 없으므로 여기서 GPU 자원을 만들면 DEVICE_LOST 로 실패합니다. 쥔 핸들은 놓아도 됩니다.
-        virtual void onDeviceLost() {}
-        /// 새 디바이스가 준비된 뒤. 같은 tick 이 아니라 나중에 올 수 있고, 디바이스를 다시 만들지 못하면 오지 않습니다.
-        virtual void onDeviceRestored() {}
-        int devicePriority() const noexcept { return priority; }
-    private:
-        int priority;
+    /// 디바이스를 잃어 GPU 자원을 모두 회수한 뒤 엔진이 할 일(spec-62). 어느 쪽이든 DeviceListener(yr_device_lost.h)로 알립니다.
+    enum class DeviceLostPolicy : uint8_t {
+        NOTIFY,     // 알리기만 함(기본). 디바이스 없이 남으므로 앱이 저장하고 닫거나 안내를 냄
+        RECREATE,   // 이어서 디바이스를 다시 만들고 onDeviceRestored 를 알림. 만들지 못하면 NOTIFY 처럼 남음
     };
 
     /// 그래픽스 디바이스. 구 yermplus 의 YRGraphics(yr_graphics_base.h)와 같은 꼴입니다.
@@ -125,6 +110,7 @@ namespace yr {
     class Graphics {
         friend class Context;
         friend class GfxLowLevel;
+        friend bool detail::recreateGraphicsDevice();   // GLES: init 이 곧 디바이스 만들기
     public:
         /// CPU 가 GPU 보다 앞서 기록할 수 있는 프레임 수. 슬롯별 자원(펜스, 명령 버퍼 등)이 이만큼 있습니다.
         static constexpr uint32_t FRAMES_IN_FLIGHT = 2;
@@ -184,6 +170,10 @@ namespace yr {
         /// 다른 백엔드는 init 이 성공하면 곧바로 true 입니다. 장치가 소실되었거나 free 뒤에는 false.
         /// 첫 GPU 자원을 만들기 전에 이것을 보고 기다리십시오(그 전의 생성은 DEVICE_LOST 로 실패).
         static bool isDeviceReady();
+        /// 디바이스를 잃었을 때의 정책. 앱이 도는 동안 아무 때나(tick 스레드) 바꿀 수 있고, 디바이스가 없어도 됩니다.
+        /// RECREATE 는 vulkan·d3d12·gles3 에서만 됩니다(그 밖의 백엔드는 잃은 것을 아직 다루지 않음). 되살린 디바이스를 10 초 안에 다시 잃는
+        /// 일이 세 번 이어지면 더 만들지 않고 NOTIFY 처럼 남습니다.
+        static void setDeviceLostPolicy(DeviceLostPolicy policy);
 
         // ---- 복사·읽기 (yr_gfx_resource.h 의 복사·읽기 절). tick 스레드 전용 ----------------------------
         /// 복사 받는 쪽을 원본에 맞춰 만듭니다. width·height 가 0 이면 원본 전체 크기입니다. 실패하면 빈 핸들(lastResult·lastReason).

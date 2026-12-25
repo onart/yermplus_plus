@@ -8,6 +8,7 @@
 // 틀이 찍는 그림(잃기 전의 마지막 프레임)은 지우기만 합니다. 흉내가 없는 빌드(NDEBUG)·백엔드는 notImplemented 로 통과합니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
+#include "../../src/core/yr_device_lost.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/platform/yr_gui.h"

@@ -91,6 +91,12 @@ namespace yr {
         Array<Failure> failed;
     };
 
+    /// 그래픽스 디바이스를 잃었다 되살렸을 때 애셋 관리자가 할 일(spec-62).
+    enum class AssetDeviceLostMode : uint8_t {
+        NONE,     // 아무것도 안 함(기본). 든 애셋의 GPU 자원은 빈 껍데기로 남음
+        RELOAD,   // GPU 자원을 든 살아 있는 애셋과 그것을 의존으로 쓴 애셋을 다시 읽음(아래 setDeviceLostMode)
+    };
+
     /// 주문 번호. 0 은 없음입니다.
     using AssetOrder = uint64_t;
 
@@ -245,6 +251,12 @@ namespace yr {
             /// 살아 있는 ids(와 그것을 쓰는 살아 있는 것)를 다시 읽어 맞바꿉니다. 다 되면 프레임 맨 앞(펌프)에 done(보고). 살아 있는 것이
             /// 없으면 다음 펌프에 빈 보고. 돌려주는 번호는 식별용이고 wait·cancel 은 받지 않습니다. enableReload 전에 만든 것은 쓰는 쪽을 모릅니다.
             AssetOrder reload(const Array<AssetId>& ids, Function<void(const AssetReloadReport&)> done);
+            /// 디바이스를 되살렸을 때의 모드(spec-62). 아무 때나 바꿀 수 있고, 이미 읽은 것에도 듣습니다.
+            /// RELOAD 는 onDeviceRestored(yr_device_lost.h) 때 reload 와 같은 길로 다시 읽어 내용을 맞바꾸고, **다 읽을 때까지 그 자리에서
+            /// 기다립니다**. 관리자의 순서(PRIORITY_ASSET)가 앞이라 앱의 onDeviceRestored 는 새 애셋을 바로 씁니다. 핸들(AssetRef)은 그대로지만,
+            /// 그 안의 것을 복사해 둔 GPU 핸들(예: Texture 사본)과 그것으로 만든 세트는 옛것이라 앱이 다시 만듭니다.
+            /// 실패한 것은 옛 내용 그대로이고 로그를 남깁니다. GPU 자원을 나중에 만드는 형식(Font)은 다루지 않습니다.
+            void setDeviceLostMode(AssetDeviceLostMode mode);
             /// 관리자의 일(읽기·디코드)을 다 끝낸 뒤 reattachAssetPack(path, changed) 를 부릅니다.
             bool reattachPack(const char* path, Array<PackChange>* changed);
 

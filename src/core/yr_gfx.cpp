@@ -1,4 +1,5 @@
 #include "yr_gfx.h"
+#include "yr_device_lost.h"
 #include "yr_app.h"
 #include "yr_gfx_pass.h"
 #include "yr_update.h"
@@ -246,47 +247,16 @@ namespace yr {
         std::atomic<bool> gDeviceLost{ false };   // 알았고 아직 회수하지 않음
         std::mutex gStaleMutex;                   // GfxObject::staleLogged(병렬 기록 스레드도 묶음)
 
-        /// 우선순위 순(같으면 만든 순서)으로 늘어놓은 받는 쪽. 알리는 중에는 자리를 옮기지 않습니다: 지운 것은 칸만 비우고, 새것은 added 에 모읍니다.
-        /// 함수 안 정적이라 전역 객체로 만든 받는 쪽보다 먼저 생기고 나중에 사라집니다.
-        struct DeviceListeners {
-            Array<DeviceListener*> sorted;
-            Array<DeviceListener*> added;
-            bool notifying = false;
-
-            static DeviceListeners& get() {
-                static DeviceListeners l;
-                return l;
-            }
-            void insert(DeviceListener* l) {
-                size_t i = sorted.size();
-                while(i > 0 && sorted[i - 1]->devicePriority() > l->devicePriority()) --i;
-                sorted.insert(sorted.begin() + static_cast<ptrdiff_t>(i), l);
-            }
-            void notify(void (DeviceListener::*call)()) {
-                notifying = true;
-                for(size_t i = 0; i < sorted.size(); ++i) if(sorted[i]) (sorted[i]->*call)();
-                notifying = false;
-                sorted.erase(yr::removeIf(sorted.begin(), sorted.end(), [](const auto& l) { return l == nullptr; }), sorted.end());
-                for(DeviceListener* l : added) insert(l);
-                added.clear();
-            }
-        };
+        DeviceLostPolicy gLostPolicy = DeviceLostPolicy::NOTIFY;
+        TimePoint gRestoredAt{};         // 마지막으로 되살린 때
+        uint32_t gQuickLosses = 0;       // 되살린 지 얼마 안 되어 다시 잃은 횟수(이어진 것)
+        constexpr uint32_t MAX_QUICK_LOSSES = 3;
+        constexpr Duration QUICK_LOSS = Duration::s(10);
     }
 
-    DeviceListener::DeviceListener(int p) : priority(p) {
-        DeviceListeners& l = DeviceListeners::get();
-        if(l.notifying) l.added.pushBack(this);
-        else l.insert(this);
-    }
-
-    DeviceListener::~DeviceListener() {
-        DeviceListeners& l = DeviceListeners::get();
-        auto a = yr::find(l.added.begin(), l.added.end(), this);
-        if(a != l.added.end()) { l.added.erase(a); return; }
-        auto it = yr::find(l.sorted.begin(), l.sorted.end(), this);
-        if(it == l.sorted.end()) return;
-        if(l.notifying) *it = nullptr;
-        else l.sorted.erase(it);
+    void Graphics::setDeviceLostPolicy(DeviceLostPolicy policy) {
+        YR_GFX_TICK_ONLY();
+        gLostPolicy = policy;
     }
 
     void detail::reportDeviceLost(const char* where, int64_t code) noexcept {
@@ -305,7 +275,16 @@ namespace yr {
         gDeviceLost.store(false);
         pollReadbacks();   // 기다리던 읽기는 여기서 DEVICE_LOST 로 한 번씩
         flushReadbackFailures();
-        DeviceListeners::get().notify(&DeviceListener::onDeviceLost);
+        notifyDeviceLost();
+        if(gLostPolicy != DeviceLostPolicy::RECREATE) return;
+        // 되살리자마자 다시 잃는 GPU 에 매 tick 새로 만들지 않게
+        if(gRestoredAt != TimePoint{} && TimePoint::now() - gRestoredAt < QUICK_LOSS) ++gQuickLosses;
+        else gQuickLosses = 0;
+        if(gQuickLosses >= MAX_QUICK_LOSSES) {
+            LOGERROR("Graphics device keeps getting lost; not recreating it again:", backendName());
+            return;
+        }
+        restoreDevice();
     }
 
     bool detail::restoreDevice() {
@@ -316,7 +295,8 @@ namespace yr {
             return false;
         }
         LOGWITH("Graphics device recreated:", backendName());
-        DeviceListeners::get().notify(&DeviceListener::onDeviceRestored);
+        gRestoredAt = TimePoint::now();
+        notifyDeviceRestored();
         return true;
     }
 

@@ -659,13 +659,13 @@ node PARALLEL_RECORDING
   work  G
 
 node DEVICE_LOST
-  what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기, 낡은 핸들 거르기. vulkan·d3d12·gles3(되살리기는 아직), 나머지 백엔드는 빈 구현
-  needs GFX CONTEXT GPU_PROFILE
-  file  src/gfx/yr_gfx_node_data.h
-  sym   src/core/yr_gfx.h DeviceListener reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost
-  sym   src/core/yr_gfx.cpp DeviceListener::* DeviceListeners::* detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle
+  what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기, 정책(DeviceLostPolicy), 낡은 핸들 거르기. vulkan·d3d12·gles3, 나머지 백엔드는 빈 구현
+  needs GFX CONTEXT GPU_PROFILE ALGORITHM CONTAINERS
+  file  src/gfx/yr_gfx_node_data.h src/core/yr_device_lost.h src/core/yr_device_lost.cpp
+  sym   src/core/yr_gfx.h DeviceLostPolicy reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost
+  sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle
   sym   src/gfx/*/yr_gfx_*.cpp detail::*GraphicsDevice detail::simulateDeviceLost
-  test  gpu/devicelost
+  test  gpu/devicelost gpu/devicerecreate
   work  AR
 
 node LIMITS
@@ -1093,9 +1093,9 @@ node PACK_FORMAT
 
 node ASSET_MANAGER
   what  애셋 관리자(AssetId·로더 등록·SharedPtr+Weak·마감·다시 읽기, K1~K3)
-  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS FUNCTION ALGORITHM
+  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS FUNCTION ALGORITHM DEVICE_LOST
   file  src/core/yr_asset_manager.h src/core/yr_asset_manager.cpp
-  test  # 직접 시험 없음 — gpu/ktx2·gpu/mesh·gpu/stage 가 거쳐 감
+  test  gpu/devicerecreate   # 되살린 뒤 다시 읽기. 나머지는 gpu/ktx2·gpu/mesh·gpu/stage 가 거쳐 감
   work  K
 
 node TEXTURE_ASSET

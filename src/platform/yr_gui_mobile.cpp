@@ -54,7 +54,7 @@ namespace yr {
         EGLConfig eglConfig{};
         EGLContext eglContext = EGL_NO_CONTEXT;
         EGLSurface eglSurface = EGL_NO_SURFACE;
-        bool eglContextLost = false;   // 한 번 잃으면 계속. 복구는 보류(설계 03 §3)
+        bool eglContextLost = false;   // 잃음. detail::recreateGLContext 가 새로 만들 때까지 그대로
 #endif
         CursorShape cursor = CursorShape::ARROW;   // setCursor 가 놓은 값(커서 없음 — 기억만)
         Window* instance{};
@@ -845,6 +845,27 @@ namespace yr {
                 LOGWITH("eglMakeCurrent failed:", e);
             }
         }
+    }
+
+    bool detail::recreateGLContext(){
+        if(gui.eglDisplay == EGL_NO_DISPLAY || !gui.instance) return false;
+        destroyEGLSurface();
+        eglMakeCurrent(gui.eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if(gui.eglContext != EGL_NO_CONTEXT) eglDestroyContext(gui.eglDisplay, gui.eglContext);
+        const EGLint ctxAttribs[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+        gui.eglContext = eglCreateContext(gui.eglDisplay, gui.eglConfig, EGL_NO_CONTEXT, ctxAttribs);
+        // 컨텍스트를 못 만들어도 표면은 되돌려 둠(다음 시도가 그대로 쓰게)
+        if(!gui.surfaceLost && gui.app->window){
+            createEGLSurface(gui.app->window);
+            ++gui.surfaceGeneration;   // 스왑 간격을 새 표면에 다시 넣게
+        }
+        if(gui.eglContext == EGL_NO_CONTEXT){
+            LOGWITH("Failed to recreate GLES3 context:", eglGetError());
+            return false;
+        }
+        gui.eglContextLost = false;
+        gui.instance->setMainThread();
+        return eglGetCurrentContext() == gui.eglContext;
     }
 
     void Window::glRefreshInterval(int count){

@@ -1,4 +1,5 @@
 #include "yr_gfx.h"
+#include "yr_device_lost.h"
 #include "yr_log.h"
 
 #include <thread>
@@ -16,12 +17,14 @@ namespace yr {
     }
 
     void detail::setGfxResult(GfxResult result, int64_t backend) {
+        noteGfxCall();
         lastGfxResult = result;
         lastBackendResult = backend;
         lastGfxReason = GfxReason::NONE;
     }
 
     void detail::setGfxResult(GfxResult result, GfxReason reason) {
+        noteGfxCall();
         lastGfxResult = result;
         lastBackendResult = 0;
         lastGfxReason = reason;

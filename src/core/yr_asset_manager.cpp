@@ -1,4 +1,5 @@
 #include "yr_asset_manager.h"
+#include "yr_device_lost.h"
 #include "yr_log.h"
 #include "yr_thread_pool.h"
 #include "yr_update.h"
@@ -79,6 +80,8 @@ namespace yr::detail {
             ErasedWeak* weak = nullptr;
             /// 만들 때 쓴 의존 식별자(고쳐 쓰기를 켰을 때만 — 쓰는 쪽을 셈).
             Array<AssetId> sources;
+            /// GPU 자원을 만들었거나 그런 것을 의존으로 씀(디바이스를 되살리면 다시 만들 것, spec-62).
+            bool gpu = false;
             ~Record() {
                 delete staged;
                 for (ErasedRef* r : depRefs) { delete r; }
@@ -140,8 +143,18 @@ namespace yr::detail {
             AssetOrder id = 0;
             Array<UniquePtr<Shadow>> shadows;
             size_t remaining = 0;   // 아직 안 끝난 그림자
+            Array<AssetOrder> depOrders;   // 일감 밖 의존의 주문(reloadGpuAssets 가 그 자리에서 끝냄)
             bool finalized = false;
             Function<void(const AssetReloadReport&)> done;
+        };
+
+        /// 디바이스를 되살린 때(setDeviceLostMode(RELOAD) 동안만 있음). 앱보다 앞 순서.
+        class RestoreListener final : public DeviceListener {
+        public:
+            explicit RestoreListener(Impl* impl) : DeviceListener(PRIORITY_ASSET), impl(impl) {}
+            void onDeviceRestored() override { impl->reloadGpuAssets(); }
+        private:
+            Impl* impl;
         };
 
         AssetManagerCore* core;
@@ -160,6 +173,7 @@ namespace yr::detail {
         /// 고쳐 쓰기를 켬(기록이 sources 를 듦).
         bool trackDeps = false;
         Array<SharedPtrMT<Job>> jobs;
+        UniquePtr<RestoreListener> restoreListener;
 
         Impl(AssetManagerCore* core, uint32_t threads) : core(core), pool(threads) {}
 
@@ -312,7 +326,13 @@ namespace yr::detail {
         void tryCreate(Record* rec) {
             if (rec->terminated || rec->ready || !rec->decoded || rec->pendingDeps != 0) { return; }
             uint32_t detail = 0;
+            const uint32_t gfxCalls = gfxCallCount();
             ErasedRef* ref = rec->loader->create(rec->staged, rec->depIds, rec->depRefs, &detail);
+            rec->gpu = gfxCallCount() != gfxCalls;
+            for (const AssetId& id : rec->depIds) {   // 의존은 아직 붙잡고 있어 표에 있음
+                auto it = records.locate(Pair<uint32_t, String>{ uint32_t(id.type), id.path.clone() });
+                if (it != records.end() && it->second->gpu) { rec->gpu = true; }
+            }
             delete rec->staged;
             rec->staged = nullptr;
             for (ErasedRef*& r : rec->depRefs) {
@@ -636,7 +656,7 @@ namespace yr::detail {
                     break;
                 }
                 ++s->pending;
-                core->request(id.type, depLoader->key, id.path.cStr(), [this, job, s, i](ErasedRef* ref, AssetLoadResult r, uint32_t detail) {
+                const AssetOrder order = core->request(id.type, depLoader->key, id.path.cStr(), [this, job, s, i](ErasedRef* ref, AssetLoadResult r, uint32_t detail) {
                     (void)detail;
                     --s->pending;
                     if (job->finalized || s->failed) { return; }
@@ -647,6 +667,7 @@ namespace yr::detail {
                     s->depRefs[i] = ref->clone();
                     settle(*job, s);
                 }, nullptr, nullptr);
+                job->depOrders.pushBack(order);
             }
         }
 
@@ -709,7 +730,15 @@ namespace yr::detail {
                         refs[i] = s->depShadow[i] >= 0 ? job->shadows[size_t(s->depShadow[i])]->liveRef : s->depRefs[i];
                     }
                     uint32_t detail = 0;
+                    const uint32_t gfxCalls = gfxCallCount();
                     ErasedRef* fresh = s->loader->create(s->staged, s->depIds, refs, &detail);
+                    if (fresh) {
+                        s->live->gpu = gfxCallCount() != gfxCalls;
+                        for (const AssetId& id : s->depIds) {
+                            auto it = records.locate(Pair<uint32_t, String>{ uint32_t(id.type), id.path.clone() });
+                            if (it != records.end() && it->second->gpu) { s->live->gpu = true; }
+                        }
+                    }
                     delete s->staged;
                     s->staged = nullptr;
                     if (!fresh) {
@@ -748,6 +777,41 @@ namespace yr::detail {
             if (job->done) { job->done(report); }
         }
 
+        /// 디바이스를 되살렸음(onDeviceRestored): GPU 자원을 든 살아 있는 것을 모두 다시 읽어 맞바꿈. 다 될 때까지 기다립니다.
+        void reloadGpuAssets() {
+            Array<AssetId> ids;
+            for (const auto& kv : records) {
+                const Record* rec = kv.second.get();
+                if (rec->ready && rec->gpu && !rec->weak->expired()) { ids.pushBack(AssetId{ rec->type, rec->path.clone() }); }
+            }
+            if (ids.empty()) { return; }
+            core->reload(ids, [](const AssetReloadReport& report) {
+                LOGWITH("Assets reloaded for the new graphics device:", report.swapped.size(), "failed", report.failed.size());
+                for (const AssetReloadReport::Failure& f : report.failed) {
+                    LOGERROR("Asset not reloaded: type", uint32_t(f.id.type), f.id.path, "result", uint32_t(f.result), "detail", f.detail);
+                }
+            });
+            const SharedPtrMT<Job> job = jobs.back();
+            for (;;) {
+                while (!job->depOrders.empty()) {   // 일감 밖 의존(다른 주문의 콜백은 부르지 않음)
+                    const AssetOrder id = job->depOrders.back();
+                    job->depOrders.popBack();
+                    wait(id);
+                }
+                if (job->remaining == 0) { break; }
+                Array<ThreadPool::Ticket> tickets;
+                for (const UniquePtr<Shadow>& s : job->shadows) {
+                    if (s->ticket) { tickets.pushBack(s->ticket); }
+                }
+                if (tickets.empty() || pool.finishAny(tickets) == 0) {
+                    YR_DEBUG_ALERT("asset reload has no pending work:", job->id);
+                    return;   // 남은 것은 펌프가 넣음
+                }
+            }
+            finalize(job);
+            sweep();
+        }
+
         /// 그 우선도의 기한 주문 중 기한이 지났는데 안 끝난 것을 기다립니다. 그 우선도의 기한 주문이 남았으면 true.
         bool checkDeadlines(int priority) {
             Array<AssetOrder> due;
@@ -777,6 +841,7 @@ namespace yr::detail {
 
     AssetManagerCore::~AssetManagerCore() {
         impl->shutting = true;
+        impl->restoreListener.reset();
         delete impl->pumpTask;
         impl->pumpTask = nullptr;
         for (auto& kv : impl->watchers) { delete kv.second; }
@@ -903,6 +968,14 @@ namespace yr::detail {
     }
 
     void AssetManagerCore::enableReload() { impl->trackDeps = true; }
+
+    void AssetManagerCore::setDeviceLostMode(AssetDeviceLostMode mode) {
+        if (mode == AssetDeviceLostMode::NONE) { impl->restoreListener.reset(); }
+        else if (mode == AssetDeviceLostMode::RELOAD) {
+            if (!impl->restoreListener) { impl->restoreListener = makeUnique<Impl::RestoreListener>(impl); }
+        }
+        else { YR_DEBUG_ALERT("unknown AssetDeviceLostMode:", uint32_t(mode)); }
+    }
 
     AssetOrder AssetManagerCore::reload(const Array<AssetId>& ids, Function<void(const AssetReloadReport&)> done) {
         auto job = makeSharedMT<Impl::Job>();

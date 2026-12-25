@@ -305,6 +305,7 @@ namespace yr {
         auto owner = makeUnique<GLContext>();
         ctx = owner.get();
         ctx->generation = ++lastGeneration;
+        reclaimed = false;
 
         glGetIntegerv(GL_MAJOR_VERSION, &ctx->major);
         glGetIntegerv(GL_MINOR_VERSION, &ctx->minor);
@@ -478,8 +479,10 @@ namespace yr {
         }
     }
 
-    // 플랫폼 층이 GL 컨텍스트를 새로 만들어야 합니다(spec-62 2단계).
-    bool detail::recreateGraphicsDevice() { return false; }
+    bool detail::recreateGraphicsDevice() {
+        if(ctx || !GLPlatform::recreateContext()) return false;
+        return Graphics::init(GraphicsConfig{});   // 새 컨텍스트의 한도·확장부터 다시
+    }
 
 #ifndef NDEBUG
     // 컨텍스트를 일부러 잃게 하는 호출이 없어 잃은 것으로 보고만 합니다(그 뒤의 길은 같음).

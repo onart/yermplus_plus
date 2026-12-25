@@ -27,6 +27,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_transform.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_exec_graph.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_device_lost.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx_resource.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx_pass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_record_pool.cpp

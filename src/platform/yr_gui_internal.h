@@ -63,6 +63,12 @@ namespace yr::detail {
     /// android 는 **표면이 바뀌면 값도 바뀌므로** 표면을 만들 때마다 새로 물어야 합니다.
     NativeHandle nativeHandle(const Window& w);
 
+#if defined(YR_USE_GLES3)
+    /// android GLES: 잃은 EGL 컨텍스트를 버리고 같은 설정으로 새로 만들어 이 스레드에 붙입니다(spec-62). 표면이 있으면 그것도 새로 만들고
+    /// 표면 세대를 올립니다. 실패하면 false 이고 다시 부를 수 있습니다. tick 스레드에서.
+    bool recreateGLContext();
+#endif
+
     /// 창별 그래픽스 설정. 창과 수명이 같도록 플랫폼의 창 상태 안에 둡니다
     /// (Window 에는 멤버를 더할 수 없음). 플랫폼 구현은 들고만 있고 읽지 않습니다.
     struct WindowGfx {
