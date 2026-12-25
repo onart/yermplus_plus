@@ -2805,15 +2805,15 @@ namespace yr {
                 const uint32_t kind = !isDepth ? 0u : dt.resolve == DepthResolve::NEAREST ? 1u : dt.resolve == DepthResolve::SAMPLE_ZERO ? 2u : 3u;
                 p->shaderKind[t] = kind;
                 if(!ctx->resolvePrograms[kind]) {
-                    const unsigned char* const DATA[GLContext::RESOLVE_KINDS] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
+                    const unsigned char* const blobData[GLContext::RESOLVE_KINDS] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                         msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh };
-                    const size_t SIZE[GLContext::RESOLVE_KINDS] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                    const size_t blobSize[GLContext::RESOLVE_KINDS] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
                         msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size };
                     ShaderBlob vsBlob, fsBlob;
                     size_t vsSize = 0, fsSize = 0;
                     const void* vsCode = ShaderBlob::open(msaa_resolve_vert_yrsh, msaa_resolve_vert_yrsh_size, &vsBlob) == ShaderBlob::Result::OK
                         ? vsBlob.code(ShaderTarget::GLSL, &vsSize) : nullptr;
-                    const void* fsCode = ShaderBlob::open(DATA[kind], SIZE[kind], &fsBlob) == ShaderBlob::Result::OK ? fsBlob.code(ShaderTarget::GLSL, &fsSize) : nullptr;
+                    const void* fsCode = ShaderBlob::open(blobData[kind], blobSize[kind], &fsBlob) == ShaderBlob::Result::OK ? fsBlob.code(ShaderTarget::GLSL, &fsSize) : nullptr;
                     GLuint program = 0;
                     if(vsCode && fsCode) {
                         GLuint shaders[2] = { glCreateShader(GL_VERTEX_SHADER), glCreateShader(GL_FRAGMENT_SHADER) };

@@ -1000,9 +1000,9 @@ namespace yr {
                     if(*r != VK_SUCCESS) { layout = VK_NULL_HANDLE; return nullptr; }
                 }
                 // 셰이더 모듈: 구운 컨테이너의 SPIR-V(바이트 정렬 보장이 없어 단어로 옮김)
-                const unsigned char* const DATA[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
+                const unsigned char* const blobData[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                     msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, mipgen_frag_yrsh, msaa_resolve_vert_yrsh };
-                const size_t SIZE[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                const size_t blobSize[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
                     msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, mipgen_frag_yrsh_size,
                     msaa_resolve_vert_yrsh_size };
                 for(uint32_t k : { kind, uint32_t(KIND_COUNT) }) {
@@ -1010,7 +1010,7 @@ namespace yr {
                     if(m) continue;
                     ShaderBlob blob;
                     size_t size = 0;
-                    const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::SPIRV, &size) : nullptr;
+                    const void* code = ShaderBlob::open(blobData[k], blobSize[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::SPIRV, &size) : nullptr;
                     if(!code || size % 4) { *r = VK_ERROR_INITIALIZATION_FAILED; return nullptr; }
                     Array<uint32_t> words(size / 4);
                     std::memcpy(words.data(), code, size);

@@ -1661,14 +1661,14 @@ namespace yr {
                     pl.bindGroupLayouts = &kit.groupLayout;
                     kit.layout = wgpuDeviceCreatePipelineLayout(ctx->device, &pl);
                 }
-                const unsigned char* const DATA[2] = { msaa_resolve_vert_yrsh, mipgen_frag_yrsh };
-                const size_t SIZE[2] = { msaa_resolve_vert_yrsh_size, mipgen_frag_yrsh_size };
+                const unsigned char* const blobData[2] = { msaa_resolve_vert_yrsh, mipgen_frag_yrsh };
+                const size_t blobSize[2] = { msaa_resolve_vert_yrsh_size, mipgen_frag_yrsh_size };
                 for(uint32_t k = 0; k < 2; ++k) {
                     WGPUShaderModule& m = k == 0 ? kit.vs : kit.fs;
                     if(m) continue;
                     ShaderBlob blob;
                     size_t size = 0;
-                    const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::WGSL, &size) : nullptr;
+                    const void* code = ShaderBlob::open(blobData[k], blobSize[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::WGSL, &size) : nullptr;
                     if(!code) {
                         detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
                         return {};
@@ -3428,16 +3428,16 @@ namespace yr {
                     pl.bindGroupLayouts = &kit.groupLayout;
                     kit.layout = wgpuDeviceCreatePipelineLayout(ctx->device, &pl);
                 }
-                const unsigned char* const DATA[WebGPUContext::ResolveKit::KINDS + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
+                const unsigned char* const blobData[WebGPUContext::ResolveKit::KINDS + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                     msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, msaa_resolve_vert_yrsh };
-                const size_t SIZE[WebGPUContext::ResolveKit::KINDS + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                const size_t blobSize[WebGPUContext::ResolveKit::KINDS + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
                     msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, msaa_resolve_vert_yrsh_size };
                 for(uint32_t k : { kind, WebGPUContext::ResolveKit::KINDS }) {
                     WGPUShaderModule& m = k == WebGPUContext::ResolveKit::KINDS ? kit.vs : kit.fs[k];
                     if(m) continue;
                     ShaderBlob blob;
                     size_t size = 0;
-                    const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::WGSL, &size) : nullptr;
+                    const void* code = ShaderBlob::open(blobData[k], blobSize[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::WGSL, &size) : nullptr;
                     if(!code) {
                         detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
                         return {};

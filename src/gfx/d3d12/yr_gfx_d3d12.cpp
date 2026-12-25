@@ -699,15 +699,15 @@ namespace yr {
                     release(blob);
                     if(FAILED(*hr)) return nullptr;
                 }
-                const unsigned char* const DATA[KIND_COUNT] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
+                const unsigned char* const blobData[KIND_COUNT] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                     msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, mipgen_frag_yrsh };
-                const size_t SIZE[KIND_COUNT] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                const size_t blobSize[KIND_COUNT] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
                     msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, mipgen_frag_yrsh_size };
                 ShaderBlob vsBlob, psBlob;
                 size_t vsSize = 0, psSize = 0;
                 const void* vsCode = ShaderBlob::open(msaa_resolve_vert_yrsh, msaa_resolve_vert_yrsh_size, &vsBlob) == ShaderBlob::Result::OK
                     ? vsBlob.code(ShaderTarget::DXIL, &vsSize) : nullptr;
-                const void* psCode = ShaderBlob::open(DATA[kind], SIZE[kind], &psBlob) == ShaderBlob::Result::OK ? psBlob.code(ShaderTarget::DXIL, &psSize) : nullptr;
+                const void* psCode = ShaderBlob::open(blobData[kind], blobSize[kind], &psBlob) == ShaderBlob::Result::OK ? psBlob.code(ShaderTarget::DXIL, &psSize) : nullptr;
                 if(!vsCode || !psCode) { *hr = E_FAIL; return nullptr; }
                 const bool depth = kind != COLOR_SAMPLE_ZERO && kind != MIP_BOX;
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
