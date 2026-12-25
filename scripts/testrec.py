@@ -1506,6 +1506,9 @@ DEF_RE = re.compile(r'(?:^|[\s*&])((?:~?[A-Za-z_]\w*(?:<[^<>()]*>)?::)*~?[A-Za-z
 SCOPE_RE = re.compile(r'\b(class|struct|union|namespace|enum(?:\s+class)?)\s+([A-Za-z_]\w*)?[^;{}()]*$', re.S)
 
 
+DIGIT_SEP_RE = re.compile(r"(?<![\w.])\d[\w.']*$")   # 바로 앞이 숫자면 ' 는 문자 따옴표가 아니라 자리 구분(5'000)
+
+
 def sym_ranges(text):
     """C++ 원문 → [(시작 줄, 끝 줄, 이름)]. 중괄호를 세어 함수 정의·클래스 범위를 찾습니다(문자열·주석 건너뜀).
     이름은 감싼 class/struct 이름을 붙인 꼴(Class::method), namespace 이름은 붙이지 않음."""
@@ -1523,7 +1526,7 @@ def sym_ranges(text):
             line += text.count('\n', i, j)
             i = j
             continue
-        if c in '"\'':
+        if c in '"\'' and not (c == "'" and DIGIT_SEP_RE.search(text[max(0, i - 40):i])):
             if c == '"' and i > 0 and text[i - 1] == 'R':   # 원시 문자열 R"x(...)x"
                 k = text.find('(', i)
                 delim = ')' + text[i + 1:k] + '"'
