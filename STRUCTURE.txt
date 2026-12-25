@@ -195,6 +195,20 @@ node GPU_PROFILE_MODULE
   test  unit/gpuprofile gpu/gpuprofile
   work  GT
 
+node GPU_CAPTURE
+  what  프레임 캡처 고리(spec-65 FC): 빌드 스위치·GpuCapture(프레임·구간·그래프 하나)·모듈 올리기·백엔드가 명령을 적는 GpuCaptureCommand, 모듈 경계 꼴
+  needs GFX EXEC_GRAPH LOG CONTAINERS
+  file  src/core/yr_gpu_capture.h src/core/yr_gpu_capture.cpp src/core/yr_gpu_capture_abi.h
+  test  unit/gpucapture gpu/gpucapture
+  work  FC
+
+node GPU_CAPTURE_MODULE
+  what  캡처 모듈 yr_gpucapture(spec-65 FC — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 노드별 명령 목록·자원 번호·JSON 쓰기
+  needs GPU_CAPTURE JSON CONTAINERS
+  file  src/gpucapture/*
+  test  unit/gpucapture gpu/gpucapture
+  work  FC
+
 node CONTEXT
   what  전역 Context(하드웨어·프레임 통계를 드는 곳, yr_app.h 의 선언부)
   needs ENGINE_DLL HARDWARE FRAME_STATS
@@ -427,7 +441,7 @@ node OGG_STREAM
 
 node APP
   what  엔진 수명(부팅·틀 돌리기·종료)
-  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE WAIT_LOOP STORAGE
+  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE GPU_CAPTURE WAIT_LOOP STORAGE
   file  src/core/yr_app.cpp
   sym   src/core/yr_app.h App
   work  CORE
@@ -475,34 +489,34 @@ node GFX
 node GFX_VULKAN
   what  Vulkan 백엔드 핵심(장치·큐·업로드·자원·패스·세트)
   backend vulkan
-  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING DEVICE_LOST
+  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE GPU_CAPTURE PUBLISHED PARALLEL_RECORDING DEVICE_LOST
   file  src/gfx/vulkan/yr_gfx_vulkan.h src/gfx/vulkan/yr_gfx_vulkan.cpp
   work  G
 
 node GFX_D3D12
   what  D3D12 백엔드 핵심
   backend d3d12
-  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING DEVICE_LOST
+  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE GPU_CAPTURE PUBLISHED PARALLEL_RECORDING DEVICE_LOST
   file  src/gfx/d3d12/yr_gfx_d3d12.h src/gfx/d3d12/yr_gfx_d3d12.cpp
   work  G
 
 node GFX_D3D11
   what  D3D11 백엔드 핵심
   backend d3d11
-  needs GFX FRAME_STATS ALGORITHM GPU_PROFILE
+  needs GFX FRAME_STATS ALGORITHM GPU_PROFILE GPU_CAPTURE
   file  src/gfx/d3d11/yr_gfx_d3d11.h src/gfx/d3d11/yr_gfx_d3d11.cpp
   work  G
 
 node GFX_GL
   what  OpenGL 3.3 백엔드
   backend gl3
-  needs GFX GLAD GLFW ALGORITHM GPU_PROFILE
+  needs GFX GLAD GLFW ALGORITHM GPU_PROFILE GPU_CAPTURE
   file  src/gfx/gl/yr_gfx_gl.h src/gfx/gl/yr_gfx_gl.cpp
   work  G
 
 node GFX_GLES_COMMON
   what  GLES3·WebGL2 공용 구현
-  needs GFX ALGORITHM GPU_PROFILE DEVICE_LOST
+  needs GFX ALGORITHM GPU_PROFILE GPU_CAPTURE DEVICE_LOST
   file  src/gfx/gles_common/yr_gfx_gles_common.h src/gfx/gles_common/yr_gfx_gles_common.cpp src/gfx/gles_common/yr_gfx_gles_lowlevel.h
   work  G
 
@@ -523,7 +537,7 @@ node GFX_WEBGL
 node GFX_WEBGPU
   what  WebGPU 백엔드
   backend webgpu
-  needs GFX ALGORITHM GPU_PROFILE
+  needs GFX ALGORITHM GPU_PROFILE GPU_CAPTURE
   file  src/gfx/webgpu/yr_gfx_webgpu.h src/gfx/webgpu/yr_gfx_webgpu.cpp
   work  G
 
@@ -1452,7 +1466,7 @@ node SCRIPTING_TOOL
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
   what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표·GPU 측정 결과 줄 — spec-29 GT ④b) — 모든 gpu 시험이 거침
-  needs APP GFX COPY WINDOW UPDATE STB ALGORITHM GPU_PROFILE
+  needs APP GFX COPY WINDOW UPDATE STB ALGORITHM GPU_PROFILE GPU_CAPTURE
   file  tests/gpu/yr_gputest.h tests/gpu/yr_gputest.cpp tests/gpu/yr_gputest_blocks.cpp tests/gpu/yr_gputest_image.h tests/gpu/yr_gputest_lock.h tests/gpu/yr_gputest_lock.cpp tests/gpu/yr_gputest_stb.cpp
   work  G8 GT EL
 

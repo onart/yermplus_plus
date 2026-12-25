@@ -4,8 +4,23 @@
 #include <cstdint>
 #include "yr_array.h"
 #include "yr_map.h"
+#include "yr_gpu_capture_abi.h"   // 빌드 스위치 YR_GPU_CAPTURE
 
 namespace yr {
+
+#if YR_GPU_CAPTURE
+    class ExecGraph;
+    namespace detail {
+        /// 프레임 캡처(spec-65 FC)가 노드 실행을 보는 자리. sink 는 바깥에서 부른 run(재귀의 뿌리).
+        struct ExecGraphWatch {
+            void (*begin)(const ExecGraph* graph, uint64_t frame, bool sink);
+            void (*end)(const ExecGraph* graph, bool sink);
+            void (*destroyed)(const ExecGraph* graph);
+        };
+        /// 캡처 모듈이 올라 있는 동안만 nullptr 이 아님(yr_gpu_capture.cpp).
+        extern const ExecGraphWatch* execGraphWatch;
+    }
+#endif
 
     /// 실행 그래프의 노드. 당기기(pull) 모델입니다.
     ///

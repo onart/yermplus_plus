@@ -2,6 +2,7 @@
 #include "yr_device_lost.h"
 #include "yr_app.h"
 #include "yr_gfx_pass.h"
+#include "yr_gpu_capture.h"
 #include "yr_update.h"
 #include "../platform/yr_gui_internal.h"
 #include "yr_update_priority.h"
@@ -11,9 +12,22 @@
 #include "yr_unique_ptr.h"
 
 #include <atomic>
+#include <cstring>
 #include <mutex>
 
 namespace yr {
+
+#if YR_GPU_DEBUG_NAMES
+    void detail::DebugName::set(StringView name) noexcept {
+        size_t n = name.size();
+        if(n > sizeof(text) - 1) {
+            n = sizeof(text) - 1;
+            while(n > 0 && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;   // UTF-8 이어지는 바이트 앞에서 자르지 않음
+        }
+        if(n) std::memcpy(text, name.data(), n);
+        text[n] = 0;
+    }
+#endif
     namespace {
         std::atomic<uint32_t> gfxValidationErrors{ 0 };
     }
@@ -273,6 +287,7 @@ namespace yr {
     void detail::processDeviceLost() {
         if(!gDeviceLost.load()) return;
         reclaimGraphicsDevice();
+        gpuCaptureDeviceLost();   // 열린 프레임 캡처를 버림(회수가 병렬 기록을 다 거둔 뒤 — spec-65 FC)
         gDeviceLost.store(false);
         pollReadbacks();   // 기다리던 읽기는 여기서 DEVICE_LOST 로 한 번씩
         flushReadbackFailures();

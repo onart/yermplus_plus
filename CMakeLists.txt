@@ -61,6 +61,9 @@ set_property(CACHE YERM_UI_DRIVE PROPERTY STRINGS AUTO ON OFF)
 # GPU 측정·디버그 이름(spec-29 GT): AUTO = Debug 켬·Release 끔 | ON | OFF. 켜면 측정 모듈 yr_gpuprofile 도 짓습니다(win DLL).
 set(YERM_GPU_PROFILE "AUTO" CACHE STRING "GPU 측정(spec-29 GT): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
 set_property(CACHE YERM_GPU_PROFILE PROPERTY STRINGS AUTO ON OFF)
+# 프레임 캡처(spec-65 FC): AUTO = Debug 켬·Release 끔 | ON | OFF. 켜면 캡처 모듈 yr_gpucapture 도 짓습니다(win DLL, 웹 정적).
+set(YERM_GPU_CAPTURE "AUTO" CACHE STRING "프레임 캡처(spec-65 FC): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
+set_property(CACHE YERM_GPU_CAPTURE PROPERTY STRINGS AUTO ON OFF)
 # ECS update 프로파일(spec-45 V): AUTO = Debug 켬·Release 끔 | ON | OFF. 켜면 실행 중 Context::setUpdateProfile 로 켬/끔(첫 값 켬).
 set(YERM_UPDATE_PROFILE "AUTO" CACHE STRING "ECS update 프로파일(spec-45 V): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
 set_property(CACHE YERM_UPDATE_PROFILE PROPERTY STRINGS AUTO ON OFF)

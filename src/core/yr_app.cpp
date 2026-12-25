@@ -1,6 +1,7 @@
 #include "yr_app.h"
 #include "yr_config.h"
 #include "yr_gfx.h"
+#include "yr_gpu_capture.h"
 #include "yr_gpu_profile.h"
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
@@ -93,11 +94,13 @@ namespace yr {
                 else LOGWITH("YR_GFX_RECORD_THREADS ignored (0..64):", threads);
             }
         }
+        detail::loadGpuCaptureModule();   // 프레임 캡처 모듈(spec-65 FC) — 초기화 중의 자원 만들기부터 잡을 수 있게
         detail::loadGpuProfileModule();   // GPU 측정 모듈은 그래픽스 초기화 전에(spec-29 GT — 필요한 확장·기능을 알림)
         detail::setGfxTickThread();   // 이 스레드가 tick(병렬 기록 콜백의 금지 함수 검사가 씀)
         if(!Graphics::init(graphicsConfig)) {   // 실패하면 아무것도 남기지 않습니다
             LOGWITH("Failed to initialize graphics device:", backendName());
             detail::unloadGpuProfileModule();
+            detail::unloadGpuCaptureModule();
             return false;
         }
         mainWindowHolder = holder.release();
@@ -175,6 +178,7 @@ namespace yr {
                           detail::FrameWait::takeFence(), idleTime_);
         detail::beginWakeReasons();
         detail::gpuProfileFrameEnd();   // 지난 프레임을 다 냈음 — 늦게 읽기(spec-29 GT)
+        detail::gpuCaptureFrameEnd();   // 프레임 캡처의 여닫는 자리(spec-65 FC)
 
         if(mainWindowHolder->p->pollEvents()){
             // common finalize here
@@ -189,6 +193,7 @@ namespace yr {
 #endif
             Graphics::free();             // 컴포넌트가 쥔 그래픽스 자원이 정리된 뒤, 창 파괴 전
             detail::unloadGpuProfileModule();
+            detail::unloadGpuCaptureModule();
             Updator::finalize();
             delete mainWindowHolder;
             mainWindowHolder = {};

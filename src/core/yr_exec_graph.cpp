@@ -16,8 +16,15 @@ namespace yr {
         }
     }
 
+#if YR_GPU_CAPTURE
+    const detail::ExecGraphWatch* detail::execGraphWatch = nullptr;
+#endif
+
     ExecGraph::~ExecGraph(){
         checkNotRunning("destructor");
+#if YR_GPU_CAPTURE
+        if(detail::execGraphWatch) detail::execGraphWatch->destroyed(this);
+#endif
         for(auto& [key, pred] : preds){
             pred->unlinkSuccessor(this);
         }
@@ -75,11 +82,18 @@ namespace yr {
             if(stamp == frame) return;
             stamp = frame;
         }
+#if YR_GPU_CAPTURE
+        const detail::ExecGraphWatch* watch = detail::execGraphWatch;
+        if(watch) watch->begin(this, frame, depth == 0);
+#endif
         ++depth;
         for(auto& [key, pred] : preds){
             pred->run(frame);
         }
         if(!locked) execute();   // 잠금은 자기 일만 거름
         --depth;
+#if YR_GPU_CAPTURE
+        if(watch) watch->end(this, depth == 0);
+#endif
     }
 }

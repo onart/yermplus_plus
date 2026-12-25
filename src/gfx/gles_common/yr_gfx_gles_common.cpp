@@ -1,6 +1,7 @@
 #include "yr_gfx_gles_common.h"
 #include "yr_gfx_gles_lowlevel.h"   // 저수준 접근(GfxLowLevel)
 #include "../../core/yr_gfx_pass.h"
+#include "../../core/yr_gpu_capture.h"
 #include "../../core/yr_gpu_profile.h"
 #include "../../core/yr_log.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -208,6 +209,9 @@ namespace yr {
             uint32_t errors = 0;   // 패스 끝에서 본 glGetError 수(디버그 빌드, 실측용)
 #if YR_GPU_PROFILE
             const char* profileSubpassName = nullptr;   // SubpassGraph 가 서브패스를 돌리는 동안 그 노드 이름(안쪽 패스가 노드를 잼 — GT ②b)
+#endif
+#if YR_GPU_CAPTURE
+            void* captureSubpassNode = nullptr;   // SubpassGraph 가 서브패스를 돌리는 동안 그 노드의 캡처 자리(spec-65 FC)
 #endif
             // ---- 리소스 ----
             LiveList live;
@@ -617,6 +621,7 @@ namespace yr {
     // ---- 메시 ----------------------------------------------------------------------------------
 
     Mesh Graphics::createMesh(const MeshCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -674,12 +679,18 @@ namespace yr {
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
-        return Mesh(b.release());
+        Mesh created(b.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void Mesh::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void Mesh::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     bool Mesh::update(const void* vertices, uint32_t vertexCount, const void* indices, uint32_t indexCount) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("vertexCount", vertexCount).uintArg("indexCount", indexCount);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
             YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
@@ -707,10 +718,12 @@ namespace yr {
             if(vertexCount) std::memcpy(b->shadow.data(), vertices, size_t(b->vertexStride) * vertexCount);
             if(indexCount) std::memcpy(b->shadow.data() + size_t(b->vertexStride) * b->vertexCapacity, indices, size_t(b->indexSize) * indexCount);
         }
+        YR_CAPTURE(cap.sent();)
         return true;
     }
 
     bool Mesh::updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount, const void* indices, uint32_t firstIndex, uint32_t indexCount) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("firstVertex", firstVertex).uintArg("vertexCount", vertexCount).uintArg("firstIndex", firstIndex).uintArg("indexCount", indexCount);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
             YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
@@ -737,6 +750,7 @@ namespace yr {
             if(vertexCount) std::memcpy(b->shadow.data() + stride * firstVertex, vertices, stride * vertexCount);
             if(indexCount) std::memcpy(b->shadow.data() + stride * b->vertexCapacity + indexSize * firstIndex, indices, indexSize * indexCount);
         }
+        YR_CAPTURE(cap.sent();)
         return true;
     }
 
@@ -752,6 +766,7 @@ namespace yr {
     // ---- 유니폼 버퍼 --------------------------------------------------------------------------
 
     UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -800,12 +815,18 @@ namespace yr {
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
-        return UniformBuffer(b.release());
+        UniformBuffer created(b.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void UniformBuffer::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void UniformBuffer::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     bool UniformBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("index", index).uintArg("offset", offset).uintArg("size", size);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
             YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
@@ -819,10 +840,12 @@ namespace yr {
         glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->elementStride) * index + offset, size, data);
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
         if(!b->shadow.empty()) std::memcpy(b->shadow.data() + size_t(b->elementStride) * index + offset, data, size);
+        YR_CAPTURE(cap.uintArg("size", size).sent();)
         return true;
     }
 
     bool UniformBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("first", first).uintArg("count", count);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
             YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
@@ -849,6 +872,7 @@ namespace yr {
                 std::memcpy(b->shadow.data() + size_t(b->elementStride) * (first + i), src + size_t(srcStride) * i, b->elementSize);
             }
         }
+        YR_CAPTURE(cap.sent();)
         return true;
     }
 
@@ -932,6 +956,7 @@ namespace yr {
     // ---- 샘플러 --------------------------------------------------------------------------------
 
     Sampler Graphics::createSampler(const SamplerCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -946,7 +971,9 @@ namespace yr {
             if(s->options == o) {
                 ++s->refs;
                 detail::setGfxResult(GfxResult::OK);
-                return Sampler(s);
+                Sampler created(s);
+                YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+                return created;
             }
         }
 
@@ -995,10 +1022,13 @@ namespace yr {
         ctx->live.link(s.get());
         ctx->samplers.pushBack(s.get());
         detail::setGfxResult(GfxResult::OK);
-        return Sampler(s.release());
+        Sampler created(s.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
     void Sampler::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
         auto s = static_cast<GLObject*>(get());
         if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
@@ -1010,6 +1040,7 @@ namespace yr {
     // ---- 텍스처 --------------------------------------------------------------------------------
 
     Texture Graphics::createTexture(const TextureCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -1190,10 +1221,15 @@ namespace yr {
         t->generation = ctx->generation;
         ctx->live.link(t.get());
         detail::setGfxResult(GfxResult::OK);
-        return Texture(t.release());
+        Texture created(t.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void Texture::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void Texture::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     Texture Texture::stencil() const { return {}; }   // stencilSampledAfter 텍스처를 만들 수 없음(spec-38 GB④)
 
@@ -1222,6 +1258,7 @@ namespace yr {
     // 봅니다(드라이버가 원본을 복사해 둠). 배열·3D 는 층·z 조각을 z 로, 큐브는 면 대상. 행 사이가 빈틈 없지 않거나 BGRA 면(R·B 바꿈 —
     // createTexture 와 같음) 빈틈 없는 사본을 올립니다. 유닛 0 에 묶어 고치고 그 유닛의 기억을 지웁니다(createTexture 와 같음).
     bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_REGION); cap.resourceArg("resource", *this).uintArg("layer", layer).uintArg("mip", mip).uintArg("x", x).uintArg("y", y).uintArg("width", width).uintArg("height", height);)
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !t->isCurrent()) {
             YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
@@ -1261,6 +1298,7 @@ namespace yr {
         else if(z) glTexSubImage3D(t->target, GLint(mip), GLint(x), GLint(y), GLint(layer), GLsizei(width), GLsizei(height), 1, format.format, format.type, src);
         else glTexSubImage2D(face, GLint(mip), GLint(x), GLint(y), GLsizei(width), GLsizei(height), format.format, format.type, src);
         glBindTexture(t->target, 0);
+        YR_CAPTURE(cap.sent();)
         return true;
     }
 
@@ -1357,6 +1395,7 @@ namespace yr {
     }
 
     ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -1457,11 +1496,16 @@ namespace yr {
         m->generation = ctx->generation;
         ctx->live.link(m.get());
         detail::setGfxResult(GfxResult::OK);
-        return ShaderModule(m.release());
+        ShaderModule created(m.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
     // 파이프라인은 링크한 프로그램만 쥐므로(셰이더 객체는 링크 뒤 뗌) 모듈 핸들은 곧바로 놓아도 됩니다.
-    void ShaderModule::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void ShaderModule::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     ShaderStage ShaderModule::stage() const {
         auto m = static_cast<const ShaderModuleObject*>(get());
@@ -1538,6 +1582,7 @@ namespace yr {
     }
 
     Pipeline Graphics::createPipeline(const PipelineCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -2009,10 +2054,15 @@ namespace yr {
         p->generation = ctx->generation;
         ctx->live.link(p.get());
         detail::setGfxResult(GfxResult::OK);
-        return Pipeline(p.release());
+        Pipeline created(p.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void Pipeline::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void Pipeline::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     // =====================================================================
     // 셰이더 리소스 세트 (spec-04f G4c-1, G2g 를 따라감)
@@ -2078,6 +2128,7 @@ namespace yr {
     }
 
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -2193,10 +2244,15 @@ namespace yr {
         s->generation = ctx->generation;
         ctx->live.link(s.get());
         detail::setGfxResult(GfxResult::OK);
-        return ShaderResourceSet(s.release());
+        ShaderResourceSet created(s.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void ShaderResourceSet::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     // ---- 되살리기 (spec-62 3단계) ----
 
@@ -2350,6 +2406,9 @@ namespace yr {
 #if YR_GPU_PROFILE
             detail::GpuProfileScopes profile;   // GPU 측정 구간(spec-29 GT ②b) — 노드가 기록 전에 start
 #endif
+#if YR_GPU_CAPTURE
+            void* captureNode = nullptr;   // 프레임 캡처(spec-65 FC): 이 기록의 목록 자리. 안 잡으면 nullptr — 노드가 기록 전에 넣고 끝에 비움
+#endif
 
             /// 노드가 패스를 연 뒤 record 를 부르기 전에. 기록 상태를 비웁니다.
             void beginRecording() {
@@ -2365,6 +2424,7 @@ namespace yr {
                 pipeline = nullptr;
                 for(WantedSet& w : wanted) w = WantedSet{};
                 for(const SetObject*& c : checked) c = nullptr;
+                YR_CAPTURE(captureNode = nullptr;)
             }
 
             ~RenderPassObject() override { releaseGpu(); }
@@ -2383,6 +2443,7 @@ namespace yr {
     }
 
     RenderPass Graphics::createRenderPass(const RenderPassCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -2642,10 +2703,15 @@ namespace yr {
         p->generation = ctx->generation;
         ctx->live.link(p.get());
         detail::setGfxResult(GfxResult::OK);
-        return RenderPass(p.release());
+        RenderPass created(p.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void RenderPass::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void RenderPass::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     uint32_t RenderPass::width() const {
         auto p = static_cast<const RenderPassObject*>(get());
@@ -2699,13 +2765,16 @@ namespace yr {
 
     void RenderPass::setViewport(float x, float y, float width, float height) {
         auto p = static_cast<RenderPassObject*>(get());
+        YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::SET_VIEWPORT); cap.realArg("x", x).realArg("y", y).realArg("width", width).realArg("height", height);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::setViewport outside recording"); return; }
         const float top = p->screen ? float(p->options.height) - y - height : y;
         glViewport(GLint(std::lround(x)), GLint(std::lround(top)), GLsizei(std::lround(width)), GLsizei(std::lround(height)));
+        YR_CAPTURE(cap.sent();)
     }
 
     void RenderPass::setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
         auto p = static_cast<RenderPassObject*>(get());
+        YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::SET_SCISSOR); cap.intArg("x", x).intArg("y", y).uintArg("width", width).uintArg("height", height);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
         // 화면 밖(음수 오프셋) 부분은 잘라 냄(Vulkan 과 같은 결과)
         int64_t left = x, top = y;
@@ -2715,10 +2784,12 @@ namespace yr {
         const int64_t h = yr::max<int64_t>(0, bottom - top);
         const int64_t glY = p->screen ? int64_t(p->options.height) - top - h : top;
         glScissor(GLint(left), GLint(glY), GLsizei(yr::max<int64_t>(0, right - left)), GLsizei(h));
+        YR_CAPTURE(cap.sent();)
     }
 
     void RenderPass::bindPipeline(const Pipeline& pipeline) {
         auto p = static_cast<RenderPassObject*>(get());
+        YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::BIND_PIPELINE); cap.resourceArg("pipeline", pipeline);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
         auto po = static_cast<PipelineObject*>(pipeline.get());
         if(!po || !po->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
@@ -2732,7 +2803,10 @@ namespace yr {
             p->pipeline = nullptr;
             return;
         }
-        if(p->pipeline == po) return;   // 같은 파이프라인은 생략
+        if(p->pipeline == po) {   // 같은 파이프라인은 생략
+            YR_CAPTURE(cap.sent();)   // 묶인 상태는 같으므로 캡처에는 한 것으로
+            return;
+        }
         if(ctx->program != po->program) {
             glUseProgram(po->program);
             ctx->program = po->program;
@@ -2810,10 +2884,12 @@ namespace yr {
         cur = want;
         ctx->stateKnown = true;
         p->pipeline = po;
+        YR_CAPTURE(cap.sent();)
     }
 
     void RenderPass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
         auto p = static_cast<RenderPassObject*>(get());
+        YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::BIND_SET); cap.uintArg("slot", slot).resourceArg("set", set).uintsArg("dynamicIndices", dynamicIndices, dynamicIndexCount);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
@@ -2842,10 +2918,12 @@ namespace yr {
             w.indices[i] = dynamicIndices[i];
         }
         p->wanted[slot] = w;
+        YR_CAPTURE(cap.sent();)
     }
 
     void RenderPass::push(const void* data, uint32_t size, uint32_t offset) {
         auto p = static_cast<RenderPassObject*>(get());
+        YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::PUSH); cap.uintArg("offset", offset).bytesArg("data", data, size);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::push outside recording"); return; }
         if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::push without a (matching) pipeline"); return; }
         const uint32_t pushSize = p->pipeline->pushSize;
@@ -2856,10 +2934,12 @@ namespace yr {
         }
         std::memcpy(ctx->pushShadow + offset, data, size);
         ctx->pushDirty = true;   // 그리기 직전에 올림
+        YR_CAPTURE(cap.sent();)
     }
 
     void RenderPass::draw(const Mesh* mesh, uint32_t first, uint32_t count, const Mesh* instances, uint32_t firstInstance, uint32_t instanceCount) {
         auto p = static_cast<RenderPassObject*>(get());
+        YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::DRAW); if(mesh) cap.resourceArg("mesh", *mesh); if(instances) cap.resourceArg("instances", *instances); cap.uintArg("first", first).uintArg("count", count).uintArg("firstInstance", firstInstance).uintArg("instanceCount", instanceCount);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::draw outside recording"); return; }
         if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::draw without a (matching) pipeline — is this a mistake?"); return; }
         PipelineObject* po = p->pipeline;
@@ -3011,6 +3091,7 @@ namespace yr {
         else {
             glDrawArraysInstanced(po->topology, GLint(first), GLsizei(count), GLsizei(instanceCount));
         }
+        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
 #if YR_GPU_PROFILE
@@ -3389,6 +3470,7 @@ namespace yr {
     // ---- 받는 쪽 만들기 ----
 
     CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.textArg("type", "copyTarget").resourceArg("pass", pass).uintArg("color", colorIndex).uintArg("width", width).uintArg("height", height);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -3429,10 +3511,13 @@ namespace yr {
         c->generation = ctx->generation;
         ctx->live.link(c.get());
         detail::setGfxResult(GfxResult::OK);
-        return CopyTarget(c.release());
+        CopyTarget created(c.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
     CopyTarget Graphics::createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.textArg("type", "copyTarget").resourceArg("pass", pass).uintArg("width", width).uintArg("height", height);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -3469,7 +3554,9 @@ namespace yr {
         c->generation = ctx->generation;
         ctx->live.link(c.get());
         detail::setGfxResult(GfxResult::OK);
-        return CopyTarget(c.release());
+        CopyTarget created(c.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
     // 저장 텍스처·저장 버퍼가 없는 백엔드입니다(머리 주석).
@@ -3483,7 +3570,10 @@ namespace yr {
         return {};
     }
 
-    void CopyTarget::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void CopyTarget::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     CopyTargetKind CopyTarget::kind() const {
         auto c = static_cast<const CopyTargetObject*>(get());
@@ -3524,6 +3614,7 @@ namespace yr {
 
     ReadbackTicket Graphics::readback(const CopyTarget& target, ReadbackCallback callback, void* user) {
         YR_GFX_TICK_ONLY(ReadbackTicket{});
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::READBACK); cap.resourceArg("source", target);)
         if(!callback) return {};
         if(!ctx || !GLPlatform::contextReady()) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
@@ -3563,6 +3654,7 @@ namespace yr {
             TransferRecording::readPixels(static_cast<TextureObject*>(c->texture.get())->texture, 0, 0, c->width, c->height, readFloat, q.staging.buffer,
                 depth ? ShaderBaseType::FLOAT : formatBaseType(c->sourceFormat));
         }
+        YR_CAPTURE(cap.sent();)
         return q.submit(callback, user, meta, meta.format, need);
     }
 
@@ -3798,6 +3890,12 @@ namespace yr {
         rp->profile.start(profileMark.id());
 #endif
         // 3. 기록 콜백
+#if YR_GPU_CAPTURE
+        // 사슬 서브패스로 돌면 SubpassGraph 가 연 자리(닫기가 빈 채로 돌리는 서브패스는 없음)
+        void* const captureNode = rp->chainRun ? ctx->captureSubpassNode : detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::PASS, debugName(), false);
+        detail::gpuCaptureTargets(captureNode, pass, o, rp->colors, rp->colorCount, rp->depth);
+        rp->captureNode = captureNode;
+#endif
         rp->beginRecording();
         if(recorder) recorder->record(pass);
         rp->endRecording();
@@ -3859,10 +3957,16 @@ namespace yr {
             copies.swap(copyRequests);
             for(const detail::PassCopyRequest& q : copies) {
                 CopyTargetObject* t = liveCopyTarget(q.target.get());
-                if(q.colorIndex == detail::PassCopyRequest::DEPTH) TransferRecording::copyDepth(rp, t, q.x, q.y);
-                else TransferRecording::copyColor(rp, q.colorIndex, t, q.x, q.y);
+                const bool isDepth = q.colorIndex == detail::PassCopyRequest::DEPTH;
+                YR_CAPTURE(detail::GpuCaptureCommand cap(captureNode, isDepth ? GpuCaptureOp::COPY_DEPTH : GpuCaptureOp::COPY_COLOR);
+                           cap.resourceArg("pass", pass); if(!isDepth) cap.uintArg("color", q.colorIndex);
+                           cap.resourceArg("target", q.target).uintArg("x", q.x).uintArg("y", q.y);)
+                [[maybe_unused]] const bool copied = isDepth ? TransferRecording::copyDepth(rp, t, q.x, q.y)
+                                                             : TransferRecording::copyColor(rp, q.colorIndex, t, q.x, q.y);
+                YR_CAPTURE(if(copied) cap.sent();)
             }
         }
+        YR_CAPTURE(if(!rp->chainRun) detail::gpuCaptureNodeClose(captureNode);)
 #if YR_GPU_PROFILE
         // 노드 끝은 오류 확인 앞(spec-29 GT ②c): WebGL 의 glGetError 는 GPU 프로세스까지 동기로 다녀오며 그때까지를 내보내, 뒤 자국이 그 뒤에
         // 오면 경과 시간 질의가 다음 내보내기까지의 CPU 시간을 품음(빈 패스가 0.4 ~ 15 ms, Edge 2026-11-22)
@@ -3886,28 +3990,37 @@ namespace yr {
         /// 복사 노드의 기록 상태(execute 의 지역 변수). TransferPass 의 state 가 이것을 가리킵니다.
         struct TransferData {
             bool recording = false;
+#if YR_GPU_CAPTURE
+            void* captureNode = nullptr;   // 프레임 캡처(spec-65 FC): 이 노드의 목록 자리. 안 잡으면 nullptr
+#endif
         };
     }
 
     void TransferPass::copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
         auto d = static_cast<TransferData*>(state);
+        YR_CAPTURE(detail::GpuCaptureCommand cap(d->captureNode, GpuCaptureOp::COPY_COLOR); cap.resourceArg("pass", pass).uintArg("color", colorIndex).resourceArg("target", target).uintArg("x", x).uintArg("y", y);)
         if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyColor outside recording"); return; }
-        TransferRecording::copyColor(static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+        [[maybe_unused]] const bool copied = TransferRecording::copyColor(static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+        YR_CAPTURE(if(copied) cap.sent();)
     }
 
     void TransferPass::copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x, uint32_t y) {
         auto d = static_cast<TransferData*>(state);
+        YR_CAPTURE(detail::GpuCaptureCommand cap(d->captureNode, GpuCaptureOp::COPY_DEPTH); cap.resourceArg("pass", pass).resourceArg("target", target).uintArg("x", x).uintArg("y", y);)
         if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
-        TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+        [[maybe_unused]] const bool copied = TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+        YR_CAPTURE(if(copied) cap.sent();)
     }
 
     void TransferPass::generateMips(const Texture& texture, uint32_t firstLayer, uint32_t) {
         auto d = static_cast<TransferData*>(state);
+        YR_CAPTURE(detail::GpuCaptureCommand cap(d->captureNode, GpuCaptureOp::GENERATE_MIPS); cap.resourceArg("texture", texture).uintArg("firstLayer", firstLayer);)
         if(!d->recording) { YR_DEBUG_ALERT("TransferPass::generateMips outside recording"); return; }
         auto t = static_cast<TextureObject*>(texture.get());
         if(!t || !t->isCurrent() || !t->texture) { YR_DEBUG_ALERT("TransferPass::generateMips: empty or stale Texture handle"); return; }
         if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
         if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
+        YR_CAPTURE(cap.sent();)
         if(t->mipLevels == 1) return;
         // ES 3.0 에는 텍스처 뷰가 없어 층 범위를 못 고르고 텍스처 통째를 채웁니다(yr_gfx_pass.h). 유닛 0 에 묶어 채우고 그 유닛의 기억을 지움
         if(ctx->activeUnit != 0) {
@@ -3940,10 +4053,12 @@ namespace yr {
 #endif
         TransferData d;
         d.recording = true;
+        YR_CAPTURE(d.captureNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::TRANSFER, debugName(), false);)
         if(recorder) {
             TransferPass pass(&d);
             recorder->record(pass);
         }
+        YR_CAPTURE(detail::gpuCaptureNodeClose(d.captureNode); d.captureNode = nullptr;)
         d.recording = false;
 #if YR_GPU_PROFILE
         profileMark.end();   // 노드 끝은 오류 확인 앞(PassGraph::execute 의 까닭)
@@ -4189,9 +4304,15 @@ namespace yr {
         rp->profile.start(profileNode);
 #endif
         // 기록 콜백. 없으면 지우기만 하고 표시
+#if YR_GPU_CAPTURE
+        void* const captureNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::PRESENT, debugName(), false);
+        detail::gpuCaptureTargets(captureNode, p->screen, rp->options, rp->colors, rp->colorCount, rp->depth);
+        rp->captureNode = captureNode;
+#endif
         rp->beginRecording();
         if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->endRecording();
+        YR_CAPTURE(detail::gpuCaptureNodeClose(captureNode);)
 
         // 패스 닫기: 깊이의 StoreOp::DISCARD 는 표시 전에 버림(색은 표시할 내용). MSAA 면 본체 → 기본 프레임버퍼로 resolve(가위·색 쓰기
         // 마스크를 열고) 뒤 본체·깊이를 모두 버리고 기본 프레임버퍼로 돌아갑니다(GLPlatform::present 가 그쪽을 표시)
@@ -4285,12 +4406,14 @@ namespace yr {
 
     GLuint GfxLowLevel::getFramebuffer(const RenderPass& pass) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
+        YR_CAPTURE(detail::GpuCaptureCommand(p ? p->captureNode : nullptr, GpuCaptureOp::LOW_LEVEL).sent();)
         if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
         return p->fbo;
     }
 
     GLuint GfxLowLevel::getColorTexture(const RenderPass& pass, uint32_t i) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
+        YR_CAPTURE(detail::GpuCaptureCommand(p ? p->captureNode : nullptr, GpuCaptureOp::LOW_LEVEL).sent();)
         if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
         if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorTexture index", i, "out of range; the pass has", p->colorCount, "color targets"); return 0; }
         if(!p->colors[i]) { YR_DEBUG_ALERT("GfxLowLevel::getColorTexture: the screen pass draws to the default framebuffer"); return 0; }
@@ -4299,6 +4422,7 @@ namespace yr {
 
     GLuint GfxLowLevel::getDepthTexture(const RenderPass& pass) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
+        YR_CAPTURE(detail::GpuCaptureCommand(p ? p->captureNode : nullptr, GpuCaptureOp::LOW_LEVEL).sent();)
         if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
         if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthTexture: the pass has no depth texture"); return 0; }
         return static_cast<const TextureObject*>(p->depth.get())->texture;
@@ -4306,6 +4430,7 @@ namespace yr {
 
     void GfxLowLevel::forgetState(RenderPass& pass) {
         auto p = static_cast<RenderPassObject*>(pass.get());
+        YR_CAPTURE(detail::GpuCaptureCommand(p ? p->captureNode : nullptr, GpuCaptureOp::LOW_LEVEL).sent();)
         if(!p || !p->recording) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(RenderPass) outside recording"); return; }
         p->pipeline = nullptr;
         // FBO 는 엔진이 패스를 열 때 한 번만 묶으므로 여기서 다시 묶음
@@ -4423,6 +4548,7 @@ namespace yr {
     }
 
     RenderPassChain Graphics::createRenderPassChain(const RenderPassChainCreationOptions& o) {
+        YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CREATE); cap.options(o);)
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -4706,10 +4832,15 @@ namespace yr {
         c->generation = ctx->generation;
         ctx->live.link(c.get());
         detail::setGfxResult(GfxResult::OK);
-        return RenderPassChain(c.release());
+        RenderPassChain created(c.release());
+        YR_CAPTURE(cap.resourceArg("resource", created).sent();)
+        return created;
     }
 
-    void RenderPassChain::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+    void RenderPassChain::disposeValue() {
+        YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
+        static_cast<GLObject*>(get())->dispose();
+    }
 
     uint32_t RenderPassChain::width() const {
         auto c = static_cast<const ChainObject*>(get());
@@ -4789,7 +4920,9 @@ namespace yr {
 #if YR_GPU_PROFILE
         ctx->profileSubpassName = debugName();   // GPU 측정: 안쪽 패스(PassGraph::execute)가 FBO 를 묶은 뒤 이 이름으로 잼(GT ②b)
 #endif
+        YR_CAPTURE(ctx->captureSubpassNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::SUBPASS, debugName(), false);)
         c->runSubpass(subpass, recorder);
+        YR_CAPTURE(detail::gpuCaptureNodeClose(ctx->captureSubpassNode); ctx->captureSubpassNode = nullptr;)
 #if YR_GPU_PROFILE
         ctx->profileSubpassName = nullptr;
 #endif

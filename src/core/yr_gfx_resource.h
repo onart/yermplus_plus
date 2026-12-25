@@ -30,6 +30,7 @@
 
 #include "yr_shared.h"
 #include "yr_string.h"   // StringView(핸들의 setDebugName)
+#include "yr_gpu_capture_abi.h"   // 빌드 스위치 YR_GPU_CAPTURE
 #include "../shaders/yr_shader_format.h"
 
 // GPU 측정·디버그 이름 빌드 스위치(spec-29 GT): CMake YERM_GPU_PROFILE(AUTO = Debug 켬·Release 끔 | ON | OFF) → YR_GPU_PROFILE 1·0.
@@ -42,6 +43,10 @@
 #       define YR_GPU_PROFILE 1
 #   endif
 #endif
+
+// 디버그 이름을 저장하는가: 측정(노드 묶기·원래 핸들 이름)과 캡처(spec-65 FC — 명령 목록의 이름) 가운데 하나라도 켜졌으면.
+// 원래 핸들에 이름을 다는 것은 측정 스위치만 봅니다.
+#define YR_GPU_DEBUG_NAMES (YR_GPU_PROFILE || YR_GPU_CAPTURE)
 
 namespace yr {
 
@@ -227,6 +232,18 @@ namespace yr {
         /// GPU 클럭 없음(spec-29 GT 비교 판): 비교 판이 아니거나 클럭을 못 읽음(win NVIDIA 의 NVML 만 — 그 밖의 GPU·플랫폼, nvml.dll 없음).
         /// GpuProfile::clockReason 이 돌려줌.
         GPU_PROFILE_CLOCK,
+        /// 프레임 캡처 없음(spec-65 FC, GpuCapture 의 함수들이 돌려줌): 빌드 스위치 YERM_GPU_CAPTURE 가 꺼진 판.
+        GPU_CAPTURE_BUILD_OFF,
+        /// 프레임 캡처 없음: 캡처 모듈 yr_gpucapture 를 못 찾음·못 올림·진입 실패, 또는 이 플랫폼에 아직 없음.
+        GPU_CAPTURE_MODULE,
+        /// 프레임 캡처 거절: 이미 열렸거나 걸어 둔 캡처가 있음(한 번에 하나).
+        GPU_CAPTURE_BUSY,
+        /// 프레임 캡처: 닫을 것이 없음, 또는 걸어 둔 것이 시작하지 못하고 거둬짐(end·그래프 파괴).
+        GPU_CAPTURE_NOT_OPEN,
+        /// 프레임 캡처를 버림: 잡는 도중 디바이스를 잃음(파일을 쓰지 않음).
+        GPU_CAPTURE_DEVICE_LOST,
+        /// 프레임 캡처 실패: 파일을 못 씀(경로·폴더·디스크).
+        GPU_CAPTURE_WRITE,
         /// UNSUPPORTED: 사슬 MSAA 를 못 함(GfxFeature::CHAIN_MULTISAMPLE 거짓 — 다중 표본 텍스처·표본 단위 셰이딩이 없거나 그 백엔드가 아직 안 함,
         /// spec-04q G9c). 엔진은 표본 수를 내리지 않습니다(윗단이 사슬 없이 G9a 꼴로 그림).
         CHAIN_MULTISAMPLE,
@@ -662,7 +679,7 @@ namespace yr {
         /// tick 이 아닌 스레드에서 금지 함수를 불렀다고 알립니다(YR_DEBUG_ALERT).
         void alertOffTickThread(const char* what);
 
-#if YR_GPU_PROFILE
+#if YR_GPU_DEBUG_NAMES
         /// 디버그 이름 칸(spec-29 GT): 63 바이트까지 복사(넘으면 자름 — UTF-8 글자 가운데서 자르지 않음), 널 끝.
         class DebugName {
         public:
@@ -678,9 +695,14 @@ namespace yr {
         struct GfxObject {
             uint32_t refs = 1;
             mutable bool staleLogged = false;   // 잃은 디바이스의 핸들을 묶었다고 이미 남겼음(detail::logStaleHandle — 객체마다 한 번, spec-62)
-#if YR_GPU_PROFILE
+#if YR_GPU_DEBUG_NAMES
             /// 자원 디버그 이름(spec-29 GT ③ — 핸들 setDebugName). 백엔드가 원래 핸들에 달고, 나중에 만드는 것(링 사본 등)에도 다시 닮.
             DebugName debugName;
+#endif
+#if YR_GPU_CAPTURE
+            /// 캡처가 자원을 가리키는 번호(spec-65 FC). 객체를 만들 때마다 +1 — 주소는 다시 쓰여 가릴 수 없음. 생성은 tick 전용.
+            static inline uint32_t lastCaptureSerial = 0;
+            uint32_t captureSerial = ++lastCaptureSerial;
 #endif
         };
 
@@ -698,12 +720,15 @@ namespace yr {
         public:
             /// 디버그 이름(spec-29 GT ③): 디버거 캡처(RenderDoc·PIX 등)에 이 이름으로 보이게 백엔드의 원래 핸들에 답니다(생성 뒤 앱이 부름 —
             /// 생성 옵션 칸·자동 이름은 없음). 측정 모듈이 있을 때만 닮(없거나 백엔드가 못 하면 Context::gpuDebugNames 가 까닭).
-            /// 63 바이트까지(넘으면 자름). tick 스레드에서. 빌드 스위치 YR_GPU_PROFILE 이 꺼지면 noop.
-#if YR_GPU_PROFILE
+            /// 프레임 캡처(spec-65 FC)의 자원 표에도 이 이름이 나옵니다. 63 바이트까지(넘으면 자름). tick 스레드에서.
+            /// 빌드 스위치 YR_GPU_PROFILE·YR_GPU_CAPTURE 가 모두 꺼지면 noop.
+#if YR_GPU_DEBUG_NAMES
             void setDebugName(StringView name) noexcept {
                 if(!this->get()) return;
                 this->get()->debugName.set(name);
+#   if YR_GPU_PROFILE
                 gfxDebugNameChanged(this->get());
+#   endif
             }
             const char* debugName() const noexcept { return this->get() ? this->get()->debugName.cStr() : ""; }
 #else

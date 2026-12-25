@@ -49,16 +49,6 @@ namespace yr {
         int64_t hostNow() { return (TimePoint::now() - Context::startTime).nanoseconds(); }
     }
 
-    void detail::DebugName::set(StringView name) noexcept {
-        size_t n = name.size();
-        if(n > sizeof(text) - 1) {
-            n = sizeof(text) - 1;
-            while(n > 0 && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;   // UTF-8 이어지는 바이트 앞에서 자르지 않음
-        }
-        if(n) std::memcpy(text, name.data(), n);
-        text[n] = 0;
-    }
-
     namespace detail {
         const GpuProfileHooks* gpuProfileHooks() noexcept {
             return gState.loaded ? &gState.hooks : nullptr;

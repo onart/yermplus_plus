@@ -1,6 +1,7 @@
 #include "yr_gputest.h"
 #include "yr_gputest_image.h"
 #include "yr_gputest_lock.h"
+#include "../../src/core/yr_gpu_capture.h"
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_gpu_profile.h"
@@ -84,6 +85,7 @@ namespace yr {
                 Array<uint32_t> frames{ 10 };
                 String out = ".";
                 String stagePack;   // --stage-pack: 블록보다 먼저 붙이는 파일 팩(장·머티리얼을 다시 빌드 없이 — spec-23 TR)
+                uint32_t gpuCapture = 0;   // --gpu-capture: 명령 목록을 잡을 프레임(0 = 안 잡음, spec-65 FC)
                 bool list = false;
                 String error;   // 비어 있지 않으면 인자 오류
             };
@@ -118,6 +120,7 @@ namespace yr {
             uint32_t written = 0;        // 쓴 이미지 수
             bool deviceWaiting = false;  // 장치 준비를 기다리는 중(WebGPU 는 어댑터·장치가 비동기로 옴)
             TimePoint deviceWaitStart;   // 장치를 기다리기 시작한 시각
+            bool captureArmed = false;   // --gpu-capture 를 걸었고 결과를 아직 안 봄
             bool harnessFailed = false;  // 종료 코드 1
             bool checkFailed = false;    // 종료 코드 2(검증 계층 오류 gfxValidationErrorCount 가 하나라도 났어도 2)
             bool finished = false;       // 블록·노드를 놓음(웹은 보내기를 기다리는 중일 수 있음)
@@ -133,6 +136,40 @@ namespace yr {
                 std::printf("[gputest] FAIL %s\n", what);
                 std::fflush(stdout);
                 harnessFailed = true;
+            }
+
+            // ---- --gpu-capture(spec-65 FC): 프레임 N 의 tick 전체(update 와 노드 실행)를 captureFrame 으로 잡음 ----
+            String capturePath() const { return args.out + "/" + captureName(); }
+            String captureName() const { return args.block + "_" + backendName() + "_f" + String::number(args.gpuCapture) + ".gpucapture.json"; }
+
+            /// 프레임 N 의 앞 tick 끝에서 겁니다(다음 tick 시작에 열림).
+            void armCapture(uint32_t nextFrame) {
+                if(!args.gpuCapture || nextFrame != args.gpuCapture) return;
+                const GfxReason r = GpuCapture::captureFrame(capturePath());
+                if(r != GfxReason::NONE) { fail(("--gpu-capture (reason " + String::number(uint32_t(r)) + ")").cStr()); }
+                else { captureArmed = true; }
+            }
+
+            /// 잡던 것이 다 끝났는가(끝났으면 결과를 한 번 봄). 웹은 가상 파일을 시험 서버로 보냄.
+            bool captureSettled() {
+                if(!captureArmed) return true;
+                GfxReason r = GfxReason::NONE;
+                if(!GpuCapture::isDone(&r)) return false;
+                captureArmed = false;
+                if(r != GfxReason::NONE) { fail(("--gpu-capture result (reason " + String::number(uint32_t(r)) + ")").cStr()); return true; }
+#ifdef __EMSCRIPTEN__
+                Array<uint8_t> bytes;
+                if(FILE* fp = std::fopen(capturePath().cStr(), "rb")) {
+                    std::fseek(fp, 0, SEEK_END);
+                    bytes.resize(size_t(std::ftell(fp)));
+                    std::fseek(fp, 0, SEEK_SET);
+                    const bool ok = std::fread(bytes.data(), 1, bytes.size(), fp) == bytes.size();
+                    std::fclose(fp);
+                    if(ok && emitFile(captureName(), bytes)) return true;
+                }
+                fail("--gpu-capture: cannot read the file back");
+#endif
+                return true;
             }
 
             void release() {
@@ -400,6 +437,7 @@ namespace yr {
                     }
                     if(!setup()) { finish(); return; }
                     frame = 1;
+                    armCapture(1);
                     return;
                 }
                 const uint32_t last = args.frames.back();
@@ -418,9 +456,10 @@ namespace yr {
                         if(depthTarget) { request(depthTarget, frame, true); }
                     }
                     ++frame;
+                    armCapture(frame);
                     return;
                 }
-                if(pending == 0 && !block->busy()) { finish(); return; }
+                if(pending == 0 && !block->busy() && captureSettled()) { finish(); return; }
                 // 화면 노드가 없어 vsync 도 없으므로 기다리는 tick 은 아주 빨리 돕니다. 한도는 프레임 수가 아니라 시각으로 둡니다.
                 const auto now = TimePoint::now();
                 if(frame == last + 1) { waitStart = now; }
@@ -466,6 +505,13 @@ namespace yr {
                 else if(s == "--block") { if(const char* v = need(i, "--block")) { a.block = v; } }
                 else if(s == "--out") { if(const char* v = need(i, "--out")) { a.out = v; } }
                 else if(s == "--stage-pack") { if(const char* v = need(i, "--stage-pack")) { a.stagePack = v; } }
+                else if(s == "--gpu-capture") {
+                    const char* v = need(i, "--gpu-capture");
+                    char* end = nullptr;
+                    const unsigned long n = v ? std::strtoul(v, &end, 10) : 0;
+                    if(v && (end == v || *end || n == 0 || n > 100000)) { a.error = String("bad --gpu-capture ") + v; }
+                    else if(v) { a.gpuCapture = uint32_t(n); }
+                }
                 else if(s == "--size") {
                     const char* v = need(i, "--size");
                     unsigned w = 0, h = 0;
@@ -494,6 +540,7 @@ namespace yr {
                 else { a.error = "unknown argument: " + s; }
             }
             if(a.error.empty() && !a.list && a.block.empty()) { a.error = "--block <name> or --list is required"; }
+            if(a.error.empty() && !a.frames.empty() && a.gpuCapture > a.frames.back()) { a.error = "--gpu-capture is after the last --frames"; }
             // 오류에서 멈췄어도 --out 은 마저 찾습니다: android 는 종료 코드를 out 의 gputest_exit.txt 로만 알리는데, entry_mobile 이 --out 을
             // 인자 끝에 붙이므로 앞 인자가 틀리면 out 이 기본값(.)으로 남아 스크립트가 타임아웃까지 기다렸습니다.
             if(!a.error.empty()) {

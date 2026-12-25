@@ -715,6 +715,39 @@ elseif(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
     endforeach()
 endif()
 
+# 프레임 캡처 모듈(spec-65 FC): win DLL 하나(실행 파일 옆 — 같은 출력 폴더), 웹은 백엔드마다 정적 연결. 백엔드를 모르므로 소스는 하나이고,
+# 엔진에 링크하지 않아 DLL 은 쓰는 엔진 소스(JSON·배열)를 함께 짓습니다. android 는 FC3.
+if(NOT YERM_GPU_CAPTURE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "windows")
+    add_library(yr_gpucapture SHARED
+        ${CMAKE_CURRENT_LIST_DIR}/gpucapture/yr_gpucapture.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_capture_abi.h
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_json.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_string.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_array.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_hash_map.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_log.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/core/yr_published.cpp)
+    target_link_libraries(yr_gpucapture PRIVATE yr_common)
+    set_target_properties(yr_gpucapture PROPERTIES FOLDER "engine")
+    foreach(b ${YR_BACKENDS})
+        if(TARGET yr_gfx_${b})
+            add_dependencies(yr_gfx_${b} yr_gpucapture)
+        endif()
+    endforeach()
+elseif(NOT YERM_GPU_CAPTURE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
+    foreach(b webgl webgpu)
+        if(NOT TARGET yr_gfx_${b})
+            continue()
+        endif()
+        add_library(yr_gpucapture_${b} STATIC
+            ${CMAKE_CURRENT_LIST_DIR}/gpucapture/yr_gpucapture.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_capture_abi.h)
+        target_link_libraries(yr_gpucapture_${b} PRIVATE yr_common)
+        set_target_properties(yr_gpucapture_${b} PROPERTIES FOLDER "engine")
+        target_link_libraries(yr_gfx_${b} PUBLIC yr_gpucapture_${b})
+    endforeach()
+endif()
+
 # 샘플·저작도구는 엔진을 최상위로 지을 때만(spec-50 SM 축 2 — 서브모듈 꼴은 YERM_ENGINE_TARGETS OFF)
 if(NOT YERM_ENGINE_TARGETS)
     return()

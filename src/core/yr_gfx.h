@@ -288,8 +288,8 @@ namespace yr {
 
         /// 디버그 이름(spec-29 GT). GPU 측정이 노드를 이 이름으로 묶고(안 주면 종류 자리표 "pass"·"present" 등), 측정 모듈이 있으면
         /// 디버거 캡처의 패스 표시에도 씁니다(③). 63 바이트까지 복사합니다(넘으면 자름 — UTF-8 글자 가운데서 자르지 않음). 빌드 스위치
-        /// YR_GPU_PROFILE 이 꺼지면 저장하지 않습니다.
-#if YR_GPU_PROFILE
+        /// YR_GPU_PROFILE·YR_GPU_CAPTURE(프레임 캡처의 노드 이름, spec-65 FC)가 모두 꺼지면 저장하지 않습니다.
+#if YR_GPU_DEBUG_NAMES
         void setDebugName(StringView name) noexcept { debugName_.set(name); }
         const char* debugName() const noexcept { return debugName_.cStr(); }
 #else
@@ -310,7 +310,7 @@ namespace yr {
 
         void* data{};   // 백엔드 소유
         bool parallel = false;
-#if YR_GPU_PROFILE
+#if YR_GPU_DEBUG_NAMES
         detail::DebugName debugName_;
 #endif
 
