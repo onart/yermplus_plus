@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/rtmask	platform=win	config=Debug
 # size=960x360	frames=6,7,8,9,10	tol=0.001	depth_tol=0
-# allow=0	suite=85601f1ef9ea	own=2745a586d678	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:16:53	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=85601f1ef9ea	own=2745a586d678	tree=6edfa58e3470f402ed1925ce7903d2483332e201
+# commit=cce50fc58d3568da6395334d0f20927a374df287	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-25T10:34:37	build_s=msvc_vulkan:76	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rtmask_vulkan_f10	pass	0,0	1243,1434	0	same	777f43b3e22be8ae	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-vulkan	rtmask_vulkan_f6	pass	0,0	1243,1434	0	same	e5697218cacb916e	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-vulkan	rtmask_vulkan_f7	pass	0,0	1243,1434	0	same	4443bc7e0b97179a	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-vulkan	rtmask_vulkan_f8	pass	0,0	1243,1434	0	same	9a9d135995ac53f4	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-vulkan	rtmask_vulkan_f9	pass	0,0	1243,1434	0	same	283773663eb5fcb0	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	rtmask_vulkan_f10	pass	0,0	1373,1326	0	same	777f43b3e22be8ae	ref	-	-	same	6edfa58e3470	cce50fc58d35	2026-12-25
+vulkan	rtmask_vulkan_f6	pass	0,0	1373,1326	0	same	e5697218cacb916e	ref	-	-	same	6edfa58e3470	cce50fc58d35	2026-12-25
+vulkan	rtmask_vulkan_f7	pass	0,0	1373,1326	0	same	4443bc7e0b97179a	ref	-	-	same	6edfa58e3470	cce50fc58d35	2026-12-25
+vulkan	rtmask_vulkan_f8	pass	0,0	1373,1326	0	same	9a9d135995ac53f4	ref	-	-	same	6edfa58e3470	cce50fc58d35	2026-12-25
+vulkan	rtmask_vulkan_f9	pass	0,0	1373,1326	0	same	283773663eb5fcb0	ref	-	-	same	6edfa58e3470	cce50fc58d35	2026-12-25
 d3d11	rtmask_d3d11_f10	pass	0,0	966,947	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	787127c24bd2	1a1305c86fcd+	2026-12-10
 d3d11	rtmask_d3d11_f6	pass	0,0	966,947	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	787127c24bd2	1a1305c86fcd+	2026-12-10
 d3d11	rtmask_d3d11_f7	pass	0,0	966,947	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	787127c24bd2	1a1305c86fcd+	2026-12-10

@@ -1,5 +1,5 @@
-# testrec=1	test=tool/app_repo	platform=win	suite=84ea96eaabca
-# own=3f55fe5dc0d9	tree=916badc8915f927e1af25033f657943935235a7b	commit=34785fc6501eb6005de4c7a4580553f6e0507591	dirty=0
-# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-12-24T21:36:11	mut=-
+# testrec=1	test=tool/app_repo	platform=win	suite=f99449293762
+# own=c2f043b188cb	tree=6edfa58e3470f402ed1925ce7903d2483332e201	commit=cce50fc58d3568da6395334d0f20927a374df287	dirty=0
+# device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088	date=2026-12-25T10:42:28	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	16643	916badc8915f	34785fc6501e	2026-12-24
+pass	0	86868	6edfa58e3470	cce50fc58d35	2026-12-25

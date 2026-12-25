@@ -1,11 +1,11 @@
-# testrec_cov=1	test=unit/export	tree=916badc8915f927e1af25033f657943935235a7b	commit=34785fc6501eb6005de4c7a4580553f6e0507591
+# testrec_cov=1	test=unit/export	tree=6edfa58e3470f402ed1925ce7903d2483332e201	commit=cce50fc58d3568da6395334d0f20927a374df287
 # files=49
 path	kind	blob	hit	funcs
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
 src/core/yr_asset_manager.h	whole	c401d7f211dd153d102feee044576882b4c42a86	-	-
 src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
-src/core/yr_engine_dll.h	whole	2249f8cea67311e0e306309bf4884e6d6f1b9f87	-	-
+src/core/yr_engine_dll.h	whole	720f6ab271bc5df3ac9c3a2be6dcbb17dbfceb5a	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
 src/core/yr_generic_update.h	whole	d30a9486564149dfd07505df59d3c56f96953e12	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
@@ -49,4 +49,4 @@ tool/ouroboros/yr_tool_export.cpp	whole	8df2cb10a004ee726ecd75d4660428de87677659
 tool/ouroboros/yr_tool_export.h	whole	126e168c6c7faade6a11613dffd3615959b70922	-	-
 tool/ouroboros/yr_tool_game.h	whole	55142efb6f2ef9600976f07018a3084be3d27fe6	-	-
 tool/ouroboros/yr_tool_project.cpp	whole	3de9147a4738043e076a4c51d09682fe21df7062	-	-
-tool/ouroboros/yr_tool_project.h	whole	bbb53c03556b6d11a9a1251d2db7ed30e3bdd82c	-	-
+tool/ouroboros/yr_tool_project.h	whole	de448960ef5827adb979ca1e96c599a4c0339725	-	-
