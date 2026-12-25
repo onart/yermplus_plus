@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """모듈별 코드 색인(spec-64 IX). 모듈 = STRUCTURE.txt 의 노드.
 
-  python scripts/codeindex.py names [경로...] [--build <폴더>] [--jobs N]
+  python scripts/codeindex.py names [경로...|--staged] [--build <폴더>] [--jobs N]
   python scripts/codeindex.py diff [범위] [--build <폴더>] [--jobs N] [--no-names]
 
 names  이름 규칙 검사. 경로(파일·폴더)를 안 주면 src tool tools samples 모두.
@@ -13,13 +13,16 @@ names  이름 규칙 검사. 경로(파일·폴더)를 안 주면 src tool tools
   (소스 경로만 이 저장소로 바꿔 읽고, 만들어진 헤더는 그 빌드의 것을 씀).
   그 빌드가 컴파일하지 않는 코드(android·web·linux 갈래, 따로 짓는 tools)는 볼 수 없어 「안 봄」으로 알립니다.
   종료 코드: 어긋남 없음 0, 있음 1, 못 돌림 2. 「안 봄」은 종료 코드를 바꾸지 않습니다.
+  --staged  커밋에 올린 줄만(pre-commit 훅, 지금은 경고만이라 훅이 종료 코드를 안 봄). 빌드가 없으면 파일 이름·가드·매크로만 보고,
+            STAGED_LIMIT 초를 넘은 번역 단위는 그만두고 알립니다.
 
 diff  커밋 범위에서 바뀐 것을 노드별로 묶은 리뷰 초벌(기계가 만든 것만 — 옳고 그름의 판단은 없음).
   범위는 A..B(커밋 둘), A(그 커밋 → 지금 작업본), 안 주면 main 과 갈라진 곳 → 지금 작업본.
-  build/codeindex/diff/ 에 index.md(차례·개수) · NN-<노드>.md · data.json 을 쓰고 index 를 찍습니다. 바탕 노드가 앞입니다.
+  build/codeindex/diff/ 에 index.md(차례·개수) · NN-<노드>.md · data.json · index.html(같은 자료의 화면, 틀은 codeindex.html)을 쓰고 index 를 찍습니다. 바탕 노드가 앞입니다.
   노드마다: 바뀐 공개 선언(헤더) · 바뀐 심볼 · 이름 어긋남(바뀐 줄만) · 기대는 노드 · 붙은 시험과 마지막 기록 · 조각 원문.
   - 심볼 범위는 clangd 가 옛 판과 새 판을 따로 읽어 정함. 조각은 감싼 심볼의 노드(STRUCTURE.txt sym)로, 없으면 그 파일의 나머지 주인에게 감.
   - 옛 판도 헤더는 지금 작업본의 것으로 읽음. 다른 플랫폼 갈래(#if)로 꺼진 코드의 심볼은 안 보여 「심볼 밖」이 됨.
+  - 화면은 조각 안의 필드에 밑줄을 긋고, 선언이 이 저장소에 있는 이름에는 그 선언을 띄움(clangd 가 따라간 것).
   - 옮김은 한 심볼이 한 파일에서 빠지고 다른 파일에 같은 이름으로 더해진 것(내용은 안 견줌).
   - externals·tests/results 는 파일 수만 적음.
   종료 코드: 만들었으면 0, 못 돌림 2.
@@ -34,6 +37,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testrec  # noqa: E402
@@ -46,6 +51,7 @@ MACRO_OK = re.compile(r'(CGLTF|GLFW|GL|STBI?|VK|VMA)_\w+|NOMINMAX|WIN32_LEAN_AND
                       r'|LOG[A-Z]+|(WINDOWS|LINUX|ANDROID|WEB)_ONLY')
 WARN_RE = re.compile(r"^(.+?):(\d+):\d+: warning: invalid case style for (.+?) '(.+)' \[")
 ERROR_RE = re.compile(r'^(?:(.+?):\d+:\d+: )?error: (.+)$', re.M)
+STAGED_LIMIT = 30   # names --staged 가 clang 을 기다리는 상한(초)
 MEMBER_PROBE = 'zzq'   # 비공개·보호 멤버를 모두 경고로 받으려고 붙이는, 아무도 안 쓰는 접두어
 MEMBER_RE = re.compile(r'[a-z][A-Za-z0-9]*_?|[A-Z]|_[1-4][1-4]|_p[1-3]')   # .clang-tidy 의 Member 규칙과 같게
 
@@ -162,8 +168,12 @@ class Build:
         return todo, sorted(set(files) - seen)
 
 
-def symbol_names(files, build, tidy, jobs):
-    """→ (어긋남 [(파일, 줄, 글)], 안 본 파일, 다 읽지 못한 단위 {파일: 까닭})."""
+def symbol_names(files, build, tidy, jobs, limit=None):
+    """→ (어긋남 [(파일, 줄, 글)], 안 본 파일, 다 읽지 못한 단위 {파일: 까닭}). limit 초를 넘은 단위는 그만둠."""
+    end = time.monotonic() + limit if limit else None
+
+    def left():
+        return max(0.1, end - time.monotonic()) if end else None
     todo, unseen = build.pick(files)
     db = os.path.join(ROOT, 'build', 'codeindex')
     os.makedirs(db, exist_ok=True)
@@ -176,8 +186,11 @@ def symbol_names(files, build, tidy, jobs):
         f.write(config + '\n')
 
     def run(u):
-        p = subprocess.run([tidy, '-p', db, '--quiet', '--config-file=' + config_file, os.path.join(ROOT, u)], capture_output=True, text=True,
-                           encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
+        try:
+            p = subprocess.run([tidy, '-p', db, '--quiet', '--config-file=' + config_file, os.path.join(ROOT, u)], capture_output=True, text=True, timeout=left(),
+                               encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
+        except subprocess.TimeoutExpired:
+            return u, '', 'error: 시간 상한 %d초를 넘김' % limit, 1
         return u, p.stdout, p.stderr, p.returncode
     want, found, broken = set(files), set(), {}
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
@@ -200,7 +213,7 @@ def symbol_names(files, build, tidy, jobs):
         else:
             bad.append((f, line, '%s %s' % (kind, name)))
     mixed = {f: open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read() for f, (plain, under) in members.items() if plain and under}
-    for f, syms in (Clangd(build, jobs).symbols(mixed) if mixed else {}).items():
+    for f, syms in (Clangd(build, jobs).symbols(mixed, left() or 120) if mixed else {}).items():
         classes = collections.defaultdict(lambda: ([], []))   # 클래스 → (끝 _ 없음, 있음 — 같은 이름의 함수가 있어 뗄 수 없는 것은 뺌)
         funcs = {s.name for s in syms if s.kind in (6, 9, 12)}
         for k, few in enumerate(members[f]):
@@ -236,7 +249,47 @@ def file_names(files):
     return bad
 
 
+def staged_lines():
+    """커밋에 올린 우리 코드 → ({파일: 더하거나 바꾼 줄들}, 작업본이 올린 것과 달라 못 보는 파일)."""
+    names = testrec.git('diff', '--cached', '--name-only', '--diff-filter=ACMR', '--', *CODE_DIRS).splitlines()
+    differ = set(testrec.git('diff', '--name-only', '--', *CODE_DIRS).splitlines())
+    names = [f for f in names if f.endswith(CODE_EXT)]
+    lines = {}
+    for f in names:
+        if f not in differ:
+            block = testrec.git('diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--', f)
+            lines[f] = {x for _, _, news in block_hunks(block) for x in news}
+    return lines, [f for f in names if f in differ]
+
+
+def cmd_names_staged(a):
+    lines, differ = staged_lines()
+    files, notes = sorted(lines), ['올린 것과 작업본이 달라 안 봄: ' + ' '.join(differ)] if differ else []
+    if not files and not notes:
+        return 0
+    bad = file_names(files)
+    tidy = clang_tool('clang-tidy')
+    try:
+        if not tidy:
+            raise RuntimeError('clang-tidy 없음')
+        if files:
+            syms, unseen, broken = symbol_names(files, Build(a.build), tidy, a.jobs, STAGED_LIMIT)
+            bad += syms
+            notes += ['그 빌드가 컴파일하지 않아 안 봄: ' + ' '.join(unseen)] if unseen else []
+            notes += ['다 읽지 못함: %s — %s' % x for x in sorted(broken.items())]
+    except RuntimeError as e:
+        notes.append('심볼 이름은 안 봄: %s' % e)
+    bad = [x for x in sorted(set(bad)) if x[1] in lines[x[0]]]
+    for f, line, what in bad:
+        print('[names] 경고: %s:%d  %s' % (f, line, what))
+    for x in notes:
+        print('[names] ' + x)
+    return 1 if bad else 0
+
+
 def cmd_names(a):
+    if a.staged:
+        return cmd_names_staged(a)
     files = code_files(a.paths)
     bad = file_names(files)
     tidy = clang_tool('clang-tidy')
@@ -319,15 +372,18 @@ class Clangd:
         build.write_db(db, build.units)
         self.proc = subprocess.Popen([exe, '--compile-commands-dir=' + db, '--background-index=false', '--log=error', '--limit-results=0', '-j=%d' % jobs],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.lock = threading.Lock()   # 묻는 쪽(ask)과 선언을 묻는 쪽(read_marks)이 함께 보냄
         self.send(id=0, method='initialize', params={'processId': None, 'rootUri': None, 'capabilities': {
-            'textDocument': {'documentSymbol': {'hierarchicalDocumentSymbolSupport': True, 'symbolKind': {'valueSet': list(range(1, 27))}}}}})
-        self.read()
+            'textDocument': {'documentSymbol': {'hierarchicalDocumentSymbolSupport': True, 'symbolKind': {'valueSet': list(range(1, 27))}},
+                             'semanticTokens': {'requests': {'full': True}, 'tokenTypes': [], 'tokenModifiers': [], 'formats': ['relative']}}}})
+        self.legend = self.read()['result']['capabilities']['semanticTokensProvider']['legend']
         self.send(method='initialized', params={})
 
     def send(self, **o):
         data = json.dumps(dict(jsonrpc='2.0', **o)).encode('utf-8')
-        self.proc.stdin.write(b'Content-Length: %d\r\n\r\n' % len(data) + data)
-        self.proc.stdin.flush()
+        with self.lock:
+            self.proc.stdin.write(b'Content-Length: %d\r\n\r\n' % len(data) + data)
+            self.proc.stdin.flush()
 
     def read(self):
         size = 0
@@ -360,11 +416,71 @@ class Clangd:
             self.proc.kill()
         return out
 
-    def ask(self, files, texts):
+    def marks(self, texts, lines, limit=120):
+        """{파일: 내용}, {파일: 볼 줄들} → ({파일: [Symbol]}, {파일: {줄: [(칸, 길이, 필드인가, (선언 파일, 줄)|None)]}}). 한 번만 부름."""
+        timer = threading.Timer(limit, self.proc.kill)
+        timer.daemon = True
+        timer.start()
+        files, syms, out, asked = sorted(texts), {}, {f: {} for f in texts}, {}
+        threading.Thread(target=self.ask, args=(files, texts, True), daemon=True).start()
+        left = 2 * len(files)
+        try:
+            while left:
+                m = self.read()
+                if not m.get('id') or 'method' in m:
+                    continue
+                left -= 1
+                if m['id'] in asked:
+                    f, line, col, size, field = asked[m['id']]
+                    at = next((x for x in m.get('result') or []), None)
+                    path = at and self.inside(at['uri'])
+                    if field or path:
+                        out[f].setdefault(line, []).append((col, size, field, (path, at['range']['start']['line'] + 1) if path else None))
+                    continue
+                f = files[(m['id'] - 1) % len(files)]
+                if 'error' in m:
+                    raise RuntimeError('clangd: %s — %s' % (f, m['error'].get('message')))
+                if m['id'] <= len(files):
+                    syms[f] = self.flatten(m['result'] or [], None, texts[f].split('\n'))
+                    continue
+                for line, col, size, field in self.tokens(m['result']['data']):
+                    if line in lines.get(f, ()):
+                        n = 2 * len(files) + len(asked) + 1
+                        asked[n] = (f, line, col, size, field)
+                        left += 1
+                        self.send(id=n, method='textDocument/declaration', params={
+                            'textDocument': {'uri': 'file:///' + slash(os.path.join(ROOT, f))}, 'position': {'line': line - 1, 'character': col}})
+        finally:
+            timer.cancel()
+            self.proc.kill()
+        return syms, out
+
+    def tokens(self, data):
+        """semanticTokens 의 수열 → (줄, 칸, 길이, 필드인가). 지역 이름·인자와 이름이 아닌 것은 뺌."""
+        types, mods = self.legend['tokenTypes'], self.legend['tokenModifiers']
+        line = col = 0
+        for i in range(0, len(data), 5):
+            down, right, size, kind, bits = data[i:i + 5]
+            line, col = line + down, right if down else col + right
+            kind = types[kind]
+            local = 'functionScope' in mods and bits >> mods.index('functionScope') & 1
+            if not local and kind in ('property', 'method', 'function', 'variable', 'class', 'enum', 'enumMember', 'type', 'macro'):
+                yield line + 1, col, size, kind == 'property'
+
+    def inside(self, uri):
+        """clangd 가 준 자리 → 저장소 기준 경로(우리 코드가 아니면 None)."""
+        p = slash(urllib.parse.unquote(uri)).replace('file:///', '')
+        home = slash(ROOT) + '/'
+        p = p[len(home):] if p.lower().startswith(home.lower()) else ''
+        return p if p.startswith(CODE_DIRS + ('tests',)) else None
+
+    def ask(self, files, texts, marks=False):
         for i, f in enumerate(files, 1):
             uri = 'file:///' + slash(os.path.join(ROOT, f))
             self.send(method='textDocument/didOpen', params={'textDocument': {'uri': uri, 'version': 1, 'languageId': 'cpp', 'text': texts[f]}})
             self.send(id=i, method='textDocument/documentSymbol', params={'textDocument': {'uri': uri}})
+            if marks:
+                self.send(id=len(files) + i, method='textDocument/semanticTokens/full', params={'textDocument': {'uri': uri}})
 
     def flatten(self, nodes, parent, lines):
         out = []
@@ -447,6 +563,18 @@ def block_hunks(block):
     return [('\n'.join(t), o, n) for t, o, n in out]
 
 
+def hunk_rows(text):
+    """조각의 줄마다 (옛 판인가, 그 판의 줄 번호). 뺀 줄만 옛 판. 첫 줄(@@)은 None."""
+    m = HUNK_RE.match(text)
+    a, b, out = int(m.group(1)), int(m.group(2)), [None]
+    for row in text.split('\n')[1:]:
+        c = row[:1]
+        out.append(None if c == '\\' else (True, a) if c == '-' else (False, b))
+        a += c in ' -'
+        b += c in ' +'
+    return out
+
+
 def innermost(symbols, line):
     """줄을 감싼 심볼들, 안쪽부터."""
     return sorted((s for s in symbols if s.start <= line <= s.end), key=lambda s: s.end - s.start)
@@ -520,7 +648,7 @@ def last_record(test, rng):
 
 
 def collect(rng, a):
-    """범위 → {노드: {...}}(data.json 의 nodes)와 알림 글들."""
+    """범위 → {노드: {...}}(data.json 의 nodes), 조각이 가리키는 선언 [파일, 줄, 글], 알림 글들."""
     notes, owners = [], Owners(rng)
     build = Build(a.build)
     code = [(st, old, new) for st, old, new in rng.files if new.endswith(CODE_EXT) and new.startswith(CODE_DIRS + ('tests',))]
@@ -530,7 +658,39 @@ def collect(rng, a):
             texts['old'][old] = rng.show('old', old)
         if st != 'D':
             texts['new'][new] = rng.show('new', new)
-    symbols = {side: Clangd(build, a.jobs).symbols(t) if t else {} for side, t in texts.items()}
+    all_hunks = rng.hunks()
+    lines = {'old': collections.defaultdict(set), 'new': collections.defaultdict(set)}
+    for st, old, new in code:
+        for text, _, _ in all_hunks[new]:
+            for was, line in filter(None, hunk_rows(text)):
+                lines['old' if was else 'new'][old if was else new].add(line)
+    def look(side):
+        return Clangd(build, max(1, a.jobs // 2)).marks(texts[side], lines[side]) if texts[side] else ({}, {})
+    with concurrent.futures.ThreadPoolExecutor(2) as ex:
+        seen = dict(zip(('old', 'new'), ex.map(look, ('old', 'new'))))
+    symbols = {side: x[0] for side, x in seen.items()}
+    decls, bodies = {}, {}   # (파일, 줄, 글) → 번호, (판, 파일) → 줄들
+
+    def decl(side, f, to, name):
+        """선언의 번호. clangd 는 물은 파일만 준 내용으로, 포함한 헤더는 디스크의 것으로 읽음. 그 줄에 이름이 없으면(auto 등) -1."""
+        where = (side, to[0]) if to[0] == f else ('disk', to[0])
+        if where not in bodies:
+            bodies[where] = (texts[side][f] if to[0] == f else open(os.path.join(ROOT, to[0]), encoding='utf-8', errors='replace').read()).split('\n')
+        body = bodies[where]
+        text = body[to[1] - 1].strip() if to[1] <= len(body) else ''
+        return decls.setdefault((*to, text), len(decls)) if re.search(r'\b%s\b' % re.escape(name.strip('~')), text) else -1
+
+    def marks(text, old, new):
+        """조각 → [줄 차례, 칸, 길이, 필드 1|0, 선언 번호|-1]. 선언이 바로 그 줄이면 -1."""
+        out = []
+        for i, (row, at) in enumerate(zip(text.split('\n'), hunk_rows(text))):
+            if at:
+                side, f = ('old', old) if at[0] else ('new', new)
+                for col, size, field, to in sorted(seen[side][1].get(f, {}).get(at[1], ()), key=lambda x: x[0]):
+                    n = decl(side, f, to, row[1:][col:col + size]) if to and to != (f, at[1]) else -1
+                    if field or n >= 0:
+                        out.append([i, col, size, int(field), n])
+        return out
 
     names = {}   # 파일 → [(줄, 글)]
     mine = [new for st, _, new in code if st != 'D' and new.startswith(CODE_DIRS)]
@@ -553,7 +713,6 @@ def collect(rng, a):
 
     def node(k):
         return nodes.setdefault(k, {'files': {}, 'public': [], 'symbols': [], 'names': [], 'hunks': []})
-    all_hunks = rng.hunks()
     for st, old, new in rng.files:
         if new not in all_hunks:
             k = '(시험 기록)' if new.startswith('tests/results/') else sorted(owners.of(new, []))[0]
@@ -577,16 +736,17 @@ def collect(rng, a):
                             solid.add(k)
             if solid:   # 다른 노드의 심볼에 붙은 주석·빈 줄·전처리 줄만으로는 노드를 만들지 않음
                 where = {k: at for k, at in where.items() if k in solid}
+            found = marks(text, old, new) if new.endswith(CODE_EXT) else []
             for k, at in where.items():
                 node(k)['files'][new] = st
-                node(k)['hunks'].append({'file': new, 'at': at, 'text': text, 'also': sorted(set(where) - {k})})
+                node(k)['hunks'].append({'file': new, 'at': at, 'text': text, 'also': sorted(set(where) - {k}), 'marks': found})
         for kind, s, was in symbol_changes(before, after, [x for h in hunks for x in h[1]], [x for h in hunks for x in h[2]]):
             changes.append((new, before if kind == '뺌' else after, kind, s, was))
         new_lines = {x for h in hunks for x in h[2]}
         for line, what in names.get(new, ()):
             if line in new_lines:
                 for k in owners.of(new, innermost(after, line)):
-                    node(k)['names'].append('%s:%d  %s' % (new, line, what))
+                    node(k)['names'].append([new, line, what])
 
     # 옮김: 한 파일에서 빠지고 다른 파일에 더해진 같은 이름(이름이 하나씩일 때만)
     added, gone = collections.defaultdict(list), collections.defaultdict(list)
@@ -600,11 +760,11 @@ def collect(rng, a):
     for f, syms, kind, s, was in changes:
         kind = moved.get(id(s), kind)
         for k in owners.of(f, innermost(syms, s.line)):
-            node(k)['symbols'].append('%s  %s  (%s:%d)' % (kind, s.what, f, s.line))
+            node(k)['symbols'].append([kind, s.what, f, s.line])
             if f.endswith('.h') and s.access != 'private' and kind != '바꿈':
                 tag = '' if s.access == 'public' else ' [protected]'
                 node(k)['public'].append('%s%s  %s' % (kind, tag, '%s  →  %s' % (was.head, s.head) if was else s.head or s.what))
-    return nodes, notes, owners.nodes
+    return nodes, [list(x) for x in decls], notes, owners.nodes
 
 
 def order(nodes, structure):
@@ -612,18 +772,27 @@ def order(nodes, structure):
     return sorted(nodes, key=lambda k: (k not in structure, len(testrec.closure(structure, k)) if k in structure else 0, k))
 
 
-def node_text(k, n, structure, suite, rng):
+def node_info(k, structure, suite, rng):
+    """노드의 설명·장부·기대는 노드·시험(노드가 아닌 묶음은 빈 것)."""
+    if k not in structure:
+        return {}
+    s = structure[k]
+    return {'what': s.what, 'work': list(s.work), 'users': sorted(x for x, y in structure.items() if k in y.needs),
+            'far': sum(1 for x in structure if x != k and k in testrec.closure(structure, x)),
+            'tests': [[t, last_record(suite[t], rng) if t in suite else 'suite 에 없음'] for t in s.tests]}
+
+
+def node_text(k, n, rng):
     out = ['# %s' % k]
-    if k in structure:
-        s = structure[k]
-        users = sorted(x for x, y in structure.items() if k in y.needs)
-        far = sum(1 for x in structure if x != k and k in testrec.closure(structure, x))
-        out += ['', s.what, '', '- 범위: %s' % rng.title, '- 장부: %s' % ' '.join(s.work), '- 이 노드에 기대는 노드: 바로 %d(%s), 사슬까지 %d' % (len(users), ' '.join(users) or '-', far)]
-        out += ['- 시험 %s: %s' % (t, last_record(suite[t], rng) if t in suite else 'suite 에 없음') for t in s.tests] or ['- 시험: 직접 붙은 것 없음']
+    if 'what' in n:
+        out += ['', n['what'], '', '- 범위: %s' % rng.title, '- 장부: %s' % ' '.join(n['work']),
+                '- 이 노드에 기대는 노드: 바로 %d(%s), 사슬까지 %d' % (len(n['users']), ' '.join(n['users']) or '-', n['far'])]
+        out += ['- 시험 %s: %s' % tuple(t) for t in n['tests']] or ['- 시험: 직접 붙은 것 없음']
     out += ['', '## 파일 %d' % len(n['files']), ''] + ['- %s %s' % (st, f) for f, st in sorted(n['files'].items())][:200]
-    for title, key in (('바뀐 공개 선언', 'public'), ('바뀐 심볼', 'symbols'), ('이름 어긋남(바뀐 줄)', 'names')):
-        if n[key]:
-            out += ['', '## %s %d' % (title, len(n[key])), ''] + ['- ' + x.replace('  (', ' (') for x in n[key]]
+    for title, rows in (('바뀐 공개 선언', n['public']), ('바뀐 심볼', ['%s  %s (%s:%d)' % tuple(x) for x in n['symbols']]),
+                        ('이름 어긋남(바뀐 줄)', ['%s:%d  %s' % tuple(x) for x in n['names']])):
+        if rows:
+            out += ['', '## %s %d' % (title, len(rows)), ''] + ['- ' + x for x in rows]
     if n['hunks']:
         out += ['', '## 조각 %d' % len(n['hunks'])]
         for h in n['hunks']:
@@ -635,7 +804,7 @@ def node_text(k, n, structure, suite, rng):
 
 def cmd_diff(a):
     rng = Range(a.range)
-    nodes, notes, structure = collect(rng, a)
+    nodes, decls, notes, structure = collect(rng, a)
     if rng.new is None:
         fresh = testrec.git('ls-files', '--others', '--exclude-standard').splitlines()
         if fresh:
@@ -644,23 +813,30 @@ def cmd_diff(a):
     out = os.path.join(ROOT, 'build', 'codeindex', 'diff')
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):   # 지난 실행이 쓴 것
-        if f in ('index.md', 'data.json') or re.fullmatch(r'\d\d+-.+\.md', f):
+        if f in ('index.md', 'index.html', 'data.json') or re.fullmatch(r'\d\d+-.+\.md', f):
             os.remove(os.path.join(out, f))
-    index = ['# %s' % rng.title, '', '커밋 %s · 파일 %d · 노드 %d' % (testrec.git('rev-list', '--count', '%s..%s' % (rng.old, rng.new or 'HEAD')).strip(), len(rng.files), len(nodes)), '',
+    for k, n in nodes.items():
+        n.update(node_info(k, structure, suite, rng))
+    commits = testrec.git('rev-list', '--count', '%s..%s' % (rng.old, rng.new or 'HEAD')).strip()
+    index = ['# %s' % rng.title, '', '커밋 %s · 파일 %d · 노드 %d' % (commits, len(rng.files), len(nodes)), '',
              '| 묶음 | 파일 | 공개 선언 | 심볼 | 이름 어긋남 | 조각 | 기대는 노드(바로) |', '|---|---:|---:|---:|---:|---:|---:|']
     seq = order(nodes, structure)
     for i, k in enumerate(seq, 1):
         n = nodes[k]
         name = '%02d-%s.md' % (i, k.strip('()').replace(' ', '_'))
         with open(os.path.join(out, name), 'w', encoding='utf-8', newline='\n') as f:
-            f.write(node_text(k, n, structure, suite, rng))
+            f.write(node_text(k, n, rng))
         index.append('| [%s](%s) | %d | %d | %d | %d | %d | %s |' % (k, name, len(n['files']), len(n['public']), len(n['symbols']), len(n['names']), len(n['hunks']),
-                                                                     sum(1 for y in structure.values() if k in y.needs) if k in structure else '-'))
+                                                                     len(n['users']) if 'users' in n else '-'))
     index += [''] + ['- ' + x for x in notes] if notes else []
     with open(os.path.join(out, 'index.md'), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(index) + '\n')
+    data = {'range': rng.title, 'root': slash(ROOT), 'commits': commits, 'files': len(rng.files), 'notes': notes, 'order': seq, 'nodes': nodes, 'decls': decls}
     with open(os.path.join(out, 'data.json'), 'w', encoding='utf-8', newline='\n') as f:
-        json.dump({'range': rng.title, 'notes': notes, 'order': seq, 'nodes': nodes}, f, ensure_ascii=False, indent=1)
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    page = open(os.path.join(ROOT, 'scripts', 'codeindex.html'), encoding='utf-8').read()
+    with open(os.path.join(out, 'index.html'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(page.replace('__DATA__', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')))
     print('\n'.join(index))
     print('\n%s' % slash(os.path.relpath(out, ROOT)))
     return 0
@@ -673,6 +849,7 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     n = sub.add_parser('names', help='이름 규칙 검사')
     n.add_argument('paths', nargs='*')
+    n.add_argument('--staged', action='store_true', help='커밋에 올린 줄만(pre-commit 훅)')
     d = sub.add_parser('diff', help='커밋 범위를 노드별로 묶은 리뷰 초벌')
     d.add_argument('range', nargs='?')
     d.add_argument('--no-names', action='store_true', help='이름 검사를 건너뜀')

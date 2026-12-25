@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>코드 리뷰 초벌</title>
+<!-- codeindex.py diff 의 화면 틀(spec-64 IX4). 자료는 아래 D 한 자리에 들어옴 -->
+<style>
+:root{--bg:#f3f4f1;--panel:#fff;--fg:#1c2421;--muted:#5e6b66;--line:#d3d9d5;--hl:#0f6e66;--sel:#dcebe7;--add:#e2f3e6;--del:#fae5e3;--bad:#a63a2c;
+ --sans:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;--mono:Consolas,ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#141917;--panel:#1d2421;--fg:#e4ebe7;--muted:#9aa8a2;--line:#36413d;--hl:#5cc6b9;--sel:#23413c;--add:#1b3826;--del:#442523;--bad:#f0907f;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans);display:grid;grid-template-columns:300px minmax(0,1fr);height:100vh}
+nav{overflow:auto;border-right:1px solid var(--line);padding:14px 10px}
+main{overflow:auto;padding:18px 24px 60px}
+h1{font-size:16px;margin:0 6px 2px}h2{font-size:20px;margin:0}h3{font-size:14px;margin:22px 0 6px}
+.mute{color:var(--muted);font-size:12px}nav .mute{margin:0 6px 10px}
+.row{display:flex;align-items:center;gap:6px;border-radius:6px;padding:2px 6px}
+.row.on{background:var(--sel)}
+.row button{flex:1;min-width:0;text-align:left;background:none;border:0;color:inherit;font:12.5px var(--mono);padding:4px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis}
+.row.seen button{color:var(--muted)}
+.bad{color:var(--bad);font-weight:700}
+ul{margin:0;padding-left:18px}li{margin:1px 0}
+code,.code{font:12.5px/1.5 var(--mono)}
+a{color:var(--hl);text-decoration:none}a:hover{text-decoration:underline}
+details{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin:10px 0;overflow:hidden}
+summary{padding:7px 12px;cursor:pointer;font:12.5px var(--mono)}
+.hunk{border-top:1px solid var(--line)}
+.hunk.flash{outline:2px solid var(--hl);outline-offset:-2px}
+.at{padding:5px 12px;font-size:12px;color:var(--muted)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;min-width:100%;font:12.5px/1.45 var(--mono);tab-size:4}
+td{padding:0 8px;white-space:pre;vertical-align:top}
+td.n{color:var(--muted);text-align:right;user-select:none;width:1%}
+tr.a{background:var(--add)}tr.d{background:var(--del)}
+.f{text-decoration:underline;text-decoration-color:var(--hl);text-underline-offset:3px}
+a.k{color:inherit}a.k:hover{color:var(--hl)}
+#tip{position:fixed;display:none;max-width:min(760px,90vw);background:var(--fg);color:var(--bg);border-radius:6px;padding:6px 10px;font:12px/1.45 var(--mono);pointer-events:none;white-space:pre-wrap;z-index:9}
+@media (max-width:760px){body{display:block;height:auto}nav{border-right:0;border-bottom:1px solid var(--line);max-height:40vh}main{padding:14px 12px 40px}}
+</style></head><body>
+<nav><h1 id="title"></h1><p class="mute" id="sum"></p><div id="list"></div><div class="mute" id="notes"></div></nav>
+<main id="main" tabindex="-1"></main><div id="tip"></div>
+<script>
+const D=__DATA__;
+const $=i=>document.getElementById(i),KEY="codeindex:"+D.root+":"+D.range;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const edit=(f,l)=>"vscode://file/"+encodeURI(D.root+"/"+f)+":"+l;
+let seen=new Set(),cur=null;
+try{seen=new Set(JSON.parse(localStorage.getItem(KEY)||"[]"))}catch(e){}
+document.title=D.range+" 리뷰 초벌";
+$("title").textContent=D.range;
+$("notes").innerHTML=D.notes.map(x=>`<p>${esc(x)}</p>`).join("");
+function side(){
+ $("sum").textContent=`커밋 ${D.commits} · 파일 ${D.files} · 본 노드 ${D.order.filter(k=>seen.has(k)).length}/${D.order.length}`;
+ $("list").innerHTML=D.order.map((k,i)=>{const n=D.nodes[k];
+  return `<div class="row${k===cur?" on":""}${seen.has(k)?" seen":""}"><input type="checkbox" data-i="${i}" aria-label="${esc(k)} 봄"${seen.has(k)?" checked":""}>`+
+   `<button data-i="${i}" title="${esc(k)}">${esc(k)}</button>${n.names.length?`<span class="bad" title="이름 어긋남">${n.names.length}</span>`:""}<span class="mute" title="조각 수">${n.hunks.length||""}</span></div>`}).join("");
+}
+function line(h,i,row){ // 줄 하나: 표시(marks)를 이름에 입힘
+ const s=row.slice(1);let out="",p=0;
+ for(const [,c,len,field,d] of h.by[i]||[]){
+  if(c<p)continue;
+  const t=esc(s.slice(c,c+len)),cls=field?" f":"";
+  out+=esc(s.slice(p,c))+(d>=0?`<a class="k${cls}" data-d="${d}" href="${esc(edit(D.decls[d][0],D.decls[d][1]))}">${t}</a>`:`<span class="${cls.trim()}">${t}</span>`);p=c+len}
+ return out+esc(s.slice(p));
+}
+function hunk(h,i){
+ if(!h.by){h.by={};for(const m of h.marks)(h.by[m[0]]=h.by[m[0]]||[]).push(m)}
+ const rows=h.text.split("\n"),m=/^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(rows[0]);let a=+m[1],b=+m[2],t="";
+ for(let j=1;j<rows.length;++j){const c=rows[j][0]||" ",old=c==="-"||c===" ",now=c==="+"||c===" ";
+  t+=`<tr class="${c==="+"?"a":c==="-"?"d":""}"><td class="n">${old?a++:""}</td><td class="n">${now?b++:""}</td><td>${esc(c)}${line(h,j,rows[j])}</td></tr>`}
+ return `<div class="hunk" id="h${i}"><div class="at"><a href="${esc(edit(h.file,m[2]))}">${m[2]}줄</a> · ${esc(h.at.join(", ")||"심볼 밖")}${h.also.length?" · 같은 조각이 든 노드: "+esc(h.also.join(" ")):""}</div><div class="scroll"><table>${t}</table></div></div>`;
+}
+const list=(title,rows)=>rows.length?`<h3>${title} ${rows.length}</h3><ul class="code">${rows.map(x=>`<li>${x}</li>`).join("")}</ul>`:"";
+function covers(h,f,l){ // 조각이 그 파일의 그 줄을 지나는가
+ const m=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?/.exec(h.text);
+ return h.file===f&&l>=+m[3]&&l<+m[3]+(m[4]===undefined?1:+m[4]);
+}
+function show(k,top=true){
+ cur=k;const n=D.nodes[k];side();
+ const jump=(f,l,name)=>{let i=n.hunks.findIndex(h=>covers(h,f,l));if(i<0&&name)i=n.hunks.findIndex(h=>h.file===f&&h.at.includes(name));
+  return i<0?"":` <a href="#h${i}" data-h="${i}">조각</a>`};
+ const where=(f,l)=>`<a href="${esc(edit(f,l))}">${esc(f)}:${l}</a>`;
+ let s=`<h2>${esc(k)}</h2>`;
+ if(n.what)s+=`<p>${esc(n.what)}</p><p class="mute">장부 ${esc(n.work.join(" "))} · 기대는 노드: 바로 ${n.users.length}${n.users.length?` (${esc(n.users.join(" "))})`:""}, 사슬까지 ${n.far}</p>`+
+  (n.tests.length?list("붙은 시험",n.tests.map(t=>`${esc(t[0])} — ${esc(t[1])}`)):`<p class="mute">직접 붙은 시험 없음</p>`);
+ s+=list("이름 어긋남",n.names.map(([f,l,w])=>`<span class="bad">${esc(w)}</span> ${where(f,l)}${jump(f,l)}`));
+ s+=list("바뀐 공개 선언",n.public.map(esc));
+ s+=list("바뀐 심볼",n.symbols.map(([c,w,f,l])=>`${esc(c)} ${esc(w)} ${where(f,l)}${jump(f,l,w.slice(w.indexOf(" ")+1))}`));
+ const by=new Map();n.hunks.forEach((h,i)=>{if(!by.has(h.file))by.set(h.file,[]);by.get(h.file).push(hunk(h,i))});
+ const bare=Object.keys(n.files).filter(f=>!by.has(f));
+ s+=list("내용 없이 적은 파일",bare.slice(0,200).map(f=>`${esc(n.files[f])} ${esc(f)}`));
+ if(by.size)s+=`<h3>조각 ${n.hunks.length}</h3>`;
+ for(const [f,hs] of by)s+=`<details open><summary>${esc(n.files[f])} ${esc(f)}</summary>${hs.join("")}</details>`;
+ $("main").innerHTML=s;if(top)$("main").scrollTop=0;
+}
+$("list").onclick=e=>{const i=e.target.dataset.i;if(i===undefined)return;const k=D.order[i];
+ if(e.target.type==="checkbox"){e.target.checked?seen.add(k):seen.delete(k);try{localStorage.setItem(KEY,JSON.stringify([...seen]))}catch(x){}side()}
+ else{show(k);$("main").focus()}};
+$("main").onclick=e=>{const h=e.target.dataset.h;if(h===undefined)return;e.preventDefault();const el=$("h"+h);el.closest("details").open=true;
+ el.scrollIntoView({block:"start"});el.classList.add("flash");setTimeout(()=>el.classList.remove("flash"),1200)};
+$("main").onmouseover=e=>{const a=e.target.closest("[data-d]"),t=$("tip");if(!a){t.style.display="none";return}
+ const [f,l,s]=D.decls[a.dataset.d];t.textContent=s+"\n"+f+":"+l;t.style.display="block";
+ const r=a.getBoundingClientRect();t.style.left=Math.max(8,Math.min(r.left,innerWidth-t.offsetWidth-8))+"px";t.style.top=(r.bottom+t.offsetHeight+8<innerHeight?r.bottom+4:r.top-t.offsetHeight-4)+"px"};
+$("main").onmouseleave=$("main").onscroll=()=>$("tip").style.display="none";
+if(D.order.length)show(D.order[0]);else{side();$("main").textContent="바뀐 것이 없습니다."}
+</script></body></html>
