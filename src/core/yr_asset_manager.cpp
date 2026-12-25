@@ -80,7 +80,7 @@ namespace yr::detail {
             ErasedWeak* weak = nullptr;
             /// 만들 때 쓴 의존 식별자(고쳐 쓰기를 켰을 때만 — 쓰는 쪽을 셈).
             Array<AssetId> sources;
-            /// GPU 자원을 만들었거나 그런 것을 의존으로 씀(디바이스를 되살리면 다시 만들 것, spec-62).
+            /// create 안에서 GPU 자원을 직접 만듦(디바이스를 되살리면 다시 만들 것, spec-62). 의존으로만 쓴 것은 아님.
             bool gpu = false;
             ~Record() {
                 delete staged;
@@ -172,6 +172,8 @@ namespace yr::detail {
         bool shutting = false;
         /// 고쳐 쓰기를 켬(기록이 sources 를 듦).
         bool trackDeps = false;
+        /// reloadGpuAssets 가 reload 를 부르는 동안: 쓰는 쪽을 더하지 않음.
+        bool restoring = false;
         Array<SharedPtrMT<Job>> jobs;
         UniquePtr<RestoreListener> restoreListener;
 
@@ -329,10 +331,6 @@ namespace yr::detail {
             const uint32_t gfxCalls = gfxCallCount();
             ErasedRef* ref = rec->loader->create(rec->staged, rec->depIds, rec->depRefs, &detail);
             rec->gpu = gfxCallCount() != gfxCalls;
-            for (const AssetId& id : rec->depIds) {   // 의존은 아직 붙잡고 있어 표에 있음
-                auto it = records.locate(Pair<uint32_t, String>{ uint32_t(id.type), id.path.clone() });
-                if (it != records.end() && it->second->gpu) { rec->gpu = true; }
-            }
             delete rec->staged;
             rec->staged = nullptr;
             for (ErasedRef*& r : rec->depRefs) {
@@ -732,13 +730,7 @@ namespace yr::detail {
                     uint32_t detail = 0;
                     const uint32_t gfxCalls = gfxCallCount();
                     ErasedRef* fresh = s->loader->create(s->staged, s->depIds, refs, &detail);
-                    if (fresh) {
-                        s->live->gpu = gfxCallCount() != gfxCalls;
-                        for (const AssetId& id : s->depIds) {
-                            auto it = records.locate(Pair<uint32_t, String>{ uint32_t(id.type), id.path.clone() });
-                            if (it != records.end() && it->second->gpu) { s->live->gpu = true; }
-                        }
-                    }
+                    if (fresh) { s->live->gpu = gfxCallCount() != gfxCalls; }
                     delete s->staged;
                     s->staged = nullptr;
                     if (!fresh) {
@@ -777,7 +769,8 @@ namespace yr::detail {
             if (job->done) { job->done(report); }
         }
 
-        /// 디바이스를 되살렸음(onDeviceRestored): GPU 자원을 든 살아 있는 것을 모두 다시 읽어 맞바꿈. 다 될 때까지 기다립니다.
+        /// 디바이스를 되살렸음(onDeviceRestored): GPU 자원을 직접 만든 살아 있는 것을 모두 다시 읽어 맞바꿈. 다 될 때까지 기다립니다.
+        /// 쓰기만 하는 쪽은 그대로 둡니다: 의존의 주소가 그대로라 새 내용을 보고, 다시 읽으면 그 내용을 빌린 것(ui::Root 의 글)이 매달립니다.
         void reloadGpuAssets() {
             Array<AssetId> ids;
             for (const auto& kv : records) {
@@ -785,12 +778,14 @@ namespace yr::detail {
                 if (rec->ready && rec->gpu && !rec->weak->expired()) { ids.pushBack(AssetId{ rec->type, rec->path.clone() }); }
             }
             if (ids.empty()) { return; }
+            restoring = true;
             core->reload(ids, [](const AssetReloadReport& report) {
                 LOGWITH("Assets reloaded for the new graphics device:", report.swapped.size(), "failed", report.failed.size());
                 for (const AssetReloadReport::Failure& f : report.failed) {
                     LOGERROR("Asset not reloaded: type", uint32_t(f.id.type), f.id.path, "result", uint32_t(f.result), "detail", f.detail);
                 }
             });
+            restoring = false;
             const SharedPtrMT<Job> job = jobs.back();
             for (;;) {
                 while (!job->depOrders.empty()) {   // 일감 밖 의존(다른 주문의 콜백은 부르지 않음)
@@ -1004,7 +999,7 @@ namespace yr::detail {
         }
         // 쓰는 쪽(거꾸로 간선 — 켰을 때만): 더 붙지 않을 때까지. 바뀐 것 자체가 살아 있지 않아도(쓰는 쪽이 내용만 옮겨 들고 핸들은
         // 놓은 텍스처 등) 그것을 의존으로 만든 살아 있는 것은 다시 만듭니다(그 의존은 보통 주문으로 새로 읽힘).
-        if (impl->trackDeps) {
+        if (impl->trackDeps && !impl->restoring) {
             Array<AssetId> changed;
             for (const AssetId& id : ids) {
                 if (uint32_t(id.type) < ASSET_TYPE_COUNT) { changed.pushBack(AssetId{ id.type, Impl::fold(id.path) }); }

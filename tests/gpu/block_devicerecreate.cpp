@@ -5,6 +5,9 @@
 //             같아야 함. 화면은 다시 READY. 왼쪽 둘은 애셋 텍스처 세트(관리자가 채움), 오른쪽 둘은 유니폼 버퍼 둘(고정·갱신) + 텍스처:
 //             하나는 작은 텍스처(엔진이 되살림), 하나는 큰 텍스처(앱이 Texture::recreate). 메시는 갱신 가능(엔진)과 고정(앱이 Mesh::recreate)을
 //             번갈아 쓰고, 다시 채우기는 복사한 핸들로 함. 갱신 가능 버퍼·메시는 만든 뒤 고친 내용이 남아야 함.
+//             그 위에 얹은 UI(문서 → 스타일 → 아틀라스 → 텍스처, 문서 → 글꼴)는 앱이 Root 를 다시 짓지 않아도 같은 그림이어야 함: 관리자는
+//             텍스처·글꼴만 다시 읽고, 글을 빌려준 문서·스타일·아틀라스는 그대로 둠(enableReload 로 쓰는 쪽을 알아도). 클래스를 뺐다 넣어
+//             속성을 처음부터 다시 풂.
 //   잃음 2~4  되살리자마자 잃기를 세 번 더: 두 번은 되살리고 세 번째는 그만둠(디바이스 없이 남고, 앱은 정상 종료).
 // 저장 버퍼·컴퓨트를 쓰지 않아 gles3 도 돕니다. 흉내가 없는 빌드(NDEBUG)·백엔드는 notImplemented 로 통과합니다.
 #include "yr_gputest.h"
@@ -12,9 +15,17 @@
 #include "../../src/core/yr_device_lost.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_pack_format.h"
+#include "../../src/core/yr_string.h"
 #include "../../src/core/yr_texture_asset.h"
+#include "../../src/font/yr_font_asset.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
+#include "../../src/ui/yr_ui_asset.h"
+#include "../../src/ui/yr_ui_components.h"
+#include "../../src/ui/yr_ui_draw_list.h"
+#include "../../src/ui/yr_ui_renderer.h"
+#include "../../src/ui/yr_ui_root.h"
 #if defined(YR_LIGHT2D)
 #include "../../src/scene/yr_light2d.h"
 #endif
@@ -22,6 +33,8 @@
 #include "ktx2_2d_frag_yrsh.h"
 #include "devicekeep_frag_yrsh.h"
 #include "yr_gputest_ktx2_yrpack.h"
+#include "yr_gputest_textarea_yrpack.h"
+#include "yr_gputest_ui_yrpack.h"
 
 #include <cstring>
 
@@ -32,6 +45,25 @@ namespace yr {
         constexpr uint32_t LOSE_AT = 6;        // 틀이 찍기를 끝내고(--frames 3) 그 읽기도 받은 뒤
         constexpr uint32_t WAIT_LIMIT = 600;   // 다음 일을 기다리는 tick 한도
         const char* const PATHS[2] = { "k/uastc", "k/raw" };
+
+        // icon 은 (8, 8) 16×16(왼쪽 반 자홍), label 은 (200, 8) 48×24 검은 바탕에 흰 비트맵 글자
+        const char* const UI_DOC =
+            "<ui reference=\"256 64\" style=\"dr/style\">\n"
+            "  <box id=\"hud\" class=\"hud\" width=\"fill\" height=\"fill\">\n"
+            "    <box id=\"icon\" class=\"icon\" width=\"16\" height=\"16\" margin=\"8\"/>\n"
+            "    <text id=\"label\" class=\"label\" font=\"ta/mono\" font-mode=\"bitmap\" font-size=\"16\" text=\"Ag\"\n"
+            "          width=\"48\" height=\"24\" anchor=\"top-right\" margin=\"8\"/>\n"
+            "  </box>\n"
+            "</ui>\n";
+        const char* const UI_STYLE =
+            "<style>\n"
+            "  <rule select=\".icon\" image=\"dr/atlas#icon\" tint=\"#ffffff\"/>\n"
+            "  <rule select=\".label\" background=\"#000000\" text-color=\"#ffffff\"/>\n"
+            "</style>\n";
+        const char* const UI_ATLAS =
+            "<atlas texture=\"u/atlas.tex\">\n"
+            "  <region name=\"icon\" rect=\"32 0 16 16\"/>\n"
+            "</atlas>\n";
 
         class DeviceRecreateBlock final : public GpuTestBlock, public PassRecorder, public DeviceListener {
         public:
@@ -53,6 +85,7 @@ namespace yr {
                 attached = true;
                 Graphics::setDeviceLostPolicy(DeviceLostPolicy::RECREATE);
                 assets.setDeviceLostMode(AssetDeviceLostMode::RELOAD);
+                assets.enableReload();
                 assets.addLoader<Texture>();
                 for (uint32_t i = 0; i < 2; ++i) {
                     AssetReceipt<Texture> slot;
@@ -62,7 +95,7 @@ namespace yr {
                     if (!textures[i]) { YR_LOG("[devicerecreate] %s: result %u detail %u\n", PATHS[i], unsigned(slot.result()), slot.detail()); return false; }
                     address[i] = textures[i].get();
                 }
-                if (!build()) { return false; }
+                if (!build() || !buildUi()) { return false; }
 #if defined(YR_LIGHT2D)
                 if (!lighting.create() || !lighting.setShadowMode(Shadow2DMode::REFERENCE)) { return report("Lighting2D"); }
 #endif
@@ -85,6 +118,8 @@ namespace yr {
                 expect(Graphics::isDeviceReady(), "isDeviceReady inside onDeviceRestored");
                 expect(textures[0].get() == address[0] && textures[1].get() == address[1], "asset handles keep their address");
                 expect(!detail::isLostObject(textures[0]->get()) && !detail::isLostObject(assetCopy.get()), "a copied handle of an asset texture is alive");
+                expect(document.get() == documentAddress && hud->type() == "box" && hud->id() == "hud" && root.find("label") == label
+                    && label->type() == "text", "the document of the living ui::Root is untouched");
                 expect(!detail::isLostObject(vert.get()) && !detail::isLostObject(nearest.get()) && !detail::isLostObject(pipe.get())
                     && !detail::isLostObject(keepPipe.get()), "shader, sampler and pipelines are alive");
                 expect(!detail::isLostObject(fixedColor.get()) && !detail::isLostObject(updatedColor.get()) && !detail::isLostObject(quads[0].get())
@@ -137,6 +172,9 @@ namespace yr {
                         if (restored == 0) { return; }
                         if (!rebuilt) { step = Step::DONE; return; }
                         for (const ShaderResourceSet& s : sets) { expect(!detail::isLostObject(s.get()), "the set is alive after the restore"); }
+                        hud->removeClass("hud");   // 하위까지 속성을 다시 풂(글 비교·아틀라스·글꼴 찾기)
+                        root.update();
+                        hud->addClass("hud");
                         requested = false;
                         next(Step::AFTER);
                         return;
@@ -149,6 +187,17 @@ namespace yr {
                             if (std::memcmp(before.data() + i, before.data(), 4) != 0) { ++drawn; }
                         }
                         expect(drawn > W * H / 4, "the image is not a flat color");
+                        const uint8_t* icon = before.data() + (16 * W + 11) * 4;
+                        expect(icon[0] == 220 && icon[1] == 40 && icon[2] == 200, "the atlas icon was drawn");
+                        uint32_t ink = 0, paper = 0;
+                        for (uint32_t y = 8; y < 32; ++y) {
+                            for (uint32_t x = 200; x < 248; ++x) {
+                                const uint8_t* px = before.data() + (y * W + x) * 4;
+                                if (px[0] > 128 && px[0] == px[1] && px[1] == px[2]) { ++ink; }
+                                if (px[0] == 0 && px[1] == 0 && px[2] == 0) { ++paper; }
+                            }
+                        }
+                        expect(ink > 20 && paper > 48 * 24 / 2, "the label was drawn");
                         expect(screen->surfaceStatus() == SurfaceStatus::READY, "the screen is ready again");
                         expect(lost == 1 && restored == 1, "one loss, one restore");
                         lose();
@@ -183,6 +232,7 @@ namespace yr {
                     p.bindSet(0, sets[i]);
                     p.draw(&quads[i]);
                 }
+                uiRenderer.record(p, uiList);
             }
 
             bool check(uint32_t frame, const ReadbackResult& color) override {
@@ -225,6 +275,8 @@ namespace yr {
             void draw(Array<uint8_t>* out) {
                 requested = true;
                 reading = out;
+                root.update();
+                root.buildDrawList(&uiList);
                 cells->copyColorAfter(0, copy);
                 cells->run(uint64_t(Context::frameSN));
                 Graphics::readback(copy, &DeviceRecreateBlock::onRead, this);
@@ -372,6 +424,66 @@ namespace yr {
                 return true;
             }
 
+            /// 문서·스타일·아틀라스(메모리 팩)와 글꼴·아틀라스 텍스처(ui·textarea 블록의 팩)로 지은 UI. 되살린 뒤 다시 짓지 않습니다.
+            bool buildUi() {
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번만
+                if (!attached) {
+                    static Array<uint8_t> pack;
+                    const char* names[3] = { "dr/menu", "dr/style", "dr/atlas" };   // 형식 번호 순
+                    const AssetType types[3] = { AssetType::UI_DOCUMENT, AssetType::UI_STYLE, AssetType::UI_ATLAS };
+                    const char* texts[3] = { UI_DOC, UI_STYLE, UI_ATLAS };
+                    String chars("dr", 3);   // 묶음 이름 "dr" + NUL
+                    uint32_t nameAt[3];
+                    size_t raw = 0;
+                    for (int i = 0; i < 3; ++i) {
+                        nameAt[i] = uint32_t(chars.size());
+                        chars.append(names[i]);
+                        chars.pushBack('\0');
+                        raw += std::strlen(texts[i]);
+                    }
+                    const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 3 * sizeof(PackEntry) + chars.size();
+                    const size_t dataAt = (tables + 7) & ~size_t(7);
+                    pack.assign(dataAt + raw, 0);
+                    PackFileHeader h{ PACK_FILE_MAGIC, PACK_FILE_VERSION, pack.size(), 1, 1, 3, uint32_t(chars.size()) };
+                    PackBundle bu{ 0, 2, 0, 1 };   // 이름 길이 2
+                    PackRegion rg{ PackCodec::NONE, 0, dataAt, raw, raw };
+                    size_t at = 0, off = 0;
+                    std::memcpy(pack.data() + at, &h, sizeof(h)); at += sizeof(h);
+                    std::memcpy(pack.data() + at, &bu, sizeof(bu)); at += sizeof(bu);
+                    std::memcpy(pack.data() + at, &rg, sizeof(rg)); at += sizeof(rg);
+                    for (int i = 0; i < 3; ++i) {
+                        const size_t n = std::strlen(texts[i]);
+                        const PackEntry e{ types[i], nameAt[i], uint32_t(std::strlen(names[i])), 0, off, n };
+                        std::memcpy(pack.data() + at, &e, sizeof(e)); at += sizeof(e);
+                        std::memcpy(pack.data() + dataAt + off, texts[i], n);
+                        off += n;
+                    }
+                    std::memcpy(pack.data() + at, chars.data(), chars.size());
+                    if (!attachAssetPack(yr_gputest_ui_yrpack, yr_gputest_ui_yrpack_size)
+                        || !attachAssetPack(yr_gputest_textarea_yrpack, yr_gputest_textarea_yrpack_size) || !attachAssetPack(pack.data(), pack.size())) {
+                        YR_LOG("[devicerecreate] attachAssetPack ui (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
+                }
+                assets.addLoader<Font>();
+                assets.addLoader<ui::Atlas>();
+                assets.addLoader<ui::StyleSheet>();
+                assets.addLoader<ui::Document>();
+                AssetReceipt<ui::Document> slot;
+                assets.order<ui::Document>("dr/menu", &slot);
+                assets.wait(slot.order());
+                document = slot.ref();
+                if (!document) { YR_LOG("[devicerecreate] document: result %u detail %u\n", unsigned(slot.result()), slot.detail()); return false; }
+                documentAddress = document.get();
+                if (!uiRenderer.create()) { return report("ui renderer"); }
+                if (root.build(document) != ui::Root::Result::OK) { return report("ui root"); }
+                root.setTarget(ui::Rect{ 0, 0, float(W), float(H) });
+                hud = root.find("hud");
+                label = root.find("label");
+                return (hud && label) || report("ui elements");
+            }
+
             static bool report(const char* what) {
                 YR_LOG("[devicerecreate] %s (result %u reason %u)\n", what, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                 return false;
@@ -391,6 +503,13 @@ namespace yr {
 #endif
             AssetRef<Texture> textures[2];
             const Texture* address[2]{};
+            AssetRef<ui::Document> document;
+            const ui::Document* documentAddress = nullptr;
+            ui::Renderer uiRenderer;
+            ui::DrawList uiList;
+            ui::Root root;
+            ui::Element* hud = nullptr;
+            ui::Element* label = nullptr;
             RenderPass pass;
             CopyTarget copy;
             ShaderModule vert, frag;
