@@ -464,7 +464,7 @@ node SHADER_STRIP
 
 node GFX
   what  그래픽스 앞면: Graphics·자원(Mesh·버퍼·텍스처·샘플러·셰이더·파이프라인·세트)·패스(RenderPass·PassGraph)·PresentGraph 선언, 정점 배치
-  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS
+  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS DEVICE_LISTENER
   file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   file  src/core/yr_texture_table_slots.h   # 자원 표 칸 할당(spec-34 IBc) — 백엔드 핵심(GFX_VULKAN·GFX_D3D12)이 include 하므로 앞면에 둠(시험은 TEXTURE_TABLE 의 unit/tableslots)
   test  gpu/pattern gpu/setdisturb
@@ -658,10 +658,17 @@ node PARALLEL_RECORDING
   test  gpu/readbackorder
   work  G
 
+node DEVICE_LISTENER
+  what  디바이스 잃음·되살림 알림(DeviceListener, 우선순위 순)과 그래픽스 생성 호출 수. 백엔드에 기대지 않아 애셋 관리자가 그래픽스 없이도 링크됨(spec-62)
+  needs ALGORITHM CONTAINERS
+  file  src/core/yr_device_lost.h src/core/yr_device_lost.cpp
+  test  gpu/devicelost gpu/devicerecreate
+  work  AR
+
 node DEVICE_LOST
   what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기, 정책(DeviceLostPolicy), 낡은 핸들 거르기. vulkan·d3d12·gles3, 나머지 백엔드는 빈 구현
-  needs GFX CONTEXT GPU_PROFILE ALGORITHM CONTAINERS
-  file  src/gfx/yr_gfx_node_data.h src/core/yr_device_lost.h src/core/yr_device_lost.cpp
+  needs GFX CONTEXT GPU_PROFILE DEVICE_LISTENER
+  file  src/gfx/yr_gfx_node_data.h
   sym   src/core/yr_gfx.h DeviceLostPolicy reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost
   sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle
   sym   src/gfx/*/yr_gfx_*.cpp detail::*GraphicsDevice detail::simulateDeviceLost
@@ -1093,7 +1100,7 @@ node PACK_FORMAT
 
 node ASSET_MANAGER
   what  애셋 관리자(AssetId·로더 등록·SharedPtr+Weak·마감·다시 읽기, K1~K3)
-  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS FUNCTION ALGORITHM DEVICE_LOST
+  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS FUNCTION ALGORITHM DEVICE_LISTENER
   file  src/core/yr_asset_manager.h src/core/yr_asset_manager.cpp
   test  gpu/devicerecreate   # 되살린 뒤 다시 읽기. 나머지는 gpu/ktx2·gpu/mesh·gpu/stage 가 거쳐 감
   work  K
