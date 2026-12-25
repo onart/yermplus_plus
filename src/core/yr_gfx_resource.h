@@ -242,6 +242,8 @@ namespace yr {
         /// GfxFeature::STENCIL_SAMPLING 거짓(GLES 3.0·WebGL2), 표본 수 > 1(스텐실은 resolve 하지 않음), 사슬 첨부.
         /// 스텐실이 없는 포맷(D32_FLOAT)에 표시하면 이것이 아니라 INVALID_ARGUMENT 입니다.
         STENCIL_SAMPLING,
+        /// UNSUPPORTED(씬): 그 기능의 모듈을 짓지 않은 판(spec-61 — LitPipeline::create 의 고급 꼴은 빌드 옵션 YERM_LIGHT3D_ADVANCED).
+        NOT_BUILT,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

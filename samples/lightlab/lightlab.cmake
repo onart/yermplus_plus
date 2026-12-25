@@ -12,6 +12,11 @@ if(YERM_DEBUG_PARAM STREQUAL "OFF")
     return()
 endif()
 
+if(NOT YERM_LIGHT3D_ADVANCED)
+    message(STATUS "lightlab: YERM_LIGHT3D_ADVANCED=OFF 라 만들지 않습니다(고급 조명을 모두 씀).")
+    return()
+endif()
+
 set(_lab_dir ${CMAKE_CURRENT_LIST_DIR})
 yr_read_sources(_lab_sources ../samples/lightlab)
 file(GLOB _lab_headers CONFIGURE_DEPENDS ${_lab_dir}/*.h)

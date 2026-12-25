@@ -166,6 +166,13 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: 화면 공간 효과는 HDR·SHADOW_MAP 만");
             return false;
         }
+#if !defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED: 고급 꼴의 셰이더 판이 없음(조합 검사는 켠 판과 같게 위에서)
+        if (shadowMode_ != LitShadowMode::SHADOW_MAP || indirect_ != LitIndirectMode::AMBIENT || extra_.any() || screen_.any()) {
+            LOGWARN("[lit] LitPipeline: ray shadows, probes, extra kinds and screen space effects are not built (YERM_LIGHT3D_ADVANCED is OFF)");
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_BUILT);
+            return false;
+        }
+#endif
         if (isCreated()) {
             if (extra_ != extra) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 덧 종류로 만듦"); return false; }
             if (screen_ != screen) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 화면 공간 효과로 만듦"); return false; }
@@ -228,26 +235,34 @@ namespace yr {
         ShaderModule vs = Graphics::createShaderModule(so);
         // ray query 판(머리말 "그림자"): 정점·조각 둘 다 세트 1 광선 판. RAY_QUERY 없는 백엔드는 모듈 생성이 UNSUPPORTED(원인은 lastReason).
         ShaderModule rqvs;
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
         if (rq && vs) {
             so.data = lit_rayquery_vert_yrsh;
             so.size = lit_rayquery_vert_yrsh_size;
             rqvs = Graphics::createShaderModule(so);
         }
+#endif
         // 마스크 판(머리말 "그림자"): 정점·조각 둘 다 세트 1 마스크 판. RT 판 표시라 RAY_QUERY 없는 백엔드는 UNSUPPORTED(원인은 lastReason).
         ShaderModule rmvs;
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
         if (mask && !probes && vs) {
             so.data = lit_raymask_vert_yrsh;
             so.size = lit_raymask_vert_yrsh_size;
             rmvs = Graphics::createShaderModule(so);
         }
+#endif
         // 프로브 판(머리말 "간접광"): 정점·조각 둘 다 세트 1 프로브 판. 컴퓨트·저장 버퍼가 없는 백엔드는 블롭이 없어 모듈 생성이 실패.
         // 마스크 판과 함께면 프로브 마스크 판(lit_probe_raymask.*, RT 판 표시 — RAY_QUERY 없는 백엔드는 UNSUPPORTED).
         ShaderModule pvs;
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
         if (probes && !ao && vs) {
             if (mask) { so.data = lit_probe_raymask_vert_yrsh; so.size = lit_probe_raymask_vert_yrsh_size; }
             else { so.data = lit_probe_vert_yrsh; so.size = lit_probe_vert_yrsh_size; }
             pvs = Graphics::createShaderModule(so);
         }
+#endif
+        ShaderModule svs;
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
         // 화면 공간 판(머리말 "화면 공간"): 정점·조각 둘 다 세트 1 화면 공간 판(켠 조합, PROBES 면 프로브 판 — 블롭이 없는 백엔드는 프로브 판과
         // 같이 실패).
         // 판 표[보통·프로브][효과 비트 − 1](비트 1 AO · 2 SSR · 4 접촉, light_layout.glsl 화면 공간 표)
@@ -272,7 +287,6 @@ namespace yr {
             },
         };
         const uint32_t screenIndex = ao ? screen_.bits() - 1u : 0u;
-        ShaderModule svs;
         if (ao && vs) {
             so.data = screenShaders[probes ? 1 : 0][screenIndex].vert;
             so.size = screenShaders[probes ? 1 : 0][screenIndex].vertSize;
@@ -286,7 +300,9 @@ namespace yr {
         else if (mask && probes) { so.data = lit_probe_raymask_frag_yrsh; so.size = lit_probe_raymask_frag_yrsh_size; }
         else if (mask) { so.data = lit_raymask_frag_yrsh; so.size = lit_raymask_frag_yrsh_size; }
         else if (probes) { so.data = lit_probe_frag_yrsh; so.size = lit_probe_frag_yrsh_size; }
-        else if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
+        else
+#endif
+        if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
         else { so.data = lit_tonemap_frag_yrsh; so.size = lit_tonemap_frag_yrsh_size; }
         ShaderModule fs = vs && (!rq || rqvs) && (!mask || probes || rmvs) && (!probes || ao || pvs) && (!ao || svs) ? Graphics::createShaderModule(so) : ShaderModule();
         ShaderModule fsSrgb;
@@ -308,10 +324,11 @@ namespace yr {
             dnfs = Graphics::createShaderModule(so);
         }
         // 덧 종류의 셰이더(머리말 "깊이 선행 판"·"G 버퍼", spec-09c RT4a): 켠 종류가 쓰는 것만. 하나라도 못 만들면 전체를 실패로 둡니다.
-        const bool wantSurface = extra_.has(LitExtraKind::SURFACE_PREPASS), wantNormalMotion = extra_.has(LitExtraKind::NORMAL_MOTION_PREPASS);
-        const bool wantSurfaceMotion = extra_.has(LitExtraKind::SURFACE_MOTION_PREPASS), wantGBufferMotion = extra_.has(LitExtraKind::GBUFFER_MOTION);
         ShaderModule mvs, dsfs, dmfs, dsmfs, gmfs;
         bool extrasOk = static_cast<bool>(dnfs);
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
+        const bool wantSurface = extra_.has(LitExtraKind::SURFACE_PREPASS), wantNormalMotion = extra_.has(LitExtraKind::NORMAL_MOTION_PREPASS);
+        const bool wantSurfaceMotion = extra_.has(LitExtraKind::SURFACE_MOTION_PREPASS), wantGBufferMotion = extra_.has(LitExtraKind::GBUFFER_MOTION);
         if (extrasOk && (wantNormalMotion || wantSurfaceMotion || wantGBufferMotion)) {
             so.data = lit_motion_vert_yrsh; so.size = lit_motion_vert_yrsh_size;
             mvs = Graphics::createShaderModule(so);
@@ -337,16 +354,23 @@ namespace yr {
             gmfs = Graphics::createShaderModule(so);
             extrasOk = static_cast<bool>(gmfs);
         }
+#endif
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다. 마스크 판은 forward+ 마스크 판
         // (lit_raymask_cluster.*, 세트 1 forward+ 마스크 판).
         ShaderModule cvs, cfs, cfsSrgb;
         const bool clusters = !rq && !probes && !ao && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브·AO 판은 forward+ 변형 없음
         if (clusters && extrasOk) {
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
             if (mask) { so.data = lit_raymask_cluster_vert_yrsh; so.size = lit_raymask_cluster_vert_yrsh_size; }
-            else { so.data = lit_cluster_vert_yrsh; so.size = lit_cluster_vert_yrsh_size; }
+            else
+#endif
+            { so.data = lit_cluster_vert_yrsh; so.size = lit_cluster_vert_yrsh_size; }
             cvs = Graphics::createShaderModule(so);
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
             if (mask) { so.data = lit_raymask_cluster_frag_yrsh; so.size = lit_raymask_cluster_frag_yrsh_size; }
-            else if (output_ == LitOutput::HDR) { so.data = lit_cluster_frag_yrsh; so.size = lit_cluster_frag_yrsh_size; }
+            else
+#endif
+            if (output_ == LitOutput::HDR) { so.data = lit_cluster_frag_yrsh; so.size = lit_cluster_frag_yrsh_size; }
             else { so.data = lit_cluster_tonemap_frag_yrsh; so.size = lit_cluster_tonemap_frag_yrsh_size; }
             cfs = cvs ? Graphics::createShaderModule(so) : ShaderModule();
             if (output_ == LitOutput::TONEMAPPED && cfs) {
@@ -362,10 +386,12 @@ namespace yr {
         if (extrasOk && vs) {
             so.data = lit_skin_vert_yrsh; so.size = lit_skin_vert_yrsh_size;
             skvs = Graphics::createShaderModule(so);
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
             if (skvs && mvs) {
                 so.data = lit_skin_motion_vert_yrsh; so.size = lit_skin_motion_vert_yrsh_size;
                 skmvs = Graphics::createShaderModule(so);
             }
+#endif
             if (skvs && cvs && !mask) {
                 so.data = lit_skin_cluster_vert_yrsh; so.size = lit_skin_cluster_vert_yrsh_size;
                 skcvs = Graphics::createShaderModule(so);
@@ -1288,9 +1314,12 @@ namespace yr {
         so.data = deferred_lighting_vert_yrsh;
         so.size = deferred_lighting_vert_yrsh_size;
         ShaderModule vs = Graphics::createShaderModule(so);
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
         if (mask) { so.data = deferred_lighting_raymask_frag_yrsh; so.size = deferred_lighting_raymask_frag_yrsh_size; }
         else if (contact) { so.data = deferred_lighting_contact_frag_yrsh; so.size = deferred_lighting_contact_frag_yrsh_size; }
-        else if (output_ == LitOutput::HDR) { so.data = deferred_lighting_frag_yrsh; so.size = deferred_lighting_frag_yrsh_size; }
+        else
+#endif
+        if (output_ == LitOutput::HDR) { so.data = deferred_lighting_frag_yrsh; so.size = deferred_lighting_frag_yrsh_size; }
         else { so.data = deferred_lighting_tonemap_frag_yrsh; so.size = deferred_lighting_tonemap_frag_yrsh_size; }
         ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
         // 마스크 판은 RT 판 표시라 RAY_QUERY 없는 백엔드에서 UNSUPPORTED(LitPipeline 이 이미 거름 — 조용히)
@@ -1306,8 +1335,11 @@ namespace yr {
         ShaderModule cfs, cfsSrgb;
         const bool clusters = !contact && Graphics::supports(GfxFeature::STORAGE_BUFFER);
         if (clusters && baseOk) {
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED
             if (mask) { so.data = deferred_lighting_raymask_cluster_frag_yrsh; so.size = deferred_lighting_raymask_cluster_frag_yrsh_size; }
-            else if (output_ == LitOutput::HDR) { so.data = deferred_lighting_cluster_frag_yrsh; so.size = deferred_lighting_cluster_frag_yrsh_size; }
+            else
+#endif
+            if (output_ == LitOutput::HDR) { so.data = deferred_lighting_cluster_frag_yrsh; so.size = deferred_lighting_cluster_frag_yrsh_size; }
             else { so.data = deferred_lighting_cluster_tonemap_frag_yrsh; so.size = deferred_lighting_cluster_tonemap_frag_yrsh_size; }
             cfs = Graphics::createShaderModule(so);
             if (output_ == LitOutput::TONEMAPPED && cfs) {
@@ -1500,6 +1532,7 @@ namespace yr {
 }
 
 namespace yr {
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED: 끈 판에서 아래 둘을 부르는 코드는 링크되지 않음
     // ================================================================ ProbeIndirectLighting
 
     ProbeIndirectLighting::~ProbeIndirectLighting() {
@@ -1775,4 +1808,5 @@ namespace yr {
         d.count = 3;
         pass.record(d);
     }
+#endif
 }

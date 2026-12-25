@@ -65,16 +65,20 @@ namespace yr {
     GpuTestBlock* createTextAreaBlock();
     GpuTestBlock* createTextAreaInputBlock();
     GpuTestBlock* createInputReplayBlock();
+#if defined(YR_LIGHT3D_ADVANCED)
     GpuTestBlock* createLitResetBlock();
+#endif
     GpuTestBlock* createGpuProfileBlock();
     GpuTestBlock* createViewRayBlock();
     GpuTestBlock* createProxyBoxBlock();
     GpuTestBlock* createRayQueryBlock();
+#if defined(YR_LIGHT3D_ADVANCED)
     GpuTestBlock* createRtShadowBlock();
     GpuTestBlock* createRtMaskBlock();
     GpuTestBlock* createRtMaskPathBlock();
     GpuTestBlock* createRtMaskGiBlock();
     GpuTestBlock* createRtMaskPerfBlock();
+#endif
     GpuTestBlock* createStorageArrayBlock();
     GpuTestBlock* createSetDisturbBlock();
     GpuTestBlock* createSafeAreaBlock();
@@ -102,14 +106,17 @@ namespace yr {
     GpuTestBlock* createIndirectPerfBlock();
     GpuTestBlock* createIntFormatBlock();
     GpuTestBlock* createLimitsBlock();
+#if defined(YR_LIGHT3D_ADVANCED)
     GpuTestBlock* createTemporalBlock();
     GpuTestBlock* createTaaBlock();
+#endif
     GpuTestBlock* createDepthPyramidBlock();
     GpuTestBlock* createTextureTargetBlock();
     GpuTestBlock* createMipGenBlock();
     GpuTestBlock* createTexUpdateBlock();
     GpuTestBlock* createStencilReadBlock();
     GpuTestBlock* createReadbackOrderBlock();
+#if defined(YR_LIGHT3D_ADVANCED)
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
     GpuTestBlock* createSsrBlock();
@@ -120,6 +127,7 @@ namespace yr {
     GpuTestBlock* createReprojectBlock();
     GpuTestBlock* createScreenMsaaBlock();
     GpuTestBlock* createScreenPerfBlock();
+#endif
     GpuTestBlock* createChainMsaaBlock();
     GpuTestBlock* createFrameStatsBlock();
     GpuTestBlock* createStorageBlock();
@@ -130,10 +138,12 @@ namespace yr {
     GpuTestBlock* createMsaaBlock();
     GpuTestBlock* createMsaaPerfBlock();
     GpuTestBlock* createMsaaResolveBlock();
+#if defined(YR_LIGHT3D_ADVANCED)
     GpuTestBlock* createProbeSynthBlock();
     GpuTestBlock* createProbeGIBlock();
     GpuTestBlock* createProbeConvBlock();
     GpuTestBlock* createProbePerfBlock();
+#endif
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -175,17 +185,21 @@ namespace yr {
         { "inputreplay", "spec-42 IG-1 record input through the real pollEvents (inputgen script into a first UI, dt 16 ms), save/load the recording, replay it on the timeline into a second UI built from the same document: field text, focus and window composition match the recorded frame every frame, clipboard answer comes from the recording (CPU self check, clear only)", createInputReplayBlock },
         { "textarea", "spec-48 ME3 multi-line editor ui::TextArea with Noto Sans Mono + Noto Sans KR fallback (bitmap 16): editing self checks (typing groups, undo/redo, indent keys, word moves, line duplicate/delete, copy/cut text, paste, undo limit) and the drawing: selection, ink per cell, wide glyph centered in two cells, padding clip on both scroll sides, scrollbar thumbs, caret, composition underline (640x360)", createTextAreaBlock },
         { "textareainput", "spec-48 ME3 synthetic input (IG) through the real pollEvents -> ui::Input -> TextArea with real input blocked: click caret, typing and Enter, composition and commit, Ctrl+Z, double click word, shift click, drag select, Ctrl+V answered by injected clipboard (CRLF), Tab, blur (CPU self check)", createTextAreaInputBlock },
+#if defined(YR_LIGHT3D_ADVANCED)
         { "litreset", "spec-27 LL LitPipeline::reset: rebuild with other forms (shadow / extra kind / screen space / tonemapped) reuses the registered pass kinds (no growth), a material made before reset is re-created and drawn (self check, 640x360)", createLitResetBlock },
+#endif
         { "gpuprofile", "spec-29 GT GPU profile: named subpass chain + pass with nested scopes, profiling on until results arrive (late read); vulkan lines >= 0 and node sum <= frame interval, other backends NOT_IMPLEMENTED (self check)", createGpuProfileBlock },
         { "uiperf", "P3 UI with 1k/10k elements: measure+arrange, draw list build, draw calls, GPU record time (measurement; YR_UIPERF_COUNT=1000|10000, YR_UI_NOBATCH=1)", createUiPerfBlock },
         { "viewray", "RT1 view_ray.glsl: pixel/depth -> world -> depth on this backend's offscreen convention (raster half) and on 4 conventions x 4 rotations (sweep half), plus prevViewProj with camera moves and cutHistory", createViewRayBlock },
         { "proxybox", "RT1 PROCEDURAL_AABB proxy box with conservative depth vs raster box (mutual occlusion, CPU ray-traced reference), NONE not drawn, scene instance storage buffer contents (frames > 6)", createProxyBoxBlock },
         { "rayquery", "RT2 acceleration structures (3 mesh position layouts, moving instance, BLAS swap) + ray query shadow vs a CPU ray tracer (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRayQueryBlock },
+#if defined(YR_LIGHT3D_ADVANCED)
         { "rtshadow", "RT2 lit directional shadow: shadow map (left) vs ray query via SceneAccelBuilder (right), HDR forward, moving box (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtShadowBlock },
         { "rtmask", "RTD-a ray shadow mask: reference (shadow map, or ray query inline with YR_RTMASK_REF=inline) | RAY_MASK (FULL/HALF/QUARTER by frame, capture 6,7,8,9,10), HDR forward (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskBlock },
         { "rtmaskpath", "RTD-b ray shadow mask on three paths: forward | forward+ | split deferred (41 lights, second mask layer; capture 6,7,8,9), HDR (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskPathBlock },
         { "rtmaskgi", "RTD-b ray shadow mask + probe GI (RAY_MASK + PROBES) and probe hit point/spot shadows (localShadow on/off, wall leak, probe mask vs mask; capture 10,20,30,40,50) (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskGiBlock },
         { "rtmaskperf", "RTD-c direct shadow cost: ms/frame, rays/frame (mask ray counter) and memory for lights 1/8/32 x YR_RTMASKPERF_MODE=map|inline|mask (full/half/quarter), mask culling checks (rays 0); capture after the frame the log names (Release, --size 1920x1080)", createRtMaskPerfBlock },
+#endif
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
         { "setdisturb", "Vulkan descriptor-set disturbance: layout A (set 0 storage) -> layout B (set 0 empty, set 1) -> A again, in a compute node and a draw pass; three bands red/green/blue + counts Vulkan validation errors (must be 0; STORAGE_BUFFER backends)", createSetDisturbBlock },
         { "safearea", "SA Window::getSafeArea self-check every frame: PC/web equal the whole window (0, 0, getSize), android inside the window and not empty (values logged); clear color only", createSafeAreaBlock },
@@ -212,9 +226,12 @@ namespace yr {
         { "indirectperf", "IBe measurement (no pass/fail): 1k/10k/100k objects drawn one draw each vs one multi drawIndirect (CPU args) vs compute culling + drawIndirectCount, instanced draw with and without the record attribute, 10k draws switching a material set each vs one texture-table draw; CPU record time and GPU scope per phase (--frames 521)", createIndirectPerfBlock },
         { "intformat", "G10c integer formats R32_UINT/R32_SINT/RG32_UINT: integer clears and shader writes to color targets, texelFetch of uploaded integer textures (utexture2D/itexture2D), integer storage images (write-only and r32ui read_write), copy/readback with values past 2^24; refusals (integer blend, filtering default sampler, sample type mismatch, chain, MSAA); capture 3", createIntFormatBlock },
         { "limits", "spec-19 device limits (Graphics::limits): prints every field, checks spec minimums and that each limit is the refusal edge (uniform/storage binding and total, texture 2D/3D/layers, target width, TLAS instances, sample masks)", createLimitsBlock },
+#if defined(YR_LIGHT3D_ADVANCED)
         { "temporal", "RT4a temporal base: depth prepass surface + motion kind (octahedral normal/roughness/metallic, motion in physical pixels) against CPU motion of a moving ortho camera and a moving/rotating DYNAMIC quad (prevModel), zero motion with jitter on a still scene and jitter visible at edges, TemporalHistory valid sequence; capture 9, size >= 256x144", createTemporalBlock },
         { "taa", "RT4b TAA: depth prepass motion + HDR opaque -> TemporalAA -> ToneMapper (NONE): first/cut/invalidate frames equal current, still scene equal current, integer-pixel pan equal current off the box sweep, jittered still edges near CPU coverage, sharpen against CPU, MSAA combination rejections; capture 40, size 256x144", createTaaBlock },
+#endif
         { "depthpyramid", "RT4c depth pyramid (Hi-Z): depth-only pass 100x60 -> DepthPyramid (MIPS on STORAGE_TEXTURE backends, ATLAS on GLES/WebGL) -> capture through depth_pyramid.glsl; every level texel equals the CPU farthest-depth pyramid (odd axes take 3 texels), levelRect/levelCount, release and rebuild; size 256x144", createDepthPyramidBlock },
+#if defined(YR_LIGHT3D_ADVANCED)
         { "ssao", "RT4d-a SSAO (AmbientOcclusion): depth/normal/motion prepass of a floor, wall and two boxes (perspective, still) -> GTAO half res -> depth-weighted blur -> temporal history -> depth-aware upsample R8; output against the CPU pipeline from read-back depth/normal at frames 1 (no history), 5 (accumulated), 6 (cutHistory), 7, open floor ~1 and wall corner darker, historyUsed sequence, release and rebuild; size 256x144, frames 1,5,6,7", createSsaoBlock },
         { "ssaolit", "RT4d-b SSAO readers: forward Lit AO variant (LitScreenSpace::AMBIENT_OCCLUSION) and deferred ScreenSpaceComposite, picked by YR_SSAOLIT=forward|deferred|forward_probe|deferred_probe; on and off drawn in the same frame, on = off - (1 - occlusion) x hemisphere x base (direct light not multiplied) or on = occlusion x off for probes, occlusion darkens; size 256x144, capture 8", createSsaoLitBlock },
         { "ssr", "RT4e-a SSR (ScreenSpaceReflection): depth/surface/motion prepass of a floor (smooth x<0, roughness 0.35 x>=0), wall and two boxes (perspective, still) -> DepthPyramid NEAREST -> Hi-Z trace half res -> temporal history -> roughness blur and depth-aware upsample; history is a pixel-id pattern so rgb/a names the hit pixel, checked against CPU ray casting (smooth floor within 2.5 px, rough floor a ~0.5 within 4.5 px, rough box exactly 0), frames 1 and 8 equal, historyUsed, release and rebuild; size 256x144, frames 1,8", createSsrBlock },
@@ -225,6 +242,7 @@ namespace yr {
         { "reproject", "RT4g-a temporal reprojection and resize: depth/surface/motion prepass of the ssr scene under a translating perspective camera feeding AmbientOcclusion, ScreenSpaceReflection (Hi-Z NEAREST, pixel-number history) and TemporalAA; frames 1-8 with a resize 256x144 -> 192x108 at frame 7; AO checked every frame against a CPU chain whose temporal stage reprojects with the read-back motion, SSR hits checked against the CPU reflection projected with the previous camera (frames 6, 8), historyUsed of all three false at frames 1 and 7; size 256x144, frames 6,8", createReprojectBlock },
         { "screenmsaa", "RT4g-a screen-space nodes on MSAA inputs (spec-09c Q13): two views of the ssr scene with one directional light - a 4-sample depth/surface/motion prepass (color and depth resolve SAMPLE_ZERO, a depth-only shareFrom pass resolving FARTHEST for the Hi-Z source) and a 1-sample prepass, each feeding DepthPyramid, ScreenSpaceReflection, AmbientOcclusion and ContactShadow; frame 4 results compared on inner pixels (AO, SSR hit position/confidence, contact mask); skipped without DEPTH_RESOLVE_MODES/COLOR_RESOLVE_SAMPLE_ZERO; size 256x144, frames 5", createScreenMsaaBlock },
         { "screenperf", "RT4g-b measurement (no pass criteria): GPU time per node (spec-29 GT names ao.*, ssr.*, hiz*, contact_shadow; prepass, main, taa named here) and memorySize for 9 cumulative configs (base, +Hi-Z, +SSAO 4/8 steps, +SSR 32/64, +contact 16/32, +TAA) at 1280x720 and 1920x1080 inside the block, 120 frames each (20 warm), averaged from per-frame last values; frames 2160", createScreenPerfBlock },
+#endif
         { "storage", "ST3 app write folders and Settings on this platform (spec-55): ready at start, three folders in the platform place (android files/cache, web /yr_data /yr_cache, win YR_STORAGE_ROOT or gputest_storage next to the exe), probe write/read/remove, second launch sees the first launch's values incl. the engine-end autosave (web: logged only); image not checked", createStorageBlock },
         { "framestats", "frame stats (Context::frameStats): screen node on the main window, 1.5 s vsync on then 1.5 s vsync off; values non-zero, frame + wait = 1/fps, wait measured with vsync on, vsync off faster or less wait (run with --show; capture not checked)", createFrameStatsBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
@@ -252,10 +270,12 @@ namespace yr {
         { "physics3dreplay", "PJ5 3D room sample (samples/room3d) driven by its demo input script through real pollEvents and recorded, then replayed into a fresh game with the recorded dt: pose hash equal every frame (CPU check)", createPhysics3DReplayBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
+#if defined(YR_LIGHT3D_ADVANCED)
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },
         { "probegi", "RT3b surface probe GI with the HW ray query tracer: floor under a lit ceiling with a shadowing blocker and uniform sky vs a CPU hemisphere integral, geometry pool bytes vs the meshes (copyMesh), focus request paths", createProbeGIBlock },
         { "probeconv", "RT3d probe GI convergence: tile-1 reference vs default knobs, volume priority split, camera pan reprojection, light-on frames with/without focus request, clipmap invalidation dump, EXTERNAL tracer (judged at the end, --frames 1752)", createProbeConvBlock },
         { "probeperf", "RT3d probe GI measurement: ms/frame, rays/frame, memory for read-only / surface / default / custom knobs (YR_PROBEPERF_SCATTER=N boxes, YR_PROBEPERF_KNOBS=tile=8,rays=32,..., --frames 300)", createProbePerfBlock },
+#endif
         { "texturetarget", "GB1 texture targets (spec-38): passes drawing into one (layer, mip) of renderTarget textures - color cube 32x32 with 2 mips (12 passes), 2D array 16x16x4 with a CLEAR-then-LOAD half pass, depth cube D32 16x16 (6 depth-only passes) - sampled back by cube direction / array layer / lod; every texel exact (depth within 1/255), refusals (renderTarget+storage, 3D, plain depth texture, non-renderTarget texture, layer/mip range, format, copySource, 4 samples, chain: TEXTURE_TARGET; mip size: TARGET_SIZE); size 256x64", createTextureTargetBlock },
         { "mipgen", "GB2 mip generation (spec-38): generateMips at upload (2D RGBA8 32x32, odd 13x7, sRGB 2D array 16x16x2, cube 16x16) and TransferPass::generateMips after drawing mip 0 of a renderTarget 2D array (whole, then layer 1 only - GLES/WebGL regenerate every layer) shown 1:1 per mip; power-of-two sizes vs a CPU 2x2 box chain (sRGB averaged in linear) within 3/255 (sRGB 5/255), odd sizes within the 4x4 neighbourhood range of the previous mip, refusals (3D, integer, depth, compressed: MIP_GENERATION) and supportsFormat(GENERATE_MIPS) agreeing with creation; size 256x64", createMipGenBlock },
         { "texupdate", "GB3 partial texture update (spec-38): Texture::updateRegion on updatable textures - 2D RGBA8 from zero (rectangles, rowBytes stride, right edge, mip 1), 2D array layer, cube face, 3D z slice per mip, BGRA8, BC4 (R8 if not sampled) block rectangles and a partial edge block; per frame: whole-texture stream, update between nodes (a node before sees old, the recording node sees new), renderTarget drawn then partly overwritten, generateMips texture refilled by TransferPass::generateMips; exact vs a CPU model (gm mips 1/255), refusals return false and change nothing, depth + updatable is DEPTH_TEXTURE; size 256x64", createTexUpdateBlock },

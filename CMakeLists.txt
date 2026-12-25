@@ -76,11 +76,11 @@ option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다."
 # 정적 꼴에서만 만듭니다. Windows PC 개발만 — android·웹은 무시하고 늘 정적. 빌드 폴더는 프리셋 windows-dynamic-* 로 따로 둡니다.
 option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(동적 꼴, 저작도구가 게임 DLL 을 올림)." OFF)
 # 켤 모듈 목록(spec-61 Z2): 프리셋과 모듈 이름을 ';'(또는 ',')로 이어 적으면 적은 것만 켜고 아래 모듈 옵션 값은 보지 않습니다. 비우면 옵션마다.
-#   프리셋  MIN2D = 여섯 모두 끔 | BASE3D = TEXTURE_TRANSCODE·AUDIO | ALL = 여섯 모두
+#   프리셋  MIN2D = 모두 끔 | BASE3D = TEXTURE_TRANSCODE·AUDIO | ALL = 모두
 #   모듈    아래 옵션 이름에서 YERM_ 을 뺀 것. 예: -DYERM_MODULES="MIN2D;AUDIO;PHYSICS2D"
 # 툴 내보내기는 project.yrproject 의 "export".modules 를 이리로 넘깁니다(이름 표는 tool/ouroboros/yr_tool_project.h 의 MODULES 와 같게).
 set(YERM_MODULES "" CACHE STRING "켤 모듈 목록(MIN2D·BASE3D·ALL·모듈 이름). 비우면 모듈 옵션마다 정합니다.")
-set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D)
+set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED)
 if(YERM_MODULES)
     string(REPLACE "," ";" _modules "${YERM_MODULES}")
     # 캐시가 아니라 보통 변수로 켜고 끔(option() 이 그대로 둠 — CMP0077). 목록을 비우면 옵션 값으로 돌아갑니다.
@@ -121,6 +121,10 @@ option(YERM_AUDIO "오디오 모듈(src/audio)과 miniaudio·stb_vorbis 를 짓�
 # 2D 라이트 모듈(spec-61 Z, scene/yr_light2d — 높이 라이팅 spec-32). OFF 면 조명 패스 Lighting2D 와 2D 빌트인의 LIT 셰이더 판이 빠집니다.
 # 끈 판에서 Lighting2D 를 부르는 코드는 링크되지 않고, LIT 머티리얼은 코드에서 false, .yrmat2d 에서 NOT_BUILT 입니다(나눠 쓰려면 코드 정의 YR_LIGHT2D).
 option(YERM_LIGHT2D "2D 라이트 모듈(Lighting2D 와 LIT 머티리얼)을 짓습니다." ON)
+# 고급 3D 조명 모듈(spec-61 Z): 광선 그림자(RAY_QUERY·RayShadowMask)·프로브 GI·화면 공간 효과(SSAO·SSR·접촉 그림자)·시간 기반(TAA·덧 선행 종류).
+# OFF 면 그 노드들과 Lit 셰이더의 고급 판이 빠지고, 그림자 맵·forward+·deferred 조명은 남습니다. 끈 판에서 ProbeGI·AmbientOcclusion 등을 부르는
+# 코드는 링크되지 않고, LitPipeline::create 에 고급 꼴을 주면 false(UNSUPPORTED·NOT_BUILT)입니다(나눠 쓰려면 코드 정의 YR_LIGHT3D_ADVANCED).
+option(YERM_LIGHT3D_ADVANCED "고급 3D 조명 모듈(광선 그림자·프로브 GI·화면 공간·시간 기반)을 짓습니다." ON)
 set(_modules "")
 foreach(m ${YR_MODULES})
     if(YERM_${m})

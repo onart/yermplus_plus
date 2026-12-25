@@ -285,6 +285,8 @@ namespace yr {
         /// indirect 는 간접광 꼴(머리말 "간접광")이고 이미 만든 것과 다르면 알린 뒤 false 입니다.
         /// extraKinds 는 켠 것만 등록하는 덧 종류(LitExtraKind, 기본 없음)이고 이미 만든 것과 다르거나 TONEMAPPED 에 GBUFFER_MOTION 이면 알린 뒤 false.
         /// screenSpace 는 화면 공간 효과(머리말 "화면 공간", 기본 없음)이고 이미 만든 것과 다르거나 HDR·SHADOW_MAP 밖이면 알린 뒤 false.
+        /// 빌드 옵션 YERM_LIGHT3D_ADVANCED(코드 정의 YR_LIGHT3D_ADVANCED, 기본 ON)를 끈 판은 SHADOW_MAP·AMBIENT 에 덧 종류·화면 공간 효과가 없는
+        /// 꼴만 만듭니다(그 밖은 경고 로그 뒤 false, UNSUPPORTED·NOT_BUILT). ProbeIndirectLighting·ScreenSpaceComposite 를 부르는 코드는 링크되지 않습니다.
         bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP,
                     LitVertexFormat vertexFormat = LitVertexFormat::FLOAT, LitIndirectMode indirect = LitIndirectMode::AMBIENT,
                     BitFlags<LitExtraKind> extraKinds = {}, BitFlags<LitScreenSpace> screenSpace = {});

@@ -2299,6 +2299,7 @@ namespace yr {
             }
         }
 
+#if defined(YR_LIGHT3D_ADVANCED)   // 빌드 옵션 YERM_LIGHT3D_ADVANCED: 끈 판은 노드(ProbeGI·RayShadowMask 등)를 만들 수 없어 판이 늘 빔
         // 8d. 프로브 판(머리말 "프로브"): 노드의 ProbeParams 를 쓰고(카메라로 클립맵 가운데), 든 핸들이 바뀌면 판을 다시 만듭니다.
         if (probeGI && set && probeGI->isCreated()) {
             const vec4 eye = comboViews.empty() ? vec4(0.0f) : comboViews[0].cameraPosition;
@@ -2666,6 +2667,7 @@ namespace yr {
                 }
             }
         }
+#endif
 
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.

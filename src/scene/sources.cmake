@@ -11,8 +11,6 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_material.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_nine_slice.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_occlusion.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_probe_gi.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_ray_shadow_mask.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_seed_fill.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_seed_fill_gpu.cpp
@@ -39,11 +37,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_material2d_asset.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_temporal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_depth_pyramid.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_ambient_occlusion.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_screen_reflection.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/yr_contact_shadow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_unlit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_debug_draw3d.cpp
 )
@@ -54,4 +48,15 @@ endif()
 # 2D 조명 패스(YERM_LIGHT2D). 빛 배정(yr_light2d_tiles.cpp)은 단위 시험도 써서 늘 짓습니다.
 if(YERM_LIGHT2D)
     list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/yr_light2d.cpp)
+endif()
+# 고급 3D 조명(YERM_LIGHT3D_ADVANCED). 깊이 피라미드(yr_depth_pyramid.cpp)는 혼자서도 쓰여 늘 짓습니다.
+if(YERM_LIGHT3D_ADVANCED)
+    list(APPEND YR_SOURCES
+        ${CMAKE_CURRENT_LIST_DIR}/yr_probe_gi.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/yr_ray_shadow_mask.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/yr_temporal.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/yr_ambient_occlusion.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/yr_screen_reflection.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/yr_contact_shadow.cpp
+    )
 endif()

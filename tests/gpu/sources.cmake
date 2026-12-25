@@ -114,3 +114,10 @@ if(YERM_GLTF_IMPORT)
     list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/block_gltfimport.cpp)
     list(APPEND YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/block_animmodel.cpp)
 endif()
+# 고급 3D 조명을 쓰는 블록(YERM_LIGHT3D_ADVANCED). yr_gputest_blocks.cpp 의 표도 같은 정의로 갈립니다.
+if(NOT YERM_LIGHT3D_ADVANCED)
+    foreach(b contactlit contactshadow motionvec probeconv probegi probeperf probesynth reproject rtmask rtmaskgi rtmaskpath
+              rtmaskperf rtshadow screenmsaa screenperf ssao ssaolit ssr ssrlit taa temporal litreset)
+        list(REMOVE_ITEM YR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/block_${b}.cpp)
+    endforeach()
+endif()

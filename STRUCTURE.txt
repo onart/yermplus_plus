@@ -926,7 +926,7 @@ node SCENE_ACCEL
   work  RT
 
 node RAY_SHADOW
-  what  ray query 그림자(LitShadowMode::RAY_QUERY, RT2)
+  what  ray query 그림자(LitShadowMode::RAY_QUERY, RT2) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs LIT SCENE_ACCEL VIEW_RAY
   sym   src/scene/yr_scene.cpp View3D::rayQueryViewSet
   file  src/shaders/scene/lit_rayquery* src/shaders/scene/visibility_rayquery.glsl
@@ -934,7 +934,7 @@ node RAY_SHADOW
   work  RT
 
 node RAY_SHADOW_MASK
-  what  광선 그림자 마스크(RayShadowMask, RTD)
+  what  광선 그림자 마스크(RayShadowMask, RTD) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs LIT SCENE_ACCEL COMPUTE STORAGE_TEXTURE LIGHT_CLUSTERS VIEW_RAY ALGORITHM
   file  src/scene/yr_ray_shadow_mask.h src/scene/yr_ray_shadow_mask.cpp src/shaders/scene/ray_shadow_mask* src/shaders/scene/*raymask* src/shaders/scene/visibility_raymask.glsl
   sym   src/scene/yr_scene.cpp View3D::setRayShadowMask
@@ -942,7 +942,7 @@ node RAY_SHADOW_MASK
   work  RT
 
 node PROBE_GI
-  what  프로브 GI(ProbeGI·ProbeIndirectLighting, RT3) — 추적은 SCENE_ACCEL, 합성은 COMPUTE
+  what  프로브 GI(ProbeGI·ProbeIndirectLighting, RT3) — 추적은 SCENE_ACCEL, 합성은 COMPUTE (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs LIT DEFERRED COMPUTE STORAGE_TEXTURE SCENE_ACCEL VIEW_RAY ALGORITHM
   file  src/scene/yr_probe_gi.h src/scene/yr_probe_gi.cpp src/shaders/scene/probe_* src/shaders/scene/lit_probe* src/shaders/scene/deferred_probe*
   sym   src/scene/yr_lit.h ProbeIndirectLighting
@@ -952,7 +952,7 @@ node PROBE_GI
   work  RT
 
 node TEMPORAL
-  what  시간 기반 바탕(지터·모션 판·TemporalHistory, RT4a)
+  what  시간 기반 바탕(지터·모션 판·TemporalHistory, RT4a) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs LIT VIEW_RAY
   sym   src/scene/yr_temporal.h TemporalHistory
   sym   src/scene/yr_temporal.cpp TemporalHistory::*
@@ -978,7 +978,7 @@ node DEPTH_PYRAMID
   work  RT
 
 node AMBIENT_OCCLUSION
-  what  SSAO(AmbientOcclusion, RT4d) — GTAO 반 해상도 → 깊이 가중 흐림 → 시간 누적 → 깊이 인식 업샘플, 읽는 쪽(Lit AO 판·ScreenSpaceComposite, RT4d-b)
+  what  SSAO(AmbientOcclusion, RT4d) — GTAO 반 해상도 → 깊이 가중 흐림 → 시간 누적 → 깊이 인식 업샘플, 읽는 쪽(Lit AO 판·ScreenSpaceComposite, RT4d-b) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs SCENE LIT TEMPORAL PROBE_GI DEFERRED VIEW_RAY TONEMAP LOG   # PROBE_GI: ProbeNormalEncoding·프로브+AO 판, DEFERRED: gbuffer.glsl·deferred_lighting.vert, TONEMAP: tonemap.vert
   file  src/scene/yr_ambient_occlusion.h src/scene/yr_ambient_occlusion.cpp src/shaders/scene/ao_* src/shaders/scene/lit_screen.* src/shaders/scene/lit_probe_screen.* src/shaders/scene/deferred_screen*
   sym   src/scene/yr_lit.h ScreenSpaceComposite
@@ -988,7 +988,7 @@ node AMBIENT_OCCLUSION
   work  RT
 
 node SCREEN_REFLECTION
-  what  SSR(ScreenSpaceReflection, RT4e) — NEAREST 피라미드 Hi-Z 걷기 반 해상도 → 시간 누적 → 거칠기 흐림·깊이 인식 업샘플
+  what  SSR(ScreenSpaceReflection, RT4e) — NEAREST 피라미드 Hi-Z 걷기 반 해상도 → 시간 누적 → 거칠기 흐림·깊이 인식 업샘플 (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs SCENE TEMPORAL DEPTH_PYRAMID DEFERRED VIEW_RAY TONEMAP LOG LIT AMBIENT_OCCLUSION PROBE_GI   # DEFERRED: gbuffer.glsl, TONEMAP: tonemap.vert, TEMPORAL: TemporalHistory·TemporalAAMotion, 읽는 쪽(RT4e-b): Lit 판·ScreenSpaceComposite(AMBIENT_OCCLUSION)·프로브 판
   file  src/scene/yr_screen_reflection.h src/scene/yr_screen_reflection.cpp src/shaders/scene/ssr_* src/shaders/scene/lit_*screen*ssr.* src/shaders/scene/deferred_screen*ssr.frag
   sym   src/scene/yr_scene.cpp View3D::setScreenSpaceReflection
@@ -996,7 +996,7 @@ node SCREEN_REFLECTION
   work  RT
 
 node CONTACT_SHADOW
-  what  접촉 그림자(ContactShadow, RT4f) — 전체 해상도 화면 공간 짧은 광선, 빛 넷 RGBA8 마스크, 읽는 쪽 Lit 접촉 판·deferred 나눈 조명 접촉 판·빛 채널(spot.w)
+  what  접촉 그림자(ContactShadow, RT4f) — 전체 해상도 화면 공간 짧은 광선, 빛 넷 RGBA8 마스크, 읽는 쪽 Lit 접촉 판·deferred 나눈 조명 접촉 판·빛 채널(spot.w) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
   needs SCENE LIT DEFERRED VIEW_RAY TONEMAP LOG AMBIENT_OCCLUSION SCREEN_REFLECTION PROBE_GI   # TONEMAP: tonemap.vert, 조합 판: AO·SSR·프로브
   file  src/scene/yr_contact_shadow.h src/scene/yr_contact_shadow.cpp src/shaders/scene/contact_shadow* src/shaders/scene/lit_*screen*contact.* src/shaders/scene/deferred_lighting_contact.frag
   sym   src/scene/yr_scene.cpp View3D::setContactShadow

@@ -355,7 +355,7 @@ def main():
         check(code == 0 and steps(out) == want, "H code-less export exit %d lines %s %s" % (code, steps(out), err[-1500:] if code else ""))
         check(os.path.isfile(bare_exe), "H Bare.exe")
         listed = [l.split("yerm modules:", 1)[1].strip() for l in err.splitlines() if "yerm modules:" in l]
-        check(listed == [""] and " modules MIN2D" in err, "H export.modules MIN2D reaches the engine build (all six modules off) %s" % listed)
+        check(listed == [""] and " modules MIN2D" in err, "H export.modules MIN2D reaches the engine build (all modules off) %s" % listed)
         if os.path.isfile(bare_exe):
             print("  Bare.exe (MIN2D) %d bytes, Sample.exe (all modules) %d bytes" % (os.path.getsize(bare_exe), os.path.getsize(exe_out)), flush=True)
             check(os.path.getsize(bare_exe) < os.path.getsize(exe_out), "H MIN2D exe is smaller")
