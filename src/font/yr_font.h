@@ -48,8 +48,11 @@ namespace yr {
         uint32_t formatCount = 0;
     };
 
+    template<class T> struct AssetLoader;   // core/yr_asset_manager.h(로더는 yr_font_asset.h)
+
     /// 구운 글꼴 하나. 옮길 수만 있습니다.
     class Font {
+        friend struct AssetLoader<Font>;
     public:
         enum class Result {
             OK,

@@ -4,6 +4,7 @@
 #include "../../core/yr_gpu_profile.h"
 #include "../../core/yr_log.h"
 #include "../../shaders/yr_shader_blob.h"
+#include "../yr_gfx_recipe.h"
 
 #include "../../core/yr_algorithm.h"
 #include <cmath>
@@ -60,6 +61,13 @@ namespace yr {
             /// 살아 있는 목록에 넣을 때 매기는 번호(디바이스 안에서 겹치지 않음). GL 이름은 지운 뒤 다시 쓰일 수 있어,
             /// 바인딩 기억(BindCache, VAO 의 버퍼)은 이름이 아니라 이 번호로 같은지 봅니다.
             uint64_t serial = 0;
+            UniquePtr<detail::GfxRecipe> recipe;   // 잃은 뒤 다시 만들 재료(spec-62, DeviceLostPolicy::RECREATE 일 때만)
+
+            GLObject() = default;
+            /// 파생의 옮기기가 내용만 옮기게 합니다(takeBody): 참조 수·목록 고리·세대·이름은 객체의 신원이라 그대로 둡니다.
+            GLObject& operator=(GLObject&&) noexcept { return *this; }
+            /// GPU 쪽이 빈(잃은) 이것에 같은 종류의 o 의 내용을 옮기고 o 를 비웁니다(detail::moveIntoLost). 못 옮기는 종류이거나 꼴이 다르면 false.
+            virtual bool takeBody(GLObject*) { return false; }
 
             virtual ~GLObject() = default;
             /// GL 객체를 지우고 이름을 0 으로 둡니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다.
@@ -95,7 +103,30 @@ namespace yr {
                 o->livePrev = o->liveNext = nullptr;
                 --count;
             }
+            /// o 의 것을 모두 가져옵니다(o 는 빔).
+            void take(LiveList& o) {
+                if(!o.head) return;
+                GLObject* tail = o.head;
+                while(tail->liveNext) tail = tail->liveNext;
+                tail->liveNext = head;
+                if(head) head->livePrev = tail;
+                head = o.head;
+                count += o.count;
+                o = LiveList{};
+            }
+            /// 잃은 목록 from 의 o 를 지금 디바이스(generation)의 것으로 되돌립니다. GPU 쪽은 이미 다시 만든 뒤여야 합니다.
+            void revive(GLObject* o, LiveList& from, uint32_t generation) {
+                from.unlink(o);
+                link(o);
+                o->generation = generation;
+                o->staleLogged = false;
+#if YR_GPU_PROFILE
+                if(!o->debugName.empty()) detail::gfxDebugNameChanged(o);
+#endif
+            }
         };
+        /// 디바이스를 놓아 GPU 쪽이 비었는데 핸들이 살아 있는 것(spec-62). 디바이스를 다시 만들면 여기서 되살리므로 컨텍스트보다 오래 삽니다.
+        LiveList lost;
 
         /// GL 의 고정 상태 중 파이프라인이 정하는 것. 파이프라인이 값으로 들고, 묶을 때 컨텍스트가 기억하는 지금 값과 다른 것만 넣습니다.
         struct FixedState {
@@ -244,7 +275,7 @@ namespace yr {
                 if(live.count) {
                     LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                     for(GLObject* o = live.head; o; o = o->liveNext) o->releaseGpu();
-                    live = LiveList{};
+                    lost.take(live);
                 }
                 // 복사·읽기: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
                 depthPack.destroy();
@@ -274,7 +305,8 @@ namespace yr {
         bool GLObject::isCurrent() const { return ctx && generation == ctx->generation; }
 
         void GLObject::dispose() {
-            if(isCurrent()) ctx->live.unlink(this);   // 아니면 디바이스와 함께 이미 빠지고 GPU 쪽도 놓임
+            if(isCurrent()) ctx->live.unlink(this);
+            else lost.unlink(this);   // 디바이스와 함께 GPU 쪽은 이미 놓임
             delete this;
         }
 
@@ -559,7 +591,17 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             uint32_t bindSize = 0;      // 동적 UBO 칸을 묶을 크기(칸 크기를 16 의 배수로, 칸 간격 이하)
             bool dynamic = false;
+            /// 최신 내용(메시는 정점 용량만큼 뒤에 인덱스). detail::keepsForRestore 일 때만 있고, 있으면 디바이스를 잃은 뒤 되살아납니다(spec-62).
+            /// 고정 메시에는 없습니다.
+            Array<uint8_t> shadow;
 
+            BufferObject& operator=(BufferObject&&) = default;
+            bool takeBody(GLObject* o) override {
+                auto f = static_cast<BufferObject*>(o);
+                *this = std::move(*f);
+                *f = BufferObject{};
+                return true;
+            }
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(buffer) glDeleteBuffers(1, &buffer);
@@ -623,6 +665,12 @@ namespace yr {
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
             return {};
         }
+        if(!o.fixed && detail::keepsForRestore()) {
+            const size_t vertexBytes = size_t(o.vertexStride) * o.vertexCount;
+            b->shadow.assign(vertexBytes + size_t(b->indexSize) * b->indexCapacity, 0);
+            if(o.vertices) std::memcpy(b->shadow.data(), o.vertices, vertexBytes);
+            if(o.indices) std::memcpy(b->shadow.data() + vertexBytes, o.indices, size_t(b->indexSize) * o.indexCount);
+        }
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -655,6 +703,10 @@ namespace yr {
         }
         b->vertexCount = vertexCount;
         b->indexCount = indexCount;
+        if(!b->shadow.empty()) {
+            if(vertexCount) std::memcpy(b->shadow.data(), vertices, size_t(b->vertexStride) * vertexCount);
+            if(indexCount) std::memcpy(b->shadow.data() + size_t(b->vertexStride) * b->vertexCapacity, indices, size_t(b->indexSize) * indexCount);
+        }
         return true;
     }
 
@@ -679,6 +731,11 @@ namespace yr {
             glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, GLintptr(b->indexSize) * firstIndex, GLsizeiptr(size_t(b->indexSize) * indexCount), indices);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
             if(ctx->vao != 0) glBindVertexArray(ctx->vao);
+        }
+        if(!b->shadow.empty()) {
+            const size_t stride = b->vertexStride, indexSize = b->indexSize;
+            if(vertexCount) std::memcpy(b->shadow.data() + stride * firstVertex, vertices, stride * vertexCount);
+            if(indexCount) std::memcpy(b->shadow.data() + stride * b->vertexCapacity + indexSize * firstIndex, indices, indexSize * indexCount);
         }
         return true;
     }
@@ -739,6 +796,7 @@ namespace yr {
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
             return {};
         }
+        if(detail::keepsForRestore()) b->shadow = std::move(init);
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -760,6 +818,7 @@ namespace yr {
         glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
         glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->elementStride) * index + offset, size, data);
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        if(!b->shadow.empty()) std::memcpy(b->shadow.data() + size_t(b->elementStride) * index + offset, data, size);
         return true;
     }
 
@@ -785,6 +844,11 @@ namespace yr {
             }
         }
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        if(!b->shadow.empty()) {
+            for(uint32_t i = 0; i < count; ++i) {
+                std::memcpy(b->shadow.data() + size_t(b->elementStride) * (first + i), src + size_t(srcStride) * i, b->elementSize);
+            }
+        }
         return true;
     }
 
@@ -812,6 +876,13 @@ namespace yr {
             GLuint sampler = 0;
             SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
 
+            SamplerObject& operator=(SamplerObject&&) = default;
+            bool takeBody(GLObject* o) override {
+                auto f = static_cast<SamplerObject*>(o);
+                *this = std::move(*f);
+                *f = SamplerObject{};
+                return true;
+            }
             ~SamplerObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(sampler) glDeleteSamplers(1, &sampler);
@@ -840,6 +911,15 @@ namespace yr {
             uint32_t depth = 1;          // TEXTURE_3D 의 z 칸 수(그 밖 1) — 갱신 범위 검사
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
+            TextureObject& operator=(TextureObject&&) = default;
+            /// 세트가 읽는 꼴이 같아야 합니다.
+            bool takeBody(GLObject* o) override {
+                auto f = static_cast<TextureObject*>(o);
+                if(!sampled || !f->sampled || target != f->target || formatBaseType(engineFormat) != formatBaseType(f->engineFormat)) return false;
+                *this = std::move(*f);
+                *f = TextureObject{};
+                return true;
+            }
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(texture) glDeleteTextures(1, &texture);
@@ -1106,6 +1186,7 @@ namespace yr {
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
             return {};
         }
+        if(detail::keepsForRestore() && detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
         t->generation = ctx->generation;
         ctx->live.link(t.get());
         detail::setGfxResult(GfxResult::OK);
@@ -1259,6 +1340,13 @@ namespace yr {
             bool inputMultisample = false;        // #pragma yr_input_multisample 판(spec-04q G9c — 표본 > 1 사슬 전용)
             GLuint fetchShader = 0;                  // ESSL_FETCH 판(입력 첨부가 있고 장치가 엮을 수 있을 때 — 엮인 사슬 서브패스의 파이프라인이 씀)
 
+            ShaderModuleObject& operator=(ShaderModuleObject&&) = default;
+            bool takeBody(GLObject* o) override {
+                auto f = static_cast<ShaderModuleObject*>(o);
+                *this = std::move(*f);
+                *f = ShaderModuleObject{};
+                return true;
+            }
             ~ShaderModuleObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(shader) glDeleteShader(shader);
@@ -1365,6 +1453,7 @@ namespace yr {
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputCount);
 
+        if(detail::keepsForRestore()) m->recipe = makeUnique<detail::ShaderRecipe>(o);
         m->generation = ctx->generation;
         ctx->live.link(m.get());
         detail::setGfxResult(GfxResult::OK);
@@ -1432,6 +1521,13 @@ namespace yr {
             uint64_t boundVertex = 0, boundInstance = 0, boundIndex = 0;
             uint32_t boundFirstInstance = 0;
 
+            PipelineObject& operator=(PipelineObject&&) = default;
+            bool takeBody(GLObject* o) override {
+                auto f = static_cast<PipelineObject*>(o);
+                *this = std::move(*f);
+                *f = PipelineObject{};
+                return true;
+            }
             ~PipelineObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(program) glDeleteProgram(program);
@@ -1909,6 +2005,7 @@ namespace yr {
         p->targets = tl;
         p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
         p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
+        if(detail::keepsForRestore()) p->recipe = makeUnique<detail::PipelineRecipe>(o);
         p->generation = ctx->generation;
         ctx->live.link(p.get());
         detail::setGfxResult(GfxResult::OK);
@@ -2100,6 +2197,85 @@ namespace yr {
     }
 
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    // ---- 되살리기 (spec-62 3단계) ----
+
+    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !static_cast<const GLObject*>(o)->isCurrent(); }
+
+    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
+        auto l = static_cast<GLObject*>(lostObject), f = static_cast<GLObject*>(freshObject);
+        if(!l || !f || !ctx || l->isCurrent() || !f->isCurrent() || f->refs != 1 || !l->takeBody(f)) return false;
+        ctx->live.revive(l, lost, ctx->generation);
+        return true;
+    }
+
+    void detail::reviveGraphicsObjects() {
+        if(!ctx || !lost.head) return;
+        Array<GLObject*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
+        // 1. CPU 사본이 있는 버퍼.
+        for(GLObject* o = lost.head; o; o = o->liveNext) {
+            auto b = dynamic_cast<BufferObject*>(o);
+            if(b && !b->shadow.empty()) todo.pushBack(o);
+        }
+        for(GLObject* o : todo) {
+            auto b = static_cast<BufferObject*>(o);
+            const GLenum usage = b->fixed ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW;
+            const size_t indexBytes = size_t(b->indexSize) * b->indexCapacity, bytes = b->shadow.size() - indexBytes;
+            while(glGetError() != GL_NO_ERROR) {}
+            glGenBuffers(1, &b->buffer);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+            glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(bytes), b->shadow.data(), usage);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+            if(indexBytes) {   // 인덱스 버퍼는 인덱스 자리에만 묶을 수 있음(createMesh 주석)
+                glGenBuffers(1, &b->indexBuffer);
+                if(ctx->vao != 0) glBindVertexArray(0);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->indexBuffer);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), b->shadow.data() + bytes, usage);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+                if(ctx->vao != 0) glBindVertexArray(ctx->vao);
+            }
+            const GLenum err = glGetError();
+            if(err != GL_NO_ERROR) {
+                b->releaseGpu();
+                setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+                continue;
+            }
+            ctx->live.revive(o, lost, ctx->generation);
+        }
+        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
+        todo.clear();
+        for(GLObject* o = lost.head; o; o = o->liveNext) if(dynamic_cast<SamplerObject*>(o)) todo.pushBack(o);
+        Array<GLObject*> table;
+        table.swap(ctx->samplers);
+        for(GLObject* o : todo) {
+            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
+            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
+        }   // fresh 는 놓이며 표에서 스스로 빠짐
+        table.swap(ctx->samplers);
+        // 3. 재료가 있는 것.
+        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
+            todo.clear();
+            for(GLObject* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
+            for(GLObject* o : todo) o->recipe->remake(o);
+        }
+    }
+
+    void detail::reviveResourceSets() {
+        if(!ctx) return;
+        for(GLObject* o = lost.head; o;) {
+            GLObject* next = o->liveNext;
+            if(auto s = dynamic_cast<SetObject*>(o)) {
+                bool ok = s->inputAttachments.empty();   // 사슬은 아직 다루지 않음(4단계)
+                for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
+                    for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
+                }
+                for(const Texture& h : s->textures) ok = ok && !isLostObject(h.get());
+                for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
+                if(ok) ctx->live.revive(s, lost, ctx->generation);
+            }
+            o = next;
+        }
+    }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
     bool Graphics::isDeviceReady() { return ctx != nullptr && !detail::deviceLostPending(); }

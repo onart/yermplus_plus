@@ -16,6 +16,7 @@
 #include "yr_array.h"
 
 #include "yr_asset_manager.h"
+#include "yr_gfx.h"
 #include "yr_ktx2.h"
 
 namespace yr {
@@ -34,6 +35,14 @@ namespace yr {
             const Ktx2File::Result r = staged.createTexture(out);
             *detail = uint32_t(r);
             return r == Ktx2File::Result::OK;
+        }
+        /// 다시 읽은 것으로 맞바꿈(다시 부르면 되돌림). 디바이스를 잃어 비워진 텍스처면 옛 객체 안에 다시 채워, 복사해 둔 핸들과 세트도 살아납니다(spec-62).
+        static bool replace(Texture* live, Texture&& fresh) {
+            if (detail::isLostObject(live->get()) && detail::refillLost(live->get(), fresh.get())) { fresh = *live; }
+            Texture held = std::move(*live);
+            *live = std::move(fresh);
+            fresh = std::move(held);
+            return true;
         }
     };
 }

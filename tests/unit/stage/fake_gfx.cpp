@@ -17,6 +17,8 @@ namespace yr {
     int g_fakeMeshDisposed = 0;
     bool g_fakeMeshFail = false;
 
+    bool detail::isLostObject(const GfxObject*) noexcept { return false; }   // 애셋 로더의 replace 가 봄(spec-62)
+    bool detail::refillLost(GfxObject*, GfxObject*) { return false; }
     Mesh Graphics::createMesh(const MeshCreationOptions&) {
         if (g_fakeMeshFail) { return Mesh(); }
         ++g_fakeMeshCreated;

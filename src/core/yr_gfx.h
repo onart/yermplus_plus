@@ -79,6 +79,20 @@ namespace yr {
         void reclaimGraphicsDevice();
         /// reclaimGraphicsDevice 뒤에 디바이스를 다시 만듭니다.
         bool recreateGraphicsDevice();
+        /// 되살리기에 쓸 재료(셰이더 바이트·파이프라인 옵션·버퍼 내용)를 CPU 에 남겨 둘까. 지금 정책이 RECREATE 면 true(백엔드의 생성 함수가 봄).
+        bool keepsForRestore() noexcept;
+        /// 잃은 디바이스의 객체인가(빈 핸들은 false). 링크된 백엔드가 정의합니다.
+        bool isLostObject(const GfxObject* o) noexcept;
+        /// recreateGraphicsDevice 뒤, 알리기 앞에: 재료가 남은 잃은 객체의 GPU 쪽을 제자리에 다시 만듭니다(버퍼 → 샘플러 → 셰이더·작은 텍스처 →
+        /// 파이프라인). 핸들은 객체를 가리키므로 복사된 것까지 모두 되살아납니다. 못 만든 것은 잃은 채로 둡니다.
+        void reviveGraphicsObjects();
+        /// 잃은 세트 중 묶은 자원이 모두 살아난 것을 되살립니다(객체가 늘 자원보다 나중이라 따로 부름).
+        void reviveResourceSets();
+        /// fresh(지금 디바이스의 것, 참조 하나)의 내용을 같은 종류의 잃은 객체 lost 안으로 옮깁니다. fresh 는 빈 껍데기가 되어 곧 놓으면 됩니다.
+        /// 맞지 않으면(종류·읽는 꼴이 다름, lost 가 잃은 것이 아님) 아무것도 안 하고 false.
+        bool moveIntoLost(GfxObject* lost, GfxObject* fresh);
+        /// moveIntoLost 뒤, 되살리는 중이 아니면 reviveResourceSets 까지. 주인이 텍스처·메시를 다시 채울 때 씁니다(Texture·Mesh::recreate, 애셋 로더).
+        bool refillLost(GfxObject* lost, GfxObject* fresh);
 #ifndef NDEBUG
         /// 시험용: 디바이스를 잃게(또는 잃은 것처럼) 합니다. 못 하는 백엔드는 false.
         bool simulateDeviceLost();
@@ -102,7 +116,12 @@ namespace yr {
     /// 디바이스를 잃어 GPU 자원을 모두 회수한 뒤 엔진이 할 일(spec-62). 어느 쪽이든 DeviceListener(yr_device_lost.h)로 알립니다.
     enum class DeviceLostPolicy : uint8_t {
         NOTIFY,     // 알리기만 함(기본). 디바이스 없이 남으므로 앱이 저장하고 닫거나 안내를 냄
-        RECREATE,   // 이어서 디바이스를 다시 만들고 onDeviceRestored 를 알림. 만들지 못하면 NOTIFY 처럼 남음
+        /// 이어서 디바이스를 다시 만들고 onDeviceRestored 를 알림. 만들지 못하면 NOTIFY 처럼 남음.
+        /// 알리기 전에 엔진이 옛 핸들을 제자리에서 되살림(복사된 핸들까지): 갱신 가능 버퍼·유니폼 버퍼(마지막 내용), 샘플러, 셰이더 모듈,
+        /// 그리기 파이프라인, 256 바이트 이하 텍스처, 이것들로 만든 세트. 그러려면 CPU 사본이 필요해 이 정책인 동안 만든 것만 되살아나므로
+        /// 자원을 만들기 전에 켭니다. 큰 텍스처·고정 메시는 주인이 Texture::recreate·Mesh::recreate 로 다시 채웁니다(애셋은 관리자가 함).
+        /// 렌더 패스·컴퓨트·쓰는 저장 버퍼·저장 텍스처·가속 구조·자원 표와 그것을 든 세트는 앱이 다시 만듭니다.
+        RECREATE,
     };
 
     /// 그래픽스 디바이스. 구 yermplus 의 YRGraphics(yr_graphics_base.h)와 같은 꼴입니다.

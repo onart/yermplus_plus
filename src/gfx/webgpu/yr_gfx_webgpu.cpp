@@ -5899,6 +5899,10 @@ namespace yr {
     // ---- 디바이스 잃음(spec-62): 이 백엔드는 아직 다루지 않음(4단계) ----
     void detail::reclaimGraphicsDevice() {}
     bool detail::recreateGraphicsDevice() { return false; }
+    bool detail::isLostObject(const GfxObject*) noexcept { return false; }
+    void detail::reviveGraphicsObjects() {}
+    void detail::reviveResourceSets() {}
+    bool detail::moveIntoLost(GfxObject*, GfxObject*) { return false; }
 #ifndef NDEBUG
     bool detail::simulateDeviceLost() { return false; }
 #endif

@@ -3,6 +3,7 @@
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
 #include "../core/yr_algorithm.h"
+#include "../core/yr_update_priority.h"
 
 #include "scene/deferred_lighting_vert_yrsh.h"
 #include "sprite/lighting2d_frag_yrsh.h"
@@ -47,7 +48,7 @@ namespace yr {
         constexpr uint32_t DIRECTIONAL_MAX_ROWS = 65535;   // 디스패치 x 상한
     }
 
-    Lighting2D::Lighting2D() : scanNode(nullptr) {
+    Lighting2D::Lighting2D() : DeviceListener(PRIORITY_ASSET), scanNode(nullptr) {
         scanRecorder.owner = this;
         scanNode.setRecorder(&scanRecorder);
         scanNode.setDebugName("light2d.shadow");   // GPU 측정·디버거 패스 표시(spec-29 GT) — 누적
@@ -175,6 +176,29 @@ namespace yr {
         cache.clear();
         if (sources[0]) { setSources(sources[0], sources[1], sources[2]); }
         return true;
+    }
+
+    void Lighting2D::onDeviceLost() {
+        recreate = isCreated();
+        ready = false;
+        cache.clear();
+        vertexShader = fragmentShader = scanShader = seedShader = stepShader = ShaderModule();
+        for (ShaderModule& m : fragmentShaders) { m = ShaderModule(); }
+        seedPipeline = stepPipeline = Pipeline();
+        scanPipeline = ComputePipeline();
+        params = lightBuffer = jobBuffer = recordBuffer = UniformBuffer();
+        storage = atlas = StorageBuffer();
+        storageCapacity = atlasCells = atlasRows = 0;
+        nearest = Sampler();
+        for (Texture& t : sources) { t = Texture(); }
+        scanSource = seedSource = Texture();
+        atlasPasses[0] = atlasPasses[1] = RenderPass();
+        sourceSet = lightSet = scanSet = atlasSet = seedSet = ShaderResourceSet();
+        for (uint32_t i = 0; i < 2; ++i) { stepSets[i] = textureSets[i] = ShaderResourceSet(); }
+    }
+
+    void Lighting2D::onDeviceRestored() {
+        if (recreate) { recreate = !create(); }
     }
 
     void Lighting2D::setView(View2D* view_) {

@@ -250,6 +250,7 @@ namespace yr {
         DeviceLostPolicy gLostPolicy = DeviceLostPolicy::NOTIFY;
         TimePoint gRestoredAt{};         // 마지막으로 되살린 때
         uint32_t gQuickLosses = 0;       // 되살린 지 얼마 안 되어 다시 잃은 횟수(이어진 것)
+        bool gRestoring = false;         // restoreDevice 안(세트는 끝에 한 번에 되살림)
         constexpr uint32_t MAX_QUICK_LOSSES = 3;
         constexpr Duration QUICK_LOSS = Duration::s(10);
     }
@@ -296,8 +297,35 @@ namespace yr {
         }
         LOGWITH("Graphics device recreated:", backendName());
         gRestoredAt = TimePoint::now();
-        notifyDeviceRestored();
+        gRestoring = true;
+        reviveGraphicsObjects();
+        reviveResourceSets();     // 받는 쪽이 바로 그려도 되게
+        notifyDeviceRestored();   // 주인이 텍스처·메시를 다시 채움
+        gRestoring = false;
+        reviveResourceSets();     // 그것을 든 세트
         return true;
+    }
+
+    bool detail::keepsForRestore() noexcept { return gLostPolicy == DeviceLostPolicy::RECREATE; }
+
+    bool detail::refillLost(GfxObject* lost, GfxObject* fresh) {
+        if(!moveIntoLost(lost, fresh)) return false;
+        if(!gRestoring) reviveResourceSets();
+        return true;
+    }
+
+    bool Texture::recreate(const TextureCreationOptions& opts) {
+        YR_GFX_TICK_ONLY(false);
+        if(!detail::isLostObject(get())) return false;
+        const Texture fresh = Graphics::createTexture(opts);
+        return fresh && detail::refillLost(get(), fresh.get());
+    }
+
+    bool Mesh::recreate(const MeshCreationOptions& opts) {
+        YR_GFX_TICK_ONLY(false);
+        if(!detail::isLostObject(get())) return false;
+        const Mesh fresh = Graphics::createMesh(opts);
+        return fresh && detail::refillLost(get(), fresh.get());
     }
 
     void detail::logStaleHandle(const GfxObject* o, const char* kind) noexcept {

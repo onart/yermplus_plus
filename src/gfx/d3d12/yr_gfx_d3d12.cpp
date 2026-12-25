@@ -32,6 +32,7 @@
 #endif
 #include "yr_gfx_d3d12.h"   // 저수준 접근(GfxLowLevel)
 #include "../yr_gfx_node_data.h"
+#include "../yr_gfx_recipe.h"
 // 셰이더 resolve 빌트인(spec-04q G9b, src/shaders/gfx)
 #include "gfx/msaa_resolve_vert_yrsh.h"
 #include "gfx/msaa_resolve_color_frag_yrsh.h"
@@ -221,7 +222,13 @@ namespace yr {
             uint32_t generation = 0;           // 만든 디바이스 세대
             uint64_t graphicsUse = 0;          // 그래픽스 큐에서 마지막으로 쓴 번호(기록할 때 노드의 예약 번호를 찍음 — G4d-2·G5d)
             uint64_t uploadSerial = 0;         // 업로드가 그래픽스 큐에서 쓸 수 있게 된 번호. 올린 게 없으면 0
+            UniquePtr<detail::GfxRecipe> recipe;   // 잃은 뒤 다시 만들 재료(spec-62, DeviceLostPolicy::RECREATE 일 때만)
 
+            D3D12Object() = default;
+            /// 파생의 옮기기가 내용만 옮기게 합니다(takeBody): 참조 수·목록 고리·세대·이름은 객체의 신원이라 그대로 둡니다.
+            D3D12Object& operator=(D3D12Object&&) noexcept { return *this; }
+            /// GPU 쪽이 빈(잃은) 이것에 같은 종류의 o 의 내용을 옮기고 o 를 비웁니다(detail::moveIntoLost). 못 옮기는 종류이거나 꼴이 다르면 false.
+            virtual bool takeBody(D3D12Object*) { return false; }
             virtual ~D3D12Object() = default;
             /// GPU 쪽을 놓고 비웁니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다(핸들은 빈 껍데기가 됨).
             virtual void releaseGpu() = 0;
@@ -254,7 +261,30 @@ namespace yr {
                 o->livePrev = o->liveNext = nullptr;
                 --count;
             }
+            /// o 의 것을 모두 가져옵니다(o 는 빔).
+            void take(LiveList& o) {
+                if(!o.head) return;
+                D3D12Object* tail = o.head;
+                while(tail->liveNext) tail = tail->liveNext;
+                tail->liveNext = head;
+                if(head) head->livePrev = tail;
+                head = o.head;
+                count += o.count;
+                o = LiveList{};
+            }
+            /// 잃은 목록 from 의 o 를 지금 디바이스(generation)의 것으로 되돌립니다. GPU 쪽은 이미 다시 만든 뒤여야 합니다.
+            void revive(D3D12Object* o, LiveList& from, uint32_t generation) {
+                from.unlink(o);
+                link(o);
+                o->generation = generation;
+                o->staleLogged = false;
+#if YR_GPU_PROFILE
+                if(!o->debugName.empty()) detail::gfxDebugNameChanged(o);
+#endif
+            }
         };
+        /// 디바이스를 놓아 GPU 쪽이 비었는데 핸들이 살아 있는 것(spec-62). 디바이스를 다시 만들면 여기서 되살리므로 컨텍스트보다 오래 삽니다.
+        LiveList lost;
 
         /// 밉 사슬 채우기 한 건(spec-38 GB② — TextureCreationOptions::generateMips·TransferPass::generateMips): 층 [firstLayer, +layerCount) 마다
         /// 밉 m-1 을 읽어 밉 m 에 그립니다(전체 화면 삼각형 + 2×2 박스 셰이더 mipgen.frag — D3D12 에는 고정 기능 밉 생성이 없음).
@@ -863,7 +893,7 @@ namespace yr {
                 if(live.count) {
                     LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                     for(D3D12Object* o = live.head; o; o = o->liveNext) o->releaseGpu();
-                    live = LiveList{};
+                    lost.take(live);
                 }
                 samplers.clear();
                 // 읽기 중간 버퍼: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
@@ -926,6 +956,7 @@ namespace yr {
         void D3D12Object::dispose() {
             YR_GFX_TICK_ONLY();
             if(!isCurrent()) {   // 디바이스와 함께 GPU 쪽은 이미 사라짐
+                lost.unlink(this);
                 delete this;
                 return;
             }
@@ -1579,8 +1610,17 @@ namespace yr {
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음(UAV)
             bool indirect = false;          // 저장 버퍼: 간접 인자로 읽을 수 있음(ExecuteIndirect, spec-34 IBa)
-            Array<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+            /// 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다. 고정 유니폼 버퍼도 detail::keepsForRestore 면 있습니다.
+            /// 있으면 디바이스를 잃은 뒤 되살아납니다(spec-62).
+            Array<uint8_t> shadow;
 
+            BufferObject& operator=(BufferObject&&) = default;
+            bool takeBody(D3D12Object* o) override {
+                auto f = static_cast<BufferObject*>(o);
+                *this = std::move(*f);
+                *f = BufferObject{};
+                return true;
+            }
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
                 for(uint32_t i = 0; i < copyCount; ++i) release(copies[i].alloc);
@@ -2061,6 +2101,10 @@ namespace yr {
         }
         b->copyCount = 1;
 
+        if(!o.fixed || detail::keepsForRestore()) {
+            b->shadow.assign(static_cast<size_t>(b->size), 0);
+            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
+        }
         if(o.fixed) {
             hr = recordUpload(b.get(), c.resource, regions.data(), regions.size());
             if(SUCCEEDED(hr)) hr = finishCreationUpload();
@@ -2069,11 +2113,7 @@ namespace yr {
                 return {};
             }
         }
-        else {
-            b->shadow.assign(static_cast<size_t>(b->size), 0);
-            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
-            writeCopy(c, 0, b->shadow.data(), b->size);
-        }
+        else { writeCopy(c, 0, b->shadow.data(), b->size); }
         return UniformBuffer(adopt(std::move(b)));
     }
 
@@ -2295,6 +2335,13 @@ namespace yr {
             DescriptorAllocator::Range descriptor;   // samplerCpu 의 칸 하나
             SamplerCreationOptions options;          // 같은 옵션이면 이 객체를 다시 씀
 
+            SamplerObject& operator=(SamplerObject&&) = default;
+            bool takeBody(D3D12Object* o) override {
+                auto f = static_cast<SamplerObject*>(o);
+                *this = std::move(*f);
+                *f = SamplerObject{};
+                return true;
+            }
             ~SamplerObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(descriptor.block) ctx->samplerCpu.free(&descriptor);
@@ -2347,6 +2394,16 @@ namespace yr {
             TextureObject* stencilView = nullptr;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
+            TextureObject& operator=(TextureObject&&) = default;
+            /// 패스 타깃·스텐실 보기는 주인과 함께, 데이터 텍스처는 세트가 읽는 꼴이 같아야 합니다(큐브는 배열이 아닌 층 6).
+            bool takeBody(D3D12Object* o) override {
+                auto f = static_cast<TextureObject*>(o);
+                if(target || f->target || stencilOnly || f->stencilOnly || arrayType != f->arrayType || volume != f->volume || storage != f->storage
+                    || (!arrayType && layers != f->layers) || formatBaseType(engineFormat) != formatBaseType(f->engineFormat)) return false;
+                *this = std::move(*f);
+                *f = TextureObject{};
+                return true;
+            }
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(mipGenSrv.block) ctx->cbvSrvGpu.free(&mipGenSrv);
@@ -2831,6 +2888,7 @@ namespace yr {
             detail::setGfxResult(toResult(hr), hr);
             return {};
         }
+        if(detail::keepsForRestore() && detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
         return Texture(adopt(std::move(t)));
     }
 
@@ -3043,6 +3101,13 @@ namespace yr {
             uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
             bool inputMultisample = false;        // #pragma yr_input_multisample 판(spec-04q G9c — 표본 > 1 사슬 전용)
 
+            ShaderModuleObject& operator=(ShaderModuleObject&&) = default;
+            bool takeBody(D3D12Object* o) override {
+                auto f = static_cast<ShaderModuleObject*>(o);
+                *this = std::move(*f);
+                *f = ShaderModuleObject{};
+                return true;
+            }
             void releaseGpu() override {}   // GPU 쪽이 없음
         };
 
@@ -3178,6 +3243,7 @@ namespace yr {
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputCount);
+        if(detail::keepsForRestore()) m->recipe = makeUnique<detail::ShaderRecipe>(o);
         return ShaderModule(adopt(std::move(m)));
     }
 
@@ -3215,6 +3281,13 @@ namespace yr {
             TargetLayout targets;                       // 패스와 맞는지 볼 때 씀
             uint32_t vertexStride = 0, instanceStride = 0;   // 흐름이 없으면 0(그리기 때 메시와 대조)
 
+            PipelineObject& operator=(PipelineObject&&) = default;
+            bool takeBody(D3D12Object* o) override {
+                auto f = static_cast<PipelineObject*>(o);
+                *this = std::move(*f);
+                *f = PipelineObject{};
+                return true;
+            }
             ~PipelineObject() override { releaseGpu(); }
             void releaseGpu() override { release(pso); }
         };
@@ -3610,6 +3683,7 @@ namespace yr {
         p->targets = tl;
         p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
         p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
+        if(detail::keepsForRestore()) p->recipe = makeUnique<detail::PipelineRecipe>(o);
         return Pipeline(adopt(std::move(p)));
     }
 
@@ -4586,6 +4660,97 @@ namespace yr {
     }
 
     void ShaderResourceSet::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    // ---- 되살리기 (spec-62 3단계) ----
+
+    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !static_cast<const D3D12Object*>(o)->isCurrent(); }
+
+    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
+        auto l = static_cast<D3D12Object*>(lostObject), f = static_cast<D3D12Object*>(freshObject);
+        if(!l || !f || !(ctx && ctx->device) || l->isCurrent() || !f->isCurrent() || f->refs != 1 || !l->takeBody(f)) return false;
+        // 묶음 안에서 만든 것: 제출 번호를 받을 객체와 밉을 채울 텍스처도 바꿈
+        for(D3D12Object*& o : ctx->upload.stamps) if(o == f) o = l;
+        for(MipChain& m : ctx->upload.mipChains) if(m.texture == f) m.texture = l;
+        l->uploadSerial = f->uploadSerial;
+        l->graphicsUse = f->graphicsUse;
+        f->uploadSerial = f->graphicsUse = 0;
+        ctx->live.revive(l, lost, ctx->generation);
+        return true;
+    }
+
+    void detail::reviveGraphicsObjects() {
+        if(!ctx || !ctx->device || !lost.head) return;
+        const UploadBatch batch;   // 올리기를 한 번에 제출
+        Array<D3D12Object*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
+        // 1. CPU 사본이 있는 버퍼. 옛 디바이스의 번호가 남지 않게 사본 칸을 새로 씁니다.
+        for(D3D12Object* o = lost.head; o; o = o->liveNext) {
+            auto b = dynamic_cast<BufferObject*>(o);
+            if(b && !b->shadow.empty()) todo.pushBack(o);
+        }
+        for(D3D12Object* o : todo) {
+            auto b = static_cast<BufferObject*>(o);
+            BufferCopy c{};
+            c.vertexCount = b->copies[b->current].vertexCount;
+            c.indexCount = b->copies[b->current].indexCount;
+            o->uploadSerial = o->graphicsUse = 0;
+            HRESULT hr = createBufferCopy(b->size, !b->fixed, &c);
+            if(SUCCEEDED(hr) && b->fixed) {
+                const UploadRegion region{ b->shadow.data(), 0, b->size };
+                hr = recordUpload(b, c.resource, &region, 1);
+                if(FAILED(hr)) release(c.alloc);
+            }
+            if(FAILED(hr)) {
+                setGfxResult(toResult(hr), hr);
+                continue;
+            }
+            if(!b->fixed) writeCopy(c, 0, b->shadow.data(), b->size);
+            for(BufferCopy& old : b->copies) old = BufferCopy{};
+            b->copies[0] = c;
+            b->copyCount = 1;
+            b->current = 0;
+            ctx->live.revive(o, lost, ctx->generation);
+        }
+        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
+        todo.clear();
+        for(D3D12Object* o = lost.head; o; o = o->liveNext) if(dynamic_cast<SamplerObject*>(o)) todo.pushBack(o);
+        Array<D3D12Object*> table;
+        table.swap(ctx->samplers);
+        for(D3D12Object* o : todo) {
+            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
+            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
+        }   // fresh 는 놓이며 표에서 스스로 빠짐
+        table.swap(ctx->samplers);
+        // 3. 재료가 있는 것.
+        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
+            todo.clear();
+            for(D3D12Object* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
+            for(D3D12Object* o : todo) o->recipe->remake(o);
+        }
+    }
+
+    void detail::reviveResourceSets() {
+        if(!(ctx && ctx->device)) return;
+        for(D3D12Object* o = lost.head; o;) {
+            D3D12Object* next = o->liveNext;
+            if(auto s = dynamic_cast<SetObject*>(o)) {
+                // 쓰는 저장 자리·저장 텍스처(storageUses 가 원시 리소스를 듦)·입력 첨부·가속 구조·자원 표는 아직 다루지 않음(4단계)
+                bool ok = !s->table && s->storageUses.empty() && s->storageTextures.empty() && s->inputAttachments.empty() && s->accels.empty();
+                for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
+                    for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
+                }
+                for(const Array<StorageBuffer>* list : { &s->storageBuffers, &s->dynamicStorageBuffers }) {
+                    for(const StorageBuffer& h : *list) ok = ok && !isLostObject(h.get());
+                }
+                for(const Texture& h : s->textures) ok = ok && !isLostObject(h.get());
+                for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
+                if(ok) {   // 변형은 처음 묶을 때 만듦(SetObject::current)
+                    s->graphicsUse = 0;
+                    ctx->live.revive(s, lost, ctx->generation);
+                }
+            }
+            o = next;
+        }
+    }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 기능 수준 11_0 이면 늘 있습니다(CS 5.0).
     bool Graphics::isDeviceReady() { return ctx && ctx->device && !detail::deviceLostPending(); }

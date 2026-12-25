@@ -4,6 +4,7 @@
 #include "../../core/yr_frame_stats.h"
 #include "../../core/yr_gpu_profile.h"
 #include "../yr_gfx_node_data.h"
+#include "../yr_gfx_recipe.h"
 #include "../../core/yr_published.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
@@ -250,6 +251,11 @@ namespace yr {
             uint32_t generation = 0;        // 만든 디바이스 세대
             uint64_t graphicsUse = 0;       // 그래픽스 큐에서 마지막으로 쓴 번호(기록할 때 노드의 예상 번호를 찍음)
             uint64_t uploadSerial = 0;      // 업로드가 그래픽스 큐에서 쓸 수 있게 된 번호(TQ 면 획득 제출의 번호). 올린 게 없으면 0
+            UniquePtr<detail::GfxRecipe> recipe;   // 잃은 뒤 다시 만들 재료(spec-62, DeviceLostPolicy::RECREATE 일 때만)
+
+            VulkanObject() = default;
+            /// 파생의 옮기기가 내용만 옮기게 합니다(detail::moveIntoLost): 참조 수·목록 고리·세대·이름은 객체의 신원이라 그대로 둡니다.
+            VulkanObject& operator=(VulkanObject&&) noexcept { return *this; }
         };
 
 #if YR_GPU_PROFILE
@@ -408,7 +414,30 @@ namespace yr {
                 o->livePrev = o->liveNext = nullptr;
                 --count;
             }
+            /// o 의 것을 모두 가져옵니다(o 는 빔).
+            void take(LiveList& o) {
+                if(!o.head) return;
+                VulkanObject* tail = o.head;
+                while(tail->liveNext) tail = tail->liveNext;
+                tail->liveNext = head;
+                if(head) head->livePrev = tail;
+                head = o.head;
+                count += o.count;
+                o = LiveList{};
+            }
+            /// 잃은 목록 from 의 o 를 지금 디바이스(generation)의 것으로 되돌립니다. GPU 쪽은 이미 다시 만든 뒤여야 합니다.
+            void revive(VulkanObject* o, LiveList& from, uint32_t generation) {
+                from.unlink(o);
+                link(o);
+                o->generation = generation;
+                o->staleLogged = false;
+#if YR_GPU_PROFILE
+                if(!o->debugName.empty()) detail::gfxDebugNameChanged(o);
+#endif
+            }
         };
+        /// 디바이스를 놓아 GPU 쪽이 비었는데 핸들이 살아 있는 것(spec-62). 디바이스를 다시 만들면 여기서 되살리므로 컨텍스트보다 오래 삽니다.
+        LiveList lost;
 
         /// ShaderResourceType(나열 순서가 ABI) → Vulkan 디스크립터 타입.
         constexpr VkDescriptorType DESCRIPTOR_TYPES[] = {
@@ -1282,7 +1311,7 @@ namespace yr {
                     if(live.count) {
                         LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                         for(VulkanObject* o = live.head; o; o = o->liveNext) o->releaseGpu(o, vma);
-                        live = LiveList{};
+                        lost.take(live);
                     }
                     samplers.clear();
                     // 읽기 중간 버퍼: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
@@ -2527,7 +2556,9 @@ namespace yr {
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음
             bool indirect = false;          // 저장 버퍼: 간접 인자로 읽을 수 있음(INDIRECT_BUFFER 용도, spec-34 IBa)
-            Array<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+            /// 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다. 고정 유니폼 버퍼도 detail::keepsForRestore 면 있습니다.
+            /// 있으면 디바이스를 잃은 뒤 되살아납니다(spec-62).
+            Array<uint8_t> shadow;
         };
 
         /// vma 가 없으면(디바이스가 이미 사라짐) CPU 쪽만 지웁니다.
@@ -2580,6 +2611,7 @@ namespace yr {
         void disposeObject(VulkanObject* o) {
             YR_GFX_TICK_ONLY();
             if(!isCurrent(o)) {   // 디바이스와 함께 GPU 쪽은 이미 사라짐
+                lost.unlink(o);
                 o->destroy(o, VK_NULL_HANDLE);
                 return;
             }
@@ -3169,6 +3201,10 @@ namespace yr {
         }
         b->copyCount = 1;
 
+        if(!o.fixed || detail::keepsForRestore()) {
+            b->shadow.assign(static_cast<size_t>(b->size), 0);
+            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
+        }
         if(o.fixed) {
             r = recordUpload(b.get(), c.buffer, regions.data(), regions.size());
             if(r == VK_SUCCESS) r = finishCreationUpload();
@@ -3178,11 +3214,7 @@ namespace yr {
                 return {};
             }
         }
-        else {
-            b->shadow.assign(static_cast<size_t>(b->size), 0);
-            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
-            writeCopy(c, 0, b->shadow.data(), b->size);
-        }
+        else { writeCopy(c, 0, b->shadow.data(), b->size); }
         return UniformBuffer(adopt(std::move(b)));
     }
 
@@ -4029,6 +4061,7 @@ namespace yr {
             failVk(r);
             return {};
         }
+        if(detail::keepsForRestore() && detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
         t->releaseGpu = releaseTextureGpu;
         t->generation = ctx->generation;
         ctx->live.link(t.get());
@@ -4431,6 +4464,7 @@ namespace yr {
         m->inputAttachmentMask = blob.inputAttachmentMask();
         m->inputMultisample = blob.inputMultisample();
 
+        if(detail::keepsForRestore()) m->recipe = makeUnique<detail::ShaderRecipe>(o);
         m->destroy = destroyShaderModule;
         m->releaseGpu = releaseShaderModuleGpu;
         m->generation = ctx->generation;
@@ -4883,6 +4917,7 @@ namespace yr {
         p->targets = tl;
         p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
         p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
+        if(detail::keepsForRestore()) p->recipe = makeUnique<detail::PipelineRecipe>(o);
         p->destroy = destroyPipeline;
         p->releaseGpu = releasePipelineGpu;
         p->generation = ctx->generation;
@@ -5413,6 +5448,8 @@ namespace yr {
                 DescriptorPools::Block* block;
             };
             const SetLayoutEntry* layout = nullptr;
+            ShaderSetLayout desc{};                       // layout 을 다시 얻을 재료(LayoutCache 는 디바이스와 함께 사라짐, spec-62)
+            VkShaderStageFlags stages = 0;
             Array<UniformBuffer> uniformBuffers;          // STATIC_UBO 자리
             Array<UniformBuffer> dynamicUniformBuffers;   // DYNAMIC_UBO 자리
             Array<Texture> textures;                      // SAMPLED_TEXTURE 자리
@@ -5919,6 +5956,8 @@ namespace yr {
             return {};
         }
 
+        s->desc = desc;
+        s->stages = stages;
         VkResult r = ctx->layouts.acquireSet(ctx->device, desc, stages, &s->layout);
         VkDescriptorSet first{};
         if(r == VK_SUCCESS) r = s->current(&first);   // 지금 조합의 변형을 미리 만들어 실패를 여기서 알림
@@ -5936,6 +5975,125 @@ namespace yr {
     }
 
     void ShaderResourceSet::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    // ---- 되살리기 (spec-62 3단계) ----
+
+    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !isCurrent(static_cast<const VulkanObject*>(o)); }
+
+    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
+        auto l = static_cast<VulkanObject*>(lostObject), f = static_cast<VulkanObject*>(freshObject);
+        if(!l || !f || !ctx || !ctx->device || isCurrent(l) || !isCurrent(f) || l->destroy != f->destroy || f->refs != 1) return false;
+        if(l->destroy == destroyBuffer) {
+            auto a = static_cast<BufferObject*>(l), b = static_cast<BufferObject*>(f);
+            *a = std::move(*b);
+            *b = BufferObject{};
+        }
+        else if(l->destroy == destroySampler) {
+            auto a = static_cast<SamplerObject*>(l), b = static_cast<SamplerObject*>(f);
+            *a = std::move(*b);
+            *b = SamplerObject{};
+        }
+        else if(l->destroy == destroyTexture) {
+            auto a = static_cast<TextureObject*>(l), b = static_cast<TextureObject*>(f);
+            // 패스 타깃은 패스와 함께, 데이터 텍스처는 세트가 읽는 꼴이 같아야 합니다(큐브는 배열이 아닌 층 6).
+            if(a->target || b->target || a->arrayType != b->arrayType || a->volume != b->volume || a->storage != b->storage
+                || (!a->arrayType && a->layers != b->layers) || formatBaseType(a->engineFormat) != formatBaseType(b->engineFormat)) return false;
+            *a = std::move(*b);
+            *b = TextureObject{};
+        }
+        else if(l->destroy == destroyShaderModule) {
+            auto a = static_cast<ShaderModuleObject*>(l), b = static_cast<ShaderModuleObject*>(f);
+            *a = std::move(*b);
+            *b = ShaderModuleObject{};
+        }
+        else if(l->destroy == destroyPipeline) {
+            auto a = static_cast<PipelineObject*>(l), b = static_cast<PipelineObject*>(f);
+            *a = std::move(*b);
+            *b = PipelineObject{};
+        }
+        else return false;
+        for(VulkanObject*& o : ctx->upload.stamps) if(o == f) o = l;   // 묶음 안에서 만든 것: 제출 번호를 받을 객체도 바꿈
+        l->uploadSerial = f->uploadSerial;
+        l->graphicsUse = f->graphicsUse;
+        f->uploadSerial = f->graphicsUse = 0;
+        ctx->live.revive(l, lost, ctx->generation);
+        return true;
+    }
+
+    void detail::reviveGraphicsObjects() {
+        if(!ctx || !ctx->device || !lost.head) return;
+        const UploadBatch batch;   // 올리기를 한 번에 제출
+        Array<VulkanObject*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
+        // 1. CPU 사본이 있는 버퍼. 옛 디바이스의 번호가 남지 않게 사본 칸을 새로 씁니다.
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy == destroyBuffer && !static_cast<BufferObject*>(o)->shadow.empty()) todo.pushBack(o);
+        }
+        for(VulkanObject* o : todo) {
+            auto b = static_cast<BufferObject*>(o);
+            BufferCopy c{};
+            c.vertexCount = b->copies[b->current].vertexCount;
+            c.indexCount = b->copies[b->current].indexCount;
+            o->uploadSerial = o->graphicsUse = 0;
+            VkResult r = createVkBuffer(b->size, b->usage, !b->fixed, &c.buffer, &c.alloc, &c.mapped);
+            if(r == VK_SUCCESS && b->fixed) {
+                const UploadRegion region{ b->shadow.data(), 0, b->size };
+                r = recordUpload(b, c.buffer, &region, 1);
+                if(r != VK_SUCCESS) vmaDestroyBuffer(ctx->vma, c.buffer, c.alloc);
+            }
+            if(r != VK_SUCCESS) {
+                failVk(r);
+                continue;
+            }
+            if(!b->fixed) writeCopy(c, 0, b->shadow.data(), b->size);
+            for(BufferCopy& old : b->copies) old = BufferCopy{};
+            b->copies[0] = c;
+            b->copyCount = 1;
+            b->current = 0;
+            ctx->live.revive(o, lost, ctx->generation);
+        }
+        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->destroy == destroySampler) todo.pushBack(o);
+        Array<VulkanObject*> table;
+        table.swap(ctx->samplers);
+        for(VulkanObject* o : todo) {
+            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
+            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
+        }   // fresh 는 놓이며 표에서 스스로 빠짐
+        table.swap(ctx->samplers);
+        // 3. 재료가 있는 것.
+        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
+            todo.clear();
+            for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
+            for(VulkanObject* o : todo) o->recipe->remake(o);
+        }
+    }
+
+    void detail::reviveResourceSets() {
+        if(!ctx || !ctx->device) return;
+        for(VulkanObject* o = lost.head; o;) {
+            VulkanObject* next = o->liveNext;
+            if(o->destroy == destroySet) {
+                auto s = static_cast<SetObject*>(o);
+                // 쓰는 저장 자리·입력 첨부·가속 구조·자원 표는 아직 다루지 않음(4단계)
+                bool ok = !s->table && !s->writesStorage && s->storageTextures.empty() && s->inputAttachments.empty() && s->accels.empty();
+                for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
+                    for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
+                }
+                for(const Array<StorageBuffer>* list : { &s->storageBuffers, &s->dynamicStorageBuffers }) {
+                    for(const StorageBuffer& h : *list) ok = ok && !isLostObject(h.get());
+                }
+                for(const Texture& h : s->textures) ok = ok && !isLostObject(h.get());
+                for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
+                // 변형은 처음 묶을 때 만듦(SetObject::current)
+                if(ok && ctx->layouts.acquireSet(ctx->device, s->desc, s->stages, &s->layout) == VK_SUCCESS) {
+                    s->graphicsUse = 0;
+                    ctx->live.revive(s, lost, ctx->generation);
+                }
+            }
+            o = next;
+        }
+    }
 
     // ---- 자원 표(spec-34 IBc) ------------------------------------------------------------------
 

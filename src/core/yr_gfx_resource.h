@@ -830,6 +830,9 @@ namespace yr {
         /// 버퍼 바이트 배치(MeshByteLayout, ComputePass::copyMesh 가 옮기는 꼴). 빈 핸들이면 알린 뒤 모두 0. 지금은 RAY_QUERY 백엔드
         /// (Vulkan·D3D12)만이고 나머지는 알린 뒤 모두 0 입니다(copyMesh 와 함께 후반 RT3e 가 넓힘).
         MeshByteLayout byteLayout() const;
+        /// 디바이스를 잃어 비워진 메시를 제자리에 다시 만듭니다(spec-62). 이 핸들의 복사본도 모두 되살아납니다. 새 디바이스가 준비된 뒤
+        /// (DeviceListener::onDeviceRestored 부터) 부릅니다. 잃은 메시가 아니거나 만들지 못하면 false(그대로).
+        bool recreate(const MeshCreationOptions& opts);
     };
 
     // =====================================================================
@@ -1062,6 +1065,10 @@ namespace yr {
         /// stencilSampledAfter 로 만든 깊이 텍스처의 스텐실 보기(spec-38 GB④). 같은 리소스의 모든 층·밉이고, 세트에 2D 면 utexture2D,
         /// 2D 배열·큐브면 utexture2DArray(큐브는 면 6 층 — 정수 텍스처는 HLSL·WGSL 에서 큐브로 읽을 길이 없음)로 넣어 texelFetch(...).r 로 읽습니다. 그 표시가 없으면 빈 핸들. 쥐고 있는 동안 원래 텍스처도 살아 있습니다.
         Texture stencil() const;
+        /// 디바이스를 잃어 비워진 텍스처를 제자리에 다시 만듭니다(spec-62). 이 핸들의 복사본과 이것을 든 세트가 모두 되살아납니다. 새 디바이스가
+        /// 준비된 뒤(DeviceListener::onDeviceRestored 부터) 부릅니다. 세트가 읽는 꼴은 같아야 합니다: 타입(2D·배열·큐브·3D)과 셰이더가 읽는
+        /// 성분 타입(실수·정수). 크기·밉·포맷은 달라도 됩니다. 잃은 텍스처가 아니거나, 꼴이 다르거나, 만들지 못하면 false(그대로).
+        bool recreate(const TextureCreationOptions& opts);
     };
 
     // =====================================================================

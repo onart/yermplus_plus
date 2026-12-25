@@ -56,6 +56,7 @@
 
 #include "yr_scene.h"
 #include "../core/yr_array.h"
+#include "../core/yr_device_lost.h"
 #include "../core/yr_unique_ptr.h"
 
 #include <cstdint>
@@ -117,7 +118,7 @@ namespace yr {
 
     /// 2D 조명 패스(머리말 "조명"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
     /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다. 보기(setView)를 선행으로 걸어 보기 갱신 뒤에 빛 목록을 올립니다.
-    class Lighting2D final : ExecGraph, public PassRecorder {
+    class Lighting2D final : ExecGraph, public PassRecorder, DeviceListener {
     public:
         Lighting2D();
         /// 타깃 노드의 기록 콜백이 이것이면 비웁니다(그래프 연결은 ExecGraph 가 끊음).
@@ -183,6 +184,11 @@ namespace yr {
         void record(RenderPass& pass) override;
 
     private:
+        /// 디바이스를 잃으면(spec-62) 쥔 GPU 자원을 모두 놓고, 되살아나면 앱의 onDeviceRestored(우선순위 0) 앞에 create 를 다시 합니다. 빛·모드·예산은
+        /// 그대로입니다. G 버퍼는 앱의 것이라, 앱이 그 노드를 다시 만든 뒤 setSources 를 다시 부를 때까지 그리지 않습니다.
+        void onDeviceLost() override;
+        void onDeviceRestored() override;
+        bool recreate = false;              // 잃을 때 만들어져 있었음
         struct Cached {
             TargetLayout layout;
             Pipeline pipeline;   // 비었으면 실패 기록

@@ -19,11 +19,15 @@
 #include "yr_array.h"
 
 #include "yr_asset_manager.h"
+#include "yr_gfx.h"
 #include "yr_gfx_resource.h"
 #include "yr_mesh_format.h"
 #include "yr_vertex_layout.h"
 
 namespace yr {
+
+    class MeshAsset;
+    template<> struct AssetLoader<MeshAsset>;
 
     /// 속성 표 한 줄.
     struct MeshVertexAttribute {
@@ -51,6 +55,7 @@ namespace yr {
     };
 
     class MeshAsset {
+        friend struct AssetLoader<MeshAsset>;
     public:
         enum class Result {
             OK,
@@ -151,6 +156,14 @@ namespace yr {
             *detail = uint32_t(r);
             if (r != MeshAsset::Result::OK) { return false; }
             *out = std::move(staged);
+            return true;
+        }
+        /// 다시 읽은 것으로 맞바꿈(다시 부르면 되돌림). 디바이스를 잃어 비워진 메시면 옛 객체 안에 다시 채워, 복사해 둔 핸들도 살아납니다(spec-62).
+        static bool replace(MeshAsset* live, MeshAsset&& fresh) {
+            if (yr::detail::isLostObject(live->mesh_.get()) && yr::detail::refillLost(live->mesh_.get(), fresh.mesh_.get())) { fresh.mesh_ = live->mesh_; }
+            MeshAsset held = std::move(*live);
+            *live = std::move(fresh);
+            fresh = std::move(held);
             return true;
         }
     };

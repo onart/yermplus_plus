@@ -15,6 +15,7 @@
 #include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
+#include "../core/yr_gfx.h"
 #include "yr_font.h"
 
 namespace yr {
@@ -36,6 +37,17 @@ namespace yr {
             const Font::Result r = Font::create(o, out);
             *detail = uint32_t(r);
             return r == Font::Result::OK;
+        }
+        /// 다시 읽은 것으로 맞바꿈(다시 부르면 되돌림). 디바이스를 잃어 비워진 페이지면 옛 텍스처 안에 다시 채워, 그것을 든 세트도 살아납니다(spec-62).
+        static bool replace(Font* live, Font&& fresh) {
+            for (size_t i = 0; i < live->pages_.size() && i < fresh.pages_.size(); ++i) {
+                Texture& page = live->pages_[i];
+                if (yr::detail::isLostObject(page.get()) && yr::detail::refillLost(page.get(), fresh.pages_[i].get())) { fresh.pages_[i] = page; }
+            }
+            Font held = std::move(*live);
+            *live = std::move(fresh);
+            fresh = std::move(held);
+            return true;
         }
     };
 }
