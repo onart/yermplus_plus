@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/textarea	platform=android	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=1e-06
-# allow=0	suite=7014643bd0e2	own=eadba6f74872	tree=72e81b1866a131a63767c38537fceca3a61d1f51
-# commit=1ebdfa1b5e7cb2b2d5ee948c2bb2dbc5fd173f1f	dirty=1	device=SM_S918N	driver=adreno
-# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-10T20:51:04	build_s=msvc_vulkan:1,apk:34	mut=-
+# allow=0	suite=7014643bd0e2	own=eadba6f74872	tree=f1ba0cc41f964b992d5b2a00524c3e077b74809c
+# commit=1d71f296ee3b3dc21b63e07a9e876dbac6fb196f	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-25T14:51:52	build_s=msvc_vulkan:0,apk:498	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	textarea_vulkan_f10	pass	0,0	166,167	0	same	08d627483c07be24	vulkan:within	1	0	same	72e81b1866a1	1ebdfa1b5e7c+	2026-12-10
-gles3	textarea_opengles3_f10	pass	0,0	120,122	0	same	08d627483c07be24	vulkan:within	1	0	same	72e81b1866a1	1ebdfa1b5e7c+	2026-12-10
+vulkan	textarea_vulkan_f10	pass	0,0	161,164	0	same	08d627483c07be24	vulkan:within	1	0	same	f1ba0cc41f96	1d71f296ee3b	2026-12-25
+gles3	textarea_opengles3_f10	pass	0,0	139,136	0	same	08d627483c07be24	vulkan:within	1	0	same	f1ba0cc41f96	1d71f296ee3b	2026-12-25

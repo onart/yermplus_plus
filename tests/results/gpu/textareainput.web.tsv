@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/textareainput	platform=web	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=e567a5cfef66	own=e51dfc36b37b	tree=8afd3d67afaca9ac3a1ae3fe55db00b5f843d027
-# commit=fb7ac71a18f8742917150bbbbcff21f492fc9664	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-10T20:21:15	build_s=msvc_vulkan:0,web_webgl:86,web_webgpu:43	mut=-
+# allow=0	suite=06dbab4ba1fe	own=e51dfc36b37b	tree=f1ba0cc41f964b992d5b2a00524c3e077b74809c
+# commit=1d71f296ee3b3dc21b63e07a9e876dbac6fb196f	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-25T14:56:55	build_s=msvc_vulkan:0,web_webgl:135,web_webgpu:60	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	textareainput_webgl_f10	pass	0,0	469,422	0	same	525952390a6f9f24	vulkan:same	0	0	new	8afd3d67afac	fb7ac71a18f8	2026-12-10
-webgpu	textareainput_webgpu_f10	pass	0,0	1263,1361	0	same	525952390a6f9f24	vulkan:same	0	0	new	8afd3d67afac	fb7ac71a18f8	2026-12-10
+webgl	textareainput_webgl_f10	pass	0,0	429,426	0	same	525952390a6f9f24	vulkan:same	0	0	same	f1ba0cc41f96	1d71f296ee3b	2026-12-25
+webgpu	textareainput_webgpu_f10	pass	0,0	1272,1235	0	same	525952390a6f9f24	vulkan:same	0	0	same	f1ba0cc41f96	1d71f296ee3b	2026-12-25

@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/uiradius	platform=android	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=4615e896c59d	own=59416266dce5	tree=f1ba0cc41f964b992d5b2a00524c3e077b74809c
+# commit=1d71f296ee3b3dc21b63e07a9e876dbac6fb196f	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-25T14:51:51	build_s=msvc_vulkan:0,apk:498	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	uiradius_vulkan_f10	pass	0,0	650,610	0	same	f95175621bb0fce6	vulkan:within	1	0	new	f1ba0cc41f96	1d71f296ee3b	2026-12-25
+gles3	uiradius_opengles3_f10	pass	0,0	580,592	0	same	f95175621bb0fce6	vulkan:within	1	0	new	f1ba0cc41f96	1d71f296ee3b	2026-12-25
