@@ -195,16 +195,22 @@ node GPU_PROFILE_MODULE
   test  unit/gpuprofile gpu/gpuprofile
   work  GT
 
+node GPU_CAPTURE_ABI
+  what  캡처 모듈의 경계 꼴(spec-65 FC): 빌드 스위치 YR_GPU_CAPTURE 의 기본값, 엔진과 모듈이 주고받는 함수 표·명령 종류
+  file  src/core/yr_gpu_capture_abi.h
+  test  unit/gpucapture gpu/gpucapture
+  work  FC
+
 node GPU_CAPTURE
   what  프레임 캡처 고리(spec-65 FC): 빌드 스위치·GpuCapture(프레임·구간·그래프 하나)·모듈 올리기·백엔드가 명령을 적는 GpuCaptureCommand, 모듈 경계 꼴
-  needs GFX EXEC_GRAPH LOG CONTAINERS
-  file  src/core/yr_gpu_capture.h src/core/yr_gpu_capture.cpp src/core/yr_gpu_capture_abi.h
+  needs GPU_CAPTURE_ABI GFX EXEC_GRAPH LOG CONTAINERS
+  file  src/core/yr_gpu_capture.h src/core/yr_gpu_capture.cpp
   test  unit/gpucapture gpu/gpucapture
   work  FC
 
 node GPU_CAPTURE_MODULE
   what  캡처 모듈 yr_gpucapture(spec-65 FC — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 노드별 명령 목록·자원 번호·JSON 쓰기
-  needs GPU_CAPTURE JSON CONTAINERS
+  needs GPU_CAPTURE_ABI JSON CONTAINERS
   file  src/gpucapture/*
   test  unit/gpucapture gpu/gpucapture
   work  FC
@@ -270,7 +276,7 @@ node THREAD_POOL
 
 node EXEC_GRAPH
   what  실행 그래프(당기기 모델 노드)
-  needs LOG CONTAINERS ALGORITHM
+  needs LOG CONTAINERS ALGORITHM GPU_CAPTURE_ABI
   file  src/core/yr_exec_graph.h src/core/yr_exec_graph.cpp
   work  CORE
 
@@ -480,7 +486,7 @@ node SHADER_STRIP
 
 node GFX
   what  그래픽스 앞면: Graphics·자원(Mesh·버퍼·텍스처·샘플러·셰이더·파이프라인·세트)·패스(RenderPass·PassGraph)·PresentGraph 선언, 정점 배치
-  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS DEVICE_LISTENER
+  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS DEVICE_LISTENER GPU_CAPTURE_ABI GPU_CAPTURE
   file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   file  src/core/yr_texture_table_slots.h   # 자원 표 칸 할당(spec-34 IBc) — 백엔드 핵심(GFX_VULKAN·GFX_D3D12)이 include 하므로 앞면에 둠(시험은 TEXTURE_TABLE 의 unit/tableslots)
   test  gpu/pattern gpu/setdisturb gpu/texturetarget
