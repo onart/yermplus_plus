@@ -11,6 +11,10 @@
 // 배치 속성(축 4, 길이는 UI 단위 — 화면 픽셀 = UI 단위 × 루트 배율):
 //   width·height  수(고정) / fit(내용에 맞춤, 기본) / fill 또는 "fill 비중"(부모를 채움. 쌓기에서는 남는 길이를 비중으로 나눔).
 //                 채움은 부모 크기를 정하는 데는 내용 크기로 셉니다: 내용에 맞춘 부모 안의 채움 자식은 부모가 (다른 자식으로) 정한 크기를 채웁니다.
+//   min-width·min-height·max-width·max-height  크기 한계(UI 단위, 여백은 뺀 자기 사각형). 고정·내용·채움 모두에 듭니다. 최대로 자른 뒤 최소를
+//                 지키므로 최소가 최대보다 크면 최소입니다. 내용은 한계 안의 너비로 잽니다(글이 max-width 에서 줄을 바꿈). 쌓기에서 비중으로
+//                 나눈 길이가 한계에 걸리면 그 칸을 한계로 굳히고 남는 길이를 나머지 채움이 다시 나눕니다. 최상위 성분과, 자식 크기를 스스로
+//                 정하는 성분(split·tabs)의 자식은 한계를 보지 않습니다.
 //   anchor        부모 안 기준점(앵커 배치에서만): top-left(기본) top top-right left center right bottom-left bottom bottom-right.
 //                 자기 사각형의 같은 점을 부모 내용 상자의 그 점에 맞추고, margin 만큼 안으로 띄웁니다.
 //   margin·padding  "모두" / "세로 가로" / "위 오른 아래 왼"(CSS 순서). 기본 0.
@@ -34,7 +38,8 @@
 //               돌린 성분은 그 지역 좌표의 사각형으로 자릅니다. 겹친 클립은 바깥 클립을 안쪽 성분의 좌표로 옮긴 축 정렬 경계 상자와
 //               겹친 것이라, 서로 다르게 돌린 클립끼리는 바깥 쪽이 넉넉해집니다(같은 각이면 정확).
 //   그리기 순서는 트리 순서(자기 배경 → 그림 → 테두리 → 내용(drawContent) → 자식들)입니다. 루트의 층(Root::pushLayer)으로 올린 갈래는 예외로
-//   바닥 트리 뒤에 층 차례로 그립니다.
+//   바닥 트리 뒤에 층 차례로 그립니다. 창(window, spec-63)들은 앞으로 가져온 차례로 자기들 자리 안에서만 순서를 바꿉니다(그리기·적중만 —
+//   트리 순서와 포커스 이동은 그대로).
 // 입력 속성(spec-08a P4, 루트의 "입력"):
 //   hit         self(기본 — 사각형 안이면 맞음) / pass(자기는 통과, 하위는 맞음) / none(갈래 통째 통과). 최상위 성분(ui 요소)만 기본이
 //               pass 입니다(대상 전체라 self 면 아래 루트가 늘 가려짐 — 배경을 둔 모달은 hit="self" 로).
@@ -52,6 +57,7 @@
 //   재기는 더럽지 않고 쓸 수 있는 크기가 같으면 지난 값을 씁니다.
 
 #include <cstdint>
+#include <limits>
 #include "../core/yr_function.h"
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
@@ -82,6 +88,14 @@ namespace yr::ui {
         /// FIXED 면 길이(UI 단위), FILL 이면 비중(0 보다 큼).
         float value = 0;
     };
+    /// 크기 한계(UI 단위). 최소가 최대를 이깁니다.
+    struct SizeLimit {
+        float min = 0, max = std::numeric_limits<float>::infinity();
+        float clamp(float v) const noexcept {
+            const float cut = v < max ? v : max;
+            return cut > min ? cut : min;
+        }
+    };
     enum class Anchor : uint8_t { TOP_LEFT, TOP, TOP_RIGHT, LEFT, CENTER, RIGHT, BOTTOM_LEFT, BOTTOM, BOTTOM_RIGHT };
     enum class LayoutMode : uint8_t { ANCHOR, ROW, COLUMN };
     enum class Align : uint8_t { START, CENTER, END, STRETCH };
@@ -109,6 +123,9 @@ namespace yr::ui {
     /// 풀린 배치 속성.
     struct Layout {
         SizeSpec width, height;
+        /// 속성으로 준 한계. 하나라도 있으면 limited.
+        SizeLimit widthLimit, heightLimit;
+        bool limited = false;
         Anchor anchor = Anchor::TOP_LEFT;
         Edges margin, padding;
         LayoutMode mode = LayoutMode::ANCHOR;
@@ -246,6 +263,12 @@ namespace yr::ui {
         /// (놓기가 다 끝난 뒤)에 부릅니다. 이벤트를 내도 되고, 그 안에서 버린 성분은 update 가 끝나기 전에 치웁니다.
         virtual void onArranged();
         void setArrangeNotify(bool on) noexcept { arrangeNotify_ = on; }
+        // ---- 떠 있는 창(spec-63 DW2). onPropertiesResolved 안에서 켭니다 ----
+        /// true 면 크기가 부모의 내용 상자를 넘지 않고(최소 크기는 지킴), 이 성분이나 하위를 누르면 창인 형제들 가운데 맨 앞으로 옵니다.
+        /// 부모의 내용 상자 크기가 바뀌면 자기 사각형이 같아도 다시 놓습니다(onArranged 가 불림).
+        void setFloating(bool on) noexcept;
+        /// 창인 형제들 가운데 맨 앞으로(그리기·적중만, 다시 놓지 않음). 창이 아니면 아무것도 안 함.
+        void raise() noexcept;
 
     private:
         struct Property {
@@ -296,6 +319,17 @@ namespace yr::ui {
         bool removing_ = false;
         bool cullChildren_ = false;
         bool overlay_ = false;
+        // ---- 크기 한계·떠 있는 창 ----
+        /// 배치에 쓰는 한계(속성의 한계, 창이면 부모의 내용 상자와 겹친 것). limited_ 가 false 면 보지 않습니다.
+        SizeLimit limit_[2];
+        bool limited_ = false;
+        bool floating_ = false;
+        /// 자식 가운데 앞으로 가져온 창이 있음(변환 셈이 paintOrder_ 를 채움).
+        bool reordered_ = false;
+        /// 마지막으로 앞으로 가져온 번호(Root::raiseSerial_, 0 이면 없음).
+        uint64_t raise_ = 0;
+        /// 그리는 차례의 자식(비었으면 트리 순서).
+        Array<Element*> paintOrder_;
         bool arrangeNotify_ = false;
         vec2 childOffset_{ 0, 0 };
         /// 루트의 층 스택에 올라 있음.

@@ -24,6 +24,7 @@ namespace yr::ui {
             r.add("tree", [] { return UniquePtr<Element>(new TreeView()); });
             r.add("number", [] { return UniquePtr<Element>(new NumberField()); });
             r.add("menu", [] { return UniquePtr<Element>(new ContextMenu()); });
+            r.add("window", [] { return UniquePtr<Element>(new FloatingWindow()); });
             r.add("viewport", [] { return UniquePtr<Element>(new Viewport()); });
             return r;
         }();

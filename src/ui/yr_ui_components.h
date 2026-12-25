@@ -116,6 +116,17 @@
 //   끄는 동안 겹 하나(층)에 유령(text, 클래스 dock-ghost — 탭 글, 커서 오른쪽 아래)과 보이는 모든 묶음의 다섯 칸 안내(panel, 클래스 dock-guide —
 //   가운데·네 가장자리 구역 안, 크기는 스타일 width·height, 없으면 22; 커서가 있는 구역의 칸에 active)를 보입니다. 자기 묶음은 가운데를 빼고
 //   쪽이 하나면 다 뺍니다. 커서(cursorAt)는 놓을 자리 위면 move, 아니면 not-allowed.
+// window    루트 안의 떠 있는 창(ui::FloatingWindow, spec-63 DW2). 부모 안에서 제목 줄을 끌어 옮기고, 창(이나 그 안)을 누르면 창인 형제들 가운데
+//           맨 앞으로 옵니다(창 아닌 형제와의 앞뒤는 트리 순서 그대로). 자식은 늘 세로로 쌓이고, 넘치면 스크롤되는 몸은 자식으로
+//           scroll(width·height fill)을 둡니다. 창 위의 누름·움직임·뗌·휠은 창 밖(바깥 성분)으로 올라가지 않습니다.
+//   title     제목 글("@키" 풂). 있으면 맨 앞 자식으로 제목 줄(panel, 클래스 window-bar, 가로 쌓기, 너비 fill)과 그 안의 글(text, 클래스
+//             window-title)을 스스로 만듭니다(마크업으로 만든 것은 첫 update 뒤 한 번 더 놓임). 없으면 제목 줄이 없고 끌어 옮길 수 없습니다.
+//   movable   false 면 끌어 옮기지 못함(기본 true).
+//   크기는 다른 성분과 같은 속성(width·height·min-*·max-*)이고, 부모의 내용 상자를 넘으면 그만큼 줄입니다(최소 크기까지). 처음 자리는
+//   배치(anchor·margin)대로, 옮긴 뒤에는 옮긴 자리(부모 내용 상자 기준)입니다. 어느 쪽이든 부모 밖으로 나가면 안으로 밀고, 부모가 다시
+//   넓어지면 그 자리로 돌아갑니다. 옮기기는 offset 으로만 하므로(다시 놓지 않음) rect() 는 옮기기 전의 것이고, offset 속성·setOffset 은
+//   창이 덮어씁니다.
+//   끄는 동안 제목 줄에 클래스 dragging, 끌어서 자리가 바뀌었으면 끝날 때 CHANGE(value 없음 — position 으로 읽음).
 // tree      트리 보기(ui::TreeView). 항목은 코드로(addItem). 보이는 행만 그리고, 글은 text 처럼 font·font-size·font-mode·text-color 를 씁니다
 //           (한 줄, 세로 가운데). 자기 그림이라 스스로 자르지 않으므로 스크롤은 행 단위로 맞추고 상자를 넘는 행은 그리지 않습니다.
 //   row-height  행 높이(기본 20).   indent  깊이마다 들임(기본 16, 펼침 화살표도 이 폭).
@@ -669,6 +680,38 @@ namespace yr::ui {
         int64_t pointer_ = 0;
         vec2 start_{ 0, 0 };
         size_t dragPage_ = 0;
+    };
+
+    class FloatingWindow : public Element {
+    public:
+        /// 지금 자리: 부모 내용 상자의 왼쪽 위부터 창의 왼쪽 위까지(UI 단위, 마지막 update 기준).
+        vec2 position() const;
+        /// 자리를 정합니다(CHANGE 없음). 부모 밖이면 안으로 밀어 보이지만 준 값은 기억합니다.
+        void setPosition(vec2 p);
+        /// 창인 형제들 가운데 맨 앞으로.
+        void bringToFront() { raise(); }
+
+    protected:
+        void onPropertiesResolved() override;
+        void onChildrenChanged() override;
+        void onArranged() override;
+        bool onEvent(const Event& event) override;
+
+    private:
+        /// 기억한 자리(없으면 배치한 자리)를 부모 안으로 자르고 픽셀에 맞춰 offset 으로 옮깁니다.
+        void settle();
+        Element* bar_ = nullptr;
+        bool titled_ = false, movable_ = true;
+        /// 사용자·코드가 정한 자리.
+        bool placed_ = false;
+        vec2 pos_{ 0, 0 };
+        /// settle 이 낸 offset(다시 풀면 속성 값으로 돌아가므로 들고 있음).
+        vec2 shift_{ 0, 0 };
+        // ---- 옮기기 ----
+        bool dragging_ = false, moved_ = false;
+        int64_t pointer_ = 0;
+        /// 누른 자리(부모의 놓인 좌표, 픽셀)와 그때의 자리(UI 단위).
+        vec2 grabAt_{ 0, 0 }, grabPos_{ 0, 0 };
     };
 
     class ContextMenu : public Element {

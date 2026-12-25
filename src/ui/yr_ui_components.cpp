@@ -4065,6 +4065,128 @@ namespace yr::ui {
         return true;
     }
 
+    // ---- FloatingWindow ----
+
+    void FloatingWindow::onPropertiesResolved() {
+        resolvedLayout().mode = LayoutMode::COLUMN;
+        setArrangeNotify(true);
+        setFloating(true);
+        setOffset(shift_);
+        bool found = false;
+        property("title", &titled_);
+        movable_ = true;
+        const StringView v = property("movable", &found);
+        if (found) {
+            if (v == "false") { movable_ = false; }
+            else if (v != "true") { LOGWITH("ui: bad value", type(), id(), "movable", v); }
+        }
+    }
+
+    vec2 FloatingWindow::position() const {
+        const Root* r = root();
+        if (!r || !parent() || !(r->scale() > 0)) { return pos_; }
+        const float s = r->scale();
+        const Rect& pr = parent()->rect();
+        const Edges& pd = parent()->layout().padding;
+        return vec2{ (rect().x - pr.x) / s - pd.left + shift_.x, (rect().y - pr.y) / s - pd.top + shift_.y };
+    }
+
+    void FloatingWindow::setPosition(vec2 p) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) { YR_DEBUG_ALERT("FloatingWindow::setPosition: not finite"); return; }
+        placed_ = true;
+        pos_ = p;
+        settle();
+    }
+
+    void FloatingWindow::settle() {
+        const Root* r = root();
+        if (!r || !parent() || !layout().visible || !(r->scale() > 0)) { return; }
+        const float s = r->scale();
+        const Rect& pr = parent()->rect();
+        const Edges& pd = parent()->layout().padding;
+        const Rect& rc = rect();
+        const float lo[2] = { pr.x + pd.left * s, pr.y + pd.top * s };
+        const float room[2] = { pr.width - (pd.left + pd.right) * s - rc.width, pr.height - (pd.top + pd.bottom) * s - rc.height };
+        const float base[2] = { rc.x, rc.y }, want[2] = { pos_.x, pos_.y };
+        float shift[2];
+        for (int k = 0; k < 2; ++k) {
+            // 부모보다 크면(최소 크기) 왼쪽 위에 맞춤
+            const float at = placed_ ? want[k] * s : base[k] - lo[k];
+            shift[k] = (std::round(lo[k] + yr::max(0.0f, yr::min(at, room[k]))) - base[k]) / s;
+        }
+        if (shift[0] == shift_.x && shift[1] == shift_.y) { return; }
+        shift_ = vec2{ shift[0], shift[1] };
+        setOffset(shift_);
+    }
+
+    void FloatingWindow::onChildrenChanged() {
+        // 제목 줄이 버려졌으면 잊음(다음 놓기에 다시 만듦)
+        bool alive = false;
+        for (size_t i = 0; i < childCount() && !alive; ++i) { alive = child(i) == bar_; }
+        if (!alive) { bar_ = nullptr; }
+    }
+
+    void FloatingWindow::onArranged() {
+        if (titled_ && !bar_) {
+            bar_ = addChild("panel");
+            if (bar_) {
+                bar_->addClass("window-bar");
+                bar_->setProperty("layout", "row");
+                bar_->setProperty("width", "fill");
+                bar_->moveTo(this, 0);
+                if (Element* t = bar_->addChild("text")) {
+                    t->addClass("window-title");
+                    t->setProperty("width", "fill");
+                    t->setProperty("hit", "none");   // 누름은 제목 줄이 받음
+                }
+            }
+        }
+        if (bar_) {
+            if (bar_->layout().visible != titled_) { bar_->setProperty("visible", titled_ ? "true" : "false"); }
+            bool found = false, had = false;
+            const StringView title = property("title", &found);
+            Element* t = bar_->childCount() ? bar_->child(0) : nullptr;
+            if (found && t && (t->property("text", &had) != title || !had)) { t->setProperty("text", title); }
+        }
+        settle();
+    }
+
+    bool FloatingWindow::onEvent(const Event& event) {
+        const bool pointer = event.type == EventType::POINTER_DOWN || event.type == EventType::POINTER_MOVE || event.type == EventType::POINTER_UP;
+        if (event.type == EventType::POINTER_DOWN && !dragging_ && movable_ && enabled() && bar_ && event.target == bar_ && event.pointer >= -1) {
+            vec2 at;
+            if (parent() && parent()->toLocal(event.pos, &at)) {
+                dragging_ = true;
+                moved_ = false;
+                pointer_ = event.pointer;
+                grabAt_ = at;
+                grabPos_ = position();
+                bar_->addClass("dragging");
+            }
+            return true;
+        }
+        if (dragging_ && event.pointer == pointer_ && (pointer || event.type == EventType::POINTER_CANCEL)) {
+            vec2 at;
+            if (event.type == EventType::POINTER_MOVE && root() && root()->scale() > 0 && parent() && parent()->toLocal(event.pos, &at)) {
+                const float s = root()->scale();
+                const vec2 old = shift_;
+                setPosition(vec2{ grabPos_.x + (at.x - grabAt_.x) / s, grabPos_.y + (at.y - grabAt_.y) / s });
+                pos_ = position();   // 보이는 자리(부모 안으로 자른 것)를 기억
+                moved_ = moved_ || shift_.x != old.x || shift_.y != old.y;
+            }
+            if (event.type == EventType::POINTER_UP || event.type == EventType::POINTER_CANCEL) {
+                dragging_ = false;
+                if (bar_) { bar_->removeClass("dragging"); }
+                if (moved_) {
+                    Event ev;
+                    ev.type = EventType::CHANGE;
+                    emit(ev);
+                }
+            }
+        }
+        return pointer || event.type == EventType::WHEEL;
+    }
+
     // ---- ContextMenu ----
 
     void ContextMenu::onPropertiesResolved() {

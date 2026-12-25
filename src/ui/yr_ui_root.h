@@ -200,6 +200,10 @@ namespace yr::ui {
         float userScale_ = 1;
         int32_t layer_ = 0;
         bool forceArrange_ = true;
+        /// 창 성분(Element::setFloating)이 있었는지 — 없으면 배치가 창을 찾지 않음.
+        bool anyFloating_ = false;
+        /// 창을 앞으로 가져온 번호(Element::raise 마다 +1).
+        uint64_t raiseSerial_ = 0;
         // ---- 그리기 ----
         bool drawDirty_ = true;
         /// buildDrawList 마다 +1(성분의 그리기 상태가 이번 것인지 가림).

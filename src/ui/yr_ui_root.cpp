@@ -32,6 +32,51 @@ namespace yr::ui {
         InputScope& operator=(const InputScope&) = delete;
     };
 
+    namespace {
+        /// 쌓기의 남는 길이를 비중으로 나누기 — 한계가 있는 채움이 있을 때만 씁니다(재기·놓기가 같은 셈).
+        class FillDivider {
+        public:
+            struct Item {
+                float weight;
+                SizeLimit limit;
+                float size;
+                bool frozen;
+            };
+            Array<Item> items;
+
+            /// 비중대로 나눈 길이가 한계에 걸리면, 자른 양의 합이 늘린 쪽이면 최소에 걸린 것을, 줄인 쪽이면 최대에 걸린 것을 굳히고 남은 길이를
+            /// 나머지가 다시 나눕니다. 한 번에 하나 이상 굳으므로 많아야 항목 수만큼 돕니다.
+            void divide(float room) {
+                size_t open = items.size();
+                while (open) {
+                    float weight = 0, left = room, over = 0;
+                    for (const Item& i : items) {
+                        if (i.frozen) { left -= i.size; }
+                        else { weight += i.weight; }
+                    }
+                    left = yr::max(0.0f, left);
+                    for (Item& i : items) {
+                        if (i.frozen) { continue; }
+                        i.size = left * i.weight / weight;
+                        over += i.limit.clamp(i.size) - i.size;
+                    }
+                    size_t froze = 0;
+                    for (Item& i : items) {
+                        if (i.frozen) { continue; }
+                        const float cut = i.limit.clamp(i.size);
+                        if (over == 0 || (over > 0 && cut > i.size) || (over < 0 && cut < i.size)) {
+                            i.size = cut;
+                            i.frozen = true;
+                            ++froze;
+                        }
+                    }
+                    open -= froze;
+                    if (!froze) { return; }   // NaN 등
+                }
+            }
+        };
+    }
+
     Root::Root() = default;
     Root::~Root() {
         // 트리가 문서의 글을 가리키므로 문서 핸들보다 먼저 놓습니다.
@@ -60,6 +105,7 @@ namespace yr::ui {
         pointers_.clear();
         pendingRemovals_.clear();
         arranged_.clear();
+        anyFloating_ = false;
         focus_ = nullptr;
         top_.reset();
         registry_ = &registry;
@@ -231,6 +277,15 @@ namespace yr::ui {
                     else if (w1.empty() && Values::parseFloat(w0, &v) && v >= 0) { *spec = SizeSpec{ SizeMode::FIXED, v }; }
                     else { bad = true; }
                 }
+                else if (p.name == "min-width" || p.name == "max-width" || p.name == "min-height" || p.name == "max-height") {
+                    SizeLimit* limit = p.name == "min-width" || p.name == "max-width" ? &L.widthLimit : &L.heightLimit;
+                    float v = 0;
+                    if (Values::parseFloat(p.value, &v) && v >= 0) {
+                        (p.name == "min-width" || p.name == "min-height" ? limit->min : limit->max) = v;
+                        L.limited = true;
+                    }
+                    else { bad = true; }
+                }
                 else if (p.name == "margin" || p.name == "padding") {
                     Edges* edges = p.name == "margin" ? &L.margin : &L.padding;
                     float v[4];
@@ -359,6 +414,9 @@ namespace yr::ui {
                 continue;
             }
             e->layout_ = L;
+            e->limited_ = L.limited;
+            e->limit_[0] = L.widthLimit;
+            e->limit_[1] = L.heightLimit;
             e->rotation_ = rotation;
             e->scale_ = scale;
             e->offset_ = offset;
@@ -427,6 +485,7 @@ namespace yr::ui {
         L.width = SizeSpec{ SizeMode::FIXED, w };
         L.height = SizeSpec{ SizeMode::FIXED, h };
         L.margin = Edges{};
+        top_->limited_ = false;
         if (forceArrange_) { top_->measureDirty_ = true; }
         measure(top_.get(), w, h);
         arrange(top_.get(), Rect{ 0, 0, w, h });
@@ -461,10 +520,27 @@ namespace yr::ui {
         // 때문에 커지지 않게) 실제로 채우는 것은 놓기입니다. 하위가 쓸 수 있는 내용 상자는 고정이면 그 값, 아니면 받은 크기에서 셉니다.
         float size[2] = { 0, 0 }, inner[2] = { 0, 0 };
         for (int k = 0; k < 2; ++k) {
-            const float boxAvail = yr::max(0.0f, avail[k] - marginLo[k] - marginHi[k]);
+            float boxAvail = yr::max(0.0f, avail[k] - marginLo[k] - marginHi[k]);
             const bool fixed = spec[k].mode == SizeMode::FIXED;
             if (fixed) { size[k] = spec[k].value; }
+            if (e->limited_) {
+                boxAvail = e->limit_[k].clamp(boxAvail);
+                size[k] = e->limit_[k].clamp(size[k]);
+            }
             inner[k] = yr::max(0.0f, (fixed ? size[k] : boxAvail) - padLo[k] - padHi[k]);
+        }
+        // 떠 있는 창: 부모의 내용 상자를 넘지 않게(최소 크기는 지킴).
+        if (anyFloating_) {
+            for (const auto& c : e->children_) {
+                if (!c->floating_) { continue; }
+                const float w = yr::min(c->layout_.widthLimit.max, inner[0]), h = yr::min(c->layout_.heightLimit.max, inner[1]);
+                if (c->limited_ && w == c->limit_[0].max && h == c->limit_[1].max) { continue; }
+                c->limited_ = true;
+                c->limit_[0].max = w;
+                c->limit_[1].max = h;
+                c->measureDirty_ = true;
+                c->arrangeDirty_ = true;
+            }
         }
 
         float content[2] = { 0, 0 };
@@ -482,6 +558,7 @@ namespace yr::ui {
             const int m = L.mode == LayoutMode::ROW ? 0 : 1, x = 1 - m;
             float sum = 0, cross = 0, totalWeight = 0;
             uint32_t visible = 0;
+            bool limitedFill = false;
             for (const auto& c : e->children_) {
                 if (!c->layout_.visible) { measure(c.get(), 0, 0); continue; }
                 if (c->layered_) { measure(c.get(), inner[0], inner[1]); continue; }
@@ -489,6 +566,7 @@ namespace yr::ui {
                 const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
                 if (cs.mode == SizeMode::FILL) {
                     totalWeight += cs.value;
+                    limitedFill = limitedFill || c->limited_;
                     sum += m == 0 ? c->layout_.margin.left + c->layout_.margin.right : c->layout_.margin.top + c->layout_.margin.bottom;
                     continue;
                 }
@@ -502,13 +580,24 @@ namespace yr::ui {
             }
             const float gaps = visible > 1 ? L.gap * float(visible - 1) : 0.0f;
             const float remaining = yr::max(0.0f, inner[m] - sum - gaps);
+            FillDivider fills;
+            if (limitedFill && std::isfinite(inner[m])) {
+                for (const auto& c : e->children_) {
+                    const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
+                    if (!c->layout_.visible || c->layered_ || cs.mode != SizeMode::FILL) { continue; }
+                    fills.items.pushBack(FillDivider::Item{ cs.value, c->limited_ ? c->limit_[m] : SizeLimit{}, 0, false });
+                }
+                fills.divide(remaining);
+            }
+            size_t fill = 0;
             for (const auto& c : e->children_) {
                 if (!c->layout_.visible || c->layered_) { continue; }
                 const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
                 if (cs.mode != SizeMode::FILL) { continue; }
                 const float marginMain = m == 0 ? c->layout_.margin.left + c->layout_.margin.right : c->layout_.margin.top + c->layout_.margin.bottom;
                 float a[2];
-                a[m] = std::isfinite(inner[m]) ? remaining * cs.value / totalWeight + marginMain : INF;
+                a[m] = !fills.items.empty() ? fills.items[fill++].size + marginMain
+                     : std::isfinite(inner[m]) ? remaining * cs.value / totalWeight + marginMain : INF;
                 a[x] = inner[x];
                 measure(c.get(), a[0], a[1]);
                 const float d[2] = { c->desiredWidth_, c->desiredHeight_ };
@@ -526,7 +615,10 @@ namespace yr::ui {
         content[0] = yr::max(content[0], cw);
         content[1] = yr::max(content[1], ch);
         for (int k = 0; k < 2; ++k) {
-            if (spec[k].mode != SizeMode::FIXED) { size[k] = content[k] + padLo[k] + padHi[k]; }
+            if (spec[k].mode != SizeMode::FIXED) {
+                size[k] = content[k] + padLo[k] + padHi[k];
+                if (e->limited_) { size[k] = e->limit_[k].clamp(size[k]); }
+            }
         }
         e->desiredWidth_ = size[0] + marginLo[0] + marginHi[0];
         e->desiredHeight_ = size[1] + marginLo[1] + marginHi[1];
@@ -559,6 +651,20 @@ namespace yr::ui {
 
         const float innerPos[2] = { box.x + L.padding.left, box.y + L.padding.top };
         const float innerSize[2] = { yr::max(0.0f, box.width - L.padding.left - L.padding.right), yr::max(0.0f, box.height - L.padding.top - L.padding.bottom) };
+        // 떠 있는 창: 재기 때와 내용 상자가 다르면(채움 등) 그 크기로 다시 잼.
+        if (anyFloating_) {
+            for (const auto& c : e->children_) {
+                if (!c->floating_) { continue; }
+                const float w = yr::min(c->layout_.widthLimit.max, innerSize[0]), h = yr::min(c->layout_.heightLimit.max, innerSize[1]);
+                if (c->limited_ && w == c->limit_[0].max && h == c->limit_[1].max) { continue; }
+                c->limited_ = true;
+                c->limit_[0].max = w;
+                c->limit_[1].max = h;
+                c->measureDirty_ = true;
+                c->arrangeDirty_ = true;
+                measure(c.get(), c->availWidth_, c->availHeight_);
+            }
+        }
         // 성분 종류가 자식을 맡는 경우(split·tabs 등)
         if (e->arrangeChildren(Rect{ innerPos[0], innerPos[1], innerSize[0], innerSize[1] })) { return; }
         if (L.mode == LayoutMode::ANCHOR) {
@@ -580,6 +686,7 @@ namespace yr::ui {
                     else if (spec[k].mode == SizeMode::FIT) { size[k] = desired[k] - lo[k] - hi[k]; }
                     else { YR_DEBUG_ALERT("ui: unexpected size mode", int(spec[k].mode)); size[k] = 0; }
                     size[k] = yr::max(0.0f, size[k]);
+                    if (c->limited_) { size[k] = c->limit_[k].clamp(size[k]); }
                     if (place[k] == 0) { pos[k] = innerPos[k] + lo[k]; }
                     else if (place[k] == 1) { pos[k] = innerPos[k] + lo[k] + (innerSize[k] - lo[k] - hi[k] - size[k]) * 0.5f; }
                     else if (place[k] == 2) { pos[k] = innerPos[k] + innerSize[k] - hi[k] - size[k]; }
@@ -597,6 +704,7 @@ namespace yr::ui {
         const int m = L.mode == LayoutMode::ROW ? 0 : 1, x = 1 - m;
         float sum = 0, totalWeight = 0;
         uint32_t visible = 0;
+        bool limitedFill = false;
         for (const auto& c : e->children_) {
             const Layout& cl = c->layout_;
             if (!cl.visible || c->layered_) { continue; }
@@ -605,6 +713,7 @@ namespace yr::ui {
             const float lo = m == 0 ? cl.margin.left : cl.margin.top, hi = m == 0 ? cl.margin.right : cl.margin.bottom;
             if (cs.mode == SizeMode::FILL) {
                 totalWeight += cs.value;
+                limitedFill = limitedFill || c->limited_;
                 sum += lo + hi;
             }
             else {
@@ -613,6 +722,16 @@ namespace yr::ui {
         }
         const float gaps = visible > 1 ? L.gap * float(visible - 1) : 0.0f;
         const float remaining = yr::max(0.0f, innerSize[m] - sum - gaps);
+        FillDivider fills;
+        if (limitedFill) {
+            for (const auto& c : e->children_) {
+                const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
+                if (!c->layout_.visible || c->layered_ || cs.mode != SizeMode::FILL) { continue; }
+                fills.items.pushBack(FillDivider::Item{ cs.value, c->limited_ ? c->limit_[m] : SizeLimit{}, 0, false });
+            }
+            fills.divide(remaining);
+        }
+        size_t fill = 0;
         float cursor = innerPos[m];
         for (const auto& c : e->children_) {
             const Layout& cl = c->layout_;
@@ -631,7 +750,7 @@ namespace yr::ui {
             const float lo[2] = { cl.margin.left, cl.margin.top }, hi[2] = { cl.margin.right, cl.margin.bottom };
             const float desired[2] = { c->desiredWidth_, c->desiredHeight_ };
             float pos[2], size[2];
-            if (spec[m].mode == SizeMode::FILL) { size[m] = remaining * spec[m].value / totalWeight; }
+            if (spec[m].mode == SizeMode::FILL) { size[m] = limitedFill ? fills.items[fill++].size : remaining * spec[m].value / totalWeight; }
             else if (spec[m].mode == SizeMode::FIXED) { size[m] = spec[m].value; }
             else if (spec[m].mode == SizeMode::FIT) { size[m] = desired[m] - lo[m] - hi[m]; }
             else { YR_DEBUG_ALERT("ui: unexpected size mode", int(spec[m].mode)); size[m] = 0; }
@@ -641,6 +760,10 @@ namespace yr::ui {
             else if (spec[x].mode == SizeMode::FIT) { size[x] = desired[x] - lo[x] - hi[x]; }
             else { YR_DEBUG_ALERT("ui: unexpected size mode", int(spec[x].mode)); size[x] = 0; }
             size[x] = yr::max(0.0f, size[x]);
+            if (c->limited_) {
+                size[m] = c->limit_[m].clamp(size[m]);
+                size[x] = c->limit_[x].clamp(size[x]);
+            }
             if (L.align == Align::CENTER) { pos[x] = innerPos[x] + lo[x] + (innerSize[x] - lo[x] - hi[x] - size[x]) * 0.5f; }
             else if (L.align == Align::END) { pos[x] = innerPos[x] + innerSize[x] - hi[x] - size[x]; }
             else if (L.align == Align::START || L.align == Align::STRETCH) { pos[x] = innerPos[x] + lo[x]; }
@@ -697,6 +820,19 @@ namespace yr::ui {
         e->hasClipState_ = clipped;
         e->drawOpacity_ = op;
         e->drawSerial_ = drawSerial_;
+        // 그리는 차례: 창들이 차지한 자리에 창들을 앞으로 가져온 차례로 넣습니다(같으면 트리 순서). 창 아닌 자식은 제자리.
+        e->paintOrder_.clear();
+        if (e->reordered_) {
+            Array<Element*> windows;
+            for (auto& c : e->children_) {
+                if (!c->floating_) { continue; }
+                size_t at = windows.size();
+                while (at > 0 && windows[at - 1]->raise_ > c->raise_) { --at; }
+                windows.insert(windows.begin() + ptrdiff_t(at), c.get());
+            }
+            size_t next = 0;
+            for (auto& c : e->children_) { e->paintOrder_.pushBack(c->floating_ ? windows[next++] : c.get()); }
+        }
         if (e->children_.empty()) { return; }
 
         // 자식의 클립. 클립하지 않으면 이 성분의 것을 그대로(이 성분의 놓인 좌표 기준).
@@ -778,8 +914,10 @@ namespace yr::ui {
             list->add(*e, q);
         }
         e->drawContent(list);
-        for (auto& c : e->children_) {
-            if (!c->layered_) { draw(c.get(), list); }
+        const bool reordered = !e->paintOrder_.empty();
+        for (size_t i = 0; i < e->children_.size(); ++i) {
+            Element* c = reordered ? e->paintOrder_[i] : e->children_[i].get();
+            if (!c->layered_) { draw(c, list); }
         }
         if (e->overlay_) { e->drawOverlay(list); }
     }
@@ -802,8 +940,9 @@ namespace yr::ui {
             }
         }
         // 뒤의 자식이 위에 그려지므로 뒤에서부터, 갈래 안에서는 리프가 위.
+        const bool reordered = !e->paintOrder_.empty();
         for (size_t i = e->children_.size(); i-- > 0;) {
-            Element* c = e->children_[i].get();
+            Element* c = reordered ? e->paintOrder_[i] : e->children_[i].get();
             if (c->layered_) { continue; }
             if (Element* h = hit(c, pos)) { return h; }
         }
@@ -915,6 +1054,10 @@ namespace yr::ui {
             ev.type = EventType::OUTSIDE_PRESS;
             dispatch(blocking, ev);
             return true;
+        }
+        // 누른 창(과 그것을 품은 창)을 앞으로. 하위가 누름을 먹어도 되게 이벤트보다 먼저 합니다.
+        if (anyFloating_) {
+            for (Element* w = h; w; w = w->parent_) { w->raise(); }
         }
         Element* f = h;
         while (f && !(f->focusable_ && f->enabled_)) { f = f->parent_; }

@@ -7,6 +7,10 @@
 //   touch   drag-pointer="touch" — 마우스 끌기는 그대로, 터치 끌기와 마우스 막대 끌기는 됨, 막대를 끄는 동안 다른 포인터는 무시, 내용이 줄면 끝으로 맞춤
 //   styled  scrollbar-color·scrollbar-width·scroll-y, 오른 단추는 막대를 잡지 않음, 끈 성분은 막대도 안 움직임
 //   turned  180° 돌림 — 막대가 왼쪽, 화면에서 위로 끌면 내려감
+// DW2(크기 한계·떠 있는 창): 손으로 센 사각형·자리와 견줍니다.
+//   flow·box  비중 나누기가 최대·최소에 걸림(먼저 굳는 쪽이 다른 두 너비), 최소 > 최대, 내용·채움의 한계
+//   desk      창 둘(몸은 누름을 먹는 slider 를 든 scroll)과 그 뒤의 창 아닌 표식 — 눌러 앞으로, 제목 줄 끌기, 부모 안으로 자르기, 부모가
+//             줄었다 넓어질 때, 누름·휠이 새지 않음, 내용에 맞춘 높이가 부모를 넘으면 스크롤
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
@@ -54,6 +58,25 @@ namespace yr {
             "  <scroll id=\"turned\" width=\"100\" height=\"100\" margin=\"140 0 0 460\" rotation=\"180\">\n"
             "    <panel width=\"fill\" height=\"300\" background=\"#804020\"/>\n"
             "  </scroll>\n"
+            "  <panel id=\"desk\" width=\"400\" height=\"100\" margin=\"250 0 0 20\" background=\"#101010\">\n"
+            "    <window id=\"win-a\" title=\"A\" width=\"120\" height=\"60\" margin=\"10 0 0 10\" background=\"#c04040\">\n"
+            "      <scroll width=\"fill\" height=\"fill\"><slider id=\"body-a\" width=\"fill\" height=\"100\"/></scroll>\n"
+            "    </window>\n"
+            "    <window id=\"win-b\" title=\"B\" width=\"120\" height=\"60\" margin=\"20 0 0 80\" background=\"#4040c0\">\n"
+            "      <scroll id=\"scroll-b\" width=\"fill\" height=\"fill\"><slider id=\"body-b\" width=\"fill\" height=\"100\"/></scroll>\n"
+            "    </window>\n"
+            "    <panel id=\"mark\" width=\"10\" height=\"10\" margin=\"30 0 0 90\" background=\"#ffff00\" hit=\"none\"/>\n"
+            "  </panel>\n"
+            "  <panel id=\"flow\" width=\"170\" height=\"20\" margin=\"250 0 0 440\" layout=\"row\">\n"
+            "    <panel id=\"f1\" width=\"fill\" max-width=\"20\" height=\"20\" background=\"#ff0000\"/>\n"
+            "    <panel id=\"f2\" width=\"fill\" height=\"20\" background=\"#00ff00\"/>\n"
+            "    <panel id=\"f3\" width=\"fill 2\" min-width=\"100\" height=\"20\" background=\"#0000ff\"/>\n"
+            "  </panel>\n"
+            "  <panel id=\"box\" width=\"180\" height=\"60\" margin=\"280 0 0 440\">\n"
+            "    <panel id=\"crossed\" width=\"50\" min-width=\"80\" max-width=\"60\" height=\"10\"/>\n"
+            "    <panel id=\"fitted\" width=\"fit\" max-width=\"40\" height=\"fit\" min-height=\"15\"><panel width=\"100\" height=\"5\"/></panel>\n"
+            "    <panel id=\"centred\" width=\"fill\" max-width=\"60\" height=\"10\" anchor=\"bottom\"/>\n"
+            "  </panel>\n"
             "</ui>\n";
 
         /// 마지막 그림에서 볼 픽셀. 막대 기본색 #FFFFFF60 은 바탕 c 를 c × 159/255 + 96 으로 만듭니다.
@@ -79,6 +102,15 @@ namespace yr {
             { "turned thumb", 463, 190, 176, 136, 116 },
             { "turned track", 463, 150, 128, 64, 32 },
             { "turned right", 557, 190, 128, 64, 32 },
+            { "window A title bar", 40, 265, 32, 128, 32 },
+            { "window A", 40, 300, 192, 64, 64 },
+            { "window B title bar", 170, 278, 32, 128, 32 },
+            { "window B over A", 110, 300, 64, 64, 192 },
+            { "sibling over windows", 115, 285, 255, 255, 0 },
+            { "desk", 320, 300, 16, 16, 16 },
+            { "fill at max", 459, 260, 255, 0, 0 },
+            { "fill between", 461, 260, 0, 255, 0 },
+            { "fill at min", 481, 260, 0, 0, 255 },
         };
 
         class UiWindowBlock final : public GpuTestBlock, public PassRecorder {
@@ -108,7 +140,7 @@ namespace yr {
                 if (root.build(document) != ui::Root::Result::OK) { YR_LOG("[uiwindow] build\n"); return false; }
                 root.setTarget(ui::Rect{ 0, 0, 640, 360 });
                 root.update();
-                if (!scrollChecks()) { return false; }
+                if (!scrollChecks() || !limitChecks() || !windowChecks()) { return false; }
                 target.setRecorder(this);
                 return true;
             }
@@ -265,6 +297,164 @@ namespace yr {
                 want("turned", turned->scroll(), 100);
 
                 YR_LOG("[uiwindow] scroll checks %u, failed %u\n", checks, fails);
+                return fails == 0;
+            }
+
+            /// DW2 크기 한계. 사각형은 UI 단위(배율 1).
+            bool limitChecks() {
+                ui::Element* e[7] = {};
+                const char* const ids[7] = { "flow", "f1", "f2", "f3", "crossed", "fitted", "centred" };
+                for (int i = 0; i < 7; ++i) {
+                    e[i] = root.find(ids[i]);
+                    if (!e[i]) { YR_LOG("[uiwindow] no %s\n", ids[i]); return false; }
+                }
+                uint32_t fails = 0;
+                auto want = [&](const char* what, const ui::Element* x, float left, float top, float width, float height) {
+                    const ui::Rect& r = x->rect();
+                    if (r.x != left || r.y != top || r.width != width || r.height != height) {
+                        YR_LOG("[uiwindow] %s got %.2f %.2f %.2f %.2f want %.2f %.2f %.2f %.2f\n", what, r.x, r.y, r.width, r.height, left, top, width, height);
+                        ++fails;
+                    }
+                };
+                // 170: 42.5·42.5·85 → 줄인 양이 커 f1 을 20 으로 굳힘 → 150 을 1:2 로
+                want("170 f1", e[1], 440, 250, 20, 20);
+                want("170 f2", e[2], 460, 250, 50, 20);
+                want("170 f3", e[3], 510, 250, 100, 20);
+                // 140: 35·35·70 → 늘린 양이 커 f3 을 100 으로 굳힘 → 40 을 1:1 로
+                e[0]->setProperty("width", "140");
+                root.update();
+                want("140 f1", e[1], 440, 250, 20, 20);
+                want("140 f2", e[2], 460, 250, 20, 20);
+                want("140 f3", e[3], 480, 250, 100, 20);
+                want("min over max", e[4], 440, 280, 80, 10);
+                want("fit", e[5], 440, 280, 40, 15);
+                want("fill", e[6], 500, 330, 60, 10);
+                YR_LOG("[uiwindow] limit checks 9, failed %u\n", fails);
+                return fails == 0;
+            }
+
+            /// DW2 떠 있는 창. desk 는 (20, 250) 의 400 × 100 이고 배율은 1.
+            bool windowChecks() {
+                ui::Element* desk = root.find("desk");
+                ui::FloatingWindow* a = dynamic_cast<ui::FloatingWindow*>(root.find("win-a"));
+                ui::FloatingWindow* b = dynamic_cast<ui::FloatingWindow*>(root.find("win-b"));
+                ui::ScrollList* scrollB = dynamic_cast<ui::ScrollList*>(root.find("scroll-b"));
+                ui::Element *bodyA = root.find("body-a"), *bodyB = root.find("body-b");
+                if (!desk || !a || !b || !scrollB || !bodyA || !bodyB) { YR_LOG("[uiwindow] windows\n"); return false; }
+                for (ui::FloatingWindow* w : { a, b }) {
+                    if (w->childCount() != 2 || !w->child(0)->hasClass("window-bar")) { YR_LOG("[uiwindow] no title bar\n"); return false; }
+                    w->child(0)->setProperty("height", "16");
+                    w->child(0)->setProperty("background", "#208020");
+                }
+                root.update();
+                uint32_t fails = 0, checks = 0;
+                auto want = [&](const char* what, float got, float expected) {
+                    ++checks;
+                    if (!(std::abs(got - expected) < 0.01f)) {
+                        YR_LOG("[uiwindow] %s got %.3f want %.3f\n", what, got, expected);
+                        ++fails;
+                    }
+                };
+                auto at = [&](const char* what, const ui::FloatingWindow* w, float x, float y) {
+                    want(what, w->position().x, x);
+                    want(what, w->position().y, y);
+                };
+                auto press = [&](vec2 p) {
+                    root.pointerDown(-1, p);
+                    root.pointerUp(-1, p);
+                };
+                uint32_t downA = 0, downB = 0, leaked = 0, changes = 0;
+                bodyA->setEventHandler([&](ui::Element&, const ui::Event& ev) { downA += ev.type == ui::EventType::POINTER_DOWN; return false; });
+                bodyB->setEventHandler([&](ui::Element&, const ui::Event& ev) { downB += ev.type == ui::EventType::POINTER_DOWN; return false; });
+                desk->setEventHandler([&](ui::Element&, const ui::Event& ev) {
+                    leaked += ev.type == ui::EventType::POINTER_DOWN || ev.type == ui::EventType::POINTER_MOVE || ev.type == ui::EventType::WHEEL;
+                    changes += ev.type == ui::EventType::CHANGE && ev.target == a;
+                    return false;
+                });
+                at("start A", a, 10, 10);
+                at("start B", b, 80, 20);
+
+                // 겹친 자리: 처음은 뒤에 적은 B, A 의 몸(누름을 먹는 slider)을 누르면 A
+                press(vec2{ 110, 300 });
+                want("overlap: B first", float(downB), 1);
+                press(vec2{ 40, 300 });
+                press(vec2{ 110, 300 });
+                want("overlap: A after press", float(downA), 2);
+                want("overlap: B covered", float(downB), 1);
+                want("tree order", desk->child(0) == a && desk->child(1) == b ? 1.0f : 0.0f, 1);
+
+                // 제목 줄 끌기: 다시 놓지 않고(rect 그대로) 자리만
+                root.pointerDown(-1, vec2{ 40, 265 });
+                want("dragging class", a->child(0)->hasClass("dragging") ? 1.0f : 0.0f, 1);
+                root.pointerMove(-1, vec2{ 70, 275 });
+                at("drag", a, 40, 20);
+                want("drag keeps rect", a->rect().x, 30);
+                root.pointerMove(-1, vec2{ -500, -500 });
+                at("drag past top left", a, 0, 0);
+                root.pointerMove(-1, vec2{ 900, 900 });
+                at("drag past bottom right", a, 280, 40);
+                want("change while dragging", float(changes), 0);
+                root.pointerUp(-1, vec2{ 900, 900 });
+                want("change", float(changes), 1);
+                want("dragging class off", a->child(0)->hasClass("dragging") ? 1.0f : 0.0f, 0);
+                root.update();
+                at("after update", a, 280, 40);
+                press(vec2{ 310, 295 });
+                want("press without moving", float(changes), 1);
+
+                // 부모가 줄면 자리를 밀고 크기를 줄임, 넓어지면 되돌아옴
+                desk->setProperty("width", "200");
+                root.update();
+                at("narrow", a, 80, 40);
+                want("narrow width", a->rect().width, 120);
+                desk->setProperty("width", "100");
+                root.update();
+                at("narrower", a, 0, 40);
+                want("narrower width", a->rect().width, 100);
+                a->setProperty("min-width", "110");
+                root.update();
+                want("min width kept", a->rect().width, 110);
+                at("min width at left", a, 0, 40);
+                desk->setProperty("width", "400");
+                root.update();
+                at("wide again", a, 280, 40);
+                want("wide again width", a->rect().width, 120);
+
+                // 창 위의 휠·누름은 밖으로 새지 않고, 창 밖은 그대로
+                root.wheel(vec2{ 310, 295 }, vec2{ 0, -1 });
+                want("nothing leaked", float(leaked), 0);
+                root.wheel(vec2{ 280, 340 }, vec2{ 0, -1 });
+                want("outside passes", float(leaked), 1);
+
+                a->setProperty("movable", "false");
+                root.pointerDown(-1, vec2{ 310, 295 });
+                root.pointerMove(-1, vec2{ 200, 295 });
+                root.pointerUp(-1, vec2{ 200, 295 });
+                root.update();
+                at("not movable", a, 280, 40);
+                a->setProperty("movable", "true");
+
+                // 내용에 맞춘 높이(16 + 100)가 부모(100)를 넘으면 줄이고 몸이 스크롤
+                b->setProperty("height", "fit");
+                root.update();
+                want("fit height", b->rect().height, 100);
+                want("fit scroll", scrollB->maxScroll(), 16);
+                at("fit pushed up", b, 80, 0);
+                b->setProperty("height", "60");
+                root.update();
+                at("fixed again", b, 80, 20);
+
+                a->setPosition(vec2{ -50, 1000 });
+                at("setPosition clamps", a, 0, 40);
+                a->setPosition(vec2{ 10, 10 });
+                b->bringToFront();
+                want("no change from code", float(changes), 1);
+                press(vec2{ 110, 300 });
+                want("bringToFront", float(downB), 2);
+                bodyA->setEventHandler(ui::Element::EventHandler());
+                bodyB->setEventHandler(ui::Element::EventHandler());
+                desk->setEventHandler(ui::Element::EventHandler());
+                YR_LOG("[uiwindow] window checks %u, failed %u\n", checks, fails);
                 return fails == 0;
             }
 

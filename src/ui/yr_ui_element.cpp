@@ -132,6 +132,19 @@ namespace yr::ui {
         markDrawDirty();
     }
 
+    void Element::setFloating(bool on) noexcept {
+        floating_ = on;
+        if (on && root_) { root_->anyFloating_ = true; }
+    }
+
+    void Element::raise() noexcept {
+        if (!floating_ || !root_ || !parent_) { return; }
+        if (raise_ && raise_ == root_->raiseSerial_) { return; }   // 이미 마지막으로 가져온 것
+        raise_ = ++root_->raiseSerial_;
+        parent_->reordered_ = true;
+        markDrawDirty();
+    }
+
     void Element::drawOverlay(DrawList*) const {}
     bool Element::hitOverlay(vec2) const { return false; }
 
@@ -175,6 +188,7 @@ namespace yr::ui {
         newParent->children_.insert(newParent->children_.begin() + ptrdiff_t(index), std::move(owned));
         parent_ = newParent;
         old->markLayoutDirty();
+        markDrawDirty();   // 옛 부모의 그리는 차례(paintOrder_)에서 빠지게
         root_->restyle(this);   // 물려받는 속성이 새 부모를 따르게(배치는 restyle 이 더럽힘)
         old->onChildrenChanged();
         if (newParent != old) { newParent->onChildrenChanged(); }
