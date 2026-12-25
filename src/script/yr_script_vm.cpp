@@ -178,8 +178,8 @@ namespace yr {
     bool ScriptModule::save(Array<uint8_t>* out) const {
         out->clear();
         if (!valid_) { return false; }
-        constexpr uint32_t builtins = ScriptModuleBuilder::BUILTIN_COUNT;
-        for (uint32_t t = builtins; t < types_.size(); t++) {
+        constexpr uint32_t BUILTINS = ScriptModuleBuilder::BUILTIN_COUNT;
+        for (uint32_t t = BUILTINS; t < types_.size(); t++) {
             if (!types_[t].struct_ && types_[t].apiModule.empty()) { return false; }   // 손으로 만든 네이티브 타입은 이름으로 못 묶음
         }
         Writer w{ out };
@@ -191,8 +191,8 @@ namespace yr {
         w.u64(sourceHash_);
         w.u32(uint32_t(files_.size()));
         for (const String& f : files_) { w.str(f); }
-        w.u32(uint32_t(types_.size() - builtins));
-        for (uint32_t t = builtins; t < types_.size(); t++) {
+        w.u32(uint32_t(types_.size() - BUILTINS));
+        for (uint32_t t = BUILTINS; t < types_.size(); t++) {
             const Type& ty = types_[t];
             w.str(ty.apiModule);   // 비면 struct
             w.str(ty.name);
@@ -1349,9 +1349,9 @@ namespace yr {
         const uint32_t frame = f.frameSlots;
         // 아주 큰 함수는 건너뜀(분석이 칸 × 명령 — 지은 꼴 그대로도 맞음)
         if (frame == 0 || f.code.size() < 2 || f.code.size() > 65536 || frame > 4096) { return; }
-        // 루프 빼기가 이름을 바꿀 때 프레임 끝에 새 칸을 붙임(FRESH 까지) — 칸 집합은 그만큼 넉넉히
-        const uint32_t FRESH = 32;
-        const uint32_t words = (frame + FRESH + 63) / 64;
+        // 루프 빼기가 이름을 바꿀 때 프레임 끝에 새 칸을 붙임(freshSlots 까지) — 칸 집합은 그만큼 넉넉히
+        const uint32_t freshSlots = 32;
+        const uint32_t words = (frame + freshSlots + 63) / 64;
         // 건드리지 않는 칸(JO2c 부터 pc 구간): 주소가 덩이 밖으로 나간 칸은 함수 내내(analyze 의 pinnedAll — 그 포인터 쓰임으로 잰 칸
         // 수, 모르면 가장 큰 타입), 파괴 표의 칸은 그 구간 [begin − 1, end] 안. 덩이 안에서만 쓴 포인터는 칸 읽기·쓰기로 효과에 들어감.
         uint32_t widest = 2;
@@ -1366,7 +1366,7 @@ namespace yr {
         Array<uint64_t> in;
         // 칸 s 가 pc [lo, hi] 어디선가 막혔는지
         const auto pinnedAt = [&](uint32_t s, uint32_t lo, uint32_t hi) {
-            if (s < frame + FRESH && bitAt(pinnedAll.data(), s)) { return true; }
+            if (s < frame + freshSlots && bitAt(pinnedAll.data(), s)) { return true; }
             for (const ScriptModule::Live& l : f.live) {
                 const uint32_t ln = l.type < m_.types_.size() ? slotsOf(m_.types_[l.type].size) : frame;
                 if (s >= l.slot && s < uint32_t(l.slot) + ln && lo <= l.end && (l.begin == 0 || l.begin - 1 <= hi)) { return true; }
@@ -1715,7 +1715,7 @@ namespace yr {
                         }
                         if (!direct) {
                             // 이름 바꾸기: 칸 하나 값이 i 뒤 같은 덩이 안에서 끝나야 함(읽는 자리를 모아 새 칸으로)
-                            if (e.def.n != 1 || f.frameSlots >= frame + FRESH || f.frameSlots >= 0xFFFF) { continue; }
+                            if (e.def.n != 1 || f.frameSlots >= frame + freshSlots || f.frameSlots >= 0xFFFF) { continue; }
                             const uint32_t d = e.def.at;
                             uint32_t at[16];
                             uint8_t fields[16];

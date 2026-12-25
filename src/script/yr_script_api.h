@@ -246,21 +246,21 @@ namespace yr {
         /// 인자 칸 FIRST 부터(메서드는 1 — 칸 0 이 self) 읽어 call 을 부르고, 인자를 파괴한 뒤 반환값을 base 에.
         template<uint32_t FIRST, class R, class... A, class Call, size_t... I>
         void invoke(uint64_t* base, const Call& call, std::index_sequence<I...>) {
-            constexpr Offsets<sizeof...(A)> o = offsets<A...>(FIRST);
+            constexpr Offsets<sizeof...(A)> OFFSETS = offsets<A...>(FIRST);
             if constexpr (std::is_void_v<R>) {
-                call(ArgOf<A>::get(base + o.at[I])...);
-                (ArgOf<A>::done(base + o.at[I]), ...);
+                call(ArgOf<A>::get(base + OFFSETS.at[I])...);
+                (ArgOf<A>::done(base + OFFSETS.at[I]), ...);
             } else if constexpr (RetOf<R>::POINTER) {
-                R r = call(ArgOf<A>::get(base + o.at[I])...);
-                (ArgOf<A>::done(base + o.at[I]), ...);
+                R r = call(ArgOf<A>::get(base + OFFSETS.at[I])...);
+                (ArgOf<A>::done(base + OFFSETS.at[I]), ...);
                 put<R>(base, r);
             } else if constexpr (RetOf<R>::STRING_REF) {
-                String r(call(ArgOf<A>::get(base + o.at[I])...).view());
-                (ArgOf<A>::done(base + o.at[I]), ...);
+                String r(call(ArgOf<A>::get(base + OFFSETS.at[I])...).view());
+                (ArgOf<A>::done(base + OFFSETS.at[I]), ...);
                 put<String>(base, static_cast<String&&>(r));
             } else {
-                Bare<R> r = call(ArgOf<A>::get(base + o.at[I])...);
-                (ArgOf<A>::done(base + o.at[I]), ...);
+                Bare<R> r = call(ArgOf<A>::get(base + OFFSETS.at[I])...);
+                (ArgOf<A>::done(base + OFFSETS.at[I]), ...);
                 put<Bare<R>>(base, static_cast<Bare<R>&&>(r));
             }
         }
