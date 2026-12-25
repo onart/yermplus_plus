@@ -195,6 +195,7 @@ namespace yr {
             return true;
         }
 
+        detail::processDeviceLost();   // 지난 tick 에 잃은 디바이스: 회수하고 알림(spec-62). 이 tick 의 갱신은 회수된 뒤를 봄
 #if defined(YR_AUDIO)
         Audio::collect();
 #endif

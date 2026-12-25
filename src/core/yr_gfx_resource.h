@@ -677,6 +677,7 @@ namespace yr {
         /// 백엔드 리소스 객체의 머리. 백엔드 객체가 이것을 첫 멤버(기반)로 두고, 핸들은 이 포인터를 듭니다.
         struct GfxObject {
             uint32_t refs = 1;
+            mutable bool staleLogged = false;   // 잃은 디바이스의 핸들을 묶었다고 이미 남겼음(detail::logStaleHandle — 객체마다 한 번, spec-62)
 #if YR_GPU_PROFILE
             /// 자원 디버그 이름(spec-29 GT ③ — 핸들 setDebugName). 백엔드가 원래 핸들에 달고, 나중에 만드는 것(링 사본 등)에도 다시 닮.
             DebugName debugName;

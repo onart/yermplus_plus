@@ -58,6 +58,31 @@ namespace yr {
         void flushReadbackFailures();
         /// 읽기 펌프가 매 프레임 부릅니다. 펜스가 지난 읽기의 콜백을 부릅니다. 링크된 백엔드가 정의합니다.
         void pollReadbacks();
+
+        // ---- 디바이스 잃음 (yr_gfx.cpp, spec-62). 흐름: 백엔드가 알아챔 → 다음 tick 맨 앞에서 회수 → DeviceListener 에 알림 ----
+        /// 백엔드가 디바이스를 잃은 것을 알았을 때 부릅니다(어느 스레드에서나). 회수 전까지 여러 번 불러도 첫 번만 남기고, 다음 tick 을 깨웁니다.
+        /// where 는 알아챈 호출 이름, code 는 백엔드 고유 값.
+        void reportDeviceLost(const char* where, int64_t code) noexcept;
+        /// 잃은 것을 알았고 아직 회수하지 않았는가. 이 동안 백엔드의 완료 번호는 믿을 수 없습니다(읽기는 DEVICE_LOST 로 답함).
+        bool deviceLostPending() noexcept;
+        /// 백엔드가 새 디바이스를 만든 직후에: 옛 디바이스에 대한 보고를 거둡니다(시작 때 GPU 를 바꾸는 길).
+        void clearDeviceLost() noexcept;
+        /// Context::tick 이 창 사건 뒤, 갱신 앞에 부릅니다. 잃었으면 회수하고 기다리던 읽기를 DEVICE_LOST 로 부른 뒤 onDeviceLost 를 알립니다.
+        void processDeviceLost();
+        /// 회수한 디바이스를 다시 만들고 onDeviceRestored 를 알립니다(tick 스레드). 디바이스가 있거나 만들지 못하면 false.
+        bool restoreDevice();
+        /// 잃은 디바이스의 핸들 o 를 묶으려 함: 객체마다 한 번만 남깁니다(릴리스에서도). 빈 핸들(nullptr)이면 아무것도 안 함. 어느 스레드에서나.
+        void logStaleHandle(const GfxObject* o, const char* kind) noexcept;
+
+        // 링크된 백엔드가 정의합니다(아직 다루지 않는 백엔드는 빈 구현).
+        /// GPU 자원을 모두 놓습니다: 노드 → 측정 모듈 → 핸들 자원 → 디바이스. 기다리던 읽기는 잃은 것으로 표시합니다.
+        void reclaimGraphicsDevice();
+        /// reclaimGraphicsDevice 뒤에 디바이스를 다시 만듭니다.
+        bool recreateGraphicsDevice();
+#ifndef NDEBUG
+        /// 시험용: 디바이스를 잃게(또는 잃은 것처럼) 합니다. 못 하는 백엔드는 false.
+        bool simulateDeviceLost();
+#endif
     }
 
     class Context;
@@ -72,6 +97,27 @@ namespace yr {
         /// 병렬 기록 노드(GfxGraph::setParallel)를 기록할 작업 스레드 수. tick 스레드도 같은 일 큐에서 일을 집습니다.
         /// 0 이면 병렬 표시를 무시하고 모두 직렬로 돕니다(supports(PARALLEL_RECORDING) 거짓). 기본 0 — 늘 윗단이 정해 넣습니다.
         uint32_t recordThreads = 0;
+    };
+
+    /// 디바이스를 잃었을 때와 되살렸을 때의 알림(spec-62). 상속해 살아 있는 동안 받습니다. tick 스레드 전용이고, 우선순위가 작을수록 먼저,
+    /// 같으면 만든 순서로 부릅니다(앱의 기본은 0, 엔진 빌트인은 음수를 씁니다). 알리는 중에 만들거나 지워도 되고,
+    /// 알리는 중에 만든 것은 다음 알림부터 받습니다.
+    ///
+    /// 잃으면 엔진이 GPU 자원을 모두 회수합니다. 그 전에 만든 핸들은 빈 껍데기가 되어, 묶으면 그 자리를 비우고(그 그리기는 건너뜀) 한 번
+    /// 로그를 남깁니다. GPU 에만 있던 내용(쌓아 그린 캔버스 등)은 되살릴 수 없으므로, 필요하면 앱이 평소 CPU 사본을 남겨야 합니다.
+    class DeviceListener {
+    public:
+        explicit DeviceListener(int priority = 0);
+        virtual ~DeviceListener();
+        DeviceListener(const DeviceListener&) = delete;
+        DeviceListener& operator=(const DeviceListener&) = delete;
+        /// GPU 자원을 모두 회수한 직후. 디바이스가 없으므로 여기서 GPU 자원을 만들면 DEVICE_LOST 로 실패합니다. 쥔 핸들은 놓아도 됩니다.
+        virtual void onDeviceLost() {}
+        /// 새 디바이스가 준비된 뒤. 같은 tick 이 아니라 나중에 올 수 있고, 디바이스를 다시 만들지 못하면 오지 않습니다.
+        virtual void onDeviceRestored() {}
+        int devicePriority() const noexcept { return priority; }
+    private:
+        int priority;
     };
 
     /// 그래픽스 디바이스. 구 yermplus 의 YRGraphics(yr_graphics_base.h)와 같은 꼴입니다.
@@ -193,7 +239,7 @@ namespace yr {
         RECREATED,    // 이번 프레임에 스왑체인을 다시 만들었고 표시는 건너뜀
         MINIMIZED,    // 크기 0. 표시 건너뜀
         LOST,         // 표면 없음(android TERM_WINDOW, 웹 컨텍스트 소실, WebGPU 준비 전 등). 표시 건너뜀
-        DEVICE_LOST,  // 디바이스 소실. 감지만 하고 복구는 보류
+        DEVICE_LOST,  // 디바이스 소실. 다음 tick 에 GPU 자원을 모두 회수하고 DeviceListener 로 알림(spec-62)
     };
 
     /// 그래픽스 작업 노드. ExecGraph 의 실행 순서에 더해, **GfxGraph 끼리의 선행 연결마다

@@ -5250,6 +5250,13 @@ namespace yr {
         }
     }
 
+    // ---- 디바이스 잃음(spec-62): 이 백엔드는 아직 다루지 않음(4단계) ----
+    void detail::reclaimGraphicsDevice() {}
+    bool detail::recreateGraphicsDevice() { return false; }
+#ifndef NDEBUG
+    bool detail::simulateDeviceLost() { return false; }
+#endif
+
     void detail::flushGraphicsFrame() {
         if(!ctx || !ctx->openChain) return;
         LOGWITH("the frame ended while a render pass chain ran only part of its subpasses; closing the chain");

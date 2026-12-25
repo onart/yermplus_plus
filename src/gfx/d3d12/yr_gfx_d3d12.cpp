@@ -31,6 +31,7 @@
 #   pragma clang diagnostic pop
 #endif
 #include "yr_gfx_d3d12.h"   // 저수준 접근(GfxLowLevel)
+#include "../yr_gfx_node_data.h"
 // 셰이더 resolve 빌트인(spec-04q G9b, src/shaders/gfx)
 #include "gfx/msaa_resolve_vert_yrsh.h"
 #include "gfx/msaa_resolve_color_frag_yrsh.h"
@@ -76,6 +77,19 @@ namespace yr {
 
         struct D3D12Object;
 
+        /// GPU 를 이만큼 기다리면 로그를 남깁니다(5초). 그래도 계속 기다립니다.
+        constexpr DWORD SLOW_WAIT_MS = 5000;
+
+        /// 펜스 값이 UINT64_MAX(디바이스를 잃음)일 때: 그 펜스의 디바이스에서 까닭을 물어 보고합니다(spec-62).
+        void reportRemoved(ID3D12Fence* fence, const char* where) {
+            if(detail::deviceLostPending()) return;
+            ID3D12Device* device{};
+            HRESULT reason = DXGI_ERROR_DEVICE_REMOVED;
+            if(SUCCEEDED(fence->GetDevice(IID_PPV_ARGS(&device)))) reason = device->GetDeviceRemovedReason();
+            release(device);
+            detail::reportDeviceLost(where, reason);
+        }
+
         struct QueueTimeline {
             struct Pending {
                 uint64_t serial;
@@ -84,6 +98,7 @@ namespace yr {
             };
             ID3D12CommandQueue* queue{};
             ID3D12Fence* fence{};
+            HANDLE event{};            // waitFor 가 기다리는 사건(자동 리셋). 처음 기다릴 때 만듦
             uint64_t submitted = 0;    // 마지막으로 매긴 번호(= 마지막으로 Signal 한 펜스 값)
             uint64_t reserved = 0;     // 마지막으로 예약한 번호(≥ submitted). 그래픽스 큐의 노드는 execute 때 예약하고 묶음으로 낼 때
                                        // 끝 번호로 신호를 겁니다(spec-04j G5c 와 같음). 예약했지만 내지 않은 번호는 "제출 전"입니다
@@ -119,7 +134,11 @@ namespace yr {
             }
 
             /// 막지 않고 끝난 것을 거둡니다. 디바이스가 소실되면 완료 값이 UINT64_MAX 라 제출한 것 전부가 끝난 것이 됩니다.
-            void poll() { markCompleted(yr::min(fence->GetCompletedValue(), submitted)); }
+            void poll() {
+                const uint64_t value = fence->GetCompletedValue();
+                if(value == UINT64_MAX) reportRemoved(fence, "fence");
+                markCompleted(yr::min(value, submitted));
+            }
 
             /// serial 이 끝났는가. 모르면 한 번 거둔 뒤 다시 봅니다.
             bool isDone(uint64_t serial) {
@@ -133,7 +152,23 @@ namespace yr {
             bool waitFor(uint64_t serial) {
                 if(serial <= completed) return true;
                 if(serial == UNSUBMITTED || serial > submitted) return false;
-                if(fence->GetCompletedValue() < serial) fence->SetEventOnCompletion(serial, nullptr);   // 이벤트 없이 부르면 그 자리에서 막힘
+                uint64_t value = fence->GetCompletedValue();
+                if(value < serial) {
+                    if(!event) event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                    if(event && SUCCEEDED(fence->SetEventOnCompletion(serial, event))) {
+                        bool slow = false;
+                        while((value = fence->GetCompletedValue()) < serial) {   // 앞선 기다림이 남긴 신호로 일찍 깨도 다시 봄
+                            if(WaitForSingleObject(event, SLOW_WAIT_MS) != WAIT_TIMEOUT || slow) continue;
+                            LOGWARN("Waiting for the GPU for more than 5 seconds, submission", serial);   // 알리기만 하고 계속 기다림(spec-62)
+                            slow = true;
+                        }
+                    }
+                    else {
+                        fence->SetEventOnCompletion(serial, nullptr);   // 이벤트 없이 부르면 그 자리에서 막힘
+                        value = fence->GetCompletedValue();
+                    }
+                }
+                if(value == UINT64_MAX) reportRemoved(fence, "fence wait");
                 markCompleted(serial);
                 return true;
             }
@@ -170,6 +205,7 @@ namespace yr {
                 for(ID3D12CommandAllocator* a : freeAllocators) a->Release();
                 release(fence);
                 release(queue);
+                if(event) CloseHandle(event);
                 *this = QueueTimeline{};
             }
         };
@@ -815,6 +851,8 @@ namespace yr {
                 // 유휴이므로 제출한 것은 모두 끝났고, 제출하지 못한 기록이 쓰던 것도 이제 놓아도 됩니다.
                 gq.markAllCompleted();
                 cq.markAllCompleted();
+                detail::GfxNodeData::releaseAll();      // 노드가 쥔 것(스왑체인·할당자·명령 목록)과 화면 패스 핸들(spec-62)
+                detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 힙을 장치보다 먼저(spec-29 GT ②a)
                 gq.onSubmitted();
                 releaseFinished();
                 while(!gq.nextRelease.empty()) {   // 지우는 중에 딸린 것(텍스처의 기본 샘플러)이 놓일 수 있음
@@ -867,7 +905,12 @@ namespace yr {
                 cq.destroy();
                 release(rq.device5);
                 rq = {};
-                release(device);
+                if(device) {
+                    // 어댑터마다 디바이스는 하나라, 옛 참조가 남으면 잃은 뒤 같은 어댑터에서 새 디바이스를 얻지 못합니다(spec-62).
+                    const ULONG left = device->Release();
+                    device = nullptr;
+                    if(left) LOGWARN("The D3D12 device still has", left, "references after its release");
+                }
                 bindingTier = D3D12_RESOURCE_BINDING_TIER_1;
                 alphaBlendFactor = false;
             }
@@ -1116,6 +1159,14 @@ namespace yr {
                 LOGWITH("D3D12", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
                     "binding tier", static_cast<int>(ctx->bindingTier), "render pass tier", static_cast<int>(ctx->renderPassTier),
                     "alpha blend factor", ctx->alphaBlendFactor, "ray query", ctx->rq.enabled ? "on" : "off", "reason", static_cast<uint32_t>(ctx->rq.reason));
+#if YR_GPU_PROFILE
+                {   // GPU 측정 모듈에 장치·그래픽스 큐(spec-29 GT ②a)
+                    GpuProfileHost host;
+                    host.d3d12Device = ctx->device;
+                    host.d3d12Queue = ctx->gq.queue;
+                    detail::gpuProfileDeviceCreated(host);
+                }
+#endif
                 return true;
             }
         }
@@ -1126,7 +1177,9 @@ namespace yr {
             waitIdle();
             drainDebugMessages();
             ctx->releaseDevice();
-            return createDevice();
+            if(!createDevice()) return false;
+            detail::clearDeviceLost();   // 옛 디바이스 것
+            return true;
         }
     }
 
@@ -1173,14 +1226,6 @@ namespace yr {
         // 병렬 기록: 명령 목록·할당자가 노드마다라(한 노드는 한 번에 한 스레드만 기록) 스레드별로 나눌 필요가 없습니다(Vulkan 과 같음).
         if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
-#if YR_GPU_PROFILE
-        {   // GPU 측정 모듈에 장치·그래픽스 큐(spec-29 GT ②a)
-            GpuProfileHost host;
-            host.d3d12Device = ctx->device;
-            host.d3d12Queue = ctx->gq.queue;
-            detail::gpuProfileDeviceCreated(host);
-        }
-#endif
         return true;
     }
 
@@ -1190,8 +1235,7 @@ namespace yr {
         waitIdle();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
-        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 힙을 장치보다 먼저(spec-29 GT ②a)
-        ctx->releaseResources();   // 유휴를 기다린 뒤. 아래 보고에 엔진 리소스가 섞이지 않게 먼저
+        ctx->releaseResources();   // 노드가 쥔 것·측정 모듈의 질의 힙까지. 아래 보고에 엔진 리소스가 섞이지 않게 먼저
 #ifndef NDEBUG
         // 아직 살아 있는 객체를 보고합니다. 디바이스와 이 컨텍스트가 쥔 것(큐·펜스) 외에 나오면 누수입니다.
         ID3D12DebugDevice* debug{};
@@ -1209,6 +1253,40 @@ namespace yr {
         waitIdle();
     }
 
+    // ---- 디바이스 잃음(spec-62) ----
+
+    void detail::reclaimGraphicsDevice() {
+        if(!ctx || !ctx->device) return;
+        drainDebugMessages();
+        ctx->releaseDevice();
+    }
+
+    bool detail::recreateGraphicsDevice() {
+        if(!ctx || ctx->device) return false;
+        if(!ctx->factory->IsCurrent()) {   // 어댑터 구성이 바뀌었으면(드라이버 갱신·장치 빼기) 옛 목록이라 새로
+            IDXGIFactory4* fresh{};
+            if(FAILED(CreateDXGIFactory2(ctx->debugLayer ? DXGI_CREATE_FACTORY_DEBUG : 0, IID_PPV_ARGS(&fresh)))) return false;
+            release(ctx->factory);
+            ctx->factory = fresh;
+        }
+        const size_t excluded = ctx->excluded.size();
+        if(createDevice()) return true;
+        ctx->excluded.resize(excluded);   // 지금 못 만든 어댑터도 다음에 다시 해 보게
+        return false;
+    }
+
+#ifndef NDEBUG
+    // 진짜로 잃게 합니다(ID3D12Device5::RemoveDevice). 보고는 다음 펜스·표시 호출이 스스로 합니다.
+    bool detail::simulateDeviceLost() {
+        if(!ctx || !ctx->device) return false;
+        ID3D12Device5* device5{};
+        if(FAILED(ctx->device->QueryInterface(IID_PPV_ARGS(&device5)))) return false;
+        device5->RemoveDevice();
+        release(device5);
+        return true;
+    }
+#endif
+
     // ---- GfxGraph 백엔드 훅 (설계 03 U4). 같은 그래픽스 큐 안이라 동기화 객체가 없어 비어 있습니다 ----------
     // data 는 PresentGraph(PresentData)·PassGraph(PassData)가 씁니다. 다른 GfxGraph 는 nullptr 로 둡니다.
     namespace {
@@ -1223,10 +1301,8 @@ namespace yr {
             uint64_t fenceValue = 0;
         };
 
-        /// GfxGraph::data 가 가리키는 노드별 백엔드 상태의 공통 기반(PresentData·PassData). destroyBackend 가 이 타입으로 지웁니다.
-        struct NodeData {
-            virtual ~NodeData() = default;
-        };
+        /// 노드별 백엔드 상태의 공통 기반(PresentData·PassData). 디바이스를 놓을 때 목록으로 훑습니다(yr_gfx_node_data.h).
+        using NodeData = detail::GfxNodeData;
 
         struct PresentData : NodeData {
             // ---- 디바이스에 딸린 것. deviceGeneration 이 ctx->generation 과 같을 때만 유효 ----
@@ -1266,7 +1342,7 @@ namespace yr {
             }
 
             /// 디바이스에 딸린 것을 전부 놓습니다. 지금 디바이스 것이면 먼저 GPU 유휴를 기다립니다.
-            void releaseDeviceObjects() {
+            void releaseDeviceObjects() override {
                 if(deviceObjectsValid()) waitIdle();
                 screen = RenderPass{};   // 지연 해제(디바이스가 바뀌었으면 GPU 쪽은 이미 놓였고 객체만 지움)
                 releaseSwapchain();
@@ -1368,7 +1444,7 @@ namespace yr {
         }
 
         bool isDeviceLost(HRESULT hr) {
-            return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET;
+            return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG;
         }
 
         bool framebufferSize(const detail::NativeHandle& h, UINT* width, UINT* height) {
@@ -1420,7 +1496,10 @@ namespace yr {
         /// HRESULT → 공용 결과.
         GfxResult toResult(HRESULT hr) {
             if(hr == E_OUTOFMEMORY) return GfxResult::OUT_OF_DEVICE_MEMORY;
-            if(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG) return GfxResult::DEVICE_LOST;
+            if(isDeviceLost(hr)) {
+                detail::reportDeviceLost("resource creation", hr);
+                return GfxResult::DEVICE_LOST;
+            }
             return GfxResult::BACKEND_ERROR;
         }
 
@@ -4509,7 +4588,7 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 기능 수준 11_0 이면 늘 있습니다(CS 5.0).
-    bool Graphics::isDeviceReady() { return ctx && ctx->device; }
+    bool Graphics::isDeviceReady() { return ctx && ctx->device && !detail::deviceLostPending(); }
 
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
@@ -5131,6 +5210,16 @@ namespace yr {
                 slot = 0;
             }
 
+            void releaseDeviceObjects() override {
+                // 버린 기록이 쥐던 것(spec-62). 사용 번호는 디바이스와 함께 뜻을 잃음
+                used.clear();
+                copies.clear();
+                parallelJob = false;
+                cmd = nullptr;
+                passRef = RenderPass{};
+                destroy();
+            }
+
             ~PassData() override { destroy(); }
         };
     }
@@ -5516,7 +5605,12 @@ namespace yr {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->list) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
         auto po = static_cast<const PipelineObject*>(pipeline.get());
-        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(!po || !po->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "Pipeline");
+            YR_DEBUG_ALERT("empty or stale Pipeline handle");
+            p->pipeline = nullptr;
+            return;
+        }
         if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
             YR_DEBUG_ALERT("pipeline target layout does not match the pass");
             p->pipeline = nullptr;
@@ -5541,7 +5635,12 @@ namespace yr {
         if(!p || !p->list) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !s->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            p->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // 동적 UBO, 이어서 동적 저장 버퍼마다 칸 번호 하나(바인딩 순 = 세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
         const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
@@ -5570,7 +5669,12 @@ namespace yr {
         if(!p || !p->list) { YR_DEBUG_ALERT("RenderPass::bindTable outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindTable slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(table.get());
-        if(!s || !s->isCurrent() || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        if(!s || !s->isCurrent() || !s->table) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s && !s->isCurrent() ? s : nullptr, "TextureTable");
+            YR_DEBUG_ALERT("empty or stale TextureTable handle");
+            p->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         RenderPassObject::WantedSet w;
         w.set = s;
         p->wanted[slot] = w;
@@ -6180,7 +6284,11 @@ namespace yr {
         for(const ShaderResourceSet* set : item.sets) {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
-            if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            if(!s || !s->isCurrent()) {
+                detail::logStaleHandle(s, "ShaderResourceSet");
+                YR_DEBUG_ALERT("DrawItem has an empty or stale set");
+                return;
+            }
             need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
@@ -6864,10 +6972,11 @@ namespace yr {
             }
             else ++i;
         }
+        const bool deviceLost = detail::deviceLostPending();   // 잃으면 펜스가 모두 끝난 것으로 보이지만 내용은 믿을 수 없음(spec-62)
         Array<uint8_t> packed;
         for(D3D12Context::PendingReadback& p : done) {
             ReadbackResult res = p.meta;
-            if(p.lost) {
+            if(p.lost || deviceLost) {
                 res = ReadbackResult{};
                 res.result = GfxResult::DEVICE_LOST;
             }
@@ -7247,7 +7356,12 @@ namespace yr {
         auto d = static_cast<ComputeData*>(state);
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
         auto po = static_cast<const ComputePipelineObject*>(pipeline.get());
-        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(!po || !po->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "ComputePipeline");
+            YR_DEBUG_ALERT("empty or stale ComputePipeline handle");
+            d->pipeline = nullptr;
+            return;
+        }
         if(d->pipeline == po) return;   // 같은 파이프라인은 생략
         if(d->root != po->root) {   // 루트 서명을 바꾸면 루트 인자가 모두 풀림
             d->cmd->SetComputeRootSignature(po->root->rootSignature);
@@ -7264,7 +7378,12 @@ namespace yr {
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !s->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            d->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
         const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
@@ -7292,7 +7411,12 @@ namespace yr {
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindTable outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindTable slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(table.get());
-        if(!s || !s->isCurrent() || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        if(!s || !s->isCurrent() || !s->table) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s && !s->isCurrent() ? s : nullptr, "TextureTable");
+            YR_DEBUG_ALERT("empty or stale TextureTable handle");
+            d->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         RenderPassObject::WantedSet w;
         w.set = s;
         d->wanted[slot] = w;
@@ -7916,7 +8040,7 @@ namespace yr {
     // 노드 초기화 때 스왑체인을 만듭니다. 메인 창이고 DEVICE_REMOVED 로 실패하면 어댑터를 바꿔 다시
     // 시도합니다(위 "디바이스" 주석). 그 밖의 실패나 최소화면 execute 가 다시 시도합니다.
     void PresentGraph::createSwapchain() {
-        if(!ctx || !ctx->device) return;
+        if(!ctx || !ctx->device || detail::deviceLostPending()) return;   // 잃었으면 되살린 뒤 execute 가 만듦
         Window& w = getWindow();
         const detail::NativeHandle h = detail::nativeHandle(w);
         UINT width = 0, height = 0;
@@ -8145,7 +8269,7 @@ namespace yr {
         p->slot = (p->slot + 1) % SLOTS;
 
         if(isDeviceLost(hr)) {
-            LOGWITH("D3D12 device lost:", static_cast<long>(ctx->device->GetDeviceRemovedReason()));
+            detail::reportDeviceLost("Present", ctx->device->GetDeviceRemovedReason());
             status = SurfaceStatus::DEVICE_LOST;
         }
         else if(FAILED(hr)) {

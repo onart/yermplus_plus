@@ -3,6 +3,7 @@
 #include "../../core/yr_log.h"
 #include "../../core/yr_frame_stats.h"
 #include "../../core/yr_gpu_profile.h"
+#include "../yr_gfx_node_data.h"
 #include "../../core/yr_published.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
@@ -105,6 +106,9 @@ namespace yr {
 
         struct VulkanObject;
 
+        /// GPU 를 이만큼 기다리면 로그를 남깁니다(5초). 그래도 계속 기다립니다.
+        constexpr uint64_t SLOW_WAIT_NS = 5'000'000'000ull;
+
         struct QueueTimeline {
             struct Pending {
                 uint64_t serial;
@@ -156,8 +160,13 @@ namespace yr {
             /// 막지 않고 끝난 것을 거둡니다. 최신 쪽부터 보고, 신호된 것이 있으면 그보다 앞은 보지 않습니다.
             void poll(VkDevice device) {
                 for(size_t i = pending.size(); i > 0; --i) {
-                    if(vkGetFenceStatus(device, pending[i - 1].fence) == VK_SUCCESS) {
+                    const VkResult r = vkGetFenceStatus(device, pending[i - 1].fence);
+                    if(r == VK_SUCCESS) {
                         retireFront(device, i);
+                        return;
+                    }
+                    if(r == VK_ERROR_DEVICE_LOST) {
+                        detail::reportDeviceLost("vkGetFenceStatus", r);
                         return;
                     }
                 }
@@ -177,7 +186,13 @@ namespace yr {
                 if(serial <= completed) return true;
                 for(const Pending& p : pending) {
                     if(p.serial < serial) continue;
-                    if(vkWaitForFences(device, 1, &p.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
+                    VkResult r = vkWaitForFences(device, 1, &p.fence, VK_TRUE, SLOW_WAIT_NS);
+                    if(r == VK_TIMEOUT) {   // 알리기만 하고 계속 기다림(spec-62)
+                        LOGWARN("Waiting for the GPU for more than 5 seconds, submission", p.serial);
+                        r = vkWaitForFences(device, 1, &p.fence, VK_TRUE, UINT64_MAX);
+                    }
+                    if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkWaitForFences", r);
+                    if(r != VK_SUCCESS) return false;
                     markCompleted(device, p.serial);
                     return true;
                 }
@@ -1250,6 +1265,8 @@ namespace yr {
                     // 유휴이므로 제출한 것은 모두 끝났고, 제출하지 못한 기록이 쓰던 것도 이제 놓아도 됩니다.
                     gq.markAllCompleted(device);
                     tq.markAllCompleted(device);
+                    detail::GfxNodeData::releaseAll();      // 노드가 쥔 것(스왑체인·명령 풀·세마포어)과 화면 패스 핸들(spec-62)
+                    detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 풀을 장치보다 먼저(spec-29 GT)
                     gq.onSubmitted();
                     tq.onSubmitted();
                     releaseFinished();
@@ -1996,6 +2013,26 @@ namespace yr {
                 LOGWITH("Vulkan API", VK_API_VERSION_MAJOR(ctx->deviceApi), ".", VK_API_VERSION_MINOR(ctx->deviceApi), "(instance",
                     VK_API_VERSION_MAJOR(ctx->instanceApi), ".", VK_API_VERSION_MINOR(ctx->instanceApi), "), ray query",
                     ctx->rq.enabled ? "on" : "off", "reason", static_cast<uint32_t>(ctx->rq.reason));
+#if YR_GPU_PROFILE
+                {   // GPU 측정 모듈에 원래 핸들(spec-29 GT). 시각 질의 가능 여부는 그래픽스 큐 패밀리의 timestampValidBits
+                    VkPhysicalDeviceProperties props{};
+                    vkGetPhysicalDeviceProperties(ctx->gpu, &props);
+                    uint32_t familyCount = 0;
+                    vkGetPhysicalDeviceQueueFamilyProperties(ctx->gpu, &familyCount, nullptr);
+                    Array<VkQueueFamilyProperties> families(familyCount);
+                    vkGetPhysicalDeviceQueueFamilyProperties(ctx->gpu, &familyCount, families.data());
+                    GpuProfileHost host;
+                    host.vkGetInstanceProcAddr = reinterpret_cast<void*>(&vkGetInstanceProcAddr);
+                    host.vkInstance = ctx->instance;
+                    host.vkPhysicalDevice = ctx->gpu;
+                    host.vkDevice = ctx->device;
+                    host.vkTimestampPeriod = props.limits.timestampPeriod;
+                    host.vkTimestampValidBits = ctx->graphicsFamily < familyCount ? families[ctx->graphicsFamily].timestampValidBits : 0;
+                    host.vkPipelineStatistics = ctx->profileStats ? 1u : 0u;
+                    host.vkDebugUtils = ctx->profileDebugUtils ? 1u : 0u;
+                    detail::gpuProfileDeviceCreated(host);
+                }
+#endif
                 return true;
             }
         }
@@ -2004,7 +2041,9 @@ namespace yr {
         bool switchDevice() {
             ctx->excluded.pushBack(ctx->gpu);
             ctx->destroyDevice();
-            return createDevice();
+            if(!createDevice()) return false;
+            detail::clearDeviceLost();   // 옛 디바이스 것
+            return true;
         }
         /// 끝난 제출을 거두고, 그 칸에 매달려 있던 것을 놓습니다(다른 큐를 아직 기다리면 그쪽 칸으로).
         /// 제출할 때와 생성할 때 부릅니다.
@@ -2016,7 +2055,8 @@ namespace yr {
 
         /// 디바이스 유휴를 기다리고, 그동안 제출한 것을 전부 끝난 것으로 둡니다.
         void deviceWaitIdle() {
-            vkDeviceWaitIdle(ctx->device);
+            const VkResult r = vkDeviceWaitIdle(ctx->device);
+            if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkDeviceWaitIdle", r);
             ctx->gq.markAllCompleted(ctx->device);
             ctx->tq.markAllCompleted(ctx->device);
         }
@@ -2036,26 +2076,6 @@ namespace yr {
         // 병렬 기록: 노드마다 명령 풀이 따로라(한 노드는 한 번에 한 스레드만 기록) 풀을 스레드별로 나눌 필요가 없습니다.
         if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
-#if YR_GPU_PROFILE
-        {   // GPU 측정 모듈에 원래 핸들(spec-29 GT). 시각 질의 가능 여부는 그래픽스 큐 패밀리의 timestampValidBits
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(ctx->gpu, &props);
-            uint32_t familyCount = 0;
-            vkGetPhysicalDeviceQueueFamilyProperties(ctx->gpu, &familyCount, nullptr);
-            Array<VkQueueFamilyProperties> families(familyCount);
-            vkGetPhysicalDeviceQueueFamilyProperties(ctx->gpu, &familyCount, families.data());
-            GpuProfileHost host;
-            host.vkGetInstanceProcAddr = reinterpret_cast<void*>(&vkGetInstanceProcAddr);
-            host.vkInstance = ctx->instance;
-            host.vkPhysicalDevice = ctx->gpu;
-            host.vkDevice = ctx->device;
-            host.vkTimestampPeriod = props.limits.timestampPeriod;
-            host.vkTimestampValidBits = ctx->graphicsFamily < familyCount ? families[ctx->graphicsFamily].timestampValidBits : 0;
-            host.vkPipelineStatistics = ctx->profileStats ? 1u : 0u;
-            host.vkDebugUtils = ctx->profileDebugUtils ? 1u : 0u;
-            detail::gpuProfileDeviceCreated(host);
-        }
-#endif
         return true;
     }
 
@@ -2068,14 +2088,40 @@ namespace yr {
         if(ctx->device) deviceWaitIdle();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
-        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 풀을 장치보다 먼저(spec-29 GT)
-        delete ctx;
+        delete ctx;   // 노드가 쥔 것·측정 모듈의 질의 풀도 여기서(destroyDevice)
         ctx = nullptr;
     }
 
     void Graphics::waitDeviceIdle() {
         if(ctx && ctx->device) deviceWaitIdle();
     }
+
+    // ---- 디바이스 잃음(spec-62) ----
+
+    void detail::reclaimGraphicsDevice() {
+        if(!ctx || !ctx->device) return;
+        ctx->openChain = nullptr;   // 엮어 내지 못한 사슬은 버림
+        ctx->openChainRef = RenderPassChain{};
+        waitRecording();
+        ctx->destroyDevice();   // 인스턴스와 창 표면은 디바이스에 딸리지 않아 남음
+    }
+
+    bool detail::recreateGraphicsDevice() {
+        if(!ctx || ctx->device) return false;
+        const size_t excluded = ctx->excluded.size();
+        if(createDevice()) return true;
+        ctx->excluded.resize(excluded);   // 지금 못 만든 GPU 도 다음에 다시 해 보게
+        return false;
+    }
+
+#ifndef NDEBUG
+    // Vulkan 에는 디바이스를 일부러 잃게 하는 호출이 없어 잃은 것으로 보고만 합니다(그 뒤의 길은 같음).
+    bool detail::simulateDeviceLost() {
+        if(!ctx || !ctx->device) return false;
+        detail::reportDeviceLost("simulated", VK_ERROR_DEVICE_LOST);
+        return true;
+    }
+#endif
 
     // ---- GfxGraph 백엔드 훅 (설계 03 U4). 아직 동기화 객체가 없어 비어 있습니다 ----------
     // data 는 PresentGraph(PresentData)·PassGraph(PassData)가 씁니다. 다른 GfxGraph 는 nullptr 로 둡니다.
@@ -2090,10 +2136,8 @@ namespace yr {
             uint64_t serial = 0;      // 이 슬롯의 마지막 예약 번호(그래픽스 큐)
         };
 
-        /// GfxGraph::data 가 가리키는 노드별 백엔드 상태의 공통 기반(PresentData·PassData). destroyBackend 가 이 타입으로 지웁니다.
-        struct NodeData {
-            virtual ~NodeData() = default;
-        };
+        /// 노드별 백엔드 상태의 공통 기반(PresentData·PassData). 디바이스를 놓을 때 목록으로 훑습니다(yr_gfx_node_data.h).
+        using NodeData = detail::GfxNodeData;
 
         struct PresentData : NodeData {
             VkSurfaceKHR surface{};
@@ -2159,6 +2203,7 @@ namespace yr {
 
             /// 디바이스에 딸린 것을 전부 놓습니다. 디바이스가 이미 바뀌었으면(switchDevice) 옛 디바이스와
             /// 함께 사라졌으므로 핸들만 비웁니다.
+            void releaseDeviceObjects() override { destroyDeviceObjects(); }
             void destroyDeviceObjects() {
                 if(deviceObjectsValid()) {
                     deviceWaitIdle();
@@ -2434,7 +2479,10 @@ namespace yr {
             }
         }
 
-        void failVk(VkResult r) { detail::setGfxResult(toResult(r), static_cast<int64_t>(r)); }
+        void failVk(VkResult r) {
+            if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("resource creation", r);
+            detail::setGfxResult(toResult(r), static_cast<int64_t>(r));
+        }
 
         /// 생성 함수 머리. 병렬 기록 콜백에서 부르면(금지) 디버그에서 알리고 실패합니다.
         bool deviceReady() {
@@ -2696,6 +2744,7 @@ namespace yr {
                     si.signalSemaphoreCount = 1;
                     si.pSignalSemaphores = &wait;
                     r = vkQueueSubmit(t.queue, 1, &si, fence);
+                    if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkQueueSubmit", r);
                 }
                 if(r == VK_SUCCESS) {
                     t.pending.pushBack({ ++t.submitted, fence, true, { u.cmd }, {}, {} });
@@ -2772,6 +2821,7 @@ namespace yr {
                     si.commandBufferCount = 1;
                     si.pCommandBuffers = &graphicsCmd;
                     r = vkQueueSubmit(g.queue, 1, &si, fence);
+                    if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkQueueSubmit", r);
                 }
                 if(r == VK_SUCCESS) {
                     serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음
@@ -4140,6 +4190,7 @@ namespace yr {
                 si.commandBufferCount = 1;
                 si.pCommandBuffers = &cmd;
                 r = vkQueueSubmit(g.queue, 1, &si, fence);
+                if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkQueueSubmit", r);
             }
             if(r == VK_SUCCESS) {
                 serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음
@@ -5997,7 +6048,7 @@ namespace yr {
     }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다.
-    bool Graphics::isDeviceReady() { return ctx && ctx->device; }
+    bool Graphics::isDeviceReady() { return ctx && ctx->device && !detail::deviceLostPending(); }
 
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
@@ -6249,6 +6300,16 @@ namespace yr {
                 pool = VK_NULL_HANDLE;
                 for(Slot& sl : slots) sl = Slot{};
                 slot = 0;
+            }
+
+            void releaseDeviceObjects() override {
+                // 버린 기록이 쥐던 것(spec-62). 사용 번호는 디바이스와 함께 뜻을 잃음
+                used.clear();
+                copies.clear();
+                parallelJob = false;
+                cmd = VK_NULL_HANDLE;
+                passRef = RenderPass{};
+                destroy();
             }
 
             ~PassData() override { destroy(); }
@@ -6919,7 +6980,12 @@ namespace yr {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
         auto po = static_cast<const PipelineObject*>(pipeline.get());
-        if(!po || !isCurrent(po)) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(!po || !isCurrent(po)) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "Pipeline");
+            YR_DEBUG_ALERT("empty or stale Pipeline handle");
+            p->pipeline = nullptr;
+            return;
+        }
         if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
             YR_DEBUG_ALERT("pipeline target layout does not match the pass");
             p->pipeline = nullptr;
@@ -6936,7 +7002,12 @@ namespace yr {
         if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !isCurrent(s)) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            p->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // 동적 UBO·동적 저장 버퍼마다 칸 번호 하나(바인딩 순 = 동적 UBO 먼저, 각각 세트를 만들 때의 순서 — Vulkan 의 동적 오프셋 순서와 같음).
         // 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
         const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
@@ -6966,7 +7037,12 @@ namespace yr {
         if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::bindTable outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindTable slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(table.get());
-        if(!s || !isCurrent(s) || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        if(!s || !isCurrent(s) || !s->table) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s && !isCurrent(s) ? s : nullptr, "TextureTable");
+            YR_DEBUG_ALERT("empty or stale TextureTable handle");
+            p->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         RenderPassObject::WantedSet w;
         w.set = s;
         p->wanted[slot] = w;
@@ -7403,7 +7479,11 @@ namespace yr {
         for(const ShaderResourceSet* set : item.sets) {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
-            if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            if(!s || !isCurrent(s)) {
+                detail::logStaleHandle(s, "ShaderResourceSet");
+                YR_DEBUG_ALERT("DrawItem has an empty or stale set");
+                return;
+            }
             need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
@@ -7797,6 +7877,7 @@ namespace yr {
                         si.commandBufferCount = 1;
                         si.pCommandBuffers = &cmd;
                         r = vkQueueSubmit(g.queue, 1, &si, fence);
+                        if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkQueueSubmit", r);
                     }
                     if(r == VK_SUCCESS) {
                         serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음(open 이 찍은 번호와 같음)
@@ -8173,10 +8254,11 @@ namespace yr {
             }
             else ++i;
         }
+        const bool deviceLost = detail::deviceLostPending();   // 끝난 것으로 보여도 내용을 믿을 수 없음(spec-62)
         Array<float> unpacked;
         for(VulkanContext::PendingReadback& p : done) {
             ReadbackResult res = p.meta;
-            if(p.lost) {
+            if(p.lost || deviceLost) {
                 res = ReadbackResult{};
                 res.result = GfxResult::DEVICE_LOST;
             }
@@ -8273,6 +8355,7 @@ namespace yr {
                 r = vkCreateFence(ctx->device, &fi, nullptr, &fence);
             }
             if(r == VK_SUCCESS) r = vkQueueSubmit(g.queue, static_cast<uint32_t>(infos.size()), infos.data(), fence);
+            if(r == VK_ERROR_DEVICE_LOST) detail::reportDeviceLost("vkQueueSubmit", r);
             const uint64_t last = nodes.back().serial;
             if(r == VK_SUCCESS) {
                 g.pending.pushBack({ last, fence, true, {}, {}, {} });
@@ -9598,7 +9681,12 @@ namespace yr {
         auto d = static_cast<ComputeData*>(state);
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
         auto po = static_cast<const ComputePipelineObject*>(pipeline.get());
-        if(!po || !isCurrent(po)) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(!po || !isCurrent(po)) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "ComputePipeline");
+            YR_DEBUG_ALERT("empty or stale ComputePipeline handle");
+            d->pipeline = nullptr;
+            return;
+        }
         if(d->pipeline == po) return;   // 같은 파이프라인은 생략
         vkCmdBindPipeline(d->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, po->pipeline);
         d->markUsed(const_cast<ComputePipelineObject*>(po)->graphicsUse);
@@ -9610,7 +9698,12 @@ namespace yr {
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !isCurrent(s)) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            d->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
         const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
@@ -9638,7 +9731,12 @@ namespace yr {
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindTable outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindTable slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(table.get());
-        if(!s || !isCurrent(s) || !s->table) { YR_DEBUG_ALERT("empty or stale TextureTable handle"); return; }
+        if(!s || !isCurrent(s) || !s->table) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s && !isCurrent(s) ? s : nullptr, "TextureTable");
+            YR_DEBUG_ALERT("empty or stale TextureTable handle");
+            d->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         RenderPassObject::WantedSet w;
         w.set = s;
         d->wanted[slot] = w;
@@ -10180,7 +10278,7 @@ namespace yr {
     // (위 "디바이스" 주석, D3D11 과 같은 흐름). 그 밖의 실패나 최소화면 execute 가 다시 시도합니다.
     // 화면 패스는 첫 execute 가 만듭니다(targetLayout 은 스왑체인 포맷과 구성만으로 답함).
     void PresentGraph::createSwapchain() {
-        if(!ctx || !ctx->device) return;
+        if(!ctx || !ctx->device || detail::deviceLostPending()) return;   // 잃었으면 되살린 뒤 execute 가 만듦
         Window& w = getWindow();
         const detail::NativeHandle h = detail::nativeHandle(w);
         auto p = new PresentData;
@@ -10233,7 +10331,10 @@ namespace yr {
 
         auto failed = [&](VkResult r) {
             if(r == VK_NOT_READY) status = SurfaceStatus::MINIMIZED;
-            else if(r == VK_ERROR_DEVICE_LOST) status = SurfaceStatus::DEVICE_LOST;
+            else if(r == VK_ERROR_DEVICE_LOST) {
+                detail::reportDeviceLost("swapchain", r);
+                status = SurfaceStatus::DEVICE_LOST;
+            }
             else status = SurfaceStatus::LOST;
         };
 
@@ -10513,13 +10614,17 @@ namespace yr {
             detail::FrameWait wait(detail::FrameWait::FENCE);   // 프레임 통계의 펜스 대기(yr_frame_stats.h)
             waited = ctx->gq.waitFor(ctx->device, sl.serial);
         }
-        if(!waited) { failed(VK_ERROR_DEVICE_LOST); return; }
+        if(!waited) { status = SurfaceStatus::DEVICE_LOST; return; }   // 잃은 것이면 waitFor 가 보고했음
         VkResult r = VK_SUCCESS;
 
         uint32_t index = 0;
         {
             detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
-            r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
+            r = vkAcquireNextImageKHR(ctx->device, p->swapchain, SLOW_WAIT_NS, sl.acquired, VK_NULL_HANDLE, &index);
+            if(r == VK_TIMEOUT) {   // 알리기만 하고 계속 기다림(spec-62)
+                LOGWARN("Waiting for a swapchain image for more than 5 seconds");
+                r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
+            }
         }
         if(r == VK_ERROR_OUT_OF_DATE_KHR) {   // 세마포어는 신호되지 않음
             r = rebuildSwapchain(*p, width, height);

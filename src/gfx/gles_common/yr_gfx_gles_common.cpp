@@ -268,6 +268,7 @@ namespace yr {
             }
         };
         GLContext* ctx{};
+        bool reclaimed = false;        // 컨텍스트를 잃어 회수했음(화면 노드의 상태, spec-62)
         uint32_t lastGeneration = 0;   // init 마다 +1(옛 디바이스의 핸들을 가려냄)
 
         bool GLObject::isCurrent() const { return ctx && generation == ctx->generation; }
@@ -456,6 +457,38 @@ namespace yr {
     void Graphics::waitDeviceIdle() {
         if(ctx && GLPlatform::contextReady()) glFinish();
     }
+
+    // ---- 디바이스 잃음(spec-62) ----
+    // 노드가 쥔 GL 객체는 없습니다(화면 패스는 기본 프레임버퍼, 명령 버퍼 없음). 잃은 컨텍스트의 glDelete* 는 아무 일도 하지 않습니다.
+
+    void detail::reclaimGraphicsDevice() {
+        if(!ctx) return;
+        gpuProfileDeviceDestroying();
+        ctx->releaseResources();
+        Array<GLContext::PendingReadback> lost;
+        lost.swap(ctx->readbacks);
+        delete ctx;
+        ctx = nullptr;
+        reclaimed = true;
+        for(const GLContext::PendingReadback& p : lost) {   // 컨텍스트가 없어진 뒤에(콜백이 만들려는 자원은 DEVICE_LOST 로 실패)
+            ReadbackResult res;
+            res.result = GfxResult::DEVICE_LOST;
+            retireReadbackTicket(p.ticket);
+            p.callback(res, p.user);
+        }
+    }
+
+    // 플랫폼 층이 GL 컨텍스트를 새로 만들어야 합니다(spec-62 2단계).
+    bool detail::recreateGraphicsDevice() { return false; }
+
+#ifndef NDEBUG
+    // 컨텍스트를 일부러 잃게 하는 호출이 없어 잃은 것으로 보고만 합니다(그 뒤의 길은 같음).
+    bool detail::simulateDeviceLost() {
+        if(!ctx) return false;
+        reportDeviceLost("simulated", 0);
+        return true;
+    }
+#endif
 
     // =====================================================================
     // 리소스 (spec-04f G4c-1: G2b~G2g 를 따라감, 묶고 고치기)
@@ -2066,7 +2099,7 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
-    bool Graphics::isDeviceReady() { return ctx != nullptr; }
+    bool Graphics::isDeviceReady() { return ctx != nullptr && !detail::deviceLostPending(); }
 
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
@@ -2509,7 +2542,12 @@ namespace yr {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
         auto po = static_cast<PipelineObject*>(pipeline.get());
-        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(!po || !po->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "Pipeline");
+            YR_DEBUG_ALERT("empty or stale Pipeline handle");
+            p->pipeline = nullptr;
+            return;
+        }
         if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
             YR_DEBUG_ALERT("pipeline target layout does not match the pass");
             p->pipeline = nullptr;
@@ -2600,7 +2638,12 @@ namespace yr {
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !s->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            p->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
         const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         if(dynamicIndexCount != n || (n && !dynamicIndices)) {
@@ -2816,7 +2859,11 @@ namespace yr {
         for(const ShaderResourceSet* set : item.sets) {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
-            if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            if(!s || !s->isCurrent()) {
+                detail::logStaleHandle(s, "ShaderResourceSet");
+                YR_DEBUG_ALERT("DrawItem has an empty or stale set");
+                return;
+            }
             need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
@@ -3776,7 +3823,8 @@ namespace yr {
             p = new PresentData;
             data = p;
         }
-        if(!ctx || !GLPlatform::surfaceUsable(w, h)) { status = SurfaceStatus::LOST; return; }   // android TERM_WINDOW ~ INIT_WINDOW, 웹 컨텍스트 소실
+        if(!ctx) { status = reclaimed ? SurfaceStatus::DEVICE_LOST : SurfaceStatus::LOST; return; }
+        if(!GLPlatform::surfaceUsable(w, h)) { status = SurfaceStatus::LOST; return; }   // android TERM_WINDOW ~ INIT_WINDOW, 웹 컨텍스트 소실
         if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
             LOGWITH("a present node ran inside an open render pass chain; closing the chain");
             ctx->openChain->close();
@@ -4001,6 +4049,7 @@ namespace yr {
         }
 #endif
         status = GLPlatform::present(w, h, &p->surfaceGeneration, &p->interval);
+        if(status == SurfaceStatus::DEVICE_LOST) detail::reportDeviceLost("eglSwapBuffers", 0);   // EGL_CONTEXT_LOST 만(표면 실패는 아님)
     }
 
     TargetLayout PresentGraph::targetLayout() const {

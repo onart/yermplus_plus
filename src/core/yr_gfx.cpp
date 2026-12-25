@@ -10,6 +10,7 @@
 #include "yr_unique_ptr.h"
 
 #include <atomic>
+#include <mutex>
 
 namespace yr {
     namespace {
@@ -235,6 +236,96 @@ namespace yr {
         if(ticket.id == 0) return true;
         if(ticket.id > lastTicket){ YR_DEBUG_ALERT("unknown readback ticket:", ticket.id); return true; }
         return yr::find(waitingTickets.begin(), waitingTickets.end(), ticket.id) == waitingTickets.end();
+    }
+
+    // =====================================================================
+    // 디바이스 잃음 (spec-62)
+    // =====================================================================
+
+    namespace {
+        std::atomic<bool> gDeviceLost{ false };   // 알았고 아직 회수하지 않음
+        std::mutex gStaleMutex;                   // GfxObject::staleLogged(병렬 기록 스레드도 묶음)
+
+        /// 우선순위 순(같으면 만든 순서)으로 늘어놓은 받는 쪽. 알리는 중에는 자리를 옮기지 않습니다: 지운 것은 칸만 비우고, 새것은 added 에 모읍니다.
+        /// 함수 안 정적이라 전역 객체로 만든 받는 쪽보다 먼저 생기고 나중에 사라집니다.
+        struct DeviceListeners {
+            Array<DeviceListener*> sorted;
+            Array<DeviceListener*> added;
+            bool notifying = false;
+
+            static DeviceListeners& get() {
+                static DeviceListeners l;
+                return l;
+            }
+            void insert(DeviceListener* l) {
+                size_t i = sorted.size();
+                while(i > 0 && sorted[i - 1]->devicePriority() > l->devicePriority()) --i;
+                sorted.insert(sorted.begin() + static_cast<ptrdiff_t>(i), l);
+            }
+            void notify(void (DeviceListener::*call)()) {
+                notifying = true;
+                for(size_t i = 0; i < sorted.size(); ++i) if(sorted[i]) (sorted[i]->*call)();
+                notifying = false;
+                sorted.erase(yr::removeIf(sorted.begin(), sorted.end(), [](const auto& l) { return l == nullptr; }), sorted.end());
+                for(DeviceListener* l : added) insert(l);
+                added.clear();
+            }
+        };
+    }
+
+    DeviceListener::DeviceListener(int p) : priority(p) {
+        DeviceListeners& l = DeviceListeners::get();
+        if(l.notifying) l.added.pushBack(this);
+        else l.insert(this);
+    }
+
+    DeviceListener::~DeviceListener() {
+        DeviceListeners& l = DeviceListeners::get();
+        auto a = yr::find(l.added.begin(), l.added.end(), this);
+        if(a != l.added.end()) { l.added.erase(a); return; }
+        auto it = yr::find(l.sorted.begin(), l.sorted.end(), this);
+        if(it == l.sorted.end()) return;
+        if(l.notifying) *it = nullptr;
+        else l.sorted.erase(it);
+    }
+
+    void detail::reportDeviceLost(const char* where, int64_t code) noexcept {
+        if(gDeviceLost.exchange(true)) return;
+        LOGERROR("Graphics device lost:", where, code);
+        wakeNextTick(WakeReason::ENGINE);   // 대기 꼴(spec-49 EL)이 자지 않고 다음 tick 에서 회수하게
+        signalWindowEvents();
+    }
+
+    bool detail::deviceLostPending() noexcept { return gDeviceLost.load(); }
+    void detail::clearDeviceLost() noexcept { gDeviceLost.store(false); }
+
+    void detail::processDeviceLost() {
+        if(!gDeviceLost.load()) return;
+        reclaimGraphicsDevice();
+        gDeviceLost.store(false);
+        pollReadbacks();   // 기다리던 읽기는 여기서 DEVICE_LOST 로 한 번씩
+        flushReadbackFailures();
+        DeviceListeners::get().notify(&DeviceListener::onDeviceLost);
+    }
+
+    bool detail::restoreDevice() {
+        YR_GFX_TICK_ONLY(false);
+        if(gDeviceLost.load() || Graphics::isDeviceReady()) return false;
+        if(!recreateGraphicsDevice()) {
+            LOGERROR("Failed to recreate the graphics device:", backendName());
+            return false;
+        }
+        LOGWITH("Graphics device recreated:", backendName());
+        DeviceListeners::get().notify(&DeviceListener::onDeviceRestored);
+        return true;
+    }
+
+    void detail::logStaleHandle(const GfxObject* o, const char* kind) noexcept {
+        if(!o) return;
+        std::lock_guard<std::mutex> lock(gStaleMutex);
+        if(o->staleLogged) return;
+        o->staleLogged = true;
+        LOGERROR(kind, "handle belongs to a lost graphics device; draws using it are skipped until it is created again:", static_cast<const void*>(o));
     }
 
     // =====================================================================

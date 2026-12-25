@@ -473,14 +473,14 @@ node GFX
 node GFX_VULKAN
   what  Vulkan 백엔드 핵심(장치·큐·업로드·자원·패스·세트)
   backend vulkan
-  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING
+  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING DEVICE_LOST
   file  src/gfx/vulkan/yr_gfx_vulkan.h src/gfx/vulkan/yr_gfx_vulkan.cpp
   work  G
 
 node GFX_D3D12
   what  D3D12 백엔드 핵심
   backend d3d12
-  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING
+  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE PUBLISHED PARALLEL_RECORDING DEVICE_LOST
   file  src/gfx/d3d12/yr_gfx_d3d12.h src/gfx/d3d12/yr_gfx_d3d12.cpp
   work  G
 
@@ -657,6 +657,16 @@ node PARALLEL_RECORDING
   sym   src/core/yr_app.cpp Context::startApp
   test  gpu/readbackorder
   work  G
+
+node DEVICE_LOST
+  what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기, 낡은 핸들 거르기. vulkan·d3d12·gles3(되살리기는 아직), 나머지 백엔드는 빈 구현
+  needs GFX CONTEXT GPU_PROFILE
+  file  src/gfx/yr_gfx_node_data.h
+  sym   src/core/yr_gfx.h DeviceListener reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost
+  sym   src/core/yr_gfx.cpp DeviceListener::* DeviceListeners::* detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle
+  sym   src/gfx/*/yr_gfx_*.cpp detail::*GraphicsDevice detail::simulateDeviceLost
+  test  gpu/devicelost
+  work  AR
 
 node LIMITS
   what  장치 한도·지원 질의(Graphics::limits·supports, spec-19)
