@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=f195ffb961cc2ef93d2c79e6de4f6b3b6a19bf45	commit=ce9fb3c4c73e80a6e30ebbfa2db0b201d93da7d1
-# dirty=1	date=2026-12-25T13:21:50
+# testrec_trust=1	platform=win	tree=db515e247e54db7be0aa92fba0dd950637eeb3ea	commit=40455c9dd208ee2eb1ff6081f74e87f3fdf8cece
+# dirty=1	date=2026-12-25T13:41:26
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 19
 gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 ENGINE_DLL ← src/core/yr_engine_dll.h 외 2
@@ -33,15 +33,15 @@ gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCC
 gpu/deferred	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 ENGINE_DLL ← src/core/yr_engine_dll.h 외 2
 gpu/deferred_tm	stale	787a81185a09	0ad78ffbbe78	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 20
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	ran	f195ffb961cc	ce9fb3c4c73e+	2026-12-25	-	이 트리에서 돎
-gpu/uiradius	ran	f195ffb961cc	ce9fb3c4c73e+	2026-12-25	-	이 트리에서 돎
-gpu/uiwindow	ran	f195ffb961cc	ce9fb3c4c73e+	2026-12-25	-	이 트리에서 돎
+gpu/ui	ran	db515e247e54	40455c9dd208+	2026-12-25	-	이 트리에서 돎
+gpu/uiradius	ran	db515e247e54	40455c9dd208+	2026-12-25	-	이 트리에서 돎
+gpu/uiwindow	ran	db515e247e54	40455c9dd208+	2026-12-25	-	이 트리에서 돎
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	ran	f195ffb961cc	ce9fb3c4c73e+	2026-12-25	-	이 트리에서 돎
+gpu/debugparam	ran	db515e247e54	40455c9dd208+	2026-12-25	-	이 트리에서 돎
 gpu/inputgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 25
 gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 19
-gpu/textarea	ran	f195ffb961cc	ce9fb3c4c73e+	2026-12-25	-	이 트리에서 돎
-gpu/textareainput	ran	f195ffb961cc	ce9fb3c4c73e+	2026-12-25	-	이 트리에서 돎
+gpu/textarea	ran	db515e247e54	40455c9dd208+	2026-12-25	-	이 트리에서 돎
+gpu/textareainput	ran	db515e247e54	40455c9dd208+	2026-12-25	-	이 트리에서 돎
 gpu/litreset	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 ENGINE_DLL ← src/core/yr_engine_dll.h 외 2
 unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.h 외 10
 gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 20
