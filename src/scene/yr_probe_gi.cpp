@@ -378,12 +378,12 @@ namespace yr {
         const uint32_t probes = columns * rows;
         const uint32_t base = yr::min(probes, yr::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
         const uint32_t capacity = yr::min(base + budget.focusRayLimit / budget.raysPerProbe, GROUP_MAX);
-        // 부피 슬롯 상한(머리말 "부피"): 기본(올림(모든 칸 × 비율)) + 덧(요청 합의 상한 / Rv). 비율 0 이면 부피 자원을 두지 않음.
+        // 부피 슬롯 상한(머리말 "부피"): 기본(올림(모든 칸 × 비율)) + 덧(요청 합의 상한 / volumeRays). 비율 0 이면 부피 자원을 두지 않음.
         const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
         const uint32_t volumeBase = budget.volumeUpdateFraction > 0.0f
             ? yr::min(cells, yr::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
         uint32_t volumeCap = volumeBase ? yr::min(volumeBase + budget.focusRayLimit / budget.volumeRaysPerCell, GROUP_MAX) : 0u;
-        // 광선·맞음은 표면 슬롯 × R + 부피 슬롯 × Rv 칸이 든 저장 버퍼 하나입니다. 장치의 저장 버퍼 한도(GfxLimits — 바인딩 하나·버퍼 전체,
+        // 광선·맞음은 표면 슬롯 × R + 부피 슬롯 × volumeRays 칸이 든 저장 버퍼 하나입니다. 장치의 저장 버퍼 한도(GfxLimits — 바인딩 하나·버퍼 전체,
         // 예: Adreno 740 의 128 MiB)에 들도록 부피 슬롯 상한을 줄입니다. 한 프레임에 갱신하는 부피 칸이 줄 뿐(volumeSlots ≤ volumeCapacity)
         // 결과의 뜻은 같습니다. 표면만으로 넘으면 실패입니다.
         const GfxLimits& limits = Graphics::limits();
@@ -694,11 +694,11 @@ namespace yr {
         for (const Focus& f : focus) { extraRays += f.request.extraRays; }
         extraRays = yr::min<uint64_t>(extraRays, budget.focusRayLimit);
         frameSlots = yr::min(base + static_cast<uint32_t>(extraRays / budget.raysPerProbe), slotCapacity);
-        const uint32_t R = budget.raysPerProbe, Rv = budget.volumeRaysPerCell;
+        const uint32_t R = budget.raysPerProbe, volumeRays = budget.volumeRaysPerCell;
         const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
         const uint32_t volumeBase = volumeOn
             ? yr::min(cells, yr::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
-        if (volumeOn) { volumeSlots = yr::min(volumeBase + static_cast<uint32_t>(extraRays / Rv), volumeCapacity); }
+        if (volumeOn) { volumeSlots = yr::min(volumeBase + static_cast<uint32_t>(extraRays / volumeRays), volumeCapacity); }
 
         static ProbeFrameData f;   // 9KB — tick 스레드 전용(머리말 "스레드")
         std::memset(&f, 0, sizeof(f));
@@ -741,9 +741,9 @@ namespace yr {
             { 1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw) },
             { 2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw) },
             { 2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy) } };
-        // 표면 R 점과 부피 Rv 점(같은 회전)
+        // 표면 R 점과 부피 volumeRays 점(같은 회전)
         for (uint32_t set = 0; set < 2; ++set) {
-            const uint32_t count = set == 0 ? R : Rv;
+            const uint32_t count = set == 0 ? R : volumeRays;
             float (*out)[4] = set == 0 ? f.directions : f.volumeDirections;
             for (uint32_t r = 0; r < count; ++r) {
                 const double z = 1.0 - (2.0 * r + 1.0) / count;
@@ -760,7 +760,7 @@ namespace yr {
         // ---- 부피 칸(머리말 "부피") ----
         f.volume[0] = cells;
         f.volume[1] = volumeSlots;
-        f.volume[2] = Rv;
+        f.volume[2] = volumeRays;
         f.volume[3] = n;
         f.volumeSource[0] = yr::min(volumeBase, volumeSlots);
         f.volumeSource[1] = static_cast<uint32_t>(std::floor(double(budget.outerBandRate) * 256.0));
@@ -830,8 +830,8 @@ namespace yr {
             pass.memoryBarrier();
             // 간접 디스패치(spec-34 IBe 소급 ①): 고르기가 고른 슬롯 수로 인자를 고르기 버퍼·부피 단어 버퍼 끝에 쓰고, 같은 노드의 뒤 디스패치가
             // memoryBarrier 뒤 그 인자로 돕니다(최대 슬롯 수 디스패치 + 셰이더 이른 나감 대신). 추적의 열 수는 상한 기준 CPU 값(추적 셰이더의 줄 간격)
-            const uint32_t Rv = budget.volumeRaysPerCell;
-            const uint32_t total = frameSlots * R + volumeSlots * Rv;
+            const uint32_t volumeRays = budget.volumeRaysPerCell;
+            const uint32_t total = frameSlots * R + volumeSlots * volumeRays;
             const uint32_t groups = yr::max((total + 63) / 64, 1u);
             const uint32_t columnsX = yr::min(groups, GROUP_MAX);
             const uint32_t selectArgs = SELECT_LIST + slotCapacity;                 // 단어

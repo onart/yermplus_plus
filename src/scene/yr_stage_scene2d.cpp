@@ -107,8 +107,8 @@ namespace yr {
             }
             if constexpr (std::is_same_v<P, StageSpriteAnim2D> || std::is_same_v<P, StageTileMap2D>) {
                 // 렌더러가 든 머티리얼(노드끼리 나누지 않음)에 바로
-                constexpr Material2DKind kind = std::is_same_v<P, StageSpriteAnim2D> ? Material2DKind::SPRITE : Material2DKind::TILE;
-                const Material2DAsset* a = x.material.asset ? x.material.asset : Material2DAsset::defaultFor(kind);
+                constexpr Material2DKind KIND = std::is_same_v<P, StageSpriteAnim2D> ? Material2DKind::SPRITE : Material2DKind::TILE;
+                const Material2DAsset* a = x.material.asset ? x.material.asset : Material2DAsset::defaultFor(KIND);
                 if (a->mode == SpriteMode::LIT) { YR_DEBUG_ALERT("2D 그리기 부품: mask 는 LIT 머티리얼과 함께 쓰지 못함"); return false; }
                 if (!x.live) { return true; }
                 uint32_t count = 0;
