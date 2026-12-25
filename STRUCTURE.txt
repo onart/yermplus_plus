@@ -22,17 +22,19 @@
 #     AUDIO → ADPCM·OGG·stb_vorbis, ui registry.cpp → UI_COMPONENTS, 툴을 TOOL_BASE(바탕)·TOOL(엮는 뿌리)로 가름, TOOL_HOST needs 보탬,
 #     장 머티리얼 도우미를 GPU_TEST_STAGE 로 떼어 틀(GPU_TEST_FRAME)이 장·메시 애셋과 끊김(select 시범에서 메시 애셋 한 줄에 gpu 36 이 다 골라져서).
 #   알려진 어긋남(고칠 자리, 사용자 2026-11-15 "어긋남으로 두고 select 는 따름"): 핵심이 기능을 include —
-#     SCENE → LIGHT_CLUSTERS·PROBE_GI·RAY_SHADOW_MASK(View3D::execute)·AMBIENT_OCCLUSION(View3D::update 8h, RT4d 같은 꼴),GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING, RAY_SHADOW_MASK → PROBE_GI.
+#     SCENE → CLUSTER·PROBE_GI·RAY_SHADOW_MASK(View3D::execute)·AMBIENT_OCCLUSION(View3D::update 8h, RT4d 같은 꼴),GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING.
+#     RAY_SHADOW_MASK → PROBE_GI 는 실제로 쓰는 타입(ProbeNormalEncoding)이라 needs 에 적음(사용자 2026-12-25, AMBIENT_OCCLUSION 과 같음).
 #     의도는 기능이 핵심에 기대는 것. 고칠 때까지 select 는 어긋난 include 도 의존으로 봄(안전 쪽).
 #   main 리베이스 뒤(2026-11-15, STL 디톡스 SD-J·SD-3): yr_array → CONTAINERS(Array 를 쓰는 노드 16 에 needs 보탬), yr_json → 새 JSON 노드(STAGE·STAGE_RECORD 는 JSON 에), SD-3c yr_string → CONTAINERS.
 #     고리: yr_log.h 가 yr_string.h 를, yr_string.cpp·yr_array.cpp 가 yr_log.h 를 include → LOG ↔ CONTAINERS(거의 모든 시험이 LOG 에 기대므로 select 결과는 같음).
 #   묶음 1 바탕 — 승인(사용자 2026-11-15). 정한 것(2026-11-15): math 는 APP 이 아니라 CONTEXT(yr_app.h 의 Context)에 기댐,
-#                 진입(yr_app_main·yr_entry_*)은 ENTRY 로 떼어 APP 이 시험 틀·툴과 끊김, android 파일 읽기는 FILE_ANDROID 로 떼어 FILE 이 WINDOW 와 끊김
+#                 진입(yr_app_main·yr_entry_*)은 ENTRY 로 떼어 APP 이 시험 틀·툴과 끊김, android 파일 읽기는 FILE_MOBILE 로 떼어 FILE 이 WINDOW 와 끊김
 #   묶음 2 그래픽스 — 승인(사용자 2026-11-15). 섞인 함수(저장 텍스처·정수 포맷·표본 수 갈래)는 백엔드 핵심 노드 것으로 둠
 #   묶음 3 씬 — 승인(사용자 2026-11-15). 정한 것: SCENE → OCCLUSION 은 의도(가림은 씬 바탕), 환경 변수 판 시험은 suite.tsv 의 env 칸으로 줄을 더함
 #   묶음 4 애셋·장 — 승인(사용자 2026-11-15). 팩 압축 풀기는 FILE 의 readAsset 안이라 FILE 이 LZ4·ZSTD 에 기댐(묶음 1 FILE 고침 함께 승인)
-#   묶음 5 글꼴·UI — 승인(사용자 2026-11-15). 정한 것: 글리프 판을 GLYPH 에 두려 했으나 SpritePipeline::create 한 함수가 두 판을 같이 만들어 셰이더째 SPRITE 에 남김(GLYPH → SPRITE)
+#   묶음 5 글꼴·UI — 승인(사용자 2026-11-15). 정한 것: 글리프 판을 GLYPH_RUN 에 두려 했으나 SpritePipeline::create 한 함수가 두 판을 같이 만들어 셰이더째 SPRITE 에 남김(GLYPH_RUN → SPRITE)
 #   묶음 6 도구·툴·시험·빌드·외부 — 승인(사용자 2026-11-15). 정한 것: 규칙 셋(시험 자신의 파일·굽는 도구 잇기·BUILD) 받음, scripts·android·문서도 노드로
+#   노드 이름(사용자 2026-12-25, spec-64): 한 파일(짝)이 대표인 노드는 그 파일 이름과 같게(yr_ 떼고 대문자). 묶음·도구·여러 백엔드에 걸친 기능은 예외.
 
 # ================================================================== 묶음 1: 바탕
 
@@ -128,7 +130,7 @@ node MPSC_QUEUE
   contract unit/mpscqueue
   work  TH
 
-node BIT_SCAN
+node SYSTEM
   what  비트 찾기(countr_zero 등, yr_system.h)·잠(sleepFor·sleepUntil)
   needs TIME
   file  src/core/yr_system.h src/core/yr_system.cpp
@@ -138,7 +140,7 @@ node BIT_SCAN
 
 node CONTAINERS
   what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·HashMap·HashSet·Map·Set·MultiMap·Deque·Pair(SD-3d)·CowArray(장부 CW)·Piecewise·PtrMap·TicketVector
-  needs OWNERSHIP BIT_SCAN META
+  needs OWNERSHIP SYSTEM META
   file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_string.h src/core/yr_string.cpp src/core/yr_pair.h src/core/yr_hash_map.h src/core/yr_hash_map.cpp src/core/yr_map.h src/core/yr_map.cpp src/core/yr_deque.h src/core/yr_deque.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
   test  unit/containers
   contract unit/containers
@@ -260,7 +262,7 @@ node EXEC_GRAPH
 
 node UPDATE
   what  업데이트 스케줄러(Updatee·우선순위)
-  needs LOG BIT_SCAN FRAME_STATS CONTAINERS ALGORITHM WAIT_LOOP
+  needs LOG SYSTEM FRAME_STATS CONTAINERS ALGORITHM WAIT_LOOP
   file  src/core/yr_update.h src/core/yr_update.cpp src/core/yr_update_priority.h
   work  CORE
 
@@ -295,7 +297,7 @@ node SOFT_MANAGER
   test  unit/softmanager unit/scriptdiff
   work  JR
 
-node SCRIPT_RUNTIME
+node SCRIPTING
   what  굽기·해석이 함께 쓰는 스크립트 런타임 도움(yr_scripting.h): C++ 값 접근 deref, 언어 정의 정수 의미(감기·x/0=0·MIN/-1·시프트 가림·float→정수 포화 — spec-51 축 0-1)
   file  src/core/yr_scripting.h
   test  unit/scripting unit/scriptvm unit/scriptc
@@ -317,7 +319,7 @@ node SCRIPT_COMPILER
 
 node SCRIPT_VM
   what  해석 단위 VM 코어(spec-51 JR2): ScriptVm·ScriptModule·ScriptModuleBuilder — 레지스터 바이트코드(64비트 고정 명령, 타입별 명령, switch 디스패치), 8바이트 칸 프레임(태그 없음), 타입 ops 로 값 의미(struct 칸까지), 언어 정의 UB 의미, 부름당 단계·깊이·스택·메모리·시간 상한 + 함수별 파괴 표로 중단 정리·파일:줄 콜 스택 보고, BREAK 까우기 중단 훅 자리 (빌드 옵션 YERM_SCRIPT_RUNTIME)
-  needs CONTAINERS LOG MATH TIME SCRIPT_RUNTIME STAGE SCRIPT_BUNDLE
+  needs CONTAINERS LOG MATH TIME SCRIPTING STAGE SCRIPT_BUNDLE
   file  src/script/yr_script_vm.h src/script/yr_script_vm.cpp src/script/yr_script_vm_run.cpp src/script/yr_script_api.h src/script/yr_script_api.cpp
   test  unit/scriptvm unit/scriptc unit/scriptapi unit/scriptjail unit/scriptfuzz unit/scriptperf
   work  JR
@@ -349,7 +351,7 @@ node SCRIPT_POLICY
   test  unit/scriptunit unit/export tool/export
   work  JR
 
-node SCRIPT_UNIT
+node SCRIPT_RUNTIME
   what  해석 단위 싣기(spec-51 JR5): ScriptRuntime(VM 하나·엔진 API·등록표)·ScriptUnit(원본·권한·컴파일한 모듈·부품마다 SoftManager·단위 메모리·위반 셈·단위 내림) — 해석 부품을 StageRegistry 에 등록(칸은 byOffset), 수명 훅(update·onReady·onDestroy)을 VM 으로 부름 (빌드 옵션 YERM_SCRIPT_RUNTIME)
   needs CONTAINERS LOG SCRIPT_VM SCRIPT_COMPILER SCRIPT_BUNDLE SOFT_MANAGER STAGE GENERIC_UPDATE FILE STORAGE
   file  src/script/yr_script_runtime.h src/script/yr_script_runtime.cpp src/script/yr_script_pack_units.cpp
@@ -375,14 +377,14 @@ node STORAGE
   test  unit/storage gpu/storage
   work  ST
 
-node SETTINGS_STORE
+node SETTINGS
   what  앱 설정 키-값 저장소(Settings: 정수·실수·참거짓·글·글 목록, 키 정렬 JSON·바뀜 표시·save·수명 이벤트 자동 저장·깨진 파일 .bad, spec-55 ST2)
   needs STORAGE JSON MUTEX ALGORITHM LOG CONTAINERS
   file  src/platform/yr_settings.h src/platform/yr_settings.cpp
   test  unit/settings gpu/storage
   work  ST
 
-node FILE_ANDROID
+node FILE_MOBILE
   what  android 파일 읽기(AAssetManager 를 앱 창 쪽에서 얻음)
   needs FILE WINDOW LOG
   file  src/platform/yr_file_mobile.cpp
@@ -399,24 +401,24 @@ node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
   needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE WAIT_LOOP MUTEX STORAGE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
-  test  unit/inputgen unit/inputreplay unit/inputbehavior
+  test  unit/inputgen unit/inputreplay unit/inputbehavior gpu/safearea
   work  CORE Y SA IG WS EL
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio — 빌드 옵션 YERM_AUDIO)
-  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS ALGORITHM MUTEX WINDOW
+  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO ADPCM OGG_STREAM STB_VORBIS CONTAINERS ALGORITHM MUTEX WINDOW
   file  src/audio/yr_audio.h src/audio/yr_audio.cpp
   test  gpu/pcmstream  # PcmStream(E2)·장치 돌림과 멈춤(E32) 만 — Voice·STREAM 은 손 청취만 했음
   work  CORE
 
-node AUDIO_ADPCM
+node ADPCM
   what  ADPCM 풀기
   needs CONTAINERS ALGORITHM
   file  src/audio/yr_adpcm.h src/audio/yr_adpcm.cpp
   test  # 없음(빈틈)
   work  CORE
 
-node AUDIO_OGG
+node OGG_STREAM
   what  Ogg Vorbis 흘려 읽기(stb_vorbis)
   needs LOG FILE PACK_FORMAT STB_VORBIS MINIAUDIO CONTAINERS ALGORITHM
   file  src/audio/yr_ogg_stream.h src/audio/yr_ogg_stream.cpp
@@ -467,7 +469,7 @@ node GFX
   needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS DEVICE_LISTENER
   file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   file  src/core/yr_texture_table_slots.h   # 자원 표 칸 할당(spec-34 IBc) — 백엔드 핵심(GFX_VULKAN·GFX_D3D12)이 include 하므로 앞면에 둠(시험은 TEXTURE_TABLE 의 unit/tableslots)
-  test  gpu/pattern gpu/setdisturb
+  test  gpu/pattern gpu/setdisturb gpu/texturetarget
   work  G
 
 node GFX_VULKAN
@@ -500,7 +502,7 @@ node GFX_GL
 
 node GFX_GLES_COMMON
   what  GLES3·WebGL2 공용 구현
-  needs GFX ALGORITHM GPU_PROFILE
+  needs GFX ALGORITHM GPU_PROFILE DEVICE_LOST
   file  src/gfx/gles_common/yr_gfx_gles_common.h src/gfx/gles_common/yr_gfx_gles_common.cpp src/gfx/gles_common/yr_gfx_gles_lowlevel.h
   work  G
 
@@ -610,7 +612,7 @@ node MSAA
   needs GFX
   sym   src/gfx/*/yr_gfx_*.cpp ResolveKit::*
   file  src/shaders/gfx/msaa_resolve*
-  test  gpu/msaa gpu/msaaresolve gpu/msaaperf
+  test  gpu/msaa gpu/msaaresolve gpu/msaaperf gpu/chainmsaa gpu/chainmsaa_unmerged
   work  G9
 
 node MIP_GENERATION
@@ -619,7 +621,7 @@ node MIP_GENERATION
   sym   src/core/yr_gfx_pass.h TransferPass::generateMips
   sym   src/gfx/*/yr_gfx_*.cpp TransferPass::generateMips MipChain::* MipKit::* mipGenByDraw createMipGenObjects destroyMipGenObjects mipChainOf
   file  src/shaders/gfx/mipgen.frag
-  test  gpu/mipgen
+  test  gpu/mipgen gpu/mipgen_draw
   work  GB
 
 node TEXTURE_UPDATE
@@ -646,7 +648,7 @@ node SUBPASS_CHAIN
   needs GFX
   sym   src/core/yr_gfx_pass.h RenderPassChain RenderPassChainCreationOptions SubpassGraph
   sym   src/gfx/*/yr_gfx_*.cpp RenderPassChain::* SubpassGraph::* ChainObject::* Graphics::createRenderPassChain *Chain*
-  test  gpu/subpass unit/depthload
+  test  gpu/subpass unit/depthload gpu/chainmsaa gpu/chainmsaa_unmerged
   work  S
 
 node PARALLEL_RECORDING
@@ -904,7 +906,7 @@ node SHADOW_MAP
   test  gpu/shadow
   work  S
 
-node LIGHT_CLUSTERS
+node CLUSTER
   what  forward+(LightClusterBuilder·클러스터 판)
   needs SCENE LIT COMPUTE ALGORITHM
   file  src/scene/yr_cluster.h src/scene/yr_cluster.cpp src/shaders/scene/*cluster*
@@ -952,7 +954,7 @@ node RAY_SHADOW
 
 node RAY_SHADOW_MASK
   what  광선 그림자 마스크(RayShadowMask, RTD) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
-  needs LIT SCENE_ACCEL COMPUTE STORAGE_TEXTURE LIGHT_CLUSTERS VIEW_RAY ALGORITHM
+  needs LIT SCENE_ACCEL COMPUTE STORAGE_TEXTURE CLUSTER VIEW_RAY ALGORITHM PROBE_GI   # PROBE_GI: ProbeNormalEncoding
   file  src/scene/yr_ray_shadow_mask.h src/scene/yr_ray_shadow_mask.cpp src/shaders/scene/ray_shadow_mask* src/shaders/scene/*raymask* src/shaders/scene/visibility_raymask.glsl
   sym   src/scene/yr_scene.cpp View3D::setRayShadowMask
   test  gpu/rtmask gpu/rtmaskpath unit/raymask gpu/rtmaskperf
@@ -1001,7 +1003,7 @@ node AMBIENT_OCCLUSION
   sym   src/scene/yr_lit.h ScreenSpaceComposite
   sym   src/scene/yr_lit.cpp ScreenSpaceComposite::*
   sym   src/scene/yr_scene.cpp View3D::setAmbientOcclusion
-  test  gpu/ssao gpu/ssaolit gpu/ssaolit_deferred gpu/ssaolit_probe gpu/ssaolit_deferred_probe
+  test  gpu/ssao gpu/ssaolit gpu/ssaolit_deferred gpu/ssaolit_probe gpu/ssaolit_deferred_probe gpu/screenperf
   work  RT
 
 node SCREEN_REFLECTION
@@ -1009,7 +1011,7 @@ node SCREEN_REFLECTION
   needs SCENE TEMPORAL DEPTH_PYRAMID DEFERRED VIEW_RAY TONEMAP LOG LIT AMBIENT_OCCLUSION PROBE_GI   # DEFERRED: gbuffer.glsl, TONEMAP: tonemap.vert, TEMPORAL: TemporalHistory·TemporalAAMotion, 읽는 쪽(RT4e-b): Lit 판·ScreenSpaceComposite(AMBIENT_OCCLUSION)·프로브 판
   file  src/scene/yr_screen_reflection.h src/scene/yr_screen_reflection.cpp src/shaders/scene/ssr_* src/shaders/scene/lit_*screen*ssr.* src/shaders/scene/deferred_screen*ssr.frag
   sym   src/scene/yr_scene.cpp View3D::setScreenSpaceReflection
-  test  gpu/ssr gpu/ssrlit gpu/ssrlit_deferred gpu/ssrlit_probe gpu/ssrlit_deferred_probe gpu/ssrlit_ao gpu/ssrlit_deferred_ao
+  test  gpu/ssr gpu/ssrlit gpu/ssrlit_deferred gpu/ssrlit_probe gpu/ssrlit_deferred_probe gpu/ssrlit_ao gpu/ssrlit_deferred_ao gpu/screenperf
   work  RT
 
 node CONTACT_SHADOW
@@ -1018,19 +1020,19 @@ node CONTACT_SHADOW
   file  src/scene/yr_contact_shadow.h src/scene/yr_contact_shadow.cpp src/shaders/scene/contact_shadow* src/shaders/scene/lit_*screen*contact.* src/shaders/scene/deferred_lighting_contact.frag
   sym   src/scene/yr_scene.cpp View3D::setContactShadow
   sym   src/scene/yr_scene.cpp SceneLightBase::setContactShadow
-  test  gpu/contactshadow gpu/contactlit gpu/contactlit_deferred gpu/contactlit_probe gpu/contactlit_ao gpu/contactlit_deferred_ao gpu/contactlit_ao_ssr
+  test  gpu/contactshadow gpu/contactlit gpu/contactlit_deferred gpu/contactlit_probe gpu/contactlit_ao gpu/contactlit_deferred_ao gpu/contactlit_ao_ssr gpu/screenperf
   work  RT
 
 node LIT_ASSET
   what  AssetLoader<LitMaterial>·빌트인 Lit 기술 파일(lit.yrpipe)
-  needs LIT MATERIAL_ASSET PIPELINE_DESC ASSET_MANAGER
+  needs LIT MATERIAL_ASSET PIPELINE_DESCRIPTOR ASSET_MANAGER
   file  src/scene/yr_lit_asset.h src/scene/yr_lit_asset.cpp src/scene/lit.yrpipe src/scene/lit_quantized.yrpipe
   test  gpu/mesh
   work  K6
 
 node DATA_PIPELINE
   what  데이터 주도 파이프라인(DataPipeline·DataMaterial, K6d)
-  needs LIT MATERIAL_ASSET PIPELINE_DESC SHADER_ASSET ASSET_MANAGER
+  needs LIT MATERIAL_ASSET PIPELINE_DESCRIPTOR SHADER_ASSET ASSET_MANAGER
   file  src/scene/yr_data_pipeline.h src/scene/yr_data_pipeline.cpp
   test  gpu/datamesh
   work  K6
@@ -1044,12 +1046,12 @@ node STAGE_SCENE
 
 node STAGE_SCENE_2D
   what  장 → 2D 씬 부품(spec-53 J2D): 맥락 StageScene2DContext·StageTransform2D(같은 차원 부모만)·머티리얼 칸(materialField)·(머티리얼, 대상) 짝 캐시 Material2DRef·그리기 부품 Sprite·SpriteAnim·NineSlice·Shape·Polyline·Polygon·Text·TileMap(J2D-2, 공통 칸·그라디언트 칸)·Camera2D(CameraRig2D)·패스·효과(J2D-4 — 공통 칸 scissor·mask, Mask2D·Light2D·Lighting2D, 커스텀 머티리얼 형식 registerParts<M>)·블록 장면을 장으로(J2D-6 — Sprite·NineSlice·Shape angle, Shape center, TileMap animate, Mask2D filter, Transform2D direction; 2D 블록 아홉이 tests/gpu/stages 의 장을 읽음)
-  needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH FONT_ASSET TEXTURE_ASSET MATERIAL_2D LIGHT2D CONTAINERS
+  needs STAGE SCENE_2D SPRITE SPRITE_ANIM NINE_SLICE SHAPE2D TILE_MAP CAMERA_RIG2D TEXT_LAYOUT GLYPH_RUN FONT_ASSET TEXTURE_ASSET MATERIAL2D_ASSET LIGHT2D CONTAINERS
   file  src/scene/yr_stage_scene2d.h src/scene/yr_stage_scene2d.cpp
   test  unit/stage gpu/stage2d gpu/stage2dfx tool/stage2d gpu/tileasset gpu/sprite gpu/nineslice gpu/shape2d gpu/polyline2d gpu/gradient2d gpu/hl_lit gpu/scissor2d gpu/mask2d
   work  J2D
 
-node MATERIAL_2D
+node MATERIAL2D_ASSET
   what  2D 머티리얼 애셋(spec-53 J2D-1): 애셋 종류 MATERIAL_2D·.yrmat2d JSON(Material2DAsset — 종류·모드·공용 매개변수, 그리는 대상 텍스처 없음)·빌트인 yr:<종류>-<모드>·LIT 빛 텍스처 키(의존, J2D-4)·custom 키(장 맥락이 형식 M 으로 주문, J2D-4)
   needs SPRITE ASSET_MANAGER TEXTURE_ASSET JSON CONTAINERS
   file  src/scene/yr_material2d_asset.h src/scene/yr_material2d_asset.cpp
@@ -1088,7 +1090,7 @@ node GLTF_IMPORT
 
 node GLTF_IMPORTER
   what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2, 펼치기 GltfImportResult::spawn — GL3, 클립 clips·findClip·spawnAnimated — spec-58 AN5)
-  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESC THREAD_POOL UPDATE STB STAGE_SCENE ANIM_CLIP ANIMATOR3D CONTAINERS
+  needs GLTF_IMPORT MESH_ASSET MODEL_ASSET MATERIAL_ASSET LIT_ASSET TEXTURE_ASSET PIPELINE_DESCRIPTOR THREAD_POOL UPDATE STB STAGE_SCENE ANIM_CLIP ANIMATOR3D CONTAINERS
   file  src/scene/yr_gltf_importer.h src/scene/yr_gltf_importer.cpp
   test  gpu/gltfimport gpu/mesh_gltf gpu/animmodel
   work  GL AN
@@ -1138,7 +1140,7 @@ node MATERIAL_ASSET
   file  src/core/yr_material_asset.h src/core/yr_material_asset.cpp
   work  K6
 
-node PIPELINE_DESC
+node PIPELINE_DESCRIPTOR
   what  파이프라인 기술 파일(K6d 데이터 주도)
   needs ASSET_MANAGER GFX MATERIAL_ASSET MESH_ASSET
   file  src/core/yr_pipeline_descriptor.h src/core/yr_pipeline_descriptor.cpp
@@ -1204,7 +1206,7 @@ node TEXT_LAYOUT
   file  src/font/yr_text_layout.h src/font/yr_text_layout.cpp
   work  H
 
-node GLYPH
+node GLYPH_RUN
   what  글리프 그리기(GlyphRun·GlyphMaterial, H5) — 글리프 파이프라인·셰이더는 SpritePipeline::create 가 스프라이트 판과 한꺼번에 만들어 SPRITE 것
   needs TEXT_LAYOUT SPRITE ALGORITHM
   file  src/font/yr_glyph_run.h src/font/yr_glyph_run.cpp
@@ -1243,7 +1245,7 @@ node UI_COMPONENTS
   test  gpu/ui gpu/uiperf gpu/uiwindow
   work  P DW
 
-node DEBUG_PARAM_UI
+node UI_DEBUG_PARAM
   what  Debug Parameter UI 미러링(DebugParamView — 표 → 성분 트리, 고친 값은 바꾸기 줄로, spec-11 M3)
   needs DEBUG_PARAM UI_COMPONENTS UI_CORE LOG CONTAINERS
   file  src/ui/yr_ui_debug_param.h src/ui/yr_ui_debug_param.cpp
@@ -1258,7 +1260,7 @@ node UI_TOOL_COMPONENTS
   test  tool/capture
   work  C
 
-node UI_TEXT_INPUT
+node UI_INPUT
   what  글 받는 성분 바탕(TextInput)·입력칸(TextField)과 창 입력 잇기(소프트 키보드·조합·캐럿·클립보드, P6·ME)
   needs UI_COMPONENTS TEXT_INPUT WINDOW ALGORITHM
   file  src/ui/yr_ui_input.h src/ui/yr_ui_input.cpp
@@ -1276,7 +1278,7 @@ node UI_SYNTAX
 
 node UI_TEXT_AREA
   what  여러 줄 글 편집기(TextArea — 줄 배열·되돌리기·고정폭 칸 배치·보이는 줄만 그리기·스크롤 막대, spec-48 ME)
-  needs UI_TEXT_INPUT UI_COMPONENTS UI_CORE UI_SYNTAX FONT TIME ALGORITHM
+  needs UI_INPUT UI_COMPONENTS UI_CORE UI_SYNTAX FONT TIME ALGORITHM
   sym   src/ui/yr_ui_components.h TextArea TextPosition TextMark
   sym   src/ui/yr_ui_components.cpp TextArea::* TEXT_AREA_WIDE
   test  gpu/textarea gpu/textareainput   # 편집 CPU 검사·그림·합성 입력 — 실제 IME·android 손 확인은 남은 것
@@ -1284,7 +1286,7 @@ node UI_TEXT_AREA
 
 node UI_RENDERER
   what  UI 그리기(9-slice·클립·글리프·둥근 모서리와 테두리, ui 셰이더)
-  needs UI_CORE GFX GLYPH ALGORITHM
+  needs UI_CORE GFX GLYPH_RUN ALGORITHM
   file  src/ui/yr_ui_renderer.h src/ui/yr_ui_renderer.cpp src/shaders/ui/*
   test  gpu/ui gpu/uiperf gpu/uiradius
   work  P AR
@@ -1382,20 +1384,20 @@ node VECTRACE
 
 node VECTRACE_APP
   what  벡터 트레이스 손 앱(spec-43 VT2 — samples/vectrace: 열기·미리보기(다각형 채움)·매끄러움·세부 값·SVG/PNG 저장, android 도)
-  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG ALGORITHM TIME PACK_TOOL FONTBAKE SHADERC VECTRACE STB NOTO_SANS_KR
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG ALGORITHM TIME PACK_TOOL FONTBAKE SHADERC VECTRACE STB NOTO_SANS_KR
   file  samples/vectrace/*.h samples/vectrace/*.cpp samples/vectrace/ui/*
   work  VT
 
 node LINEWARP_APP
   what  선 비틀기 손 앱(SI-H4 — samples/linewarp: 키 n 개(최대 8, 왼쪽·오른쪽 칸에 보일 키 고르기·키 더하기·마지막 키 빼기, WK6) 원본 열기, 곡선·짝·닻·현(나누기·합치기)·영역(z)·VT 윤곽 고르기(합집합 + 닫힘)·곡선 연산(껍질·매끄럽게·단순화)·넓이 없음 짝(곡선 사영, WK5) 편집 모드 → 굽힌 커널(WarpKernel, spec-47a WK2·WK3, 둥지 검사) → lineWarpBuild → LineFill 단위·LineWarpCover → LineWarpBlend 사이 그림(spec-47b MK1), t·사이클·테두리 고정, 덮개 문턱·흐림(전역·영역 덮어쓰기, WK4), 키별 접힘 덮개·수, 접힘 덩이 → 짝·닻 구간 강조·짝별 수·넓이 없음 짝 가림 회색(WK4), 커널 열기·저장(.yrwarp·kernels.json 프로토), PC·웹·android)
-  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_COVER LINE_WARP_BLEND WARP_KERNEL JSON VECTRACE STB NOTO_SANS_KR
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_COVER LINE_WARP_BLEND WARP_KERNEL JSON VECTRACE STB NOTO_SANS_KR
   file  samples/linewarp/*.h samples/linewarp/*.cpp samples/linewarp/ui/*
   work  SI
 
 node WAITCLOCK_APP
   what  대기 루프 견본 시계(spec-49 EL4 — samples/waitclock: 7 획 숫자 시계, 1 초 주기·누르면 색 바꿈). 같은 소스를 대기 꼴 yerm_waitclock_<b> 와
   what  늘 도는 꼴 yerm_waitclock_busy_<b> 로 지어 놀 때 tick·CPU 를 견줌(--seconds N 요약 줄). PC·웹만. 고른 색은 앱 설정(Settings, spec-55 ST3 견본)
-  needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D OWNERSHIP CONTAINERS LOG TIME WAIT_LOOP SETTINGS_STORE
+  needs APP CONTEXT WINDOW GFX UPDATE SCENE SPRITE SHAPE2D OWNERSHIP CONTAINERS LOG TIME WAIT_LOOP SETTINGS
   file  samples/waitclock/*.h samples/waitclock/*.cpp
   work  EL ST
 
@@ -1422,7 +1424,7 @@ node MIN2D_APP
   what  「최소 2D 앱」 측정 대상. yr_add_app 으로 지음(앱 리포와 같은 길). 측정 표지 "[min2d] mark pre·init·stage"(--hold-ms 로 그 자리에서 멈춤), 웹·android 는
   what  "[min2d] mem" 줄로 스스로 읽은 메모리. android 는 YERM_MIN2D_APP(gradle -Pyrmin2d)일 때만
   needs APP_ENTRY CONTEXT WINDOW GFX UPDATE SPRITE STAGE STAGE_SCENE_2D CAMERA_RIG2D FONT_ASSET TEXTURE_ASSET ASSET_MANAGER FILE OWNERSHIP CONTAINERS LOG PACK_TOOL KTX_TOOL FONTBAKE
-  file  samples/min2d/*.cpp samples/min2d/*.cmake samples/min2d/assets/* samples/min2d/fonts/*
+  file  samples/min2d/*.cpp samples/min2d/assets/* samples/min2d/fonts/*
   work  Z
 
 node GPULOCK
@@ -1432,7 +1434,7 @@ node GPULOCK
 
 node SCRIPTING_TOOL
   what  굽는 스크립트 생성기(yr_scripting — .yrs 선언 → C++ 헤더·등록 JIa, 굽기 단위·clang 스텁 JIb, 몸체 JIc, 언어 서버 --lsp·VS Code 확장 vscode/ JId, 서명 키 --keygen JR5d)와 엔진 모듈 표. 부르는 CMake 는 BUILD 의 cmake/YrScripting.cmake
-  needs CONTAINERS JSON LOG NLOHMANN_JSON SCRIPT_FRONT SCRIPT_RUNTIME MONOCYPHER
+  needs CONTAINERS JSON LOG NLOHMANN_JSON SCRIPT_FRONT SCRIPTING MONOCYPHER
   file  tools/yr_scripting/** src/yr_modules.json
   test  unit/scripting unit/scriptdiff unit/scripting_perf gpu/script tool/cli_mcp tool/export tool/lsp   # 생성 코드를 짓고 쓰는 시험, 성능, 전 대상 굽기(시험 앱), 언어 서버
   work  JI J2D
@@ -1494,14 +1496,14 @@ node TOOL_BASE
 
 node LIGHTLAB
   what  라이팅 실험장 손 앱(spec-27 — samples/lightlab: LabApp·LabCamera·LabMaterial·고정 장·UI)
-  needs APP SETTINGS_STORE CONTEXT WINDOW GFX UPDATE ASSET_MANAGER DEBUG_PARAM DEBUG_PARAM_UI MESH_ASSET MODEL_ASSET PIPELINE_DESC STAGE STAGE_RECORD STAGE_SCENE TEXTURE_ASSET FONT_ASSET MATH TRANSFORM FILE LIT LIT_ASSET MATERIAL_FORMAT SCENE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG FRAME_STATS ALGORITHM PACK_TOOL FONTBAKE GLTF_TOOL RAY_SHADOW_MASK AMBIENT_OCCLUSION CONTACT_SHADOW DEPTH_PYRAMID PROBE_GI SCREEN_REFLECTION SHADERC
+  needs APP SETTINGS CONTEXT WINDOW GFX UPDATE ASSET_MANAGER DEBUG_PARAM UI_DEBUG_PARAM MESH_ASSET MODEL_ASSET PIPELINE_DESCRIPTOR STAGE STAGE_RECORD STAGE_SCENE TEXTURE_ASSET FONT_ASSET MATH TRANSFORM FILE LIT LIT_ASSET MATERIAL_FORMAT SCENE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG FRAME_STATS ALGORITHM PACK_TOOL FONTBAKE GLTF_TOOL RAY_SHADOW_MASK AMBIENT_OCCLUSION CONTACT_SHADOW DEPTH_PYRAMID PROBE_GI SCREEN_REFLECTION SHADERC
   file  samples/lightlab/*.h samples/lightlab/*.cpp samples/lightlab/stages/** samples/lightlab/ui/* samples/lightlab/shaders/*
   test  tool/lightlab
   work  LL DW
 
 node TOOL
   what  저작도구 엮기(yr_tool: 창·설정·하위 모듈을 엮는 뿌리)
-  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT TOOL_AUTOMATION TOOL_EXPORT UI_TEXT_INPUT FONT_ASSET LIT_ASSET PIPELINE_DESC TEXTURE_ASSET GPU_TEST_FRAME FUNCTION ALGORITHM SCRIPT_UNIT
+  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT TOOL_AUTOMATION TOOL_EXPORT UI_INPUT FONT_ASSET LIT_ASSET PIPELINE_DESCRIPTOR TEXTURE_ASSET GPU_TEST_FRAME FUNCTION ALGORITHM SCRIPT_RUNTIME
   file  tool/ouroboros/yr_tool.h tool/ouroboros/yr_tool.cpp tool/ouroboros/yr_tool_settings.*
   test  tool/capture
   work  C
@@ -1537,7 +1539,7 @@ node TOOL_EXPORT
 
 node TOOL_HOST
   what  게임 호스트(yerm_host: 툴이 띄우는 게임 실행, T5 — 툴의 뷰·장·프로젝트를 다시 씀. T8 내보낸 게임 exe 의 몸통이기도)
-  needs APP ENGINE_DLL TOOL_BASE TOOL_EDIT TOOL_PROJECT ASSET_MANAGER LIT_ASSET MESH_ASSET MODEL_ASSET PIPELINE_DESC TEXTURE_ASSET UI_CORE UI_RENDERER SCRIPT_UNIT STORAGE
+  needs APP ENGINE_DLL TOOL_BASE TOOL_EDIT TOOL_PROJECT ASSET_MANAGER LIT_ASSET MESH_ASSET MODEL_ASSET PIPELINE_DESCRIPTOR TEXTURE_ASSET UI_CORE UI_RENDERER SCRIPT_RUNTIME STORAGE
   file  tool/ouroboros/host/yr_host.h tool/ouroboros/host/yr_host.cpp
   test  tool/dynamic tool/export
   work  C JR

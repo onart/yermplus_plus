@@ -1463,7 +1463,7 @@ def cmd_structure(a):
     for f in whole:
         whole[f] = sorted(set(whole[f]))
     multi = {f: o for f, o in whole.items() if len(o) > 1}
-    # 셰이더는 판 조합(예: deferred_lighting_raymask_cluster = DEFERRED+RAY_SHADOW_MASK+LIGHT_CLUSTERS)이라 주인이 여럿일 수 있음(바뀌면 그 노드들 모두)
+    # 셰이더는 판 조합(예: deferred_lighting_raymask_cluster = DEFERRED+RAY_SHADOW_MASK+CLUSTER)이라 주인이 여럿일 수 있음(바뀌면 그 노드들 모두)
     report('통째 주인이 둘 이상(셰이더 뺌)', sorted('%s ← %s' % (f, ','.join(o)) for f, o in multi.items() if not f.endswith(SHADER_EXT)))
     log('== 주인이 여럿인 셰이더(판 조합, 정보): %d' % sum(1 for f in multi if f.endswith(SHADER_EXT)))
     report('glob 이 아무것도 못 잡음', sorted('%s: %s' % (n.name, p) for n in nodes.values() for p in n.files + [s[0] for s in n.syms]
