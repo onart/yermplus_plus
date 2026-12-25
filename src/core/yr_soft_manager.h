@@ -131,7 +131,7 @@ namespace yr {
 
         /// ops 는 복사해 듭니다. periodMS 가 NEVER 면 update 를 부르지 않습니다(ops.update 가 있어도). ops 가 모자라면(필수 함수가 비거나
         /// align 이 2의 거듭제곱이 아님) 알리고 valid() 가 false 인 빈 저장소가 됩니다 — add 는 빈 Pointer.
-        SoftManager(const Ops& ops, uint32_t periodMS, int priority, Reap reap);
+        SoftManager(const Ops& ops, uint32_t periodMS_, int priority_, Reap reap);
         ~SoftManager();
         SoftManager(const SoftManager&) = delete;
         SoftManager& operator=(const SoftManager&) = delete;
@@ -186,8 +186,8 @@ namespace yr {
         bool ok = false;
         bool finalized = false;
         Tick* tick = nullptr;               // periodMS != NEVER 이고 붙은 것이 있을 때만(Manager 의 Ticker 와 같은 수명)
-        uint32_t periodMS_ = 0;
-        int priority_ = 0;
+        uint32_t periodMS = 0;
+        int priority = 0;
 
         size_t stride = 0;                  // 값 하나의 자리(size 를 align 으로 올림, 0 이면 align)
         size_t pieceShift = 0;              // 조각 하나의 값 수 = 1 << pieceShift (약 16KiB)

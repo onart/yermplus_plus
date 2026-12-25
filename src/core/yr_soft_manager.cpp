@@ -12,7 +12,7 @@ namespace yr {
         SoftManager* store;
     };
 
-    SoftManager::SoftManager(const Ops& ops, uint32_t periodMS, int priority, Reap reap) : ops_(ops), policy(reap), periodMS_(periodMS), priority_(priority) {
+    SoftManager::SoftManager(const Ops& ops, uint32_t periodMS_, int priority_, Reap reap) : ops_(ops), policy(reap), periodMS(periodMS_), priority(priority_) {
         // Manager 는 첫 add 때 생기므로 그 전에는 수거 목록에 없음 — 첫 add 에서 붙음
         leaveManagers();
         // 셀 풀은 모든 SoftManager 가 하나를 나눠 쓰므로 트림 등록도 한 번
@@ -61,7 +61,7 @@ namespace yr {
         if (const Cell* c = owning.find(key)) { return Pointer(owner, *c, this); }
         // Manager::instance() 가 다시 만들어지는 자리: 스케줄러·수거 목록 끝에 오름(이미 있으면 그대로)
         joinManagers();
-        if (!tick && periodMS_ != NEVER && (ops_.update || ops_.updateAll)) { tick = new Tick(this, periodMS_, priority_); }
+        if (!tick && periodMS != NEVER && (ops_.update || ops_.updateAll)) { tick = new Tick(this, periodMS, priority); }
 
         uint32_t pos;
         Slot* s;

@@ -10,7 +10,7 @@
 
 // 장 데이터 오류(불러오기·놓기의 값·키·애셋·마무리·펼치기 실패) 알림. 편집 표식(툴, spec-17 축 6-3)이면 편집 중의 틀린 값으로
 // 툴을 멈추지 않게 LOGWARN, 아니면(게임) YR_DEBUG_ALERT. 실패 셈·reason 은 부르는 쪽이 그대로 둡니다. 등록 오류·API 오용은 늘 YR_DEBUG_ALERT.
-#define YR_STAGE_DATA_ALERT(...) do { if (editing_) { LOGWARN(__VA_ARGS__); } else { YR_DEBUG_ALERT(__VA_ARGS__); } } while (0)
+#define YR_STAGE_DATA_ALERT(...) do { if (editing) { LOGWARN(__VA_ARGS__); } else { YR_DEBUG_ALERT(__VA_ARGS__); } } while (0)
 
 namespace yr {
 
@@ -136,20 +136,20 @@ namespace yr {
     AssetOrder Stage::load(AssetManager& assets, const char* path, const StageRegistry& registry) {
         if (state_ == State::LOADING || state_ == State::READY) {
             YR_DEBUG_ALERT("stage: load while loading or placed", path);
-            reason_ = Reason::BUSY;
+            reason = Reason::BUSY;
             return 0;
         }
         state_ = State::LOADING;
         manager = &assets;
         pendingRegistry = &registry;
-        editing_ = registry.editing();
+        editing = registry.editing();
         const AssetOrder o = assets.load<StageRecord>(path, [this](AssetRef<StageRecord> r, AssetLoadResult result, uint32_t detail) {
             order = 0;
             loadResult_ = result;
             loadDetail_ = detail;
             if (result != AssetLoadResult::OK || !r.get()) {
                 YR_STAGE_DATA_ALERT("stage: stage file load failed", uint32_t(result), detail);
-                reason_ = Reason::LOAD;
+                reason = Reason::LOAD;
                 state_ = State::FAILED;
                 return;
             }
@@ -182,13 +182,13 @@ namespace yr {
     bool Stage::place(const StageRecord& record, const StageRegistry& registry) {
         if (state_ == State::LOADING || state_ == State::READY) {
             YR_DEBUG_ALERT("stage: place while loading or placed");
-            reason_ = Reason::BUSY;
+            reason = Reason::BUSY;
             return false;
         }
         // 관리자가 없으므로 모으기가 그 자리에서 다 끝납니다(맥락이 만드는 것 아니면 실패).
         state_ = State::LOADING;
         pendingRegistry = &registry;
-        editing_ = registry.editing();
+        editing = registry.editing();
         manager = nullptr;
         gatherAssets(record, registry, nullptr);
         if (state_ == State::LOADING) { return placeRecord(record, registry); }   // 모으기가 이미 놓았을 수는 없음(record 가 held 가 아님)
@@ -196,13 +196,13 @@ namespace yr {
     }
 
     void Stage::gatherAssets(const StageRecord& record, const StageRegistry& registry, AssetManager* assets) {
-        editing_ = registry.editing();
+        editing = registry.editing();
         // insert(덧붙이기)는 놓인 부품의 슬롯·경로를 두고 같은 (형식, 경로)를 다시 씁니다.
         if (!appending) {
             assetSlots.clear();
             assetPaths.clear();
             failures_ = 0;
-            reason_ = Reason::NONE;
+            reason = Reason::NONE;
             stats_ = Stats{};
         }
         // 주문 콜백이 그 자리에서(캐시) 불려도 모으기가 끝나기 전에 놓지 않도록 하나를 더 쥡니다.
@@ -337,7 +337,7 @@ namespace yr {
     }
 
     bool Stage::placeRecord(const StageRecord& record, const StageRegistry& registry, bool append, int32_t attach) {
-        editing_ = registry.editing();
+        editing = registry.editing();
         // 덧붙이기(insert): 있는 노드를 두고 뒤에 놓습니다. 로드 오류면 덧붙인 것만 걷습니다.
         const uint32_t first = append ? uint32_t(nodes.size()) : 0;
         const size_t firstPartSlot = append ? parts.size() : 0;
@@ -354,7 +354,7 @@ namespace yr {
                 stats_.assetOrders = gathered.assetOrders;
             }
             failures_ = 0;
-            reason_ = Reason::NONE;
+            reason = Reason::NONE;
         }
 
         // 덮어쓰기: 품은 노드를 만날 때 쌓고, 그 품기가 끝나면 쓰이지 않은 것을 알리고 걷습니다.
@@ -410,7 +410,7 @@ namespace yr {
                     if (!overrides[i].used) {
                         YR_STAGE_DATA_ALERT("stage: override target not found", overrides[i].target, overrides[i].record->type);
                         ++failures_;
-                        reason_ = Reason::OVERRIDE_TARGET;
+                        reason = Reason::OVERRIDE_TARGET;
                     }
                 }
                 overrides.resize(frame.overrideBegin);
@@ -459,7 +459,7 @@ namespace yr {
                 if (!desc) {
                     YR_STAGE_DATA_ALERT("stage: unknown part", rn.parts[k].type);
                     ++failures_;
-                    reason_ = Reason::UNKNOWN_PART;
+                    reason = Reason::UNKNOWN_PART;
                     continue;
                 }
 
@@ -497,7 +497,7 @@ namespace yr {
                         if (!fd) {
                             YR_STAGE_DATA_ALERT("stage: unknown field", desc->name, f.name);
                             ++failures_;
-                            reason_ = Reason::UNKNOWN_FIELD;
+                            reason = Reason::UNKNOWN_FIELD;
                             continue;
                         }
                         Assign* existing = nullptr;
@@ -514,7 +514,7 @@ namespace yr {
                         if (runtimeThenSheet || sheetThenRuntime) {
                             YR_STAGE_DATA_ALERT("stage: node ref has both runtime value and sheet key", desc->name, fd->name);
                             ++failures_;
-                            reason_ = Reason::REF_CONFLICT;
+                            reason = Reason::REF_CONFLICT;
                             if (sheetThenRuntime) { *existing = { fd, &f.value, fieldScope }; }
                             continue;
                         }
@@ -542,7 +542,7 @@ namespace yr {
                 if (assetMissing) {
                     ++failures_;
                     ++stats_.partsDropped;
-                    reason_ = Reason::ASSET_FAILED;
+                    reason = Reason::ASSET_FAILED;
                     continue;
                 }
 
@@ -550,7 +550,7 @@ namespace yr {
                 if (!object) {
                     YR_DEBUG_ALERT("stage: addComponent failed", desc->name);
                     ++failures_;
-                    reason_ = Reason::UNKNOWN_PART;
+                    reason = Reason::UNKNOWN_PART;
                     continue;
                 }
                 parts.pushBack(desc);
@@ -670,7 +670,7 @@ namespace yr {
                             if (!detail::EntityInternal::isEmpty(*em)) {
                                 YR_STAGE_DATA_ALERT("stage: node ref already set at runtime, sheet key ignored", desc->name, fd.name);
                                 ++failures_;
-                                reason_ = Reason::REF_CONFLICT;
+                                reason = Reason::REF_CONFLICT;
                                 continue;
                             }
 #endif
@@ -722,7 +722,7 @@ namespace yr {
                     if (!ok) {
                         YR_STAGE_DATA_ALERT("stage: value does not fit field", desc->name, fd.name);
                         ++failures_;
-                        reason_ = Reason::BAD_VALUE;
+                        reason = Reason::BAD_VALUE;
                     }
                 }
             }
@@ -741,7 +741,7 @@ namespace yr {
                     if (!desc->finish(desc->context, object, entity, parentEntity)) {
                         YR_STAGE_DATA_ALERT("stage: part finish failed", desc->name, placed.path);
                         ++failures_;
-                        reason_ = Reason::BAD_VALUE;
+                        reason = Reason::BAD_VALUE;
                     }
                 }
             }
@@ -787,7 +787,7 @@ namespace yr {
                 for (size_t i = assetPaths.size(); i-- > 0;) {
                     if (assetPaths[i].node >= first) { assetPaths.erase(assetPaths.begin() + ptrdiff_t(i)); }
                 }
-                reason_ = loadError;
+                reason = loadError;
                 return false;
             }
             nodes.clear();
@@ -795,7 +795,7 @@ namespace yr {
             byKey.clear();
             assetPaths.clear();
             stats_ = Stats{};
-            reason_ = loadError;
+            reason = loadError;
             state_ = State::FAILED;
             return false;
         }
@@ -816,7 +816,7 @@ namespace yr {
                     if (!desc->expand(desc->context, object, host, &kids)) {
                         YR_STAGE_DATA_ALERT("stage: part expand failed", desc->name, nodes[ni].path);
                         ++failures_;
-                        reason_ = Reason::BAD_VALUE;
+                        reason = Reason::BAD_VALUE;
                         continue;
                     }
                     // 열쇠 없는 노드가 펼친 것은 품기처럼 '#번호/' 앞머리(찾지 못함, 참조는 byPath 로만)
@@ -846,7 +846,7 @@ namespace yr {
                             YR_STAGE_DATA_ALERT("stage: expanded node name empty or taken, placed without key", prefix, c.name);
                             node.path.clear();
                             ++failures_;
-                            reason_ = Reason::EXPAND_KEY;
+                            reason = Reason::EXPAND_KEY;
                         }
                         const Entity child = *node.owner.get();
                         const Entity parentEntity = *nodes[size_t(node.parent)].owner.get();
@@ -858,7 +858,7 @@ namespace yr {
                         if (!hostObject || !desc->expandBuild(desc->context, hostObject, k, child, parentEntity)) {
                             YR_STAGE_DATA_ALERT("stage: expanded node build failed", desc->name, prefix, c.name);
                             ++failures_;
-                            reason_ = Reason::BAD_VALUE;
+                            reason = Reason::BAD_VALUE;
                         }
                     }
                 }
@@ -874,7 +874,7 @@ namespace yr {
                 if (it == byPath.end()) {
                     YR_STAGE_DATA_ALERT("stage: node ref key not found", p.path);
                     ++failures_;
-                    reason_ = Reason::REF_NOT_FOUND;
+                    reason = Reason::REF_NOT_FOUND;
                     continue;
                 }
                 const Entity owner = *nodes[p.node].owner.get();
@@ -885,7 +885,7 @@ namespace yr {
                 else if (!p.field->set(object, &target)) {
                     YR_STAGE_DATA_ALERT("stage: node ref rejected", p.part->name, p.field->name);
                     ++failures_;
-                    reason_ = Reason::BAD_VALUE;
+                    reason = Reason::BAD_VALUE;
                     continue;
                 }
                 ++stats_.refsResolved;
@@ -1239,11 +1239,11 @@ namespace yr {
     uint32_t Stage::insert(uint32_t parent, uint32_t position, const StageRecord& fragment, const StageRegistry& registry, AssetManager* assets,
                            const Array<StageLink>* links) {
         failures_ = 0;
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         if (state_ == State::LOADING ||
             (parent != NONE && (parent >= nodes.size() || nodes[parent].embedRoot >= 0 || nodes[parent].expanded || !nodes[parent].owner))) {
             YR_DEBUG_ALERT("stage edit: insert while loading or under a node that cannot be edited", parent);
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return NONE;
         }
         const uint32_t oldCount = uint32_t(nodes.size());
@@ -1312,7 +1312,7 @@ namespace yr {
                 if (fd->direct()) { *static_cast<Entity*>(fd->memberOf(object)) = target; }
                 else if (!fd->set(object, &target)) {
                     ++failures_;
-                    reason_ = Reason::BAD_VALUE;
+                    reason = Reason::BAD_VALUE;
                 }
             }
         }
@@ -1321,10 +1321,10 @@ namespace yr {
 
     bool Stage::remove(uint32_t node, const StageRegistry& registry, StageCut* out, StageRecord* bound) {
         failures_ = 0;
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         if (state_ != State::READY || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner) {
             YR_DEBUG_ALERT("stage edit: remove a node that cannot be edited", node);
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return false;
         }
         const size_t count = nodes.size();
@@ -1378,7 +1378,7 @@ namespace yr {
             const StageRecord::Result r = StageRecord::parse(cut.fragment.data(), cut.fragment.size(), bound, &line);
             if (r != StageRecord::Result::OK) {
                 YR_DEBUG_ALERT("stage edit: written fragment does not parse", uint32_t(r), line);
-                reason_ = Reason::EDIT;
+                reason = Reason::EDIT;
                 return false;
             }
             // 조각의 전위 순 = write 의 차례(맨 위 기록의 산 아이, 칸 번호 순). 품은 노드를 같은 기록에 다시 잇습니다.
@@ -1394,7 +1394,7 @@ namespace yr {
             }
             if (preorder.size() != bound->nodes.size()) {
                 YR_DEBUG_ALERT("stage edit: fragment node count differs", preorder.size(), bound->nodes.size());
-                reason_ = Reason::EDIT;
+                reason = Reason::EDIT;
                 return false;
             }
             for (size_t k = 0; k < preorder.size(); ++k) {
@@ -1412,12 +1412,12 @@ namespace yr {
 
     uint32_t Stage::move(uint32_t node, uint32_t parent, uint32_t position, const StageRegistry& registry, AssetManager* assets) {
         failures_ = 0;
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         const size_t count = nodes.size();
         if (state_ != State::READY || node >= count || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
             (parent != NONE && (parent >= count || nodes[parent].embedRoot >= 0 || nodes[parent].expanded || !nodes[parent].owner))) {
             YR_DEBUG_ALERT("stage edit: move a node that cannot be edited", node, parent);
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return NONE;
         }
         Array<char> inSub(count, 0);
@@ -1427,7 +1427,7 @@ namespace yr {
         }
         if (parent != NONE && inSub[parent]) {
             YR_DEBUG_ALERT("stage edit: move under itself", node, parent);
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return NONE;
         }
         const int32_t p = parent == NONE ? -1 : int32_t(parent);
@@ -1477,9 +1477,9 @@ namespace yr {
         const uint32_t placed = insert(parent == NONE ? NONE : parent - removedBefore, position, record, registry, assets, &cut.links);
         if (placed == NONE) {
             // 옛 자리로 되돌립니다(원인은 남김).
-            const Reason why = reason_;
+            const Reason why = reason;
             insert(oldParent < 0 ? NONE : uint32_t(oldParent), oldPosition, record, registry, assets, &cut.links);
-            reason_ = why;
+            reason = why;
         }
         return placed;
     }
@@ -1487,7 +1487,7 @@ namespace yr {
     bool Stage::setField(uint32_t node, StringView part, StringView field, const StageValue& value, const StageRegistry& registry,
                          AssetManager* assets) {
         failures_ = 0;
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         const StageFieldDesc* fdp = nullptr;
         if (desc) {
@@ -1496,14 +1496,14 @@ namespace yr {
         void* object = (state_ == State::READY && node < nodes.size() && nodes[node].owner && desc) ? desc->get(desc->context, *nodes[node].owner.get()) : nullptr;
         if (!object || !fdp) {
             YR_DEBUG_ALERT("stage edit: setField on a missing node, part or field", node, String(part), String(field));
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return false;
         }
         const StageFieldDesc& fd = *fdp;
         if (fd.type == StageFieldType::ASSET || fd.reinsertOnEdit) {
             // 애셋 칸·다시 놓는 칸(reinsertOnEdit): 그 노드를 새 값으로 다시 놓습니다.
             if ((fd.type == StageFieldType::ASSET && value.kind != StageValue::Kind::STRING) || nodes[node].embedRoot >= 0 || nodes[node].expanded) {
-                reason_ = Reason::EDIT;
+                reason = Reason::EDIT;
                 return false;
             }
             const int32_t oldParent = nodes[node].parent;
@@ -1532,12 +1532,12 @@ namespace yr {
             }
             const uint32_t placed = insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
             if (placed == NONE) {
-                const Reason why = reason_;
+                const Reason why = reason;
                 for (StagePartRecord& pr : record.nodes[0].parts) {
                     for (StageFieldRecord& f : pr.fields) { if (pr.type == desc->name && f.name == fd.name) { f.value = before; } }
                 }
                 insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
-                reason_ = why;
+                reason = why;
                 return false;
             }
             return failures_ == 0;
@@ -1632,7 +1632,7 @@ namespace yr {
                     }
                 }
                 if (!ok) {
-                    reason_ = Reason::REF_NOT_FOUND;
+                    reason = Reason::REF_NOT_FOUND;
                     ++failures_;
                     return false;
                 }
@@ -1675,7 +1675,7 @@ namespace yr {
         }
         if (ok && !fd.direct()) { ok = fd.set(object, m); }
         if (!ok) {
-            reason_ = Reason::BAD_VALUE;
+            reason = Reason::BAD_VALUE;
             ++failures_;
         }
         return ok;
@@ -1798,12 +1798,12 @@ namespace yr {
 
     uint32_t Stage::addPart(uint32_t node, StringView part, const StageRegistry& registry, AssetManager* assets) {
         failures_ = 0;
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         if (state_ != State::READY || !desc || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
             desc->get(desc->context, *nodes[node].owner.get())) {
             YR_DEBUG_ALERT("stage edit: addPart on a node that cannot be edited, unknown part or part already there", node, String(part));
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return NONE;
         }
         // 옛 부모는 노드보다 앞이라 빼도 칸 번호가 그대로입니다.
@@ -1818,22 +1818,22 @@ namespace yr {
         record.nodes[0].parts.pushBack({ desc->name.clone(), {} });
         const uint32_t placed = insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
         if (placed == NONE) {
-            const Reason why = reason_;
+            const Reason why = reason;
             record.nodes[0].parts.popBack();
             insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
-            reason_ = why;
+            reason = why;
         }
         return placed;
     }
 
     uint32_t Stage::removePart(uint32_t node, StringView part, const StageRegistry& registry, AssetManager* assets) {
         failures_ = 0;
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         if (state_ != State::READY || !desc || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
             !desc->get(desc->context, *nodes[node].owner.get())) {
             YR_DEBUG_ALERT("stage edit: removePart on a node that cannot be edited or without that part", node, String(part));
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return NONE;
         }
         const int32_t oldParent = nodes[node].parent;
@@ -1850,16 +1850,16 @@ namespace yr {
         record.nodes[0].parts = std::move(kept);
         const uint32_t placed = insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
         if (placed == NONE) {
-            const Reason why = reason_;
+            const Reason why = reason;
             for (StagePartRecord& pr : dropped) { record.nodes[0].parts.pushBack(std::move(pr)); }
             insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
-            reason_ = why;
+            reason = why;
         }
         return placed;
     }
 
     bool Stage::setKey(uint32_t node, StringView key) {
-        reason_ = Reason::NONE;
+        reason = Reason::NONE;
         const size_t count = nodes.size();
         bool ok = node < count && nodes[node].embedRoot < 0 && !nodes[node].expanded && nodes[node].owner &&
                   key.findFirstOf("/@") == StringView::NPOS;
@@ -1869,7 +1869,7 @@ namespace yr {
             for (size_t i = 0; ok && i < count; ++i) { if (i != node && nodes[i].path == key) { ok = false; } }
         }
         if (!ok) {
-            reason_ = Reason::EDIT;
+            reason = Reason::EDIT;
             return false;
         }
         Node& n = nodes[node];

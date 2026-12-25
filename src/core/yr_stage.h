@@ -458,7 +458,7 @@ namespace yr {
 
         State state() const { return state_; }
         /// 마지막 칸 오류·로드 오류의 원인.
-        Reason lastReason() const { return reason_; }
+        Reason lastReason() const { return reason; }
         /// Reason 의 이름("UNKNOWN_FIELD" 등 — 툴의 실패 까닭 글).
         static const char* reasonName(Reason r);
         /// 칸 오류 수(로드 오류는 세지 않음).
@@ -589,10 +589,10 @@ namespace yr {
         bool appending = false;
 
         State state_ = State::EMPTY;
-        Reason reason_ = Reason::NONE;
+        Reason reason = Reason::NONE;
         uint32_t failures_ = 0;
         /// 지금 다루는 등록표가 편집 표식인지(load·place·모으기·놓기에서 기억). 켜져 있으면 데이터 오류 알림이 디버그 중단 없이 LOGWARN.
-        bool editing_ = false;
+        bool editing = false;
         AssetLoadResult loadResult_ = AssetLoadResult::OK;
         uint32_t loadDetail_ = 0;
         Stats stats_;
