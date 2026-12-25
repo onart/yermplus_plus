@@ -1472,7 +1472,7 @@ node WORKMAP
   work  WM
 
 node CODE_INDEX
-  what  모듈별 코드 색인(spec-64 IX): 이름 규칙(.clang-tidy)과 그 검사(codeindex.py names)
+  what  모듈별 코드 색인(spec-64 IX): 이름 규칙(.clang-tidy)과 그 검사(codeindex.py names), 커밋 범위를 노드별로 묶은 리뷰 초벌(diff)
   needs TESTREC
   file  scripts/codeindex.py .clang-tidy
   work  IX
