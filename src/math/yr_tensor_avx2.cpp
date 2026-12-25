@@ -296,7 +296,7 @@ namespace yr::detail {
         }
     }
 
-    const TensorKernels tensorKernelsAvx2 = {
+    const TensorKernels TENSOR_KERNELS_AVX2 = {
         addAvx2, subAvx2, mulAvx2, divAvx2, minimumAvx2, maximumAvx2,
         addScalarAvx2, subScalarAvx2, scalarSubAvx2, mulScalarAvx2, divScalarAvx2, scalarDivAvx2,
         fmaAvx2, axpyAvx2, lerpAvx2,

@@ -260,7 +260,7 @@ namespace yr {
         };
 
         /// yr_tensor_avx2.cpp 의 표(x86-64 네이티브만). 디스패치(yr_tensor.cpp)만 씁니다.
-        extern const TensorKernels tensorKernelsAvx2;
+        extern const TensorKernels TENSOR_KERNELS_AVX2;
 
         /// 단계마다 한 벌인 matmul 마이크로 커널. a 는 mr 행 묶음(k 마다 mr 개), b 는 nr 열 묶음(k 마다 nr 개)이고,
         /// c[r * ldc + j](r < mr, j < nr)에 k 의 [0, kc) 를 차례로 누산합니다. accumulate 면 c 의 값에 이어서, 아니면 0 부터.
@@ -271,7 +271,7 @@ namespace yr {
         };
 
         /// yr_tensor_matmul_avx2.cpp 의 커널(x86-64 네이티브만). yr_tensor_matmul.cpp 만 씁니다.
-        extern const TensorMatmulKernel tensorMatmulAvx2;
+        extern const TensorMatmulKernel TENSOR_MATMUL_AVX2;
 
         /// 풀이 부르는 작업 하나: ctx 의 [begin, end) 를 계산합니다.
         using TensorTaskFn = void (*)(void* ctx, size_t begin, size_t end);

@@ -35,7 +35,7 @@ namespace yr {
         constexpr Duration SPIN_BEFORE_SLEEP = Duration::us(50);
 
         /// 지금 이 스레드가 텐서 작업 조각을 돌리는 중인지(중첩 호출은 그 자리에서 단일 스레드).
-        thread_local bool t_inTensorTask = false;
+        thread_local bool inTensorTask = false;
 
         /// 부른 스레드의 임시(리덕션 부분 결과).
         struct TensorScratch {
@@ -43,7 +43,7 @@ namespace yr {
             size_t capacity = 0;
             ~TensorScratch() { if (data) { ::operator delete(data, std::align_val_t(64)); } }
         };
-        thread_local TensorScratch t_scratch;
+        thread_local TensorScratch threadScratch;
 
         /// 회전 대기 한 번(코어에 쉬어 가라는 힌트, 같은 코어의 다른 하이퍼스레드에 자리를 내줌).
         inline void spinPause() {
@@ -98,7 +98,7 @@ namespace yr {
             void parallelFor(size_t begin, size_t end, size_t align, detail::TensorTaskFn fn, void* ctx) {
                 if (end <= begin) { return; }
                 const uint32_t w = workers();
-                if (t_inTensorTask || w == 0) { runInline(begin, end, fn, ctx); return; }
+                if (inTensorTask || w == 0) { runInline(begin, end, fn, ctx); return; }
                 if (!submit_.tryLock()) { runInline(begin, end, fn, ctx); return; }   // 다른 스레드가 쓰는 중
                 LockGuard submit(submit_, ADOPT_LOCK);
                 if (threads_.empty()) { startThreads(w); }
@@ -122,9 +122,9 @@ namespace yr {
                     LockGuard g(m_);
                     wake_.notifyAll();
                 }
-                t_inTensorTask = true;
+                inTensorTask = true;
                 runPieces(job_);
-                t_inTensorTask = false;
+                inTensorTask = false;
                 while (active_.load(std::memory_order_seq_cst) != 0) { spinPause(); }
             }
 
@@ -141,10 +141,10 @@ namespace yr {
             };
 
             static void runInline(size_t begin, size_t end, detail::TensorTaskFn fn, void* ctx) {
-                const bool outer = t_inTensorTask;
-                t_inTensorTask = true;
+                const bool outer = inTensorTask;
+                inTensorTask = true;
                 fn(ctx, begin, end);
-                t_inTensorTask = outer;
+                inTensorTask = outer;
             }
 
             void runPieces(const Job& job) {
@@ -165,7 +165,7 @@ namespace yr {
 
             /// seen0 은 띄울 때의 세대입니다. 스레드가 실제로 돌기 전에 낸 첫 일을 "이미 본 것"으로 잡지 않게, 띄우는 쪽이 넘깁니다.
             void workerLoop(uint64_t seen0) {
-                t_inTensorTask = true;
+                inTensorTask = true;
                 uint64_t seen = seen0;
                 for (;;) {
                     // 잠깐 회전하며 새 일을 기다리고, 없으면 잠듦.
@@ -257,7 +257,7 @@ namespace yr {
 
     namespace detail {
         bool tensorShouldParallelize(TensorWork kind, size_t work) {
-            if (t_inTensorTask) { return false; }
+            if (inTensorTask) { return false; }
             TensorPool& p = pool();
             if (p.singleThreaded.load(std::memory_order_relaxed)) { return false; }
             if (p.workers() == 0) { return false; }
@@ -269,7 +269,7 @@ namespace yr {
         }
 
         float* tensorScratch(size_t n) {
-            TensorScratch& s = t_scratch;
+            TensorScratch& s = threadScratch;
             if (n > s.capacity) {
                 if (s.data) { ::operator delete(s.data, std::align_val_t(64)); }
                 const size_t cap = (n + 15) & ~size_t(15);

@@ -496,7 +496,7 @@ namespace yr {
         struct HasIntersect : std::false_type {};
         template<class K, class A, class B>
         struct HasIntersect<K, A, B, std::void_t<decltype(K::intersect(std::declval<const A&>(), std::declval<const B&>()))>> : std::true_type {};
-        template<class> inline constexpr bool volumeFalse = false;
+        template<class> inline constexpr bool VOLUME_FALSE = false;
     }
 
     /// 두 도형이 겹치는가(경계 포함). 순서는 상관없습니다. 없는 쌍은 컴파일되지 않습니다.
@@ -507,7 +507,7 @@ namespace yr {
         if constexpr (detail::HasIntersect<K, A, B>::value) { return K::intersect(a, b); }
         else if constexpr (detail::HasIntersect<K, B, A>::value) { return K::intersect(b, a); }
         else {
-            static_assert(detail::volumeFalse<A>, "intersects: 이 도형 쌍은 아직 없습니다");
+            static_assert(detail::VOLUME_FALSE<A>, "intersects: 이 도형 쌍은 아직 없습니다");
             return false;
         }
     }

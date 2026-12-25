@@ -51,7 +51,7 @@ namespace yr {
             }
         }
 
-        const detail::TensorMatmulKernel kMatmulScalar = { 4, 4, microScalar };
+        const detail::TensorMatmulKernel MATMUL_SCALAR = { 4, 4, microScalar };
 
 #if defined(YR_SIMD_SSE2)
         // ================================================================ SSE2 단계(4 × 8, 누산기 8 개, 곱한 뒤 더함)
@@ -86,7 +86,7 @@ namespace yr {
             _mm_storeu_ps(c + 3 * ldc, c30); _mm_storeu_ps(c + 3 * ldc + 4, c31);
         }
 
-        const detail::TensorMatmulKernel kMatmulSse2 = { 4, 8, microSse2 };
+        const detail::TensorMatmulKernel MATMUL_SSE2 = { 4, 8, microSse2 };
 #endif
 
 #if defined(YR_SIMD_NEON)
@@ -118,7 +118,7 @@ namespace yr {
             }
         }
 
-        const detail::TensorMatmulKernel kMatmulNeon = { 8, 8, microNeon };
+        const detail::TensorMatmulKernel MATMUL_NEON = { 8, 8, microNeon };
 #endif
 
         /// 이 기기의 단계에 맞는 마이크로 커널. 호출마다 고릅니다(분기 하나).
@@ -126,7 +126,7 @@ namespace yr {
             switch (Context::hardware.simd) {
 #if defined(YR_SIMD_X86_DISPATCH)
             case SimdLevel::AVX2:
-                return detail::tensorMatmulAvx2;
+                return detail::TENSOR_MATMUL_AVX2;
 #endif
 #if defined(YR_SIMD_SSE2)
             case SimdLevel::SSE2:
@@ -135,19 +135,19 @@ namespace yr {
             case SimdLevel::SSE4_1:
             case SimdLevel::SSE4_2:
             case SimdLevel::AVX:
-                return kMatmulSse2;
+                return MATMUL_SSE2;
 #endif
 #if defined(YR_SIMD_NEON)
             case SimdLevel::NEON:
-                return kMatmulNeon;
+                return MATMUL_NEON;
 #endif
             case SimdLevel::NONE:
-                return kMatmulScalar;
+                return MATMUL_SCALAR;
             default:
                 break;
             }
             YR_DEBUG_ALERT("tensor: SIMD level not built for this target", int(Context::hardware.simd));
-            return kMatmulScalar;
+            return MATMUL_SCALAR;
         }
 
         /// 스레드마다 한 벌인 묶기 임시(처음 쓸 때 한 번 할당, 스레드가 끝날 때 놓음).
@@ -159,7 +159,7 @@ namespace yr {
                 if (b) { ::operator delete(b, std::align_val_t(64)); }
             }
         };
-        thread_local MatmulPackBuffers t_matmulPack;
+        thread_local MatmulPackBuffers matmulPack;
 
         /// matmul 하나(검사를 마친 뒤). 원소마다 k 순서가 같으므로 어느 범위로 나눠도 결과가 같습니다.
         ///   단일 스레드: 배치마다 열 NC → k KC → B 묶기 → 행 [0, M) 계산(computeRows).
@@ -191,7 +191,7 @@ namespace yr {
             Step step;   // 행·묶기 나눔 때 부른 스레드가 정하고 조각들이 읽음
 
             static float* threadPackA() {
-                MatmulPackBuffers& pack = t_matmulPack;
+                MatmulPackBuffers& pack = matmulPack;
                 if (!pack.a) {
                     pack.a = static_cast<float*>(::operator new(MATMUL_MC * MATMUL_KC * sizeof(float), std::align_val_t(64)));
                     pack.b = static_cast<float*>(::operator new(MATMUL_KC * MATMUL_NC * sizeof(float), std::align_val_t(64)));
@@ -282,7 +282,7 @@ namespace yr {
                 threadPackA();
                 Step s;
                 s.bi = bi;
-                s.packedB = t_matmulPack.b;
+                s.packedB = matmulPack.b;
                 for (s.jc = j0; s.jc < j1; s.jc += MATMUL_NC) {
                     s.nc = j1 - s.jc < MATMUL_NC ? j1 - s.jc : MATMUL_NC;
                     for (s.pc = 0; s.pc < K; s.pc += MATMUL_KC) {
@@ -329,7 +329,7 @@ namespace yr {
                 }
                 const size_t rowPiece = ((M + parts - 1) / parts + MR - 1) / MR * MR;
                 threadPackA();
-                step.packedB = t_matmulPack.b;   // 부른 스레드의 B 묶음을 모든 스레드가 읽음
+                step.packedB = matmulPack.b;   // 부른 스레드의 B 묶음을 모든 스레드가 읽음
                 for (step.bi = 0; step.bi < batch; ++step.bi) {
                     for (step.jc = 0; step.jc < N; step.jc += MATMUL_NC) {
                         step.nc = N - step.jc < MATMUL_NC ? N - step.jc : MATMUL_NC;

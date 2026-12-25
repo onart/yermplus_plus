@@ -591,7 +591,7 @@ namespace yr {
             simd::swizzle4<Swizzle::X, Swizzle::X, Swizzle::X, Swizzle::X>(cx, c.entry);
             simd::swizzle4<Swizzle::Y, Swizzle::Y, Swizzle::Y, Swizzle::Y>(cy, c.entry);
             simd::swizzle4<Swizzle::Z, Swizzle::Z, Swizzle::Z, Swizzle::Z>(cz, c.entry);
-            alignas(16) static constexpr float zero[4] = { 0, 0, 0, 0 };
+            alignas(16) static constexpr float ZERO[4] = { 0, 0, 0, 0 };
             for (int g = 0; g < 8; g += 4) {
                 simd::mul4(dist, f.nx + g, cx);
                 simd::mul4(t, f.ny + g, cy);
@@ -601,7 +601,7 @@ namespace yr {
                 simd::sub4(dist, dist, f.d + g);
                 extra(ex, g);
                 simd::add4(dist, dist, ex);
-                if (!simd::lessEqual4<4>(zero, dist)) { return false; }
+                if (!simd::lessEqual4<4>(ZERO, dist)) { return false; }
             }
             return true;
         }

@@ -53,7 +53,7 @@ namespace yr::detail {
         }
     }
 
-    const TensorMatmulKernel tensorMatmulAvx2 = { 6, 16, microAvx2 };
+    const TensorMatmulKernel TENSOR_MATMUL_AVX2 = { 6, 16, microAvx2 };
 }
 
 #endif

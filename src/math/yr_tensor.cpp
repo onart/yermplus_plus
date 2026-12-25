@@ -24,7 +24,7 @@
 namespace yr {
 
     namespace {
-        constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+        constexpr float QUIET_NAN = std::numeric_limits<float>::quiet_NaN();
         constexpr float INF = std::numeric_limits<float>::infinity();
 
         // ================================================================ 스칼라 단계(기준)
@@ -116,7 +116,7 @@ namespace yr {
             }
         }
 
-        const detail::TensorKernels kScalar = {
+        const detail::TensorKernels KERNELS_SCALAR = {
             addScalarStage, subScalarStage, mulScalarStage, divScalarStage, minimumScalarStage, maximumScalarStage,
             addScalarScalarStage, subScalarScalarStage, scalarSubScalarStage, mulScalarScalarStage, divScalarScalarStage, scalarDivScalarStage,
             fmaScalarStage, axpyScalarStage, lerpScalarStage,
@@ -398,7 +398,7 @@ namespace yr {
             }
         }
 
-        const detail::TensorKernels kSse2 = {
+        const detail::TensorKernels KERNELS_SSE2 = {
             addSse2, subSse2, mulSse2, divSse2, minimumSse2, maximumSse2,
             addScalarSse2, subScalarSse2, scalarSubSse2, mulScalarSse2, divScalarSse2, scalarDivSse2,
             fmaSse2, axpySse2, lerpSse2,
@@ -675,7 +675,7 @@ namespace yr {
             }
         }
 
-        const detail::TensorKernels kNeon = {
+        const detail::TensorKernels KERNELS_NEON = {
             addNeon, subNeon, mulNeon, divNeon, minimumNeon, maximumNeon,
             addScalarNeon, subScalarNeon, scalarSubNeon, mulScalarNeon, divScalarNeon, scalarDivNeon,
             fmaNeon, axpyNeon, lerpNeon,
@@ -689,7 +689,7 @@ namespace yr {
             switch (Context::hardware.simd) {
 #if defined(YR_SIMD_X86_DISPATCH)
             case SimdLevel::AVX2:
-                return detail::tensorKernelsAvx2;
+                return detail::TENSOR_KERNELS_AVX2;
 #endif
 #if defined(YR_SIMD_SSE2)
             case SimdLevel::SSE2:
@@ -698,20 +698,20 @@ namespace yr {
             case SimdLevel::SSE4_1:
             case SimdLevel::SSE4_2:
             case SimdLevel::AVX:
-                return kSse2;
+                return KERNELS_SSE2;
 #endif
 #if defined(YR_SIMD_NEON)
             case SimdLevel::NEON:
-                return kNeon;
+                return KERNELS_NEON;
 #endif
             case SimdLevel::NONE:
-                return kScalar;
+                return KERNELS_SCALAR;
             default:
                 break;
             }
             // 이 타겟에서 나올 수 없는 단계. 결과는 맞게 스칼라로 냅니다.
             YR_DEBUG_ALERT("tensor: SIMD level not built for this target", int(Context::hardware.simd));
-            return kScalar;
+            return KERNELS_SCALAR;
         }
 
         /// 축 리덕션의 (바깥, 축, 안쪽) 3단 접기와 out 모양 검사.
@@ -1379,7 +1379,7 @@ namespace yr {
 
         float max(TensorView a) {
             const size_t n = a.count();
-            if (n == 0) { YR_DEBUG_ALERT("tensor: max of empty tensor"); return NaN; }
+            if (n == 0) { YR_DEBUG_ALERT("tensor: max of empty tensor"); return QUIET_NAN; }
             const detail::TensorKernels& k = kernels();
             float m = -INF;
             if (detail::tensorShouldParallelize(TensorWork::REDUCE, n)) {
@@ -1399,7 +1399,7 @@ namespace yr {
 
         float min(TensorView a) {
             const size_t n = a.count();
-            if (n == 0) { YR_DEBUG_ALERT("tensor: min of empty tensor"); return NaN; }
+            if (n == 0) { YR_DEBUG_ALERT("tensor: min of empty tensor"); return QUIET_NAN; }
             const detail::TensorKernels& k = kernels();
             float m = INF;
             if (detail::tensorShouldParallelize(TensorWork::REDUCE, n)) {
@@ -1460,7 +1460,7 @@ namespace yr {
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
                 YR_DEBUG_ALERT("tensor: max over empty axis");
-                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = QUIET_NAN; }
                 return;
             }
             AxisTask task{ &kernels(), AxisTask::Op::MAX, o, a.data(), f.outer, f.len, f.inner };
@@ -1474,7 +1474,7 @@ namespace yr {
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
                 YR_DEBUG_ALERT("tensor: min over empty axis");
-                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = QUIET_NAN; }
                 return;
             }
             AxisTask task{ &kernels(), AxisTask::Op::MIN, o, a.data(), f.outer, f.len, f.inner };
@@ -1487,7 +1487,7 @@ namespace yr {
             float* o = out.data();
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
-                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = QUIET_NAN; }
                 return;
             }
             AxisTask task{ &kernels(), AxisTask::Op::MEAN, o, a.data(), f.outer, f.len, f.inner };
