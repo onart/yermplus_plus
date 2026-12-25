@@ -10,7 +10,7 @@
 #       바이트 .cpp 는 정적 라이브러리 <이름>_embed 로 빌드 폴더마다 한 번만 컴파일하고 yr_target_pack 이 링크합니다(spec-22).
 #   yr_target_pack(<타겟> <이름>)
 #       타겟이 팩을 쓰게 합니다. 굽기를 먼저 하게 하고,
-#         PC      빌드 뒤 실행 파일 옆 assets/<OUTPUT> 로 복사 → attachAssetPack("<OUTPUT>")
+#         PC      실행 파일 옆 assets/<OUTPUT> 로 복사(팩마다 대상 <이름>_copy 하나 — 앱마다 하면 병렬 빌드에서 겹침, E36) → attachAssetPack("<OUTPUT>")
 #         web     --preload-file 로 /assets/<OUTPUT> 에 실음   → attachAssetPack("<OUTPUT>")
 #         android 파일 팩은 아직 APK 에 넣지 않습니다(gradle 이 저장소 assets/ 만 넣음). EMBED 를 쓰십시오.
 #         EMBED   #include "<이름>_yrpack.h" 가 되게 함          → attachAssetPack(<이름>_yrpack, <이름>_yrpack_size)
@@ -88,6 +88,15 @@ function(yr_add_pack name)
         set_target_properties(${name}_embed PROPERTIES FOLDER "packs")
     endif()
     set_target_properties(${name} PROPERTIES FOLDER "packs")
+    if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
+        get_filename_component(odir "${A_OUTPUT}" DIRECTORY)
+        add_custom_target(${name}_copy
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/${odir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${pack}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/${A_OUTPUT}"
+            VERBATIM)
+        add_dependencies(${name}_copy ${name})
+        set_target_properties(${name}_copy PROPERTIES FOLDER "packs")
+    endif()
     set_property(TARGET ${name} PROPERTY YR_PACK_FILE "${pack}")
     set_property(TARGET ${name} PROPERTY YR_PACK_OUTPUT "${A_OUTPUT}")
     set_property(TARGET ${name} PROPERTY YR_PACK_EMBED ${A_EMBED})
@@ -110,10 +119,6 @@ function(yr_target_pack target name)
     elseif(YR_PLATFORM STREQUAL "android")
         # 파일 팩은 아직 APK 에 넣지 않습니다(위 머리 주석). EMBED 만 씁니다.
     else()
-        get_filename_component(odir "${output}" DIRECTORY)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/assets/${odir}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${pack}" "$<TARGET_FILE_DIR:${target}>/assets/${output}"
-            VERBATIM)
+        add_dependencies(${target} ${name}_copy)
     endif()
 endfunction()

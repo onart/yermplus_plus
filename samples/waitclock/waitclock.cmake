@@ -40,9 +40,7 @@ foreach(b ${YR_BACKENDS})
         if(YR_PLATFORM STREQUAL "web")
             yr_web_app(${app})
         else()
-            add_custom_command(TARGET ${app} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
-                VERBATIM)
+            yr_target_assets(${app})
         endif()
     endforeach()
 endforeach()

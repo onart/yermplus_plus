@@ -609,10 +609,8 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         endif()
         if(YR_PLATFORM STREQUAL "web")
             yr_web_app(${app})
-        elseif(NOT YR_PLATFORM STREQUAL "android")
-            add_custom_command(TARGET ${app} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
-                VERBATIM)
+        else()
+            yr_target_assets(${app})
         endif()
     endforeach()
 endif()
@@ -659,10 +657,8 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_WAIT_APP) AND NOT YR_ENG
         yr_target_shaders(${app} yr_ui_shaders ${b})
         if(YR_PLATFORM STREQUAL "web")
             yr_web_app(${app})
-        elseif(NOT YR_PLATFORM STREQUAL "android")
-            add_custom_command(TARGET ${app} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
-                VERBATIM)
+        else()
+            yr_target_assets(${app})
         endif()
     endforeach()
 endif()

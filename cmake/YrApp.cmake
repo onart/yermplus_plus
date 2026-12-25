@@ -86,6 +86,15 @@ function(yr_add_app name)
         source_group("engine/gen" FILES ${gen_sources})
     endif()
 
+    # 앱 자기 assets 는 백엔드가 여럿이어도 한 번만, 엔진 것 뒤에(같은 이름이면 앱 것이 이김)
+    if(A_ASSETS AND TARGET yr_assets_copy)
+        add_custom_target(${name}_assets_copy
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${assets}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets"
+            VERBATIM)
+        add_dependencies(${name}_assets_copy yr_assets_copy)
+        set_target_properties(${name}_assets_copy PROPERTIES FOLDER "packs")
+    endif()
+
     foreach(b ${backends})
         set(app ${name}_${b})
         if(YR_PLATFORM STREQUAL "android")
@@ -129,13 +138,9 @@ function(yr_add_app name)
                 target_link_options(${app} PRIVATE "SHELL:--preload-file ${assets}@/assets")
             endif()
         elseif(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
-            add_custom_command(TARGET ${app} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory "${engine_root}/assets" $<TARGET_FILE_DIR:${app}>/assets
-                VERBATIM)
+            yr_target_assets(${app})
             if(A_ASSETS)
-                add_custom_command(TARGET ${app} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_directory "${assets}" $<TARGET_FILE_DIR:${app}>/assets
-                    VERBATIM)
+                add_dependencies(${app} ${name}_assets_copy)
             endif()
         elseif(YR_PLATFORM STREQUAL "android")
             # GameActivity 의 JNI 진입점을 끌어옴(yr_add_backend 의 기본 앱과 같은 까닭)

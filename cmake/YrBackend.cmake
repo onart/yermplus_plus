@@ -64,6 +64,23 @@ function(yr_gfx_add_sources backend)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# PC: 저장소 assets/ 를 실행 파일 옆(bin/$<CONFIG>/assets)으로 복사합니다(yr_file.h). android 는 gradle, web 은 --preload-file(yr_web_app).
+#   yr_target_assets(<타겟>)   실행 파일(또는 엔진 DLL)이 이 복사에 기대게 합니다. PC 가 아니면 아무것도 안 함.
+# 앱마다 POST_BUILD 로 복사하면 병렬 빌드에서 여러 앱이 같은 파일을 동시에 써 가끔 실패하므로(앱 요청 E36), 복사 대상은 빌드에 하나입니다.
+# 산출물을 따로 두지 않아 빌드할 때마다 돕니다. 자리는 CMAKE_RUNTIME_OUTPUT_DIRECTORY — 타겟의 RUNTIME_OUTPUT_DIRECTORY 를 바꾸면 못 따라갑니다.
+if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
+    add_custom_target(yr_assets_copy
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${YR_ASSET_DIR}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets"
+        VERBATIM)
+    set_target_properties(yr_assets_copy PROPERTIES FOLDER "packs")
+endif()
+function(yr_target_assets target)
+    if(TARGET yr_assets_copy)
+        add_dependencies(${target} yr_assets_copy)
+    endif()
+endfunction()
+
+# ---------------------------------------------------------------------------
 # 웹 앱 꼴(spec-46 WS). 웹 실행 파일마다 부릅니다(엔진 앱·GPU 시험 앱·samples). YERM_WEB_SHELL 을 따라:
 #   default  <앱>.html — emscripten 기본 셸(출력창이 있어 디버그용)
 #   minimal  <앱>.html — src/platform/web/yr_shell_minimal.html(캔버스 하나, iframe 으로 삽입)
@@ -165,9 +182,7 @@ function(yr_add_backend name)
         target_link_libraries(${app} PUBLIC ${gfx} PRIVATE ${YR_PLATFORM_LINK} ${A_APP_LINK})
         target_compile_definitions(${app} PRIVATE YR_ENGINE_BUILD)
         set_target_properties(${app} PROPERTIES FOLDER "engine" WINDOWS_EXPORT_ALL_SYMBOLS ON)
-        add_custom_command(TARGET ${app} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
-            VERBATIM)
+        yr_target_assets(${app})
         list(APPEND YR_BACKENDS ${name})
         set(YR_BACKENDS "${YR_BACKENDS}" CACHE INTERNAL "구성된 백엔드 목록")
         return()
@@ -203,13 +218,8 @@ function(yr_add_backend name)
 
     if(YR_PLATFORM STREQUAL "web")
         yr_web_app(${app})
-    endif()
-
-    # PC: 저장소 assets/ 를 실행 파일 옆으로 복사합니다(yr_file.h). android 는 gradle, web 은 --preload-file.
-    if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
-        add_custom_command(TARGET ${app} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
-            VERBATIM)
+    else()
+        yr_target_assets(${app})
     endif()
 
     # GameActivity 의 JNI 진입점은 정적 라이브러리 안에 있고 우리 코드가 참조하지 않으므로,
