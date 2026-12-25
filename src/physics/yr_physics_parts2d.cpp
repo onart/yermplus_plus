@@ -86,10 +86,10 @@ namespace yr {
                 PhysicsWorld2D& w = *static_cast<PhysicsWorld2D*>(c);
                 RigidBody2D* x = e.addComponent<RigidBody2D, NEVER, 0, Reap::MarkCompact>().operator->();
                 if (!x->rec) {
-                    x->pools = w.pools;
-                    x->ticket = w.pools->bodies.emplace();
-                    x->rec = w.pools->bodies.find(x->ticket);
-                    x->rec->pools = w.pools.get();
+                    x->pools = w.pools_;
+                    x->ticket = w.pools_->bodies.emplace();
+                    x->rec = w.pools_->bodies.find(x->ticket);
+                    x->rec->pools = w.pools_.get();
                 }
                 return x;
             };
@@ -137,10 +137,10 @@ namespace yr {
                 PhysicsWorld2D& w = *static_cast<PhysicsWorld2D*>(c);
                 P* x = e.addComponent<P, NEVER, 0, Reap::MarkCompact>().operator->();
                 if (!x->rec) {
-                    x->pools = w.pools;
-                    x->ticket = w.pools->shapes.emplace();
-                    x->rec = w.pools->shapes.find(x->ticket);
-                    x->rec->pools = w.pools.get();
+                    x->pools = w.pools_;
+                    x->ticket = w.pools_->shapes.emplace();
+                    x->rec = w.pools_->shapes.find(x->ticket);
+                    x->rec->pools = w.pools_.get();
                 }
                 return x;
             };
@@ -276,10 +276,10 @@ namespace yr {
                 PhysicsWorld2D& w = *static_cast<PhysicsWorld2D*>(c);
                 TileCollisionKind2D* x = e.addComponent<TileCollisionKind2D, NEVER, 0, Reap::MarkCompact>().operator->();
                 if (!x->rec) {
-                    x->pools = w.pools;
-                    x->ticket = w.pools->tileKinds.emplace();
-                    x->rec = w.pools->tileKinds.find(x->ticket);
-                    x->rec->pools = w.pools.get();
+                    x->pools = w.pools_;
+                    x->ticket = w.pools_->tileKinds.emplace();
+                    x->rec = w.pools_->tileKinds.find(x->ticket);
+                    x->rec->pools = w.pools_.get();
                 }
                 return x;
             };

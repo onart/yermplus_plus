@@ -89,10 +89,10 @@ namespace yr {
                 PhysicsWorld3D& w = *static_cast<PhysicsWorld3D*>(c);
                 RigidBody3D* x = e.addComponent<RigidBody3D, NEVER, 0, Reap::MarkCompact>().operator->();
                 if (!x->rec) {
-                    x->pools = w.pools;
-                    x->ticket = w.pools->bodies.emplace();
-                    x->rec = w.pools->bodies.find(x->ticket);
-                    x->rec->pools = w.pools.get();
+                    x->pools = w.pools_;
+                    x->ticket = w.pools_->bodies.emplace();
+                    x->rec = w.pools_->bodies.find(x->ticket);
+                    x->rec->pools = w.pools_.get();
                 }
                 return x;
             };
@@ -139,10 +139,10 @@ namespace yr {
                 PhysicsWorld3D& w = *static_cast<PhysicsWorld3D*>(c);
                 P* x = e.addComponent<P, NEVER, 0, Reap::MarkCompact>().operator->();
                 if (!x->rec) {
-                    x->pools = w.pools;
-                    x->ticket = w.pools->shapes.emplace();
-                    x->rec = w.pools->shapes.find(x->ticket);
-                    x->rec->pools = w.pools.get();
+                    x->pools = w.pools_;
+                    x->ticket = w.pools_->shapes.emplace();
+                    x->rec = w.pools_->shapes.find(x->ticket);
+                    x->rec->pools = w.pools_.get();
                 }
                 return x;
             };
@@ -302,10 +302,10 @@ namespace yr {
                 PhysicsWorld3D& w = *static_cast<PhysicsWorld3D*>(c);
                 CharacterController3D* x = e.addComponent<CharacterController3D, NEVER, 0, Reap::MarkCompact>().operator->();
                 if (!x->rec) {
-                    x->pools = w.pools;
-                    x->ticket = w.pools->characters.emplace();
-                    x->rec = w.pools->characters.find(x->ticket);
-                    x->rec->pools = w.pools.get();
+                    x->pools = w.pools_;
+                    x->ticket = w.pools_->characters.emplace();
+                    x->rec = w.pools_->characters.find(x->ticket);
+                    x->rec->pools = w.pools_.get();
                 }
                 return x;
             };

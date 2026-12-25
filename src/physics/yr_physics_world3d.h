@@ -613,11 +613,11 @@ namespace yr {
 
         // ---- 이벤트(축 9)
         /// 마지막 스텝 몫.
-        const Array<PhysicsEvent3D>& stepEvents() const noexcept { return pools->stepEvents; }
+        const Array<PhysicsEvent3D>& stepEvents() const noexcept { return pools_->stepEvents; }
         /// 이번 tick 누적(PRIORITY_PHYSICS3D_TICK 프레임 작업이 비움).
-        const Array<PhysicsEvent3D>& tickEvents() const noexcept { return pools->tickEvents; }
+        const Array<PhysicsEvent3D>& tickEvents() const noexcept { return pools_->tickEvents; }
         /// tick 누적을 지금 비웁니다(프레임 작업 없이 step() 을 직접 부르는 시험).
-        void clearTickEvents() noexcept { pools->tickEvents.clear(); }
+        void clearTickEvents() noexcept { pools_->tickEvents.clear(); }
 
         // ---- 발판(축 8)
         /// body 노드(RigidBody3D 나 CharacterController3D)와 platform 노드의 oneWay 모양 사이 접촉을, 둘의 경계 상자가 떨어질 때까지 끕니다
@@ -654,7 +654,7 @@ namespace yr {
         bool buildCharacter(detail::PhysicsCharacter3DRec& c);
         void drawWorld(bool clear);
 
-        SharedPtr<detail::PhysicsWorld3DPools> pools;
+        SharedPtr<detail::PhysicsWorld3DPools> pools_;
         vec3 gravity_{ 0.0f, -9.81f, 0.0f };
         Duration period_ = DEFAULT_PERIOD;
         int collisionSteps_ = 1;

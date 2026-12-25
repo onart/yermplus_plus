@@ -243,7 +243,7 @@ namespace yr {
         class TickEnd final : public Updatee {
         public:
             explicit TickEnd(PhysicsWorld3D* w) : Updatee(Duration::zero(), PRIORITY_PHYSICS3D_TICK), w(w) {}
-            void update(Duration) override { w->pools->tickEvents.clear(); }
+            void update(Duration) override { w->pools_->tickEvents.clear(); }
             PhysicsWorld3D* w;
         };
 
@@ -860,12 +860,12 @@ namespace yr {
 
     // ---------------------------------------------------------------- 맥락
 
-    PhysicsWorld3D::PhysicsWorld3D(const Limits& limits) : pools(makeShared<detail::PhysicsWorld3DPools>()) {
+    PhysicsWorld3D::PhysicsWorld3D(const Limits& limits) : pools_(makeShared<detail::PhysicsWorld3DPools>()) {
         registerJolt();
         impl_ = makeUnique<Impl>(limits);
         impl_->system.SetGravity(toJolt(gravity_));
-        impl_->pools = pools.get();
-        pools->world = impl_.get();
+        impl_->pools = pools_.get();
+        pools_->world = impl_.get();
         impl_->stepper = makeUnique<Impl::Stepper>(this, period_);
         impl_->tickEnd = makeUnique<Impl::TickEnd>(this);
     }
@@ -875,7 +875,7 @@ namespace yr {
         impl_->tickEnd.reset();
         if (draw_ && Impl::bridge().target == draw_) { Impl::bridge().target = nullptr; }
         // 레코드는 부품이 쥐고 더 살 수 있습니다: 월드를 지우기 전에 핸들을 비워 레코드 소멸자가 Jolt 를 부르지 않게 합니다(Jolt 모양 참조는 놓음).
-        pools->characters.forEach([&](detail::PhysicsCharacter3DRec& c) {
+        pools_->characters.forEach([&](detail::PhysicsCharacter3DRec& c) {
             if (c.character) {
                 auto* ch = static_cast<JPH::CharacterVirtual*>(c.character);
                 impl_->characterPairs.Remove(ch);
@@ -885,31 +885,31 @@ namespace yr {
             c.pending = false;
             c.touching.clear();
         });
-        pools->pendingCharacters.clear();
-        pools->passPairs.clear();
+        pools_->pendingCharacters.clear();
+        pools_->passPairs.clear();
         JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
-        pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
+        pools_->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
             if (b.id != NO_BODY) { bi.RemoveBody(JPH::BodyID(b.id)); bi.DestroyBody(JPH::BodyID(b.id)); }
             b.id = NO_BODY;
             b.shapes.clear();
             b.dirty = false;
             b.placed = false;
         });
-        pools->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
+        pools_->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
             if (s.ownBody != NO_BODY) { bi.RemoveBody(JPH::BodyID(s.ownBody)); bi.DestroyBody(JPH::BodyID(s.ownBody)); }
             s.ownBody = NO_BODY;
             s.body = nullptr;
             s.pending = false;
             releaseShape(s.shape);
         });
-        pools->pendingShapes.clear();
-        pools->dirtyBodies.clear();
-        pools->bodyByTransform.clear();
-        pools->world = nullptr;
+        pools_->pendingShapes.clear();
+        pools_->dirtyBodies.clear();
+        pools_->bodyByTransform.clear();
+        pools_->world = nullptr;
         impl_.reset();
     }
 
-    void* PhysicsWorld3D::handle() const noexcept { return pools->world ? &impl_->system : nullptr; }
+    void* PhysicsWorld3D::handle() const noexcept { return pools_->world ? &impl_->system : nullptr; }
 
     uint32_t PhysicsWorld3D::objectLayer(uint32_t category, uint32_t mask, bool still) { return uint32_t(impl_->layerOf(category, mask, still)); }
 
@@ -953,32 +953,32 @@ namespace yr {
 
     PhysicsWorld3D::Stats PhysicsWorld3D::stats() const {
         Stats s;
-        s.bodies = pools->bodies.size();
-        s.shapes = pools->shapes.size();
+        s.bodies = pools_->bodies.size();
+        s.shapes = pools_->shapes.size();
         s.worldBodies = impl_->system.GetNumBodies();
-        s.pending = uint32_t(pools->pendingShapes.size() + pools->dirtyBodies.size());
+        s.pending = uint32_t(pools_->pendingShapes.size() + pools_->dirtyBodies.size());
         s.steps = steps_;
         s.failures = failures_;
         s.layers = uint32_t(impl_->layers.size());
-        s.characters = pools->characters.size();
-        s.passPairs = uint32_t(pools->passPairs.size());
+        s.characters = pools_->characters.size();
+        s.passPairs = uint32_t(pools_->passPairs.size());
         return s;
     }
 
     // ---------------------------------------------------------------- 만들기
 
     void PhysicsWorld3D::flush() {
-        if (!pools->world) { return; }
+        if (!pools_->world) { return; }
         // 모양 먼저(놓인 차례 — 몸 없는 모양은 그 자리에서 자기 정적 몸), 그다음 모양 묶음이 바뀐 몸(바뀐 차례)
-        Array<detail::PhysicsShape3DRec*> list = std::move(pools->pendingShapes);
-        pools->pendingShapes = Array<detail::PhysicsShape3DRec*>();
+        Array<detail::PhysicsShape3DRec*> list = std::move(pools_->pendingShapes);
+        pools_->pendingShapes = Array<detail::PhysicsShape3DRec*>();
         for (detail::PhysicsShape3DRec* s : list) {
             s->pending = false;
             // 가장 가까운 조상(자기 노드 포함) 몸: Transform 사슬, 없으면 같은 노드의 몸
             detail::PhysicsBody3DRec* body = nullptr;
             if (s->transform) {
                 for (const detail::TransformNode* n = s->transform; n && !body; n = n->getParentNode()) {
-                    detail::PhysicsBody3DRec** f = pools->bodyByTransform.find(static_cast<const void*>(n));
+                    detail::PhysicsBody3DRec** f = pools_->bodyByTransform.find(static_cast<const void*>(n));
                     if (f && (*f)->placed) { body = *f; }
                 }
             }
@@ -993,17 +993,17 @@ namespace yr {
                 if (body) { eraseFrom(body->shapes, s); s->body = nullptr; }
                 continue;
             }
-            if (body) { pools->markDirty(body); }
+            if (body) { pools_->markDirty(body); }
             else { buildOwnBody(*s); }
         }
-        Array<detail::PhysicsBody3DRec*> dirty = std::move(pools->dirtyBodies);
-        pools->dirtyBodies = Array<detail::PhysicsBody3DRec*>();
+        Array<detail::PhysicsBody3DRec*> dirty = std::move(pools_->dirtyBodies);
+        pools_->dirtyBodies = Array<detail::PhysicsBody3DRec*>();
         for (detail::PhysicsBody3DRec* b : dirty) {
             b->dirty = false;
             buildBody(*b);
         }
-        Array<detail::PhysicsCharacter3DRec*> characters = std::move(pools->pendingCharacters);
-        pools->pendingCharacters = Array<detail::PhysicsCharacter3DRec*>();
+        Array<detail::PhysicsCharacter3DRec*> characters = std::move(pools_->pendingCharacters);
+        pools_->pendingCharacters = Array<detail::PhysicsCharacter3DRec*>();
         for (detail::PhysicsCharacter3DRec* c : characters) {
             c->pending = false;
             if (!buildCharacter(*c)) { ++failures_; }
@@ -1332,14 +1332,14 @@ namespace yr {
     // ---------------------------------------------------------------- 스텝
 
     void PhysicsWorld3D::step() {
-        if (!pools->world) { return; }
+        if (!pools_->world) { return; }
         flush();
         Impl& w = *impl_;
         JPH::BodyInterface& bi = w.system.GetBodyInterfaceNoLock();
         const float dt = float(period_.seconds());
 
         // 1. 정적·키네마틱: Transform → 물리
-        pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
+        pools_->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
             if (b.id == NO_BODY || !b.transform || b.type == RigidBody3DType::DYNAMIC) { return; }
             vec3 p;
             quat q;
@@ -1355,7 +1355,7 @@ namespace yr {
             b.rotation = q;
         });
         // 2. 모양: 자기 정적 몸을 노드에 맞추고, 몸 틀에 견준 변환(스케일)이 바뀌었으면 다시 만듦
-        pools->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
+        pools_->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
             if (!s.shape) { return; }
             vec3 bp;
             quat bq;
@@ -1381,12 +1381,12 @@ namespace yr {
             float rel[12];
             relativeOf(s.transform, bp, bq, rel);
             if (nearSame(rel, s.rel)) { return; }
-            pools->invalidateEvents(s.node);
+            pools_->invalidateEvents(s.node);
             if (!buildShape(s)) {
                 ++failures_;
                 return;
             }
-            if (s.body) { pools->markDirty(s.body); }
+            if (s.body) { pools_->markDirty(s.body); }
             else { buildOwnBody(s); }
         });
         flush();
@@ -1397,12 +1397,12 @@ namespace yr {
         w.sensorEnds.clear();
 
         // 3. 발판 값(확인 콜백이 읽음): 몸의 스텝 이동 어림, oneWay 의 월드 법선(몸 틀 견준 변환의 역전치 → 몸 회전), oneWay 몸의 짝 캐시 무효
-        pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
+        pools_->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
             b.stepTravel = 0.0f;
             if (b.id == NO_BODY || b.type == RigidBody3DType::STATIC) { return; }
             b.stepTravel = bi.GetLinearVelocity(JPH::BodyID(b.id)).Length() * dt;
         });
-        pools->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
+        pools_->shapes.forEach([&](detail::PhysicsShape3DRec& s) {
             s.oneWayWorld = vec3(0, 0, 0);
             const vec3 o = s.material.oneWay;
             const uint32_t id = s.body ? s.body->id : s.ownBody;
@@ -1418,7 +1418,7 @@ namespace yr {
         });
 
         // 4. 캐릭터(풀 차례): 땅에 있으면 땅 속도 + jump, 아니면 세로 속도 + 중력, 걸음 → ExtendedUpdate → Transform
-        pools->characters.forEach([&](detail::PhysicsCharacter3DRec& c) {
+        pools_->characters.forEach([&](detail::PhysicsCharacter3DRec& c) {
             auto* ch = static_cast<JPH::CharacterVirtual*>(c.character);
             if (!ch) { return; }
             if (c.transform) {
@@ -1488,7 +1488,7 @@ namespace yr {
         ++steps_;
 
         // 6. 동적: 물리 → Transform(깨어 있는 몸만)
-        pools->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
+        pools_->bodies.forEach([&](detail::PhysicsBody3DRec& b) {
             if (b.id == NO_BODY || !b.transform || b.type != RigidBody3DType::DYNAMIC) { return; }
             const JPH::BodyID id(b.id);
             if (!bi.IsActive(id)) { return; }
@@ -1513,7 +1513,7 @@ namespace yr {
         });
 
         // 7. 이벤트: 날 이벤트 → 우리 꼴(시작 → 끝 → hit → 센서 시작 → 끝)
-        Array<PhysicsEvent3D>& out = pools->stepEvents;
+        Array<PhysicsEvent3D>& out = pools_->stepEvents;
         out.clear();
         auto side = [](const Shape3DRec* r, bool* valid, Entity* node, Entity* body) {
             *valid = r != nullptr;
@@ -1536,12 +1536,12 @@ namespace yr {
                 out.pushBack(std::move(e));
             }
         }
-        for (const PhysicsEvent3D& e : out) { pools->tickEvents.pushBack(e); }
+        for (const PhysicsEvent3D& e : out) { pools_->tickEvents.pushBack(e); }
 
         // 8. 내려 통과 짝: 몸·캐릭터와 발판의 경계 상자가 떨어졌으면 풂(끈 접촉은 닿음이 아니라 끝 이벤트가 없음). 몸·캐릭터 상자는 접촉을
         //    찾는 거리(몸 = 투기 거리, 캐릭터 = 예측 거리 + 여유)만큼 넓힘 — 얹혀 있던 캐릭터는 여유만큼 떠 있어 상자가 맞닿기만 함
-        for (size_t i = 0; i < pools->passPairs.size();) {
-            const detail::PhysicsWorld3DPools::PassPair& p = pools->passPairs[i];
+        for (size_t i = 0; i < pools_->passPairs.size();) {
+            const detail::PhysicsWorld3DPools::PassPair& p = pools_->passPairs[i];
             bool apart = true;
             JPH::AABox a;
             bool have = false;
@@ -1571,7 +1571,7 @@ namespace yr {
                     apart = !a.Overlaps(leaf->GetWorldSpaceBounds(t, JPH::Vec3::sOne()));
                 }
             }
-            if (apart) { pools->passPairs.erase(pools->passPairs.begin() + i); }
+            if (apart) { pools_->passPairs.erase(pools_->passPairs.begin() + i); }
             else { ++i; }
         }
 
@@ -1599,8 +1599,8 @@ namespace yr {
             else if (const auto x6 = platform.getComponent<MeshCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x6->rec; }
             else if (const auto x7 = platform.getComponent<HeightFieldCollider3D, NEVER, 0, Reap::MarkCompact>()) { s = x7->rec; }
         }
-        const bool made = (b && b->id != NO_BODY && b->pools == pools.get()) || (c && c->character && c->pools == pools.get());
-        if (!made || !s || !s->shape || s->pools != pools.get()) {
+        const bool made = (b && b->id != NO_BODY && b->pools == pools_.get()) || (c && c->character && c->pools == pools_.get());
+        if (!made || !s || !s->shape || s->pools != pools_.get()) {
             YR_DEBUG_ALERT("PhysicsWorld3D::passThrough: 이 맥락의 만든 RigidBody3D·CharacterController3D·모양이 아님");
             return false;
         }
@@ -1609,10 +1609,10 @@ namespace yr {
             return false;
         }
         if (b) { impl_->system.GetBodyInterfaceNoLock().ActivateBody(JPH::BodyID(b->id)); }   // 잠든 몸은 접촉을 다시 보지 않음
-        for (const detail::PhysicsWorld3DPools::PassPair& p : pools->passPairs) {
+        for (const detail::PhysicsWorld3DPools::PassPair& p : pools_->passPairs) {
             if (p.platform == s && p.body == b && p.character == c) { return true; }
         }
-        pools->passPairs.pushBack(detail::PhysicsWorld3DPools::PassPair{ b, c, s });
+        pools_->passPairs.pushBack(detail::PhysicsWorld3DPools::PassPair{ b, c, s });
         return true;
     }
 
@@ -1629,7 +1629,7 @@ namespace yr {
         flush();
         if (!out) { return 0; }
         out->clear();
-        if (!pools->world || !finite(from) || !finite(to)) { return 0; }
+        if (!pools_->world || !finite(from) || !finite(to)) { return 0; }
         Impl& w = *impl_;
         const JPH::RRayCast ray{ toR(from), toJolt(to - from) };
         JPH::RayCastSettings settings;
@@ -1656,7 +1656,7 @@ namespace yr {
         if (!out) { return 0; }
         out->clear();
         const JPH::RefConst<JPH::Shape> q = queryShapeOf(shape);
-        if (!pools->world || !q) { return 0; }
+        if (!pools_->world || !q) { return 0; }
         Impl& w = *impl_;
         JPH::CollideShapeSettings settings;
         JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
@@ -1681,7 +1681,7 @@ namespace yr {
         flush();
         if (!out) { return 0; }
         out->clear();
-        if (!pools->world || !finite(point)) { return 0; }
+        if (!pools_->world || !finite(point)) { return 0; }
         Impl& w = *impl_;
         JPH::AllHitCollisionCollector<JPH::CollidePointCollector> collector;
         const Impl::QueryLayers layers(&w.layers, filter);
@@ -1701,7 +1701,7 @@ namespace yr {
         flush();
         if (!out) { return 0; }
         out->clear();
-        if (!pools->world || !finite(min) || !finite(max) || !(min.x <= max.x) || !(min.y <= max.y) || !(min.z <= max.z)) { return 0; }
+        if (!pools_->world || !finite(min) || !finite(max) || !(min.x <= max.x) || !(min.y <= max.y) || !(min.z <= max.z)) { return 0; }
         Impl& w = *impl_;
         JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> collector;
         const Impl::QueryLayers layers(&w.layers, filter);
@@ -1733,7 +1733,7 @@ namespace yr {
     bool PhysicsWorld3D::shapeCast(const PhysicsQueryShape3D& shape, const vec3& translation, PhysicsHit3D* out, const PhysicsQueryFilter3D& filter) {
         flush();
         const JPH::RefConst<JPH::Shape> q = queryShapeOf(shape);
-        if (!pools->world || !out || !q || !finite(translation)) { return false; }
+        if (!pools_->world || !out || !q || !finite(translation)) { return false; }
         Impl& w = *impl_;
         const JPH::RShapeCast cast(q, JPH::Vec3::sOne(), JPH::RMat44::sRotationTranslation(toJolt(shape.rotation.normal()), toR(shape.center)), toJolt(translation));
         JPH::ShapeCastSettings settings;
@@ -1777,7 +1777,7 @@ namespace yr {
     }
 
     void PhysicsWorld3D::debugDrawNow() {
-        if (!drawFlags_ || !draw_ || !pools->world) { return; }
+        if (!drawFlags_ || !draw_ || !pools_->world) { return; }
         flush();
         drawWorld(true);
     }

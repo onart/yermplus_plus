@@ -483,11 +483,11 @@ namespace yr {
 
         // ---- 이벤트(축 8-2)
         /// 마지막 스텝 몫.
-        const Array<PhysicsEvent2D>& stepEvents() const noexcept { return pools->stepEvents; }
+        const Array<PhysicsEvent2D>& stepEvents() const noexcept { return pools_->stepEvents; }
         /// 이번 tick 누적(PRIORITY_PHYSICS2D_TICK 프레임 작업이 비움).
-        const Array<PhysicsEvent2D>& tickEvents() const noexcept { return pools->tickEvents; }
+        const Array<PhysicsEvent2D>& tickEvents() const noexcept { return pools_->tickEvents; }
         /// tick 누적을 지금 비웁니다(프레임 작업 없이 step() 을 직접 부르는 시험).
-        void clearTickEvents() noexcept { pools->tickEvents.clear(); }
+        void clearTickEvents() noexcept { pools_->tickEvents.clear(); }
 
         // ---- 디버그 그리기(축 10-1)
         /// b2DebugDraw → 2D 도형(원·캡슐 SdfShape, 다각형 Polygon, 선 Polyline)을 scene 에 맨 위 우선순위로 그립니다. 스텝마다(또는
@@ -499,7 +499,7 @@ namespace yr {
         void debugDrawNow();
 
         /// b2WorldId(yr_physics_world2d_box2d.h 의 worldIdOf 로 풂).
-        uint32_t handle() const noexcept { return pools->world; }
+        uint32_t handle() const noexcept { return pools_->world; }
         Stats stats() const;
 
         /// Box2D 길이 단위(픽셀/미터)를 정합니다. 프로세스 전역 값이라 첫 월드를 만들기 전에만 받고(true),
@@ -519,7 +519,7 @@ namespace yr {
         /// TILEMAP 모양의 조각들을 짓습니다(buildShape 가 몸 틀을 정한 뒤 부름).
         bool buildTiles(detail::PhysicsShape2DRec& s, uint64_t body, const float rel[6], bool mirrored);
 
-        SharedPtr<detail::PhysicsWorld2DPools> pools;
+        SharedPtr<detail::PhysicsWorld2DPools> pools_;
         vec2 gravity_{ 0, 0 };
         Duration period_ = DEFAULT_PERIOD;
         int substeps_ = 4;

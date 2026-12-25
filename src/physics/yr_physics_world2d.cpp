@@ -402,7 +402,7 @@ namespace yr {
         class TickEnd final : public Updatee {
         public:
             explicit TickEnd(PhysicsWorld2D* w) : Updatee(Duration::zero(), PRIORITY_PHYSICS2D_TICK), w(w) {}
-            void update(Duration) override { w->pools->tickEvents.clear(); }
+            void update(Duration) override { w->pools_->tickEvents.clear(); }
             PhysicsWorld2D* w;
         };
 
@@ -516,16 +516,16 @@ namespace yr {
 
     // ---------------------------------------------------------------- 맥락
 
-    PhysicsWorld2D::PhysicsWorld2D() : pools(makeShared<detail::PhysicsWorld2DPools>()), impl_(makeUnique<Impl>()) {
+    PhysicsWorld2D::PhysicsWorld2D() : pools_(makeShared<detail::PhysicsWorld2DPools>()), impl_(makeUnique<Impl>()) {
         applyLengthUnits();
         b2WorldDef def = b2DefaultWorldDef();
         gravity_ = vec2(0.0f, 9.8f * lengthUnits);
         def.gravity = toB2(gravity_);
         def.workerCount = 1;   // 작업 콜백 없이 단일 스레드(축 9-1)
-        pools->world = rawOf(b2CreateWorld(&def));
-        if (pools->world) {
+        pools_->world = rawOf(b2CreateWorld(&def));
+        if (pools_->world) {
             // oneWay 모양만 사전 풀이를 켬(축 6-2). 풀 주소는 맥락이 사는 동안 그대로.
-            b2World_SetPreSolveCallback(worldIdOf(pools->world), &preSolve, &preContinuous, pools.get());
+            b2World_SetPreSolveCallback(worldIdOf(pools_->world), &preSolve, &preContinuous, pools_.get());
         }
         else { LOGWARN("[physics2d] world could not be created (too many alive), this context does nothing; limit:", int(B2_MAX_WORLDS)); }
         impl_->stepper = makeUnique<Impl::Stepper>(this, period_);
@@ -537,13 +537,13 @@ namespace yr {
         impl_->tickEnd.reset();
         impl_->removeItems();
         // 레코드는 부품이 쥐고 더 살 수 있습니다: 월드를 지우기 전에 핸들을 비워 레코드 소멸자가 Box2D 를 부르지 않게 합니다.
-        pools->bodies.forEach([](detail::PhysicsBody2DRec& b) { b.id = 0; b.shapes.clear(); b.pending = false; });
-        pools->shapes.forEach([](detail::PhysicsShape2DRec& s) { s.id = 0; s.ownBody = 0; s.body = nullptr; s.pending = false; });
-        pools->pendingBodies.clear();
-        pools->pendingShapes.clear();
-        pools->bodyByTransform.clear();
-        if (pools->world) { b2DestroyWorld(worldIdOf(pools->world)); }
-        pools->world = 0;
+        pools_->bodies.forEach([](detail::PhysicsBody2DRec& b) { b.id = 0; b.shapes.clear(); b.pending = false; });
+        pools_->shapes.forEach([](detail::PhysicsShape2DRec& s) { s.id = 0; s.ownBody = 0; s.body = nullptr; s.pending = false; });
+        pools_->pendingBodies.clear();
+        pools_->pendingShapes.clear();
+        pools_->bodyByTransform.clear();
+        if (pools_->world) { b2DestroyWorld(worldIdOf(pools_->world)); }
+        pools_->world = 0;
     }
 
     bool PhysicsWorld2D::setPixelsPerMeter(float pixelsPerMeter) {
@@ -574,7 +574,7 @@ namespace yr {
             return;
         }
         gravity_ = g;
-        if (pools->world) { b2World_SetGravity(worldIdOf(pools->world), toB2(g)); }
+        if (pools_->world) { b2World_SetGravity(worldIdOf(pools_->world), toB2(g)); }
     }
 
     bool PhysicsWorld2D::setStepPeriod(Duration period) {
@@ -601,28 +601,28 @@ namespace yr {
             YR_DEBUG_ALERT("PhysicsWorld2D::setHitEventThreshold: 0 이상 유한", speed);
             return false;
         }
-        if (pools->world) { b2World_SetHitEventThreshold(worldIdOf(pools->world), speed); }
+        if (pools_->world) { b2World_SetHitEventThreshold(worldIdOf(pools_->world), speed); }
         return true;
     }
 
     PhysicsWorld2D::Stats PhysicsWorld2D::stats() const {
         Stats s;
-        s.bodies = pools->bodies.size();
-        s.shapes = pools->shapes.size();
-        s.pending = uint32_t(pools->pendingBodies.size() + pools->pendingShapes.size());
+        s.bodies = pools_->bodies.size();
+        s.shapes = pools_->shapes.size();
+        s.pending = uint32_t(pools_->pendingBodies.size() + pools_->pendingShapes.size());
         s.steps = steps_;
         s.failures = failures_;
-        s.passPairs = uint32_t(pools->passPairs.size());
+        s.passPairs = uint32_t(pools_->passPairs.size());
         return s;
     }
 
     // ---------------------------------------------------------------- 만들기
 
     void PhysicsWorld2D::flush() {
-        if (!pools->world) { return; }
-        const b2WorldId world = worldIdOf(pools->world);
+        if (!pools_->world) { return; }
+        const b2WorldId world = worldIdOf(pools_->world);
         // 몸 먼저(모양이 조상 몸을 찾음), 놓인 차례대로
-        for (detail::PhysicsBody2DRec* b : pools->pendingBodies) {
+        for (detail::PhysicsBody2DRec* b : pools_->pendingBodies) {
             b->pending = false;
             vec2 p;
             complex q;
@@ -645,17 +645,17 @@ namespace yr {
             b->position = p;
             b->rotation = q;
         }
-        pools->pendingBodies.clear();
+        pools_->pendingBodies.clear();
 
-        Array<detail::PhysicsShape2DRec*> list = std::move(pools->pendingShapes);
-        pools->pendingShapes = Array<detail::PhysicsShape2DRec*>();
+        Array<detail::PhysicsShape2DRec*> list = std::move(pools_->pendingShapes);
+        pools_->pendingShapes = Array<detail::PhysicsShape2DRec*>();
         for (detail::PhysicsShape2DRec* s : list) {
             s->pending = false;
             // 가장 가까운 조상(자기 노드 포함) 몸: Transform2D 사슬, 없으면 같은 노드의 몸
             detail::PhysicsBody2DRec* body = nullptr;
             if (s->transform) {
                 for (const detail::TransformNode* n = s->transform; n && !body; n = n->getParentNode()) {
-                    detail::PhysicsBody2DRec** f = pools->bodyByTransform.find(static_cast<const void*>(n));
+                    detail::PhysicsBody2DRec** f = pools_->bodyByTransform.find(static_cast<const void*>(n));
                     if (f && (*f)->id) { body = *f; }
                 }
             }
@@ -670,7 +670,7 @@ namespace yr {
     }
 
     bool PhysicsWorld2D::buildShape(detail::PhysicsShape2DRec& s) {
-        const b2WorldId world = worldIdOf(pools->world);
+        const b2WorldId world = worldIdOf(pools_->world);
         // 몸 틀: 붙은 몸의 지금 자세, 아니면 이 모양만의 정적 몸(노드 자세)
         b2BodyId bodyId;
         vec2 bp;
@@ -805,7 +805,7 @@ namespace yr {
         // 짓는 때의 출처(실패해도 남겨 같은 상태로 되풀이하지 않음 — 바뀌면 스텝 앞에서 다시)
         const TileMap* map = tileSourceOf(s.node);
         s.builtMap = map;
-        s.builtKinds = pools->tileKindsVersion;
+        s.builtKinds = pools_->tileKindsVersion;
         s.builtLayer = map ? tileLayerOf(*map, s.layerName) : TileMap::NONE;
         s.builtEdits = 0;
         if (!map || s.builtLayer == TileMap::NONE) {
@@ -832,7 +832,7 @@ namespace yr {
         Array<Kind> kinds;
         int32_t slot[256];
         for (int32_t& k : slot) { k = -1; }
-        pools->tileKinds.forEach([&](detail::PhysicsTileKind2DRec& k) {
+        pools_->tileKinds.forEach([&](detail::PhysicsTileKind2DRec& k) {
             if (!k.placed || detail::EntityInternal::isEmpty(k.collider) || k.collider != s.node) { return; }
             if (slot[k.kind] >= 0) {
                 LOGWARN("[physics2d] TileCollisionKind2D: the same kind twice for one collider (first kept); kind:", uint32_t(k.kind));
@@ -1069,13 +1069,13 @@ namespace yr {
     // ---------------------------------------------------------------- 스텝
 
     void PhysicsWorld2D::step() {
-        if (!pools->world) { return; }
+        if (!pools_->world) { return; }
         flush();
-        const b2WorldId world = worldIdOf(pools->world);
+        const b2WorldId world = worldIdOf(pools_->world);
         const float dt = float(period_.seconds());
 
         // 1. 정적·키네마틱: Transform2D → 물리
-        pools->bodies.forEach([&](detail::PhysicsBody2DRec& b) {
+        pools_->bodies.forEach([&](detail::PhysicsBody2DRec& b) {
             if (!b.id || !b.transform || b.type == RigidBody2DType::DYNAMIC) { return; }
             vec2 p;
             complex q;
@@ -1088,17 +1088,17 @@ namespace yr {
             b.rotation = q;
         });
         // 2. 모양: 자기 정적 몸을 노드에 맞추고, 몸 틀에 견준 변환(스케일)이 바뀌었으면 다시 만듦
-        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+        pools_->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
             if (s.kind == Collider2DKind::TILEMAP && !s.pending) {
                 // 타일: 출처(칸 출처·층·고친 횟수·격자·종류 표)가 바뀌었으면 다시 지음 — 고침을 모아 스텝 앞에서 한 번
                 const TileMap* map = tileSourceOf(s.node);
                 const uint32_t li = map ? tileLayerOf(*map, s.layerName) : TileMap::NONE;
-                const bool same = map == s.builtMap && li == s.builtLayer && s.builtKinds == pools->tileKindsVersion &&
+                const bool same = map == s.builtMap && li == s.builtLayer && s.builtKinds == pools_->tileKindsVersion &&
                                   (li == TileMap::NONE || (map->layer(li).editCount() == s.builtEdits && map->getCellSize().x == s.builtCell.x &&
                                                            map->getCellSize().y == s.builtCell.y && map->getOrigin().x == s.builtOrigin.x &&
                                                            map->getOrigin().y == s.builtOrigin.y));
                 if (!same) {
-                    pools->invalidateEvents(s.node);
+                    pools_->invalidateEvents(s.node);
                     if (!buildShape(s)) { ++failures_; }
                     return;
                 }
@@ -1120,7 +1120,7 @@ namespace yr {
             float rel[6];
             relativeOf(s.transform, bp, bq, rel);
             if (nearSame(rel, s.rel)) { return; }
-            pools->invalidateEvents(s.node);
+            pools_->invalidateEvents(s.node);
             if (s.kind == Collider2DKind::TILEMAP) { destroyPieces(s); }
             else if (s.kind == Collider2DKind::CHAIN) { b2DestroyChain(chainIdOf(s.id)); }
             else { b2DestroyShape(shapeIdOf(s.id), true); }
@@ -1129,7 +1129,7 @@ namespace yr {
         });
 
         // 발판 값(사전 풀이 콜백이 읽음): 몸의 스텝 이동 어림, oneWay 의 월드 법선(몸 틀 견준 변환의 역전치 → 몸 회전)
-        pools->bodies.forEach([&](detail::PhysicsBody2DRec& b) {
+        pools_->bodies.forEach([&](detail::PhysicsBody2DRec& b) {
             if (!b.id) { b.stepTravel = 0.0f; return; }
             const b2Vec2 v = b2Body_GetLinearVelocity(bodyIdOf(b.id));
             b.stepTravel = std::sqrt(v.x * v.x + v.y * v.y) * dt;
@@ -1146,7 +1146,7 @@ namespace yr {
             const float len = std::sqrt(w.x * w.x + w.y * w.y);
             if (len > 0.0f && std::isfinite(len)) { s.oneWayWorld = vec2(w.x / len, w.y / len); }
         };
-        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+        pools_->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
             oneWayOf(s);
             for (const UniquePtr<detail::PhysicsShape2DRec>& piece : s.pieces) { oneWayOf(*piece); }
         });
@@ -1175,7 +1175,7 @@ namespace yr {
         }
 
         // 5. 이벤트
-        Array<PhysicsEvent2D>& out = pools->stepEvents;
+        Array<PhysicsEvent2D>& out = pools_->stepEvents;
         out.clear();
         auto side = [](b2ShapeId id, bool* valid, Entity* node, Entity* body, uint64_t* raw) {
             *raw = rawOf(id);
@@ -1226,7 +1226,7 @@ namespace yr {
         for (int i = 0; i < sensors.endCount; ++i) {
             push(PhysicsEvent2DKind::SENSOR_END, sensors.endEvents[i].sensorShapeId, sensors.endEvents[i].visitorShapeId);
         }
-        for (const PhysicsEvent2D& e : out) { pools->tickEvents.pushBack(e); }
+        for (const PhysicsEvent2D& e : out) { pools_->tickEvents.pushBack(e); }
 
         // 발판이 닿아 있는 상대(다음 스텝 사전 풀이가 읽음)
         Array<b2ContactData> touchData;
@@ -1245,21 +1245,21 @@ namespace yr {
                 }
             }
         };
-        pools->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
+        pools_->shapes.forEach([&](detail::PhysicsShape2DRec& s) {
             touchingOf(s);
             for (const UniquePtr<detail::PhysicsShape2DRec>& piece : s.pieces) { touchingOf(*piece); }
         });
 
         // 6. 내려 통과 짝: 몸과 발판의 AABB 가 떨어졌으면 풂(끈 접촉은 닿음으로 치지 않아 끝 이벤트가 없음)
-        for (size_t i = 0; i < pools->passPairs.size();) {
-            const detail::PhysicsWorld2DPools::PassPair& p = pools->passPairs[i];
+        for (size_t i = 0; i < pools_->passPairs.size();) {
+            const detail::PhysicsWorld2DPools::PassPair& p = pools_->passPairs[i];
             bool apart = true;
             if (p.body->id) {
                 const b2AABB bb = b2Body_ComputeBounds(bodyIdOf(p.body->id));
                 shapesOf(*p.platform, &segments);
                 for (const b2ShapeId& g : segments) { apart = apart && !b2AABB_Overlaps(bb, b2Shape_GetBounds(g)); }
             }
-            if (apart) { pools->passPairs.erase(&pools->passPairs[i]); }
+            if (apart) { pools_->passPairs.erase(&pools_->passPairs[i]); }
             else { ++i; }
         }
 
@@ -1284,7 +1284,7 @@ namespace yr {
             else if (const auto c5 = platform.getComponent<ChainCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c5->rec; }
             else if (const auto c6 = platform.getComponent<TileMapCollider2D, NEVER, 0, Reap::MarkCompact>()) { shape = c6->rec; }
         }
-        if (!rec || !rec->id || !shape || !shape->id || rec->pools != pools.get() || shape->pools != pools.get()) {
+        if (!rec || !rec->id || !shape || !shape->id || rec->pools != pools_.get() || shape->pools != pools_.get()) {
             YR_DEBUG_ALERT("PhysicsWorld2D::passThrough: 이 맥락의 만든 RigidBody2D·모양이 아님");
             return false;
         }
@@ -1304,8 +1304,8 @@ namespace yr {
         b2Body_SetAwake(bodyIdOf(rec->id), true);
         for (detail::PhysicsShape2DRec* platformRec : platforms) {
             bool have = false;
-            for (const detail::PhysicsWorld2DPools::PassPair& p : pools->passPairs) { have = have || (p.body == rec && p.platform == platformRec); }
-            if (!have) { pools->passPairs.pushBack({ rec, platformRec }); }
+            for (const detail::PhysicsWorld2DPools::PassPair& p : pools_->passPairs) { have = have || (p.body == rec && p.platform == platformRec); }
+            if (!have) { pools_->passPairs.pushBack({ rec, platformRec }); }
         }
         return true;
     }
@@ -1314,10 +1314,10 @@ namespace yr {
 
     bool PhysicsWorld2D::rayCast(const vec2& from, const vec2& to, PhysicsHit2D* out, const PhysicsQueryFilter2D& filter) {
         flush();
-        if (!pools->world || !out || !finite(from) || !finite(to)) { return false; }
+        if (!pools_->world || !out || !finite(from) || !finite(to)) { return false; }
         PhysicsHit2D hit;
         CastClosest c{ &hit };
-        b2World_CastRay(worldIdOf(pools->world), toB2(from), toB2(to - from), queryFilter(filter), &castClosest, &c);
+        b2World_CastRay(worldIdOf(pools_->world), toB2(from), toB2(to - from), queryFilter(filter), &castClosest, &c);
         if (c.hit) { *out = std::move(hit); }
         return c.hit;
     }
@@ -1326,9 +1326,9 @@ namespace yr {
         flush();
         if (!out) { return 0; }
         out->clear();
-        if (!pools->world || !finite(from) || !finite(to)) { return 0; }
+        if (!pools_->world || !finite(from) || !finite(to)) { return 0; }
         RayGather g{ out };
-        b2World_CastRay(worldIdOf(pools->world), toB2(from), toB2(to - from), queryFilter(filter), &rayCollect, &g);
+        b2World_CastRay(worldIdOf(pools_->world), toB2(from), toB2(to - from), queryFilter(filter), &rayCollect, &g);
         // 비율 차례(같으면 모양 id) — 끼워 넣기 정렬
         Array<PhysicsHit2D>& a = *out;
         for (size_t i = 1; i < a.size(); ++i) {
@@ -1348,11 +1348,11 @@ namespace yr {
         if (!out) { return 0; }
         out->clear();
         b2ShapeProxy proxy;
-        if (!pools->world || !proxyOf(points, count, radius, &proxy)) { return 0; }
+        if (!pools_->world || !proxyOf(points, count, radius, &proxy)) { return 0; }
         Array<uint64_t>& ids = impl_->ids;
         ids.clear();
         OverlapGather g{ &ids };
-        b2World_OverlapShape(worldIdOf(pools->world), b2Vec2{ 0.0f, 0.0f }, &proxy, queryFilter(filter), &overlapCollect, &g);
+        b2World_OverlapShape(worldIdOf(pools_->world), b2Vec2{ 0.0f, 0.0f }, &proxy, queryFilter(filter), &overlapCollect, &g);
         sortIds(ids);
         for (uint64_t id : ids) {
             PhysicsHit2D h;
@@ -1366,11 +1366,11 @@ namespace yr {
         flush();
         if (!out) { return 0; }
         out->clear();
-        if (!pools->world || !finite(min) || !finite(max) || !(min.x <= max.x) || !(min.y <= max.y)) { return 0; }
+        if (!pools_->world || !finite(min) || !finite(max) || !(min.x <= max.x) || !(min.y <= max.y)) { return 0; }
         Array<uint64_t>& ids = impl_->ids;
         ids.clear();
         OverlapGather g{ &ids };
-        b2World_OverlapAABB(worldIdOf(pools->world), b2Vec2{ 0.0f, 0.0f }, b2AABB{ toB2(min), toB2(max) }, queryFilter(filter), &overlapCollect, &g);
+        b2World_OverlapAABB(worldIdOf(pools_->world), b2Vec2{ 0.0f, 0.0f }, b2AABB{ toB2(min), toB2(max) }, queryFilter(filter), &overlapCollect, &g);
         sortIds(ids);
         for (uint64_t id : ids) {
             PhysicsHit2D h;
@@ -1384,10 +1384,10 @@ namespace yr {
                                    const PhysicsQueryFilter2D& filter) {
         flush();
         b2ShapeProxy proxy;
-        if (!pools->world || !out || !finite(translation) || !proxyOf(points, count, radius, &proxy)) { return false; }
+        if (!pools_->world || !out || !finite(translation) || !proxyOf(points, count, radius, &proxy)) { return false; }
         PhysicsHit2D hit;
         CastClosest c{ &hit };
-        b2World_CastShape(worldIdOf(pools->world), b2Vec2{ 0.0f, 0.0f }, &proxy, toB2(translation), queryFilter(filter), &castClosest, &c);
+        b2World_CastShape(worldIdOf(pools_->world), b2Vec2{ 0.0f, 0.0f }, &proxy, toB2(translation), queryFilter(filter), &castClosest, &c);
         if (c.hit) { *out = std::move(hit); }
         return c.hit;
     }
@@ -1445,7 +1445,7 @@ namespace yr {
 
     void PhysicsWorld2D::debugDrawNow() {
         Impl& d = *impl_;
-        if (!drawFlags_ || !d.added || !pools->world) { return; }
+        if (!drawFlags_ || !d.added || !pools_->world) { return; }
         flush();
         d.sdf.clear();
         d.polygonPoints.clear();
@@ -1472,7 +1472,7 @@ namespace yr {
         draw.drawBounds = (drawFlags_ & DRAW_BOUNDS) != 0;
         draw.drawJoints = (drawFlags_ & DRAW_JOINTS) != 0;
         draw.drawMass = (drawFlags_ & DRAW_MASS) != 0;
-        b2World_Draw(worldIdOf(pools->world), &draw);
+        b2World_Draw(worldIdOf(pools_->world), &draw);
 
         // 모은 점 → 엔진 배치(점 배열이 다 자란 뒤 가리킴)
         d.polygonList.clear();
