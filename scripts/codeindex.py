@@ -199,10 +199,19 @@ def symbol_names(files, build, tidy, jobs):
                 members[f][name.endswith('_')].append((line, name))
         else:
             bad.append((f, line, '%s %s' % (kind, name)))
-    for f, (plain, under) in members.items():
-        if plain and under:
-            few = min(under, plain, key=len)
-            bad += [(f, line, '멤버 꼴 섞임(끝 _ 없음 %d · 있음 %d) %s' % (len(plain), len(under), name)) for line, name in few]
+    mixed = {f: open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read() for f, (plain, under) in members.items() if plain and under}
+    for f, syms in (Clangd(build, jobs).symbols(mixed) if mixed else {}).items():
+        classes = collections.defaultdict(lambda: ([], []))   # 클래스 → (끝 _ 없음, 있음 — 같은 이름의 함수가 있어 뗄 수 없는 것은 뺌)
+        funcs = {s.name for s in syms if s.kind in (6, 9, 12)}
+        for k, few in enumerate(members[f]):
+            for line, name in few:
+                own = next((s.name for s in syms if s.kind == 8 and s.line == line and s.name.endswith('::' + name)), name)
+                if not k or own[:-1] not in funcs:
+                    classes[own.rpartition('::')[0]][k].append((line, name))
+        for c, (plain, under) in classes.items():
+            if plain and under:
+                bad += [(f, line, '멤버 꼴 섞임(%s: 끝 _ 없음 %d · 까닭 없이 있음 %d) %s' % (c, len(plain), len(under), name))
+                        for line, name in min(under, plain, key=len)]
     return bad, unseen, broken
 
 
