@@ -694,11 +694,11 @@ namespace yr {
 #endif
     }
 
-#define WV reinterpret_cast<WindowValue*>(p)
+#define YR_WINDOW_VALUE reinterpret_cast<WindowValue*>(p)
     /// 모든 창의 이벤트를 한꺼번에 처리합니다(GLFW 가 창 구분 없이 받으므로). 반환은 이 창이 닫혔는가.
     bool Window::pollEvents(){
         if(!p) return true;
-        if(WV->closed){
+        if(YR_WINDOW_VALUE->closed){
             return true;
         }
 #if defined(YR_PLATFORM_WINDOWS)
@@ -741,7 +741,7 @@ namespace yr {
             else if(ok) detail::deliverOpenFile(w->input, opened.data(), opened.size(), name.cStr());
             else detail::deliverOpenFile(w->input, nullptr, 0, "");
         }
-        if(WV->closed){
+        if(YR_WINDOW_VALUE->closed){
             return true;
         }
         return false;
@@ -752,13 +752,13 @@ namespace yr {
             LOGWITH("Invalid access");
             return;
         }
-        WV->closed = true;
+        YR_WINDOW_VALUE->closed = true;
         detail::wakeNextTick(WakeReason::WINDOW);   // 대기 꼴이면 자지 않고 다음 pollEvents 가 닫음을 봄(spec-49 EL)
     }
 
     void Window::setClipboardText(const char* textu8){
         if(!p || !textu8) return;
-        GLFWwindow* h = WV->handle;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         onGuiThread([h, textu8]{ glfwSetClipboardString(h, textu8); });   // GLFW 가 글을 복사합니다
     }
 
@@ -768,8 +768,8 @@ namespace yr {
 
     void Window::cancelComposition(){
         if(!p) return;
-        WV->hand.composer.reset();
-        detail::clearComposition(WV->input);
+        YR_WINDOW_VALUE->hand.composer.reset();
+        detail::clearComposition(YR_WINDOW_VALUE->input);
     }
 
     // 손조합은 후보 창이 없고, OS IME 창의 자리 잡기(IMM32)는 하지 않습니다(spec-08a Q5-1).
@@ -779,19 +779,19 @@ namespace yr {
     // ---- 창 꼴(spec-18 Y). GLFW 호출은 이벤트 스레드에서(onGuiThread), 상태 판정도 그쪽의 실제 값으로 합니다 ----
 
     bool Window::getPosition(int* x, int* y) const {
-        if(!p || !WV->positionable){
+        if(!p || !YR_WINDOW_VALUE->positionable){
             *x = 0;
             *y = 0;
             return false;
         }
-        *x = WV->posX;
-        *y = WV->posY;
+        *x = YR_WINDOW_VALUE->posX;
+        *y = YR_WINDOW_VALUE->posY;
         return true;
     }
 
     bool Window::setPosition(int x, int y){
-        if(!p || !WV->positionable || WV->fullscreen.active()) return false;
-        GLFWwindow* h = WV->handle;
+        if(!p || !YR_WINDOW_VALUE->positionable || YR_WINDOW_VALUE->fullscreen.active()) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         return onGuiThread([h, x, y]{
             if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
             glfwSetWindowPos(h, x, y);
@@ -800,8 +800,8 @@ namespace yr {
     }
 
     void Window::getSize(int* width, int* height) const {
-        *width = p ? WV->width : 0;
-        *height = p ? WV->height : 0;
+        *width = p ? YR_WINDOW_VALUE->width : 0;
+        *height = p ? YR_WINDOW_VALUE->height : 0;
     }
 
     void Window::getSafeArea(int* x, int* y, int* width, int* height) const {
@@ -813,8 +813,8 @@ namespace yr {
     int Window::getSoftKeyboardHeight() const { return 0; }
 
     bool Window::setSize(int width, int height){
-        if(!p || width <= 0 || height <= 0 || WV->fullscreen.active()) return false;
-        GLFWwindow* h = WV->handle;
+        if(!p || width <= 0 || height <= 0 || YR_WINDOW_VALUE->fullscreen.active()) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         return onGuiThread([h, width, height]{
             if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
             glfwSetWindowSize(h, width, height);
@@ -823,8 +823,8 @@ namespace yr {
     }
 
     bool Window::setRect(int x, int y, int width, int height){
-        if(!p || !WV->positionable || width <= 0 || height <= 0 || WV->fullscreen.active()) return false;
-        GLFWwindow* h = WV->handle;
+        if(!p || !YR_WINDOW_VALUE->positionable || width <= 0 || height <= 0 || YR_WINDOW_VALUE->fullscreen.active()) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         return onGuiThread([h, x, y, width, height]{
             if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
             glfwSetWindowPos(h, x, y);
@@ -834,25 +834,25 @@ namespace yr {
     }
 
     bool Window::setDecorated(bool decorated){
-        if(!p || WV->fullscreen.active()) return false;
-        GLFWwindow* h = WV->handle;
+        if(!p || YR_WINDOW_VALUE->fullscreen.active()) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         const bool ok = onGuiThread([h, decorated]{
             if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
             glfwSetWindowAttrib(h, GLFW_DECORATED, decorated ? GLFW_TRUE : GLFW_FALSE);
             return true;
         });
-        if(ok) WV->decorated = decorated;
+        if(ok) YR_WINDOW_VALUE->decorated = decorated;
         return ok;
     }
 
     bool Window::isDecorated() const {
-        return p && WV->decorated;
+        return p && YR_WINDOW_VALUE->decorated;
     }
 
     void Window::setCursor(CursorShape shape){
-        if(!p || shape >= CursorShape::COUNT || WV->cursor == shape) return;
-        WV->cursor = shape;
-        GLFWwindow* h = WV->handle;
+        if(!p || shape >= CursorShape::COUNT || YR_WINDOW_VALUE->cursor == shape) return;
+        YR_WINDOW_VALUE->cursor = shape;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         onGuiThread([h, shape]{
             GLFWcursor*& c = cursorCache[size_t(shape)];
             if(!c && shape != CursorShape::ARROW) c = createCursor(shape);
@@ -861,27 +861,27 @@ namespace yr {
     }
 
     CursorShape Window::cursor() const {
-        return p ? WV->cursor : CursorShape::ARROW;
+        return p ? YR_WINDOW_VALUE->cursor : CursorShape::ARROW;
     }
 
     bool Window::minimize(){
         if(!p) return false;
-        GLFWwindow* h = WV->handle;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         onGuiThread([h]{ glfwIconifyWindow(h); });
         return true;
     }
 
     bool Window::maximize(){
-        if(!p || WV->fullscreen.active()) return false;
-        GLFWwindow* h = WV->handle;
+        if(!p || YR_WINDOW_VALUE->fullscreen.active()) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         onGuiThread([h]{ glfwMaximizeWindow(h); });
         return true;
     }
 
     bool Window::restore(){
         if(!p) return false;
-        GLFWwindow* h = WV->handle;
-        const bool fullscreen = WV->fullscreen.active();
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
+        const bool fullscreen = YR_WINDOW_VALUE->fullscreen.active();
         return onGuiThread([h, fullscreen]{
             const bool iconified = glfwGetWindowAttrib(h, GLFW_ICONIFIED) != 0;
             if(!iconified && (fullscreen || !glfwGetWindowAttrib(h, GLFW_MAXIMIZED))) return false;
@@ -891,7 +891,7 @@ namespace yr {
     }
 
     bool Window::isMaximized() const {
-        return p && WV->maximized;
+        return p && YR_WINDOW_VALUE->maximized;
     }
 
     Array<MonitorInfo> Window::monitors(){
@@ -921,15 +921,15 @@ namespace yr {
     }
 
     int Window::monitorIndex() const {
-        if(!p || !WV->positionable) return -1;
+        if(!p || !YR_WINDOW_VALUE->positionable) return -1;
         const Array<MonitorInfo> list = monitors();
-        return pickMonitor(list.data(), list.size(), WV->posX, WV->posY, WV->width, WV->height);
+        return pickMonitor(list.data(), list.size(), YR_WINDOW_VALUE->posX, YR_WINDOW_VALUE->posY, YR_WINDOW_VALUE->width, YR_WINDOW_VALUE->height);
     }
 
     bool Window::enterFullscreenWindow(const MonitorInfo& monitor){
-        if(!p || !WV->positionable || monitor.width <= 0 || monitor.height <= 0) return false;
-        GLFWwindow* h = WV->handle;
-        detail::FullscreenRestore* fullscreen = &WV->fullscreen;
+        if(!p || !YR_WINDOW_VALUE->positionable || monitor.width <= 0 || monitor.height <= 0) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
+        detail::FullscreenRestore* fullscreen = &YR_WINDOW_VALUE->fullscreen;
         onGuiThread([h, fullscreen, &monitor]{
             if(glfwGetWindowAttrib(h, GLFW_ICONIFIED)) glfwRestoreWindow(h);
             if(!fullscreen->active()){
@@ -946,15 +946,15 @@ namespace yr {
             glfwSetWindowPos(h, monitor.x, monitor.y);
             glfwSetWindowSize(h, monitor.width, monitor.height);
         });
-        WV->decorated = false;
+        YR_WINDOW_VALUE->decorated = false;
         return true;
     }
 
     bool Window::exitFullscreenWindow(){
         if(!p) return false;
         detail::FullscreenRestore::Placement back;
-        if(!WV->fullscreen.exit(&back)) return false;
-        GLFWwindow* h = WV->handle;
+        if(!YR_WINDOW_VALUE->fullscreen.exit(&back)) return false;
+        GLFWwindow* h = YR_WINDOW_VALUE->handle;
         onGuiThread([h, &back]{
             if(glfwGetWindowAttrib(h, GLFW_ICONIFIED)) glfwRestoreWindow(h);
             if(back.decorated) glfwSetWindowAttrib(h, GLFW_DECORATED, GLFW_TRUE);
@@ -962,19 +962,19 @@ namespace yr {
             glfwSetWindowSize(h, back.width, back.height);
             if(back.maximized) glfwMaximizeWindow(h);
         });
-        WV->decorated = back.decorated;
+        YR_WINDOW_VALUE->decorated = back.decorated;
         return true;
     }
 
     bool Window::isFullscreenWindow() const {
-        return p && WV->fullscreen.active();
+        return p && YR_WINDOW_VALUE->fullscreen.active();
     }
 
 #if defined(YR_USE_GL3)
     // 컨텍스트를 current 로 두기·스왑 간격·스왑은 아무 스레드에서나 됩니다(GLFW).
     void Window::setMainThread(){
         if(!p) return;
-        if(glfwGetCurrentContext() != WV->handle) glfwMakeContextCurrent(WV->handle);
+        if(glfwGetCurrentContext() != YR_WINDOW_VALUE->handle) glfwMakeContextCurrent(YR_WINDOW_VALUE->handle);
     }
 
     void Window::glRefreshInterval(int count){
@@ -984,7 +984,7 @@ namespace yr {
     bool Window::glPresent(){
         if(!p) return true;
         detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
-        glfwSwapBuffers(WV->handle);
+        glfwSwapBuffers(YR_WINDOW_VALUE->handle);
         return true;
     }
 #endif

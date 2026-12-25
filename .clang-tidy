@@ -1,9 +1,10 @@
 # 이름 규칙의 정본(spec-64 IX 축 2). scripts/codeindex.py names 가 읽어 검사합니다.
 #   IgnoredRegexp 는 이름 전체에 맞아야 예외가 됩니다. 까닭은 아래에 적습니다.
-#     수식의 한두 글자 대문자(A·X·AR)      지역 변수·인자·수식 멤버
-#     인자 끝의 _                          멤버와 이름이 겹칠 때(scene_)
+#     수식의 한두 글자 대문자(A·X·AR)      지역 변수·인자·수식 멤버(행렬 성분 A12 는 지역 상수)
+#     인자·지역 상수 끝의 _                멤버와 이름이 겹칠 때(scene_)
 #     멤버 끝의 _                          파일마다 한 꼴이면 됨(축 2-2) — 섞였는지는 codeindex.py 가 봄
 #     표준·외부 라이브러리가 정한 이름     iterator 계열, nlohmann SAX, GLFW, Win32
+#     앱이 쓰는 공개 이름(축 9)             pWindow
 #     수학                                 vec3·quat 등 값 타입, _11 성분, dot_3, TRS
 #   static const(함수·클래스 안의 표·빈 객체·값)는 도구가 표와 값을 가르지 못해 검사하지 않습니다.
 #   codeindex.py 가 CheckOptions 끝에 줄을 덧붙이므로 CheckOptions 는 맨 뒤에 둡니다.
@@ -12,6 +13,7 @@ HeaderFilterRegex: '[/\\](src|tool|tools|samples)[/\\]'
 CheckOptions:
   readability-identifier-naming.NamespaceCase: lower_case
   readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.ClassIgnoredRegexp: 'pWindow'
   readability-identifier-naming.StructCase: CamelCase
   readability-identifier-naming.StructIgnoredRegexp: '((vec|cmat|rmat)[234]|quat|complex)'
   readability-identifier-naming.UnionCase: CamelCase
@@ -44,7 +46,7 @@ CheckOptions:
   readability-identifier-naming.LocalVariableCase: camelBack
   readability-identifier-naming.LocalVariableIgnoredRegexp: '[A-Z][A-Z0-9]?'
   readability-identifier-naming.LocalConstantCase: camelBack
-  readability-identifier-naming.LocalConstantIgnoredRegexp: '[A-Z][A-Z0-9]?'
+  readability-identifier-naming.LocalConstantIgnoredRegexp: '([a-z][A-Za-z0-9]*_|[A-Z][A-Z0-9]?|[A-Z][1-4][1-4])'
   readability-identifier-naming.GlobalVariableCase: camelBack
   readability-identifier-naming.GlobalVariableIgnoredRegexp: 'GLFWinstances'
   readability-identifier-naming.StaticVariableCase: camelBack
