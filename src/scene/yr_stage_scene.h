@@ -269,7 +269,7 @@ namespace yr {
 
         Scene3D<>* scene_;
         /// registerParts 때 등록표가 편집 표식이었는지.
-        bool editing_ = false;
+        bool editing = false;
         SharedPtr<detail::StageScenePools> pools;
         HashMap<String, UniquePtr<ShapeMesh>> shapes;
         uint32_t shapeFailures = 0;

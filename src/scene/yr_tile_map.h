@@ -189,7 +189,7 @@ namespace yr {
         uint32_t texW = 0, texH = 0, tileW = 0, tileH = 0, gap = 0, edge = 0, cols = 0, count = 0;
         // 읽은 것(묶을 때 넣음).
         struct PendingAnim { uint16_t tile; uint32_t first; uint32_t frameCount; };
-        String texturePath_;
+        String texturePath;
         Array<PendingAnim> pendAnims;
         Array<TileAnimFrame> pendFrames;
         Array<uint16_t> pendKinds;   // (번호, 종류) 쌍을 납작하게
@@ -360,8 +360,8 @@ namespace yr {
         vec2 cell{ 16, 16 };
         vec2 origin{ 0, 0 };
         uint64_t time = 0;
-        Array<String> tileSetPaths_;   // 읽은 것: 서로 다른 타일셋 경로
-        Array<uint32_t> layerSet_;     // 층 → tileSetPaths_ 번호
+        Array<String> tileSetPaths;   // 읽은 것: 서로 다른 타일셋 경로
+        Array<uint32_t> layerSet;     // 층 → tileSetPaths 번호
     };
 
     template<> struct AssetLoader<TileMap> {

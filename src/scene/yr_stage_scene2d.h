@@ -525,7 +525,7 @@ namespace yr {
         /// registerParts 때 등록표가 편집 표식(툴)이었는지.
         bool editing() const noexcept { return editing_; }
         /// 머티리얼 filter NEAREST·Mask2D filter NEAREST 가 쓰는 샘플러(없으면 nullptr).
-        const Sampler* nearestSampler() const noexcept { return nearest_ ? &nearest_ : nullptr; }
+        const Sampler* nearestSampler() const noexcept { return nearest ? &nearest : nullptr; }
 
         /// 진단용 수치(풀에 산 칸, 짝 캐시 수·그중 실제 머티리얼이 있는 것, 생성 실패 수). 내린 장의 칸은 수거 패스 뒤에 빠집니다.
         struct Stats {
@@ -560,7 +560,7 @@ namespace yr {
         Scene2D<>* scene_;
         const SpritePipeline* pipeline_;
         /// 머티리얼 애셋 filter NEAREST 의 샘플러(파이프라인이 있으면 만들 때 만듦, 실패하면 빈 것 — 텍스처 기본으로 그림).
-        Sampler nearest_;
+        Sampler nearest;
         bool editing_ = false;
         uint32_t materialFailures = 0;
         SharedPtr<detail::StageScene2DPools> pools;

@@ -412,7 +412,7 @@ namespace yr {
     }
 
     bool StageSceneContext::registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model) {
-        editing_ = registry.editing();
+        editing = registry.editing();
         static const StageEnumName MOTION_NAMES[] = { { "STATIC", int64_t(SceneMotion::STATIC) }, { "DYNAMIC", int64_t(SceneMotion::DYNAMIC) },
                                                       { "SEMI", int64_t(SceneMotion::SEMI) } };
         const std::initializer_list<StageEnumName> motionNames{ MOTION_NAMES[0], MOTION_NAMES[1], MOTION_NAMES[2] };
@@ -629,7 +629,7 @@ namespace yr {
                     return true;
                 }
                 // 편집 표식(툴): mesh·model 이 다 빈 것은 편집 중간 상태 — 오류 없이 붙이고 씬에는 등록하지 않음(안 보임)
-                if (ctx.editing_ && !r.mesh && !r.shape) { return true; }
+                if (ctx.editing && !r.mesh && !r.shape) { return true; }
                 SceneGeometry g = r.item->getGeometry();
                 AABB3D meshBounds;
                 uint32_t indexCount = 0;

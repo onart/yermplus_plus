@@ -330,7 +330,7 @@ namespace yr {
         if (tlen == 0) { return Result::NO_TEXTURE; }
 
         TileSet s;
-        s.texturePath_ = String(tp, tlen);
+        s.texturePath = String(tp, tlen);
         const Json* tile = doc.find("tile");
         if (!tile || !tile->isArray() || tile->size() != 2 || !readUint(&tile->at(0), 65535, &s.pendTileW) || !readUint(&tile->at(1), 65535, &s.pendTileH) ||
             !s.pendTileW || !s.pendTileH) {
@@ -401,7 +401,7 @@ namespace yr {
     }
 
     void TileSet::dependencies(Array<AssetId>* out) const {
-        out->pushBack(AssetId{ AssetType::TEXTURE, texturePath_.clone() });
+        out->pushBack(AssetId{ AssetType::TEXTURE, texturePath.clone() });
     }
 
     TileSet::Result TileSet::attachTexture(const Texture* texture, uint32_t width, uint32_t height) {
@@ -547,12 +547,12 @@ namespace yr {
                 layer.setTiles(cells.data(), uint32_t(cells.size()));
             }
             // 타일셋 경로: 서로 다른 것마다 번호 하나.
-            uint32_t set = uint32_t(m.tileSetPaths_.size());
-            for (uint32_t i = 0; i < m.tileSetPaths_.size(); ++i) {
-                if (m.tileSetPaths_[i].size() == plen && std::memcmp(m.tileSetPaths_[i].data(), pp, plen) == 0) { set = i; break; }
+            uint32_t set = uint32_t(m.tileSetPaths.size());
+            for (uint32_t i = 0; i < m.tileSetPaths.size(); ++i) {
+                if (m.tileSetPaths[i].size() == plen && std::memcmp(m.tileSetPaths[i].data(), pp, plen) == 0) { set = i; break; }
             }
-            if (set == m.tileSetPaths_.size()) { m.tileSetPaths_.pushBack(String(pp, plen)); }
-            m.layerSet_.pushBack(set);
+            if (set == m.tileSetPaths.size()) { m.tileSetPaths.pushBack(String(pp, plen)); }
+            m.layerSet.pushBack(set);
             m.layers.pushBack(static_cast<TileLayer&&>(layer));
         }
         *out = static_cast<TileMap&&>(m);
@@ -560,14 +560,14 @@ namespace yr {
     }
 
     void TileMap::dependencies(Array<AssetId>* out) const {
-        for (const String& p : tileSetPaths_) { out->pushBack(AssetId{ AssetType::TILE_SET, p.clone() }); }
+        for (const String& p : tileSetPaths) { out->pushBack(AssetId{ AssetType::TILE_SET, p.clone() }); }
     }
 
     TileMap::Result TileMap::attachTileSets(const TileSet* const* sets, uint32_t n) {
-        if (n != tileSetPaths_.size() || (n && !sets)) { return Result::TILESET; }
+        if (n != tileSetPaths.size() || (n && !sets)) { return Result::TILESET; }
         for (uint32_t i = 0; i < n; ++i) { if (!sets[i]) { return Result::TILESET; } }
         for (size_t l = 0; l < layers.size(); ++l) {
-            const TileSet* s = sets[layerSet_[l]];
+            const TileSet* s = sets[layerSet[l]];
             const TileCell* c = layers[l].cells();
             const size_t cells = size_t(layers[l].width()) * layers[l].height();
             for (size_t i = 0; i < cells; ++i) { if (c[i].tile > s->tileCount()) { return Result::BAD_CELLS; } }

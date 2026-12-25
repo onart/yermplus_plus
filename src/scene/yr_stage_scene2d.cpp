@@ -301,7 +301,7 @@ namespace yr {
             o.magFilter = Filter::NEAREST;
             o.minFilter = Filter::NEAREST;
             o.mipFilter = Filter::NEAREST;
-            nearest_ = Graphics::createSampler(o);
+            nearest = Graphics::createSampler(o);
         }
     }
 
@@ -399,7 +399,7 @@ namespace yr {
         auto e = makeUnique<detail::StageMaterial2DEntry>();
         e->key = key;
         if (pipeline_) {
-            const Sampler* sampler = a->nearest && nearest_ ? &nearest_ : nullptr;
+            const Sampler* sampler = a->nearest && nearest ? &nearest : nullptr;
             // 종류마다 실제 머티리얼(만들기 전 setter 는 기억했다가 create 때 올림 — LIT 값은 만든 뒤에)
             const bool lit = a->mode == SpriteMode::LIT;
             if (kind == Material2DKind::SPRITE) {
@@ -688,7 +688,7 @@ namespace yr {
                 }
                 if (!ctx.pipeline_) { return true; }   // 렌더러를 만들지 않음(시험·GPU 없는 툴)
                 SpriteAnimRenderer& r = *x.renderer;
-                if (!r.setAnimation(x.animation, *ctx.pipeline_, a->mode, a->nearest && ctx.nearest_ ? &ctx.nearest_ : nullptr)) { return false; }
+                if (!r.setAnimation(x.animation, *ctx.pipeline_, a->mode, a->nearest && ctx.nearest ? &ctx.nearest : nullptr)) { return false; }
                 // 머티리얼 애셋 값을 시트마다의 머티리얼에 옮김(노드끼리 나누지 않음)
                 for (uint32_t i = 0; i < r.materialCountOf(); ++i) {
                     SpriteMaterial& m = *r.material(i);
@@ -1197,7 +1197,7 @@ namespace yr {
                 }
                 if (!ctx.pipeline_) { return true; }
                 TileMapRenderer& r = *x.renderer;
-                if (!r.setMap(x.map, *ctx.pipeline_, a->mode, a->nearest && ctx.nearest_ ? &ctx.nearest_ : nullptr)) { return false; }
+                if (!r.setMap(x.map, *ctx.pipeline_, a->mode, a->nearest && ctx.nearest ? &ctx.nearest : nullptr)) { return false; }
                 for (uint32_t l = 0; l < r.map.layerCount(); ++l) {
                     TileLayer& layer = r.map.layer(l);
                     layer.setSortPriority(int16_t(int32_t(layer.getSortPriority()) + x.draw.sortPriority));
