@@ -677,15 +677,15 @@ namespace yr::tool {
                         res["path"] = full.cStr();
                     }
                     if (base64) {
-                        static const char* T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                        static const char* base64Digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
                         String b;
                         b.reserve((png.size() + 2) / 3 * 4);
                         for (size_t k = 0; k < png.size(); k += 3) {
                             const uint32_t v = uint32_t(png[k]) << 16 | (k + 1 < png.size() ? uint32_t(png[k + 1]) << 8 : 0u) | (k + 2 < png.size() ? uint32_t(png[k + 2]) : 0u);
-                            b += T[(v >> 18) & 63];
-                            b += T[(v >> 12) & 63];
-                            b += k + 1 < png.size() ? T[(v >> 6) & 63] : '=';
-                            b += k + 2 < png.size() ? T[v & 63] : '=';
+                            b += base64Digits[(v >> 18) & 63];
+                            b += base64Digits[(v >> 12) & 63];
+                            b += k + 1 < png.size() ? base64Digits[(v >> 6) & 63] : '=';
+                            b += k + 2 < png.size() ? base64Digits[v & 63] : '=';
                         }
                         res["png"] = b.cStr();
                     }

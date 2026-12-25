@@ -24,10 +24,10 @@ namespace yr::tool {
         const String method = m["method"].asString();
         const Json params = m.contains("params") && m["params"].isObject() ? m["params"] : Json::object();
         // 판: 2026-07-28 은 요청마다 _meta 에(핸드셰이크 없음)
-        const char* VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+        const char* versionKey = "io.modelcontextprotocol/protocolVersion";
         bool stateless = false;
-        if (params.contains("_meta") && params["_meta"].isObject() && params["_meta"].contains(VERSION_KEY)) {
-            const Json& v = params["_meta"][VERSION_KEY];
+        if (params.contains("_meta") && params["_meta"].isObject() && params["_meta"].contains(versionKey)) {
+            const Json& v = params["_meta"][versionKey];
             if (!v.isString() || std::strcmp(v.asString(), STATELESS) != 0) {
                 if (notification) { return String(); }
                 return error(id, -32022, "unsupported protocol version", Json{ { "supported", Json::array({ STATELESS }) }, { "requested", v } });

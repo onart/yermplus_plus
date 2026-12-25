@@ -541,9 +541,9 @@ namespace yr::lw {
 
             /// 0 ~ w·h 상자 안 거리 변환(챔퍼 3-4). fg 면 0 에서 시작(src[i] == target), 상자 밖은 outside.
             void chamfer(uint32_t w, uint32_t h, uint8_t target, int32_t outside) {
-                const int32_t BIG = 1 << 28;
+                const int32_t farAway = 1 << 28;
                 dist.resize(size_t(w) * h);
-                for (size_t i = 0; i < dist.size(); ++i) { dist[i] = mask[i] == target ? 0 : BIG; }
+                for (size_t i = 0; i < dist.size(); ++i) { dist[i] = mask[i] == target ? 0 : farAway; }
                 const auto at = [&](int x, int y) -> int32_t { return (x < 0 || y < 0 || x >= int(w) || y >= int(h)) ? outside : dist[size_t(y) * w + size_t(x)]; };
                 for (int y = 0; y < int(h); ++y) for (int x = 0; x < int(w); ++x) {
                     int32_t d = dist[size_t(y) * w + size_t(x)];
