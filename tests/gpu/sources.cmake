@@ -95,6 +95,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiradius.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_uiwindow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_debugparam.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_inputgen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_textarea.cpp

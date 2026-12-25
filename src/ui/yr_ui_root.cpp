@@ -750,7 +750,7 @@ namespace yr::ui {
 
     void Root::draw(Element* e, DrawList* list) {
         if (e->drawSerial_ != drawSerial_) { return; }   // 이번 변환 셈에서 빠진 갈래
-        // 자기 그림: 배경 → 그림 → 테두리 → 내용 → 자식(층으로 올린 것은 빼고).
+        // 자기 그림: 배경 → 그림 → 테두리 → 내용 → 자식(층으로 올린 것은 빼고) → 겹침.
         const Rect& r = e->rect_;
         const float s = scale(), border = e->borderWidth_ * s;
         if (e->hasBackground_) {
@@ -781,12 +781,26 @@ namespace yr::ui {
         for (auto& c : e->children_) {
             if (!c->layered_) { draw(c.get(), list); }
         }
+        if (e->overlay_) { e->drawOverlay(list); }
     }
 
     // ---- 입력 ----
 
     Element* Root::hit(Element* e, vec2 pos) {
         if (e->drawSerial_ != drawSerial_ || e->hit_ == HitMode::NONE) { return nullptr; }
+        // 겹침은 자식 위에 그려지므로 먼저.
+        if (e->overlay_) {
+            Affine inv;
+            if (e->world_.inverse(&inv)) {
+                const vec2 l = inv.apply(pos.x, pos.y);
+                bool in = true;
+                if (e->hasClipState_) {
+                    const vec2 c = e->clipMap_.apply(l.x, l.y);
+                    in = c.x >= 0 && c.x < 1 && c.y >= 0 && c.y < 1;
+                }
+                if (in && e->hitOverlay(l)) { return e; }
+            }
+        }
         // 뒤의 자식이 위에 그려지므로 뒤에서부터, 갈래 안에서는 리프가 위.
         for (size_t i = e->children_.size(); i-- > 0;) {
             Element* c = e->children_[i].get();

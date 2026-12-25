@@ -51,8 +51,14 @@
 // scroll    세로 스크롤 목록. 자식(행)을 세로로 쌓고(layout 은 늘 column, gap 은 씀) 늘 자릅니다. 스크롤은 자식을 그리기 전용으로 옮겨 다시
 //           놓지 않습니다. 클립 밖의 행 갈래는 건너뜁니다(행은 자기 사각형 밖에 그리지 않는다고 봄). 휠(wheel-step), 끌기(누른 뒤
 //           drag-threshold 넘게 세로로 움직이면 그 포인터의 독점을 가져옴), 방향 이동(포커스가 안에 있으면 UP·DOWN 은 다음 행의 포커스
-//           후보로 옮기며 보이게 당김)으로 움직이고 CHANGE(위치). 내용·보기 크기는 마지막 update 의 놓기 기준입니다.
+//           후보로 옮기며 보이게 당김)으로 움직이고 CHANGE(위치). 내용·보기 크기는 마지막 update 의 놓기 기준입니다. 놓은 뒤 위치가
+//           끝을 넘으면(내용이 줄거나 보기가 커짐) 끝으로 맞춥니다(CHANGE 없음, 숨긴 동안은 그대로).
 //   scroll-y  위치(UI 단위, 기본 0).   wheel-step  눈금 하나(기본 40).   drag-threshold  기본 8.
+//   drag-pointer  끌기 스크롤을 받을 포인터: all(기본) / touch(터치만 — 마우스 끌기는 스크롤하지 않음, 포인터 번호로 가림).
+//   scrollbar  true(기본) 면 내용이 넘칠 때만 오른쪽 끝에 막대(엄지만, 자식 위에 겹침 — 배치는 그대로라 오른쪽 padding 이 막대보다 넓으면
+//           내용을 가리지 않음)를 보입니다. 엄지를 끌거나, 막대 자리의 빈 곳을 누르면 그리로 옮깁니다(마우스 왼 단추·터치, drag-pointer 와
+//           무관). 넘친 동안 막대 자리의 누름은 그 밑 자식이 아니라 막대가 받습니다. false 면 없음.
+//   scrollbar-color·scrollbar-width  textarea 와 같음(기본 "#FFFFFF60"·6).
 // dropdown  button 처럼 고른 항목의 글을 보이고, 누르면 펼칩니다: 자식으로 목록(panel, 클래스 dropdown-list, 세로 쌓기, 너비 fill)을
 //           만들고 그 안에 항목마다 button(클래스 dropdown-item, 고른 것은 selected 도, focusable, 너비 fill)을 둔 뒤 층(아래 막기)으로 올리고 고른
 //           항목에 포커스를 둡니다. 항목을 누르면 고르고(CHANGE, 번호) 닫고, 바깥을 누르거나 CANCEL 이면 닫습니다. 닫으면 포커스는 드롭다운.
@@ -337,6 +343,9 @@ namespace yr::ui {
 
     protected:
         void onPropertiesResolved() override;
+        void drawOverlay(DrawList* list) const override;
+        bool hitOverlay(vec2 local) const override;
+        void onArranged() override;
         bool onEvent(const Event& event) override;
 
     private:
@@ -346,6 +355,11 @@ namespace yr::ui {
         bool tracking_ = false, dragging_ = false, stealing_ = false;
         int64_t pointer_ = 0;
         float startY_ = 0, startScroll_ = 0;
+        bool touchOnly_ = false;   // drag-pointer="touch"
+        uint32_t scrollbarColor_ = 0x60FFFFFFu;
+        float scrollbarWidth_ = 6;
+        bool barDragging_ = false;
+        float barGrab_ = 0;        // 엄지 위쪽 끝에서 잡은 자리까지(픽셀)
     };
 
     class Dropdown : public Button {

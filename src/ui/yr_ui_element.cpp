@@ -126,6 +126,15 @@ namespace yr::ui {
         markDrawDirty();
     }
 
+    void Element::setOverlay(bool on) noexcept {
+        if (on == overlay_) { return; }
+        overlay_ = on;
+        markDrawDirty();
+    }
+
+    void Element::drawOverlay(DrawList*) const {}
+    bool Element::hitOverlay(vec2) const { return false; }
+
     Element* Element::addChild(StringView type, const Registry* registry) {
         if (!root_) { return nullptr; }
         const Registry& reg = registry ? *registry : *root_->registry_;

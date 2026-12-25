@@ -4,7 +4,7 @@
   <panel width="fill" height="fill" layout="row" align="start" hit="pass">
     <text id="overlay" class="overlay" width="fill" height="fill" hit="none" wrap="true"/>
     <panel id="panel" class="panel" width="340" height="fill" padding="6" layout="column" clip="true">
-      <scroll id="debug" width="fill" height="fill" gap="2" drag-threshold="100000"/>
+      <scroll id="debug" width="fill" height="fill" gap="2" drag-pointer="touch"/>
     </panel>
   </panel>
   <panel id="stick-base" class="stick-base" width="120" height="120" hit="none" opacity="0"/>

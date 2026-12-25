@@ -212,6 +212,13 @@ namespace yr::ui {
         /// 자기 내용(글자 등)을 그립니다. 루트가 배경·그림 뒤, 자식 앞에 부릅니다. list 의 add* 에 *this 를 넘기면 이 성분의 변환·클립·
         /// 투명도로 들어갑니다. 기본은 아무것도 하지 않습니다.
         virtual void drawContent(DrawList* list) const;
+        // ---- 자식 위의 겹침(spec-63 DW1 — 스크롤 막대). setOverlay(true) 인 성분만 부릅니다 ----
+        /// 자식들을 그린 뒤에 그립니다(쓰는 법은 drawContent 와 같음). 기본은 아무것도 하지 않습니다.
+        virtual void drawOverlay(DrawList* list) const;
+        /// 놓인 좌표 local 이 겹침 위인지. true 면 그 자리의 포인터는 자식보다 먼저 이 성분이 받습니다. 기본은 false.
+        virtual bool hitOverlay(vec2 local) const;
+        void setOverlay(bool on) noexcept;
+        bool overlay() const noexcept { return overlay_; }
         /// 이벤트를 받습니다(핸들러 뒤). true 면 부모로 올리지 않습니다(올라가는 이벤트만). 성분 종류(P5)가 씁니다. 기본은 false.
         virtual bool onEvent(const Event& event);
         /// 이 성분부터 올라가는 이벤트를 냅니다(CLICK·CHANGE 등, target 은 이 성분). 누가 먹으면 true. 루트에 들지 않았으면 false.
@@ -288,6 +295,7 @@ namespace yr::ui {
         /// 버리기로 함(이벤트 처리가 끝나면 루트가 버림).
         bool removing_ = false;
         bool cullChildren_ = false;
+        bool overlay_ = false;
         bool arrangeNotify_ = false;
         vec2 childOffset_{ 0, 0 };
         /// 루트의 층 스택에 올라 있음.

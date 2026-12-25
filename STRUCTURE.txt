@@ -1234,14 +1234,14 @@ node UI_CORE
   what  UI 루트·요소·사건·등록표·그리기 목록(측정·배치)
   needs UI_DOCUMENT MATH WINDOW TEXT_LAYOUT LOG FUNCTION ALGORITHM
   file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp
-  work  P ME
+  work  P ME DW
 
 node UI_COMPONENTS
   what  기본 성분(Panel·Text·Image·Button·Check·Slider·Progress·ScrollList·Dropdown·Option)
   needs UI_CORE UI_SYNTAX FONT STRING_TABLE ALGORITHM   # UI_SYNTAX: 헤더의 TextArea 가 SyntaxTable 을 씀
   file  src/ui/yr_ui_components.h src/ui/yr_ui_components.cpp src/ui/yr_ui_registry.cpp   # registry.cpp 는 성분 등록표
-  test  gpu/ui gpu/uiperf
-  work  P
+  test  gpu/ui gpu/uiperf gpu/uiwindow
+  work  P DW
 
 node DEBUG_PARAM_UI
   what  Debug Parameter UI 미러링(DebugParamView — 표 → 성분 트리, 고친 값은 바꾸기 줄로, spec-11 M3)

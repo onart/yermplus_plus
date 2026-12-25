@@ -984,6 +984,37 @@ namespace yr::ui {
             if (Values::parseFloat(v, &f) && f >= 0) { (n == "wheel-step" ? wheelStep_ : dragThreshold_) = f; }
             else { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
+        bool bar = true;
+        touchOnly_ = false;
+        scrollbarColor_ = 0x60FFFFFFu;
+        scrollbarWidth_ = 6;
+        for (const char* name : { "drag-pointer", "scrollbar", "scrollbar-color", "scrollbar-width" }) {
+            const StringView n = name;
+            const StringView v = property(n, &found);
+            if (!found) { continue; }
+            bool bad = false;
+            float f = 0, c[4];
+            if (n == "drag-pointer") {
+                if (v == "touch") { touchOnly_ = true; }
+                else if (v != "all") { bad = true; }
+            }
+            else if (n == "scrollbar") {
+                if (v == "false") { bar = false; }
+                else if (v != "true") { bad = true; }
+            }
+            else if (n == "scrollbar-width") {
+                if (Values::parseFloat(v, &f) && f >= 0) { scrollbarWidth_ = f; }
+                else { bad = true; }
+            }
+            else if (Values::parseColor(v, c)) {
+                scrollbarColor_ = 0;
+                for (int k = 0; k < 4; ++k) { scrollbarColor_ |= uint32_t(std::lround(c[k] * 255.0f)) << (8 * k); }
+            }
+            else { bad = true; }
+            if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
+        }
+        setOverlay(bar);
+        setArrangeNotify(true);
         const StringView v = property("scroll-y", &found);
         if (v != scrollText_) {
             scrollText_.assign(v.data(), v.size());
@@ -1019,10 +1050,46 @@ namespace yr::ui {
         setChildOffset(vec2{ 0, -scroll_ });
     }
 
+    void ScrollList::onArranged() {
+        const Root* r = root();
+        if (!r || !layout().visible) { return; }
+        const Edges& pd = layout().padding;
+        if (rect().height > (pd.top + pd.bottom) * r->scale() && scroll_ > maxScroll()) { setScroll(scroll_); }
+    }
+
+    void ScrollList::drawOverlay(DrawList* list) const {
+        const Root* r = root();
+        const float most = maxScroll();
+        if (!r || !(most > 0)) { return; }
+        const float s = r->scale();
+        const Rect& rc = rect();
+        const Edges& pd = layout().padding;
+        const float view = rc.height - (pd.top + pd.bottom) * s;
+        if (!(view > 0)) { return; }
+        // 엄지 높이 = 보기 × 보기 / 내용(막대 굵기의 두 배 이상, 보기 이하)
+        const float bar = yr::max(1.0f, std::round(scrollbarWidth_ * s));
+        const float th = yr::min(view, yr::max(bar * 2.0f, view * view / (view + most * s)));
+        Quad q;
+        q.rect = Rect{ rc.x + rc.width - bar, rc.y + pd.top * s + (view - th) * yr::min(scroll_ / most, 1.0f), bar, th };
+        q.color = scrollbarColor_;
+        list->add(*this, q);
+    }
+
+    bool ScrollList::hitOverlay(vec2 local) const {
+        const Root* r = root();
+        if (!r || !enabled()) { return false; }
+        const float s = r->scale();
+        const Rect& rc = rect();
+        const Edges& pd = layout().padding;
+        const float bar = yr::max(1.0f, std::round(scrollbarWidth_ * s));
+        return local.x >= rc.x + rc.width - bar && local.x < rc.x + rc.width && local.y >= rc.y + pd.top * s
+            && local.y < rc.y + rc.height - pd.bottom * s && maxScroll() > 0;
+    }
+
     bool ScrollList::onEvent(const Event& event) {
         if (event.type == EventType::POINTER_CANCEL) {
             // 스스로 빼앗을 때 올라오는 것은 무시(그 아래 행이 받은 것)
-            if (event.pointer == pointer_ && !stealing_) { tracking_ = dragging_ = false; }
+            if (event.pointer == pointer_ && !stealing_) { tracking_ = dragging_ = barDragging_ = false; }
             return false;
         }
         if (!enabled()) { return false; }
@@ -1033,7 +1100,33 @@ namespace yr::ui {
             setScroll(scroll_ - event.delta.y * wheelStep_);
             eaten = scroll_ != old;   // 끝이면 바깥 스크롤이 받게
         }
+        else if (barDragging_ || (event.type == EventType::POINTER_DOWN && event.target == this && event.pointer >= -1 && overlay() && hitOverlay(event.local))) {
+            // 막대: 엄지 위면 잡고, 아니면 그 자리로 엄지 가운데를 옮김. 끄는 동안 다른 포인터·방향 이동은 받지 않음.
+            if (!barDragging_) {
+                barDragging_ = true;
+                tracking_ = dragging_ = false;
+                pointer_ = event.pointer;
+                barGrab_ = -1;
+            }
+            else if (event.pointer != pointer_ || (event.type != EventType::POINTER_MOVE && event.type != EventType::POINTER_UP)) { return false; }
+            if (event.type == EventType::POINTER_UP) { barDragging_ = false; }
+            const float s = r ? r->scale() : 0.0f, most = maxScroll();
+            const Rect& rc = rect();
+            const Edges& pd = layout().padding;
+            const float view = rc.height - (pd.top + pd.bottom) * s;
+            if (!(s > 0) || !(most > 0) || !(view > 0)) { return true; }   // 끄는 사이 내용이 줄어 넘치지 않음
+            const float bar = yr::max(1.0f, std::round(scrollbarWidth_ * s));
+            const float th = yr::min(view, yr::max(bar * 2.0f, view * view / (view + most * s)));
+            const float top = rc.y + pd.top * s;
+            if (barGrab_ < 0) {
+                const float ty = top + (view - th) * yr::min(scroll_ / most, 1.0f);
+                barGrab_ = event.local.y >= ty && event.local.y < ty + th ? event.local.y - ty : th * 0.5f;
+            }
+            if (view > th) { setScroll((event.local.y - barGrab_ - top) / (view - th) * most); }
+            eaten = true;
+        }
         else if (event.type == EventType::POINTER_DOWN) {
+            if (touchOnly_ && event.pointer < 0) { return false; }
             tracking_ = true;
             dragging_ = false;
             pointer_ = event.pointer;
