@@ -7,6 +7,8 @@
 //          웹: window 에 KeyboardEvent dispatchEvent). 그 tick 의 원인 INPUT·지연 ≤ 50 ms. linux 는 건너뜀(skip=OS_INPUT).
 //   ENGINE injectInput(KEY_DOWN·UP) → 다음 tick 원인 ENGINE. 이어 injectClipboard + requestClipboardText → 2 tick 안에 콜백(같은 글).
 //   HOLD   FrameHold 를 500 ms 쥠 → 그동안 tick 10~45(표시가 없으니 1/60 초씩 쉼 — 헛돌지 않음), 모두 원인 HOLD.
+//   KEYBOARD (android 만) 소프트 키보드를 띄우고 올라온 채로 스스로 닫음 → 액티비티가 파괴된 뒤 키보드 연결이 닫힐 때 크래시가 없어야 함
+//          (앱 요청 E38 — 결과 파일을 남긴 뒤의 일이라 adb logcat -b crash 로 봄). 화면이 잠겨 안 올라오면 1.5 초 뒤 넘어감(shown=0).
 // 단계마다 한도 3 초(지킴이 — 다른 스레드·웹 타이머가 Context::wake). 수치는 "[waitloop] ..." 줄로 냅니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
@@ -58,6 +60,7 @@ namespace yr {
         constexpr uint32_t TIMER_CALLS = 10;
         constexpr Duration INPUT_DELAY = Duration::ms(300);
         constexpr Duration HOLD_LEN = Duration::ms(500);
+        constexpr Duration KEYBOARD_LIMIT = Duration::ms(1500);
         constexpr uint32_t HOLD_MAX_TICKS = 45;   // 500 ms / (1/60 초) = 30 에 여유
 
         /// 프로세스 CPU 시간(사용자 + 커널). 모르면 -1.
@@ -77,7 +80,7 @@ namespace yr {
 #endif
         }
 
-        enum class Phase : uint8_t { START, SLEEP, TIMER, INPUT, ENGINE_INJECT, ENGINE_CLIPBOARD, HOLD, DONE };
+        enum class Phase : uint8_t { START, SLEEP, TIMER, INPUT, ENGINE_INJECT, ENGINE_CLIPBOARD, HOLD, KEYBOARD, DONE };
 
         class WaitLoopBlock;
 
@@ -264,6 +267,23 @@ namespace yr {
                         // 이 블록은 화면에 표시하지 않음 → 홀드 중에도 1/60 초씩 쉬어야 함(웹은 rAF). 넘으면 헛돎.
                         check(phaseTicks <= HOLD_MAX_TICKS, "hold: ticks > 45 in 500 ms (busy spin without present)");
                         check(holdNoReason == 0, "hold: tick without HOLD");
+#if defined(YR_PLATFORM_ANDROID)
+                        phase = Phase::KEYBOARD;
+                        phaseStart = now;
+                        phaseTicks = 0;
+                        hold = makeUnique<FrameHold>();
+                        guard(now);
+                        Window::getMainWindow().showSoftKeyboard();
+#else
+                        YR_LOG("[waitloop] %s\n", ok ? "PASS" : "FAIL");
+                        finish();
+#endif
+                        return;
+                    }
+                    case Phase::KEYBOARD: {
+                        const int height = Window::getMainWindow().getSoftKeyboardHeight();
+                        if(height <= 0 && now - phaseStart < KEYBOARD_LIMIT) return;
+                        YR_LOG("[waitloop] keyboard: shown=%d height=%d ms=%.1f\n", height > 0 ? 1 : 0, height, ms(now - phaseStart));
                         YR_LOG("[waitloop] %s\n", ok ? "PASS" : "FAIL");
                         finish();
                         return;

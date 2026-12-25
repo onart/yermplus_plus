@@ -6,9 +6,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.view.View;
 import android.webkit.MimeTypeMap;
 
+import androidx.core.view.WindowInsetsCompat;
+
 import com.google.androidgamesdk.GameActivity;
+import com.google.androidgamesdk.gametextinput.State;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -34,6 +38,29 @@ public class MainActivity extends GameActivity {
     private String yrFileName = "";
     /// 저장할 바이트(고르기가 끝날 때까지 들고 있음).
     private byte[] yrSaveData;
+
+    // 파괴된 뒤의 부름을 막음(앱 요청 E38). GameActivity 3.0.5 는 onDestroy 에서 네이티브 객체를 지우고도 그 주소를 그대로 쥡니다. 창은 그 뒤에
+    // 떼어지고, 그때 소프트 키보드의 입력 연결이 닫히며(closeConnection → finishComposingText) stateChanged 를 불러 지운 객체를 건드립니다.
+    // 창·표면 쪽 콜백은 GameActivity 가 mDestroyed 를 보지만 아래 넷은 안 봅니다. 라이브러리를 올리면 아직 필요한지 다시 보십시오.
+    @Override
+    public void stateChanged(State newState, boolean dismissed) {
+        if (!mDestroyed) super.stateChanged(newState, dismissed);
+    }
+
+    @Override
+    public void onEditorAction(int action) {
+        if (!mDestroyed) super.onEditorAction(action);
+    }
+
+    @Override
+    public void onSoftwareKeyboardVisibilityChanged(boolean visible) {
+        if (!mDestroyed) super.onSoftwareKeyboardVisibilityChanged(visible);
+    }
+
+    @Override
+    public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
+        return mDestroyed ? insets : super.onApplyWindowInsets(v, insets);
+    }
 
     /// 네이티브 대기 루프(spec-49 EL)를 깨움 — 고르기가 끝나 다음 pollEvents 가 결과를 꺼내 가게(src/platform/yr_gui_mobile.cpp).
     private static native void yrWake();
