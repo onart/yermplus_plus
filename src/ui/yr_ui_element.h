@@ -232,8 +232,9 @@ namespace yr::ui {
         // ---- 자식 위의 겹침(spec-63 DW1 — 스크롤 막대). setOverlay(true) 인 성분만 부릅니다 ----
         /// 자식들을 그린 뒤에 그립니다(쓰는 법은 drawContent 와 같음). 기본은 아무것도 하지 않습니다.
         virtual void drawOverlay(DrawList* list) const;
-        /// 놓인 좌표 local 이 겹침 위인지. true 면 그 자리의 포인터는 자식보다 먼저 이 성분이 받습니다. 기본은 false.
-        virtual bool hitOverlay(vec2 local) const;
+        /// 놓인 좌표 local 이 겹침 위인지(pointer 는 Event::pointer 와 같음 — 마우스·터치를 가름, 휠은 -1). true 면 그 자리의 포인터는
+        /// 자식보다 먼저 이 성분이 받습니다. 기본은 false.
+        virtual bool hitOverlay(vec2 local, int64_t pointer) const;
         void setOverlay(bool on) noexcept;
         bool overlay() const noexcept { return overlay_; }
         /// 이벤트를 받습니다(핸들러 뒤). true 면 부모로 올리지 않습니다(올라가는 이벤트만). 성분 종류(P5)가 씁니다. 기본은 false.
@@ -269,6 +270,12 @@ namespace yr::ui {
         void setFloating(bool on) noexcept;
         /// 창인 형제들 가운데 맨 앞으로(그리기·적중만, 다시 놓지 않음). 창이 아니면 아무것도 안 함.
         void raise() noexcept;
+        /// true 면 except 를 뺀 자식을 모두 visible="false" 로 풉니다(자식의 속성은 그대로 — 끄면 되돌아옴). 자식을 다시 풀지는 않으므로
+        /// onPropertiesResolved 안이나, 이 성분을 다시 풀기 전에 부르십시오.
+        void setChildrenHidden(bool hidden, const Element* except) noexcept {
+            childrenHidden_ = hidden;
+            shownChild_ = except;
+        }
 
     private:
         struct Property {
@@ -324,6 +331,9 @@ namespace yr::ui {
         SizeLimit limit_[2];
         bool limited_ = false;
         bool floating_ = false;
+        /// 자식을 숨김(setChildrenHidden)과 그때도 보이는 자식(견주기만 함).
+        bool childrenHidden_ = false;
+        const Element* shownChild_ = nullptr;
         /// 자식 가운데 앞으로 가져온 창이 있음(변환 셈이 paintOrder_ 를 채움).
         bool reordered_ = false;
         /// 마지막으로 앞으로 가져온 번호(Root::raiseSerial_, 0 이면 없음).

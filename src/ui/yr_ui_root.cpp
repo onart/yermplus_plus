@@ -414,6 +414,7 @@ namespace yr::ui {
                 continue;
             }
             e->layout_ = L;
+            if (e->parent_ && e->parent_->childrenHidden_ && e->parent_->shownChild_ != e) { e->layout_.visible = false; }
             e->limited_ = L.limited;
             e->limit_[0] = L.widthLimit;
             e->limit_[1] = L.heightLimit;
@@ -924,7 +925,7 @@ namespace yr::ui {
 
     // ---- 입력 ----
 
-    Element* Root::hit(Element* e, vec2 pos) {
+    Element* Root::hit(Element* e, vec2 pos, int64_t pointer) {
         if (e->drawSerial_ != drawSerial_ || e->hit_ == HitMode::NONE) { return nullptr; }
         // 겹침은 자식 위에 그려지므로 먼저.
         if (e->overlay_) {
@@ -936,7 +937,7 @@ namespace yr::ui {
                     const vec2 c = e->clipMap_.apply(l.x, l.y);
                     in = c.x >= 0 && c.x < 1 && c.y >= 0 && c.y < 1;
                 }
-                if (in && e->hitOverlay(l)) { return e; }
+                if (in && e->hitOverlay(l, pointer)) { return e; }
             }
         }
         // 뒤의 자식이 위에 그려지므로 뒤에서부터, 갈래 안에서는 리프가 위.
@@ -944,7 +945,7 @@ namespace yr::ui {
         for (size_t i = e->children_.size(); i-- > 0;) {
             Element* c = reordered ? e->paintOrder_[i] : e->children_[i].get();
             if (c->layered_) { continue; }
-            if (Element* h = hit(c, pos)) { return h; }
+            if (Element* h = hit(c, pos, pointer)) { return h; }
         }
         if (e->hit_ != HitMode::SELF) { return nullptr; }
         Affine inv;
@@ -959,18 +960,18 @@ namespace yr::ui {
         return e;
     }
 
-    Element* Root::hitTest(vec2 pos, Element** blocking) {
+    Element* Root::hitTest(vec2 pos, int64_t pointer, Element** blocking) {
         *blocking = nullptr;
         placeIfDirty();
         for (size_t i = layers_.size(); i-- > 0;) {
             Element* l = layers_[i].element;
-            if (Element* h = hit(l, pos)) { return h; }
+            if (Element* h = hit(l, pos, pointer)) { return h; }
             if (layers_[i].blockBelow && l->drawSerial_ == drawSerial_) {
                 *blocking = l;
                 return nullptr;
             }
         }
-        return top_ ? hit(top_.get(), pos) : nullptr;
+        return top_ ? hit(top_.get(), pos, pointer) : nullptr;
     }
 
     bool Root::dispatch(Element* target, Event ev) {
@@ -1042,7 +1043,7 @@ namespace yr::ui {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerDown: called inside an event"); return false; }
         InputScope scope(this);
         Element* blocking;
-        Element* h = hitTest(pos, &blocking);
+        Element* h = hitTest(pos, pointer, &blocking);
         PointerState* st = pointerState(pointer, h != nullptr);
         if (st) { hover(st, h, pos); }
         Event ev;
@@ -1072,7 +1073,7 @@ namespace yr::ui {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerMove: called inside an event"); return false; }
         InputScope scope(this);
         Element* blocking;
-        Element* h = hitTest(pos, &blocking);
+        Element* h = hitTest(pos, pointer, &blocking);
         PointerState* st = pointerState(pointer, h != nullptr);
         if (st) { hover(st, h, pos); }
         Event ev;
@@ -1096,7 +1097,7 @@ namespace yr::ui {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerUp: called inside an event"); return false; }
         InputScope scope(this);
         Element* blocking;
-        Element* h = hitTest(pos, &blocking);
+        Element* h = hitTest(pos, pointer, &blocking);
         PointerState* st = pointerState(pointer, h != nullptr);
         if (st) { hover(st, h, pos); }
         Event ev;
@@ -1114,7 +1115,7 @@ namespace yr::ui {
                 const String payload = std::move(dragPayload_);
                 dragSource_ = nullptr;
                 dragPayload_.clear();
-                Element* dropAt = hitTest(pos, &blocking);
+                Element* dropAt = hitTest(pos, pointer, &blocking);
                 if (dropAt) {
                     Event d;
                     d.type = EventType::DROP;
@@ -1173,7 +1174,7 @@ namespace yr::ui {
         if (dispatching_) { YR_DEBUG_ALERT("Root::wheel: called inside an event"); return false; }
         InputScope scope(this);
         Element* blocking;
-        Element* h = hitTest(pos, &blocking);
+        Element* h = hitTest(pos, -1, &blocking);
         if (!h) { return blocking != nullptr; }
         Event ev;
         ev.type = EventType::WHEEL;

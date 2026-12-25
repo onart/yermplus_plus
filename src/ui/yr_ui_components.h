@@ -120,13 +120,21 @@
 //           맨 앞으로 옵니다(창 아닌 형제와의 앞뒤는 트리 순서 그대로). 자식은 늘 세로로 쌓이고, 넘치면 스크롤되는 몸은 자식으로
 //           scroll(width·height fill)을 둡니다. 창 위의 누름·움직임·뗌·휠은 창 밖(바깥 성분)으로 올라가지 않습니다.
 //   title     제목 글("@키" 풂). 있으면 맨 앞 자식으로 제목 줄(panel, 클래스 window-bar, 가로 쌓기, 너비 fill)과 그 안의 글(text, 클래스
-//             window-title)을 스스로 만듭니다(마크업으로 만든 것은 첫 update 뒤 한 번 더 놓임). 없으면 제목 줄이 없고 끌어 옮길 수 없습니다.
+//             window-title)과 단추(button, 클래스 window-collapse·window-close)를 스스로 만듭니다(마크업으로 만든 것은 첫 update 뒤 한 번 더
+//             놓임). 없으면 제목 줄이 없어 끌어 옮기기·접기·닫기를 할 수 없습니다.
 //   movable   false 면 끌어 옮기지 못함(기본 true).
+//   resizable false 면 끌어 크기를 바꾸지 못함(기본 true). 손잡이는 창 안쪽 가장자리로 자식보다 먼저 눌립니다. 끄는 축의 크기만 정하고(다른 축은
+//             배치대로) 끄는 동안 창에 클래스 resizing. 창은 한계(min-*·max-*)와 부모 안에서, 제목 줄 높이(너비는 터치 손잡이 둘)까지만 줄어듭니다.
+//             부모가 좁아 줄어들어도 정한 크기는 기억합니다. 커서는 손잡이 방향(cursorAt).
+//   resize-width  네 변의 손잡이 폭(기본 6, UI 단위).   resize-width-touch  모서리의 길이(기본 16) — 마우스는 변 손잡이의 끝 이만큼이 모서리이고,
+//             터치는 이 크기의 정사각형이 모서리입니다(제목 줄이 있으면 아래 둘만 — 단추·옮기기를 가리지 않게).
+//   collapsible  접기 단추("-", 접히면 "+". 기본 true). 접히면 제목 줄만 남고(다른 자식은 숨김, 높이는 내용대로) 창에 클래스 collapsed.
+//   closable  닫기 단추("x", 기본 false). 창은 CLOSE 만 냅니다.
 //   크기는 다른 성분과 같은 속성(width·height·min-*·max-*)이고, 부모의 내용 상자를 넘으면 그만큼 줄입니다(최소 크기까지). 처음 자리는
 //   배치(anchor·margin)대로, 옮긴 뒤에는 옮긴 자리(부모 내용 상자 기준)입니다. 어느 쪽이든 부모 밖으로 나가면 안으로 밀고, 부모가 다시
 //   넓어지면 그 자리로 돌아갑니다. 옮기기는 offset 으로만 하므로(다시 놓지 않음) rect() 는 옮기기 전의 것이고, offset 속성·setOffset 은
 //   창이 덮어씁니다.
-//   끄는 동안 제목 줄에 클래스 dragging, 끌어서 자리가 바뀌었으면 끝날 때 CHANGE(value 없음 — position 으로 읽음).
+//   끄는 동안 제목 줄에 클래스 dragging. 끌어서 자리나 크기가 바뀌었으면 끝날 때, 단추로 접거나 펴면 그때 CHANGE(value 없음 — state 로 읽음).
 // tree      트리 보기(ui::TreeView). 항목은 코드로(addItem). 보이는 행만 그리고, 글은 text 처럼 font·font-size·font-mode·text-color 를 씁니다
 //           (한 줄, 세로 가운데). 자기 그림이라 스스로 자르지 않으므로 스크롤은 행 단위로 맞추고 상자를 넘는 행은 그리지 않습니다.
 //   row-height  행 높이(기본 20).   indent  깊이마다 들임(기본 16, 펼침 화살표도 이 폭).
@@ -355,7 +363,7 @@ namespace yr::ui {
     protected:
         void onPropertiesResolved() override;
         void drawOverlay(DrawList* list) const override;
-        bool hitOverlay(vec2 local) const override;
+        bool hitOverlay(vec2 local, int64_t pointer) const override;
         void onArranged() override;
         bool onEvent(const Event& event) override;
 
@@ -682,6 +690,16 @@ namespace yr::ui {
         size_t dragPage_ = 0;
     };
 
+    /// 떠 있는 창의 상태(UI 단위라 배율이 달라도 됨). 저장은 응용이 합니다. 기본값은 "배치대로".
+    struct WindowState {
+        /// placed 면 자리(부모 내용 상자 기준).
+        bool placed = false;
+        vec2 position{ 0, 0 };
+        /// 정한 크기. 0 인 축은 배치대로.
+        vec2 size{ 0, 0 };
+        bool collapsed = false;
+    };
+
     class FloatingWindow : public Element {
     public:
         /// 지금 자리: 부모 내용 상자의 왼쪽 위부터 창의 왼쪽 위까지(UI 단위, 마지막 update 기준).
@@ -690,6 +708,14 @@ namespace yr::ui {
         void setPosition(vec2 p);
         /// 창인 형제들 가운데 맨 앞으로.
         void bringToFront() { raise(); }
+        /// 기억한 상태(부모가 좁아 밀리거나 줄어든 것은 넣지 않음).
+        WindowState state() const;
+        /// 상태를 넣습니다(CHANGE 없음). 크기·접힘은 다음 update 에 보입니다.
+        void setState(const WindowState& state);
+        bool collapsed() const noexcept { return collapsed_; }
+        /// 접거나 폅니다(CHANGE 없음). 제목 줄이 없는 동안은 접히지 않은 것처럼 보입니다.
+        void setCollapsed(bool collapsed);
+        CursorShape cursorAt(vec2 pos) const override;
 
     protected:
         void onPropertiesResolved() override;
@@ -700,7 +726,17 @@ namespace yr::ui {
     private:
         /// 기억한 자리(없으면 배치한 자리)를 부모 안으로 자르고 픽셀에 맞춰 offset 으로 옮깁니다.
         void settle();
+        bool hitOverlay(vec2 local, int64_t pointer) const override { return resizeZone(local, pointer) != 0; }
+        /// 놓인 좌표 local 의 크기 손잡이: 왼 1·위 2·오른 4·아래 8 의 합, 아니면 0.
+        uint32_t resizeZone(vec2 local, int64_t pointer) const;
         Element* bar_ = nullptr;
+        /// 제목 줄의 단추(bar_ 가 있을 때).
+        Element *collapseButton_ = nullptr, *closeButton_ = nullptr;
+        bool resizable_ = true, collapsible_ = true, closable_ = false;
+        bool collapsed_ = false;
+        float resizeWidth_ = 6, resizeWidthTouch_ = 16;
+        /// 정한 크기(UI 단위, 0 인 축은 배치대로).
+        float size_[2] = { 0, 0 };
         bool titled_ = false, movable_ = true;
         /// 사용자·코드가 정한 자리.
         bool placed_ = false;
@@ -712,6 +748,9 @@ namespace yr::ui {
         int64_t pointer_ = 0;
         /// 누른 자리(부모의 놓인 좌표, 픽셀)와 그때의 자리(UI 단위).
         vec2 grabAt_{ 0, 0 }, grabPos_{ 0, 0 };
+        // ---- 크기 조절(옮기기와 pointer_·moved_·grab* 를 함께 씀) ----
+        uint32_t zone_ = 0;
+        vec2 grabSize_{ 0, 0 };
     };
 
     class ContextMenu : public Element {

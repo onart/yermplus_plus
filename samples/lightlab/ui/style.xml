@@ -1,6 +1,10 @@
 <style>
   <rule select=".overlay" text-color="#f0f0f0" padding="8"/>
   <rule select=".panel" background="#1b1d22e0" text-color="#d8dadf"/>
+  <rule select=".window-bar" padding="2 0 6 0"/>
+  <rule select=".window-bar.dragging" background="#30343c"/>
+  <rule select=".window-title" padding="2 4"/>
+  <rule select=".window-collapse" background="#30343c" padding="2 12"/>
   <rule select=".dp-group-header" background="#30343c" padding="2 4"/>
   <rule select=".dp-row" height="20"/>
   <rule select=".dp-label" width="150"/>

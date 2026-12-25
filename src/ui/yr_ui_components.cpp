@@ -1075,7 +1075,7 @@ namespace yr::ui {
         list->add(*this, q);
     }
 
-    bool ScrollList::hitOverlay(vec2 local) const {
+    bool ScrollList::hitOverlay(vec2 local, int64_t) const {
         const Root* r = root();
         if (!r || !enabled()) { return false; }
         const float s = r->scale();
@@ -1100,7 +1100,7 @@ namespace yr::ui {
             setScroll(scroll_ - event.delta.y * wheelStep_);
             eaten = scroll_ != old;   // 끝이면 바깥 스크롤이 받게
         }
-        else if (barDragging_ || (event.type == EventType::POINTER_DOWN && event.target == this && event.pointer >= -1 && overlay() && hitOverlay(event.local))) {
+        else if (barDragging_ || (event.type == EventType::POINTER_DOWN && event.target == this && event.pointer >= -1 && overlay() && hitOverlay(event.local, event.pointer))) {
             // 막대: 엄지 위면 잡고, 아니면 그 자리로 엄지 가운데를 옮김. 끄는 동안 다른 포인터·방향 이동은 받지 않음.
             if (!barDragging_) {
                 barDragging_ = true;
@@ -4074,11 +4074,98 @@ namespace yr::ui {
         setOffset(shift_);
         bool found = false;
         property("title", &titled_);
-        movable_ = true;
-        const StringView v = property("movable", &found);
-        if (found) {
-            if (v == "false") { movable_ = false; }
-            else if (v != "true") { LOGWITH("ui: bad value", type(), id(), "movable", v); }
+        movable_ = resizable_ = collapsible_ = true;
+        closable_ = false;
+        struct { const char* name; bool* value; } const flags[4] = {
+            { "movable", &movable_ }, { "resizable", &resizable_ }, { "collapsible", &collapsible_ }, { "closable", &closable_ } };
+        for (const auto& f : flags) {
+            const StringView v = property(f.name, &found);
+            if (!found) { continue; }
+            if (v == "true") { *f.value = true; }
+            else if (v == "false") { *f.value = false; }
+            else { LOGWITH("ui: bad value", type(), id(), f.name, v); }
+        }
+        resizeWidth_ = 6;
+        resizeWidthTouch_ = 16;
+        struct { const char* name; float* value; } const widths[2] = { { "resize-width", &resizeWidth_ }, { "resize-width-touch", &resizeWidthTouch_ } };
+        for (const auto& w : widths) {
+            const StringView v = property(w.name, &found);
+            if (!found) { continue; }
+            float width = 0;
+            if (Values::parseFloat(v, &width) && width >= 0) { *w.value = width; }
+            else { LOGWITH("ui: bad value", type(), id(), w.name, v); }
+        }
+        setOverlay(resizable_);
+        Layout& L = resolvedLayout();
+        if (size_[0] > 0) { L.width = SizeSpec{ SizeMode::FIXED, size_[0] }; }
+        if (size_[1] > 0) { L.height = SizeSpec{ SizeMode::FIXED, size_[1] }; }
+        const bool folded = collapsed_ && titled_;
+        if (folded) { L.height = SizeSpec{}; }
+        setChildrenHidden(folded, bar_);
+    }
+
+    WindowState FloatingWindow::state() const {
+        WindowState s;
+        s.placed = placed_;
+        s.position = pos_;
+        s.size = vec2{ size_[0], size_[1] };
+        s.collapsed = collapsed_;
+        return s;
+    }
+
+    void FloatingWindow::setState(const WindowState& state) {
+        if (!std::isfinite(state.position.x) || !std::isfinite(state.position.y) || !std::isfinite(state.size.x) || !std::isfinite(state.size.y)) {
+            YR_DEBUG_ALERT("FloatingWindow::setState: not finite");
+            return;
+        }
+        placed_ = state.placed;
+        pos_ = state.position;
+        size_[0] = yr::max(0.0f, state.size.x);
+        size_[1] = yr::max(0.0f, state.size.y);
+        setCollapsed(state.collapsed);
+        // 정한 크기를 없애면 속성의 크기로 돌아가야 하므로 다시 풂
+        addClass("resizing");
+        removeClass("resizing");
+        settle();
+    }
+
+    void FloatingWindow::setCollapsed(bool collapsed) {
+        if (collapsed_ == collapsed) { return; }
+        collapsed_ = collapsed;
+        if (collapseButton_) { collapseButton_->setProperty("text", collapsed ? "+" : "-"); }
+        if (collapsed) { addClass("collapsed"); }
+        else { removeClass("collapsed"); }
+    }
+
+    uint32_t FloatingWindow::resizeZone(vec2 local, int64_t pointer) const {
+        const Root* r = root();
+        if (!resizable_ || !enabled() || !r || !(r->scale() > 0)) { return 0; }
+        const float s = r->scale();
+        const Rect& rc = rect();
+        // 왼·위·오른·아래 변까지(UI 단위)
+        const float d[4] = { (local.x - rc.x) / s, (local.y - rc.y) / s, (rc.x + rc.width - local.x) / s, (rc.y + rc.height - local.y) / s };
+        if (d[0] < 0 || d[1] < 0 || d[2] <= 0 || d[3] <= 0) { return 0; }
+        const bool folded = collapsed_ && titled_;   // 접힌 동안은 너비만
+        const uint32_t nearX = d[2] < resizeWidthTouch_ ? 4u : d[0] < resizeWidthTouch_ ? 1u : 0u;
+        const uint32_t nearY = folded ? 0u : d[3] < resizeWidthTouch_ ? 8u : d[1] < resizeWidthTouch_ ? 2u : 0u;
+        if (pointer >= 0 && nearX && (nearY == 8 || (nearY == 2 && !titled_))) { return nearX | nearY; }
+        const uint32_t edgeX = d[2] < resizeWidth_ ? 4u : d[0] < resizeWidth_ ? 1u : 0u;
+        const uint32_t edgeY = folded ? 0u : d[3] < resizeWidth_ ? 8u : d[1] < resizeWidth_ ? 2u : 0u;
+        if (edgeX && edgeY) { return edgeX | edgeY; }
+        if (edgeX) { return edgeX | nearY; }
+        if (edgeY) { return edgeY | nearX; }
+        return 0;
+    }
+
+    CursorShape FloatingWindow::cursorAt(vec2 pos) const {
+        vec2 l;
+        const uint32_t zone = zone_ ? zone_ : toLocal(pos, &l) ? resizeZone(l, -1) : 0;
+        switch (zone) {
+            case 1: case 4: return CursorShape::RESIZE_EW;
+            case 2: case 8: return CursorShape::RESIZE_NS;
+            case 1 | 2: case 4 | 8: return CursorShape::RESIZE_NWSE;
+            case 1 | 8: case 4 | 2: return CursorShape::RESIZE_NESW;
+            default: return Element::cursorAt(pos);
         }
     }
 
@@ -4123,13 +4210,17 @@ namespace yr::ui {
         // 제목 줄이 버려졌으면 잊음(다음 놓기에 다시 만듦)
         bool alive = false;
         for (size_t i = 0; i < childCount() && !alive; ++i) { alive = child(i) == bar_; }
-        if (!alive) { bar_ = nullptr; }
+        if (!alive) {
+            bar_ = collapseButton_ = closeButton_ = nullptr;
+            setChildrenHidden(collapsed_ && titled_, nullptr);
+        }
     }
 
     void FloatingWindow::onArranged() {
         if (titled_ && !bar_) {
             bar_ = addChild("panel");
             if (bar_) {
+                setChildrenHidden(collapsed_, bar_);   // 아래에서 다시 풀릴 때 보이게
                 bar_->addClass("window-bar");
                 bar_->setProperty("layout", "row");
                 bar_->setProperty("width", "fill");
@@ -4139,6 +4230,16 @@ namespace yr::ui {
                     t->setProperty("width", "fill");
                     t->setProperty("hit", "none");   // 누름은 제목 줄이 받음
                 }
+                collapseButton_ = bar_->addChild("button");
+                if (collapseButton_) {
+                    collapseButton_->addClass("window-collapse");
+                    collapseButton_->setProperty("text", collapsed_ ? "+" : "-");
+                }
+                closeButton_ = bar_->addChild("button");
+                if (closeButton_) {
+                    closeButton_->addClass("window-close");
+                    closeButton_->setProperty("text", "x");
+                }
             }
         }
         if (bar_) {
@@ -4147,13 +4248,87 @@ namespace yr::ui {
             const StringView title = property("title", &found);
             Element* t = bar_->childCount() ? bar_->child(0) : nullptr;
             if (found && t && (t->property("text", &had) != title || !had)) { t->setProperty("text", title); }
+            if (collapseButton_ && collapseButton_->layout().visible != collapsible_) { collapseButton_->setProperty("visible", collapsible_ ? "true" : "false"); }
+            if (closeButton_ && closeButton_->layout().visible != closable_) { closeButton_->setProperty("visible", closable_ ? "true" : "false"); }
         }
         settle();
     }
 
     bool FloatingWindow::onEvent(const Event& event) {
         const bool pointer = event.type == EventType::POINTER_DOWN || event.type == EventType::POINTER_MOVE || event.type == EventType::POINTER_UP;
-        if (event.type == EventType::POINTER_DOWN && !dragging_ && movable_ && enabled() && bar_ && event.target == bar_ && event.pointer >= -1) {
+        if (event.type == EventType::CLICK && event.target && (event.target == collapseButton_ || event.target == closeButton_)) {
+            Event ev;
+            ev.type = event.target == closeButton_ ? EventType::CLOSE : EventType::CHANGE;
+            if (ev.type == EventType::CHANGE) { setCollapsed(!collapsed_); }
+            emit(ev);
+            return true;
+        }
+        if (event.type == EventType::POINTER_DOWN && !dragging_ && !zone_ && event.target == this && event.pointer >= -1) {
+            const uint32_t zone = resizeZone(event.local, event.pointer);
+            vec2 at;
+            if (zone && parent() && parent()->toLocal(event.pos, &at)) {
+                zone_ = zone;
+                moved_ = false;
+                pointer_ = event.pointer;
+                grabAt_ = at;
+                grabPos_ = position();
+                grabSize_ = vec2{ rect().width / root()->scale(), rect().height / root()->scale() };
+                addClass("resizing");
+            }
+            return true;
+        }
+        if (zone_ && event.pointer == pointer_ && (pointer || event.type == EventType::POINTER_CANCEL)) {
+            vec2 at;
+            if (event.type == EventType::POINTER_MOVE && root() && root()->scale() > 0 && parent() && parent()->toLocal(event.pos, &at)) {
+                const float s = root()->scale();
+                const Edges& pp = parent()->layout().padding;
+                const Edges& p = layout().padding;
+                Layout& L = resolvedLayout();
+                const float room[2] = { parent()->rect().width / s - pp.left - pp.right, parent()->rect().height / s - pp.top - pp.bottom };
+                const float least[2] = { 2 * resizeWidthTouch_, titled_ && bar_ ? bar_->rect().height / s + p.top + p.bottom : 2 * resizeWidthTouch_ };
+                const SizeLimit limit[2] = { L.widthLimit, L.heightLimit };
+                const float d[2] = { (at.x - grabAt_.x) / s, (at.y - grabAt_.y) / s };
+                const float from[2] = { grabPos_.x, grabPos_.y }, size[2] = { grabSize_.x, grabSize_.y };
+                float pos[2] = { placed_ ? pos_.x : from[0], placed_ ? pos_.y : from[1] };
+                bool changed = false;
+                for (int k = 0; k < 2; ++k) {
+                    const bool low = (zone_ & (1u << k)) != 0, high = (zone_ & (4u << k)) != 0;
+                    if (!low && !high) { continue; }
+                    const float lo = yr::max(limit[k].min, least[k]), hi = yr::max(lo, limit[k].max);
+                    float want, p0 = from[k];
+                    if (low) {
+                        // 먼 변은 그대로, 가까운 변만(부모 안에서)
+                        const float end = from[k] + size[k];
+                        p0 = yr::max(0.0f, yr::max(end - hi, yr::min(std::round((from[k] + d[k]) * s) / s, end - lo)));
+                        want = end - p0;
+                    }
+                    else { want = yr::max(lo, yr::min(std::round((size[k] + d[k]) * s) / s, yr::min(hi, room[k] - from[k]))); }
+                    if (want == (size_[k] > 0 ? size_[k] : size[k]) && (!placed_ || p0 == pos[k])) { continue; }
+                    size_[k] = want;
+                    pos[k] = p0;
+                    (k == 0 ? L.width : L.height) = SizeSpec{ SizeMode::FIXED, want };
+                    changed = true;
+                }
+                if (changed) {
+                    // 자리는 놓은 뒤 onArranged 의 settle 이 새 크기로 맞춥니다.
+                    placed_ = true;
+                    pos_ = vec2{ pos[0], pos[1] };
+                    moved_ = true;
+                    markLayoutDirty();
+                }
+            }
+            if (event.type == EventType::POINTER_UP || event.type == EventType::POINTER_CANCEL) {
+                zone_ = 0;
+                removeClass("resizing");
+                if (moved_) {
+                    Event ev;
+                    ev.type = EventType::CHANGE;
+                    emit(ev);
+                }
+            }
+            return pointer;
+        }
+        if (event.type == EventType::POINTER_DOWN && !dragging_ && !zone_ && movable_ && enabled() && bar_ && event.target == bar_ && event.pointer >= -1) {
             vec2 at;
             if (parent() && parent()->toLocal(event.pos, &at)) {
                 dragging_ = true;

@@ -29,6 +29,7 @@
 #include "../../src/math/yr_projection.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
+#include "../../src/platform/yr_settings.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_ambient_occlusion.h"
 #include "../../src/scene/yr_contact_shadow.h"
@@ -300,7 +301,8 @@ namespace yr::lab {
             GpuProfileParams gpuParams;   // GPU 측정 표(spec-29 GT ④a — Debug Parameter 의 "GPU" 묶음, 「측정」 체크로 켬)
             String gpuLine;               // 겹침 둘째 줄(1 초마다)
             int64_t gpuLineFrame = -1000000;
-            ui::Element* panel = nullptr;
+            ui::FloatingWindow* panel = nullptr;
+            UniquePtr<Settings> prefs;   // 창 상태(손으로 띄운 때만 — 숨김·프레임 수·훑기 실행은 읽지도 쓰지도 않음)
             ui::Text* overlay = nullptr;
             String overlayText;
             bool panelVisible = true;
@@ -513,13 +515,33 @@ namespace yr::lab {
                     document = slot.ref();
                     if (root.build(document, uiRegistry) != ui::Root::Result::OK) { fail("ui build"); return false; }
                     input.add(&root);
-                    panel = root.find("panel");
+                    panel = dynamic_cast<ui::FloatingWindow*>(root.find("panel"));
                     overlay = dynamic_cast<ui::Text*>(root.find("overlay"));
                     ui::Element* box = root.find("debug");
                     stickBase = root.find("stick-base");
                     stickKnob = root.find("stick-knob");
                     if (!panel || !overlay || !box || !stickBase || !stickKnob) { fail("ui elements"); return false; }
                     if (!paramView.attach(box)) { fail("debug param view (YR_DEBUG_PARAM 0?)"); return false; }
+                    if (!gArgs.hidden && gArgs.frames == 0 && gArgs.cycle == 0) {
+                        prefs = UniquePtr<Settings>(new Settings("lightlab"));
+                        ui::WindowState st;
+                        st.placed = prefs->getBool("panel.placed", false);
+                        st.position = vec2(float(prefs->getDouble("panel.x", 0)), float(prefs->getDouble("panel.y", 0)));
+                        st.size = vec2(float(prefs->getDouble("panel.width", 0)), float(prefs->getDouble("panel.height", 0)));
+                        st.collapsed = prefs->getBool("panel.collapsed", false);
+                        panel->setState(st);
+                        panel->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CHANGE || ev.target != panel) { return false; }
+                            const ui::WindowState now = panel->state();
+                            prefs->setBool("panel.placed", now.placed);
+                            prefs->setDouble("panel.x", now.position.x);
+                            prefs->setDouble("panel.y", now.position.y);
+                            prefs->setDouble("panel.width", now.size.x);
+                            prefs->setDouble("panel.height", now.size.y);
+                            prefs->setBool("panel.collapsed", now.collapsed);
+                            return true;
+                        });
+                    }
                 }
                 lastCursor = Window::getMainWindow().cursorPos();
                 for (int i = 0; i < Touch::MAX_TOUCHES; ++i) {
@@ -1255,7 +1277,9 @@ namespace yr::lab {
                 const vec2 d = cursor - lastCursor;
                 lastCursor = cursor;
                 const ui::Rect pr = panel->rect();
-                const bool overPanel = panelVisible && cursor.x >= pr.x && cursor.x < pr.x + pr.width && cursor.y >= pr.y && cursor.y < pr.y + pr.height;
+                vec2 onPanel;   // 창의 놓인 좌표(옮긴 만큼 되돌린 것)
+                const bool overPanel = panelVisible && panel->toLocal(cursor, &onPanel) && onPanel.x >= pr.x && onPanel.x < pr.x + pr.width &&
+                                       onPanel.y >= pr.y && onPanel.y < pr.y + pr.height;
                 const bool typing = dynamic_cast<ui::TextField*>(root.focus()) != nullptr;
                 const bool alt = w.isKeyDown(Key::LEFT_ALT) || w.isKeyDown(Key::RIGHT_ALT);
                 // 끌기 시작·끝
@@ -1325,7 +1349,9 @@ namespace yr::lab {
                         // 새 터치: 맡음을 정함(막대는 하나만)
                         touchId[i] = t.id;
                         touchLast[i] = t.pos;
-                        const bool overPanel = panelVisible && t.pos.x >= pr.x && t.pos.x < pr.x + pr.width && t.pos.y >= pr.y && t.pos.y < pr.y + pr.height;
+                        vec2 onPanel;
+                        const bool overPanel = panelVisible && panel->toLocal(t.pos, &onPanel) && onPanel.x >= pr.x && onPanel.x < pr.x + pr.width &&
+                                               onPanel.y >= pr.y && onPanel.y < pr.y + pr.height;
                         bool stickTaken = false;
                         for (int k = 0; k < Touch::MAX_TOUCHES; ++k) { stickTaken = stickTaken || (size_t(k) != i && touchId[k] >= 0 && touchRole[k] == TouchRole::STICK); }
                         if (overPanel) { touchRole[i] = TouchRole::PANEL; }

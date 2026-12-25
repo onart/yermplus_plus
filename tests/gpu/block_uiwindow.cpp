@@ -11,6 +11,7 @@
 //   flow·box  비중 나누기가 최대·최소에 걸림(먼저 굳는 쪽이 다른 두 너비), 최소 > 최대, 내용·채움의 한계
 //   desk      창 둘(몸은 누름을 먹는 slider 를 든 scroll)과 그 뒤의 창 아닌 표식 — 눌러 앞으로, 제목 줄 끌기, 부모 안으로 자르기, 부모가
 //             줄었다 넓어질 때, 누름·휠이 새지 않음, 내용에 맞춘 높이가 부모를 넘으면 스크롤
+// DW3(크기 조절·접기·닫기·상태): desk 의 셋째 창 win-c(앞 검사 동안은 숨김) — 변·모서리 끌기, 한계와 부모 안, 터치 모서리, 커서, 단추, 상태 넣고 꺼내기
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
@@ -59,11 +60,14 @@ namespace yr {
             "    <panel width=\"fill\" height=\"300\" background=\"#804020\"/>\n"
             "  </scroll>\n"
             "  <panel id=\"desk\" width=\"400\" height=\"100\" margin=\"250 0 0 20\" background=\"#101010\">\n"
-            "    <window id=\"win-a\" title=\"A\" width=\"120\" height=\"60\" margin=\"10 0 0 10\" background=\"#c04040\">\n"
+            "    <window id=\"win-a\" title=\"A\" resizable=\"false\" collapsible=\"false\" width=\"120\" height=\"60\" margin=\"10 0 0 10\" background=\"#c04040\">\n"
             "      <scroll width=\"fill\" height=\"fill\"><slider id=\"body-a\" width=\"fill\" height=\"100\"/></scroll>\n"
             "    </window>\n"
-            "    <window id=\"win-b\" title=\"B\" width=\"120\" height=\"60\" margin=\"20 0 0 80\" background=\"#4040c0\">\n"
+            "    <window id=\"win-b\" title=\"B\" resizable=\"false\" collapsible=\"false\" width=\"120\" height=\"60\" margin=\"20 0 0 80\" background=\"#4040c0\">\n"
             "      <scroll id=\"scroll-b\" width=\"fill\" height=\"fill\"><slider id=\"body-b\" width=\"fill\" height=\"100\"/></scroll>\n"
+            "    </window>\n"
+            "    <window id=\"win-c\" title=\"C\" closable=\"true\" visible=\"false\" width=\"100\" height=\"60\" min-width=\"40\" margin=\"10 0 0 240\" background=\"#c000c0\">\n"
+            "      <panel id=\"body-c\" width=\"fill\" height=\"fill\" background=\"#c0c000\"/>\n"
             "    </window>\n"
             "    <panel id=\"mark\" width=\"10\" height=\"10\" margin=\"30 0 0 90\" background=\"#ffff00\" hit=\"none\"/>\n"
             "  </panel>\n"
@@ -107,7 +111,10 @@ namespace yr {
             { "window B title bar", 170, 278, 32, 128, 32 },
             { "window B over A", 110, 300, 64, 64, 192 },
             { "sibling over windows", 115, 285, 255, 255, 0 },
-            { "desk", 320, 300, 16, 16, 16 },
+            { "desk", 390, 300, 16, 16, 16 },
+            { "window C body", 300, 300, 192, 192, 0 },
+            { "window C collapse button", 329, 261, 255, 0, 0 },
+            { "window C close button", 345, 261, 0, 0, 255 },
             { "fill at max", 459, 260, 255, 0, 0 },
             { "fill between", 461, 260, 0, 255, 0 },
             { "fill at min", 481, 260, 0, 0, 255 },
@@ -140,7 +147,7 @@ namespace yr {
                 if (root.build(document) != ui::Root::Result::OK) { YR_LOG("[uiwindow] build\n"); return false; }
                 root.setTarget(ui::Rect{ 0, 0, 640, 360 });
                 root.update();
-                if (!scrollChecks() || !limitChecks() || !windowChecks()) { return false; }
+                if (!scrollChecks() || !limitChecks() || !windowChecks() || !resizeChecks()) { return false; }
                 target.setRecorder(this);
                 return true;
             }
@@ -455,6 +462,149 @@ namespace yr {
                 bodyB->setEventHandler(ui::Element::EventHandler());
                 desk->setEventHandler(ui::Element::EventHandler());
                 YR_LOG("[uiwindow] window checks %u, failed %u\n", checks, fails);
+                return fails == 0;
+            }
+
+            /// DW3 크기 조절·접기·닫기·상태. win-c 는 desk 안 (240, 10) 의 100 × 60(대상 좌표 260, 260 부터).
+            bool resizeChecks() {
+                ui::Element *desk = root.find("desk"), *body = root.find("body-c");
+                ui::FloatingWindow* c = dynamic_cast<ui::FloatingWindow*>(root.find("win-c"));
+                if (!desk || !body || !c) { YR_LOG("[uiwindow] window C\n"); return false; }
+                c->setProperty("visible", "true");
+                root.update();
+                root.update();   // 제목 줄은 첫 놓기 뒤에 생김
+                if (c->childCount() != 2 || c->child(0)->childCount() != 3) { YR_LOG("[uiwindow] C title bar\n"); return false; }
+                ui::Element *bar = c->child(0), *fold = bar->child(1), *shut = bar->child(2);
+                bar->setProperty("height", "16");
+                for (ui::Element* b : { fold, shut }) {
+                    b->setProperty("width", "16");
+                    b->setProperty("height", "16");
+                }
+                fold->setProperty("background", "#ff0000");
+                shut->setProperty("background", "#0000ff");
+                root.update();
+                uint32_t fails = 0, checks = 0;
+                auto want = [&](const char* what, float got, float expected) {
+                    ++checks;
+                    if (!(std::abs(got - expected) < 0.01f)) {
+                        YR_LOG("[uiwindow] %s got %.3f want %.3f\n", what, got, expected);
+                        ++fails;
+                    }
+                };
+                auto box = [&](const char* what, float x, float y, float width, float height) {
+                    root.update();
+                    want(what, c->position().x, x);
+                    want(what, c->position().y, y);
+                    want(what, c->rect().width, width);
+                    want(what, c->rect().height, height);
+                };
+                auto cursor = [&](const char* what, vec2 p, CursorShape shape) {
+                    root.pointerMove(-1, p);
+                    want(what, float(root.wantedCursor()), float(shape));
+                };
+                // 단추 가운데(놓인 자리 + 창이 옮긴 만큼)
+                auto press = [&](const ui::Element* b) {
+                    const vec2 p{ b->rect().x + 8 + c->position().x + 20 - c->rect().x, b->rect().y + 8 + c->position().y + 250 - c->rect().y };
+                    root.pointerDown(-1, p);
+                    root.pointerUp(-1, p);
+                };
+                uint32_t changes = 0, closes = 0;
+                c->setEventHandler([&](ui::Element&, const ui::Event& ev) {
+                    changes += ev.type == ui::EventType::CHANGE;
+                    closes += ev.type == ui::EventType::CLOSE;
+                    return false;
+                });
+                box("start C", 240, 10, 100, 60);
+                cursor("cursor right", vec2{ 358, 290 }, CursorShape::RESIZE_EW);
+                cursor("cursor top", vec2{ 300, 262 }, CursorShape::RESIZE_NS);
+                cursor("cursor bottom right", vec2{ 358, 318 }, CursorShape::RESIZE_NWSE);
+                cursor("cursor bottom left", vec2{ 262, 318 }, CursorShape::RESIZE_NESW);
+                cursor("cursor body", vec2{ 300, 300 }, CursorShape::ARROW);
+
+                // 오른 변: 너비만, 높이는 배치대로 남음
+                root.pointerDown(-1, vec2{ 358, 290 });
+                want("resizing class", c->hasClass("resizing") ? 1.0f : 0.0f, 1);
+                root.pointerMove(-1, vec2{ 378, 300 });
+                box("right edge", 240, 10, 120, 60);
+                want("change while resizing", float(changes), 0);
+                root.pointerUp(-1, vec2{ 378, 300 });
+                want("change after resizing", float(changes), 1);
+                want("resizing class off", c->hasClass("resizing") ? 1.0f : 0.0f, 0);
+                want("only width set", c->state().size.y, 0);
+
+                // 오른 아래 모서리: 부모 끝까지만
+                root.pointerDown(-1, vec2{ 378, 318 });
+                root.pointerMove(-1, vec2{ 900, 900 });
+                box("corner to parent end", 240, 10, 160, 90);
+                root.pointerUp(-1, vec2{ 900, 900 });
+
+                // 왼 변: 오른 끝(400)은 그대로, 최소와 부모 왼쪽까지
+                root.pointerDown(-1, vec2{ 262, 300 });
+                root.pointerMove(-1, vec2{ 900, 300 });
+                box("left edge to min", 360, 10, 40, 90);
+                root.pointerMove(-1, vec2{ -900, 300 });
+                box("left edge to parent", 0, 10, 400, 90);
+                root.pointerMove(-1, vec2{ 302, 300 });
+                box("left edge", 280, 10, 120, 90);
+                root.pointerUp(-1, vec2{ 302, 300 });
+                want("three resizes", float(changes), 3);
+
+                // 터치는 아래 모서리 16 칸, 마우스는 같은 자리에서 손잡이가 아님(변에서 10)
+                root.pointerDown(-1, vec2{ 410, 340 });
+                want("mouse inside corner", c->hasClass("resizing") ? 1.0f : 0.0f, 0);
+                root.pointerUp(-1, vec2{ 410, 340 });
+                root.pointerDown(0, vec2{ 410, 340 });
+                root.pointerMove(0, vec2{ 400, 330 });
+                box("touch corner", 280, 10, 110, 80);
+                root.pointerUp(0, vec2{ 400, 330 });
+                root.pointerDown(0, vec2{ 400, 290 });
+                want("touch beside edge", c->hasClass("resizing") ? 1.0f : 0.0f, 0);
+                root.pointerUp(0, vec2{ 400, 290 });
+
+                // 부모가 줄면 줄지만 정한 크기는 기억
+                desk->setProperty("width", "80");
+                box("narrow desk", 0, 10, 80, 80);
+                desk->setProperty("width", "400");
+                box("wide desk", 280, 10, 110, 80);
+
+                // 접기: 제목 줄만, 너비 손잡이만
+                changes = 0;
+                press(fold);
+                box("collapsed", 280, 10, 110, 16);
+                want("collapse change", float(changes), 1);
+                want("collapsed body", body->layout().visible ? 1.0f : 0.0f, 0);
+                want("collapsed bar", bar->layout().visible ? 1.0f : 0.0f, 1);
+                cursor("collapsed bottom", vec2{ 340, 274 }, CursorShape::ARROW);
+                cursor("collapsed right", vec2{ 408, 270 }, CursorShape::RESIZE_EW);
+                press(fold);
+                box("expanded", 280, 10, 110, 80);
+                want("expanded body", body->layout().visible ? 1.0f : 0.0f, 1);
+                want("expand change", float(changes), 2);
+
+                // 닫기: 이벤트만
+                press(shut);
+                want("close", float(closes), 1);
+                want("close leaves the window", c->layout().visible ? 1.0f : 0.0f, 1);
+
+                // 상태: 꺼내고, 배치대로로 되돌리고, 다시 넣음
+                c->setCollapsed(true);
+                const ui::WindowState saved = c->state();
+                c->setState(ui::WindowState());
+                box("default state", 240, 10, 100, 60);
+                c->setState(saved);
+                box("saved state", 280, 10, 110, 16);
+                c->setCollapsed(false);
+                box("saved size", 280, 10, 110, 80);
+                want("no change from code", float(changes), 2);
+
+                c->setProperty("resizable", "false");
+                cursor("not resizable", vec2{ 408, 300 }, CursorShape::ARROW);
+                c->setProperty("resizable", "true");
+                c->setState(ui::WindowState());
+                box("end C", 240, 10, 100, 60);
+                root.pointerLeave(-1);
+                c->setEventHandler(ui::Element::EventHandler());
+                YR_LOG("[uiwindow] resize checks %u, failed %u\n", checks, fails);
                 return fails == 0;
             }
 

@@ -169,9 +169,9 @@ namespace yr::ui {
         /// e 와 하위(층으로 올린 갈래는 빼고)를 목록에 넣습니다.
         void draw(Element* e, DrawList* list);
         /// pos 에 맞은 리프. 막는 층이 막았으면 nullptr 과 *blocking 에 그 층 성분.
-        Element* hitTest(vec2 pos, Element** blocking);
+        Element* hitTest(vec2 pos, int64_t pointer, Element** blocking);
         /// e 의 갈래(층으로 올린 갈래는 빼고)에서 pos 에 맞은 리프.
-        Element* hit(Element* e, vec2 pos);
+        Element* hit(Element* e, vec2 pos, int64_t pointer);
         /// 올라가는 이벤트를 target 부터 줍니다. 누가 먹으면 true.
         bool dispatch(Element* target, Event ev);
         /// 그 성분에게만.

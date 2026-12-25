@@ -146,7 +146,7 @@ namespace yr::ui {
     }
 
     void Element::drawOverlay(DrawList*) const {}
-    bool Element::hitOverlay(vec2) const { return false; }
+    bool Element::hitOverlay(vec2, int64_t) const { return false; }
 
     Element* Element::addChild(StringView type, const Registry* registry) {
         if (!root_) { return nullptr; }
