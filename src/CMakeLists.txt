@@ -58,8 +58,13 @@ yr_read_sources(_ui_sources ui)
 yr_glob_headers(_ui_headers ui)
 
 # 스크립트 해석 실행(spec-51). Yrs 프런트엔드(굽기 도구 tools/yr_scripting 와 같은 코드)·바이트코드 컴파일러·VM.
-yr_read_sources(_script_sources script)
-yr_glob_headers(_script_headers script)
+# YERM_SCRIPT_RUNTIME(spec-61 Z)이 꺼지면 짓지 않습니다. 굽는 스크립트의 런타임 도움(core/yr_scripting.h)은 core 라 남습니다.
+set(_script_sources "")
+set(_script_headers "")
+if(YERM_SCRIPT_RUNTIME)
+    yr_read_sources(_script_sources script)
+    yr_glob_headers(_script_headers script)
+endif()
 
 # 물리: 2D(spec-52 PH, YERM_PHYSICS2D)·3D(spec-59 PJ, YERM_PHYSICS3D). Box2D·Jolt 헤더는 떼어 둔 헤더(yr_physics_world2d_box2d.h·
 # yr_physics_world3d_jolt.h)를 넣는 소스에만 보입니다. 어느 파일을 짓는지는 physics/sources.cmake 가 두 옵션으로 고릅니다.
@@ -85,7 +90,9 @@ set_property(SOURCE ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} APPEND PROPERTY COMPI
 # SIMD 단계별 소스(<모듈>_<단계>.cpp)에 그 단계 플래그. 같은 까닭으로 이 디렉터리에서 붙입니다.
 yr_apply_simd_flags(${YR_CORE_SOURCES})
 # 스크립트 해석 쪽(VM·엔진 API 표)은 구운 몸체와 같게 a*b+c 를 합치지 않음(cmake/YrScripting.cmake, spec-51 JR6e).
-yr_script_fp_strict(${_script_sources})
+if(YERM_SCRIPT_RUNTIME)
+    yr_script_fp_strict(${_script_sources})
+endif()
 # glTF 런타임 굽기도 도구(tools/yr_gltf)와 같은 바이트를 내야 하므로 a*b+c 를 합치지 않음(gpu/gltfimport — meshoptimizer·mikktspace 는 cmake/YrExternals.cmake).
 if(YERM_GLTF_IMPORT)
     yr_script_fp_strict(${CMAKE_CURRENT_SOURCE_DIR}/scene/yr_gltf_import.cpp)
@@ -112,8 +119,8 @@ else()
     endif()
 endif()
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
-list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4 yr::monocypher)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
+# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
 # 오디오(spec-61 Z, YERM_AUDIO)의 miniaudio. 부르는 엔진 코드는 core/yr_app.cpp.
 if(YERM_AUDIO)
@@ -136,6 +143,11 @@ endif()
 # 고급 3D 조명(spec-61 Z, YERM_LIGHT3D_ADVANCED). 노드 소스는 scene/sources.cmake 가 고르고, Lit 셰이더의 고급 판은 scene/yr_lit.cpp 가 뺌.
 if(YERM_LIGHT3D_ADVANCED)
     target_compile_definitions(yr_common INTERFACE YR_LIGHT3D_ADVANCED)
+endif()
+# 스크립트 해석 실행(spec-61 Z, YERM_SCRIPT_RUNTIME)의 monocypher(원본 묶음 서명 — script/yr_script_bundle.cpp).
+if(YERM_SCRIPT_RUNTIME)
+    list(APPEND YR_PLATFORM_LINK yr::monocypher)
+    target_compile_definitions(yr_common INTERFACE YR_SCRIPT_RUNTIME)
 endif()
 # glTF 가져오기(spec-54 GL, YERM_GLTF_IMPORT)의 meshoptimizer·mikktspace.
 if(YERM_GLTF_IMPORT)
@@ -721,10 +733,10 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/min2d/min2d.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
-# 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이 있어야 함(spec-61). 게임 내보내기(YERM_EXPORT_CODE)는 툴 대상 없이
+# 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이, 해석 단위를 싣고 묶어 서명하므로 스크립트 해석 실행 모듈이 있어야 함(spec-61). 게임 내보내기(YERM_EXPORT_CODE)는 툴 대상 없이
 # 게임 exe 만 만들므로 모듈과 상관없이 들어감.
-if(YR_PLATFORM STREQUAL "windows" AND (YERM_LIGHT2D OR YERM_EXPORT_CODE))
+if(YR_PLATFORM STREQUAL "windows" AND ((YERM_LIGHT2D AND YERM_SCRIPT_RUNTIME) OR YERM_EXPORT_CODE))
     include(${CMAKE_CURRENT_LIST_DIR}/../tool/ouroboros/ouroboros.cmake)
 elseif(YR_PLATFORM STREQUAL "windows")
-    message(STATUS "YERM_LIGHT2D 가 꺼져 있어 저작도구 ouroboros 대상을 만들지 않습니다")
+    message(STATUS "YERM_LIGHT2D 나 YERM_SCRIPT_RUNTIME 이 꺼져 있어 저작도구 ouroboros 대상을 만들지 않습니다")
 endif()

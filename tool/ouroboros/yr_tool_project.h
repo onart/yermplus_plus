@@ -43,7 +43,9 @@
 #include <cstdint>
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
+#ifndef YR_EXPORT_GAME   // 내보낸 게임은 프로젝트 파일을 열지 않음(정책은 exe 에 구운 판, spec-61 — 스크립트 해석 실행을 끈 판도 됨)
 #include "../../src/script/yr_script_policy.h"
+#endif
 
 namespace yr::tool {
 
@@ -86,8 +88,8 @@ namespace yr::tool {
         /// 게임에 넣을 엔진 모듈(MODULES 의 이름만, 쉼표로 이음 — 빈 글이면 칸 없음 = 모두).
         String exportModules;
         /// 최상위 CMakeLists.txt 의 YERM_MODULES 가 받는 이름(프리셋 셋 + 모듈). 모듈을 더하면 함께 고칩니다.
-        static constexpr const char* MODULES[10] = { "MIN2D", "BASE3D", "ALL", "GLTF_IMPORT", "PHYSICS2D", "PHYSICS3D", "TEXTURE_TRANSCODE", "AUDIO", "LIGHT2D",
-                                                      "LIGHT3D_ADVANCED" };
+        static constexpr const char* MODULES[11] = { "MIN2D", "BASE3D", "ALL", "GLTF_IMPORT", "PHYSICS2D", "PHYSICS3D", "TEXTURE_TRANSCODE", "AUDIO", "LIGHT2D",
+                                                      "LIGHT3D_ADVANCED", "SCRIPT_RUNTIME" };
 
         /// 스크립트 부품 하나의 갱신 성질("parts" 의 한 줄). 기본값은 C++ registerPart 의 기본값과 같습니다.
         struct PartMeta {
@@ -121,7 +123,9 @@ namespace yr::tool {
         /// "scriptSigners"(파일 차례 그대로 다시 씀).
         Array<String> scriptSigners;
         /// 열 때 프로젝트 파일 글에서 읽은 해석 단위 권한 정책(ScriptPolicy::parse — 틀리면 열기 실패 BAD_FIELD).
+#ifndef YR_EXPORT_GAME
         ScriptPolicy scriptPolicy;
+#endif
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
         static Result open(const String& path, Project* out, String* detail);

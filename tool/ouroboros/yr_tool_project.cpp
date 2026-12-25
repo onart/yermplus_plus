@@ -342,6 +342,7 @@ namespace yr::tool {
                 frontier = std::move(next);
             }
         }
+#ifndef YR_EXPORT_GAME
         // 해석 단위 권한 정책(같은 글을 내보낸 게임은 exe 에 구운 판으로 읽음 — cmake/YrScripting.cmake)
         {
             String why;
@@ -350,6 +351,7 @@ namespace yr::tool {
                 return Result::BAD_FIELD;
             }
         }
+#endif
         p.folder = out->folder.clone();
         *out = std::move(p);
         return Result::OK;

@@ -27,7 +27,8 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "build", "app_repo")
-OPTIONS = ["YERM_GLTF_IMPORT", "YERM_PHYSICS2D", "YERM_PHYSICS3D", "YERM_TEXTURE_TRANSCODE", "YERM_AUDIO", "YERM_LIGHT2D", "YERM_LIGHT3D_ADVANCED"]
+OPTIONS = ["YERM_GLTF_IMPORT", "YERM_PHYSICS2D", "YERM_PHYSICS3D", "YERM_TEXTURE_TRANSCODE", "YERM_AUDIO", "YERM_LIGHT2D", "YERM_LIGHT3D_ADVANCED",
+           "YERM_SCRIPT_RUNTIME"]
 FAILS = []
 CHECKS = [0]
 GUARD = threading.Lock()
@@ -37,7 +38,7 @@ project(yerm_app_repo C CXX)
 add_subdirectory("%s" engine)
 add_subdirectory(apps/hello)
 set(_seen "")
-foreach(m GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED)
+foreach(m GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED SCRIPT_RUNTIME)
     if(YERM_${m})
         list(APPEND _seen ${m})
     endif()
@@ -45,7 +46,7 @@ endforeach()
 message(STATUS "app sees: ${_seen}")
 """
 
-ALL = "GLTF_IMPORT;PHYSICS2D;PHYSICS3D;TEXTURE_TRANSCODE;AUDIO;LIGHT2D;LIGHT3D_ADVANCED"
+ALL = "GLTF_IMPORT;PHYSICS2D;PHYSICS3D;TEXTURE_TRANSCODE;AUDIO;LIGHT2D;LIGHT3D_ADVANCED;SCRIPT_RUNTIME"
 LISTS = [("MIN2D", ""), ("BASE3D;PHYSICS3D", "PHYSICS3D;TEXTURE_TRANSCODE;AUDIO"), ("LIGHT2D,AUDIO", "AUDIO;LIGHT2D"), ("BASE3D,LIGHT3D_ADVANCED", "TEXTURE_TRANSCODE;AUDIO;LIGHT3D_ADVANCED"), ("ALL", ALL),
          ("MIN3D", None), ("", ALL)]   # (YERM_MODULES, modules on - None: the configure fails)
 
@@ -61,11 +62,11 @@ HELLO = """#include "core/yr_app_entry.h"
 
 #if EXPECT_MODULES
 #if !defined(YR_GLTF_IMPORT) || !defined(YR_PHYSICS2D) || !defined(YR_PHYSICS3D) || !defined(YR_TEXTURE_TRANSCODE) || !defined(YR_AUDIO) || \
-    !defined(YR_LIGHT2D) || !defined(YR_LIGHT3D_ADVANCED)
+    !defined(YR_LIGHT2D) || !defined(YR_LIGHT3D_ADVANCED) || !defined(YR_SCRIPT_RUNTIME)
 #error "a module option is ON but its definition does not reach the app"
 #endif
 #elif defined(YR_GLTF_IMPORT) || defined(YR_PHYSICS2D) || defined(YR_PHYSICS3D) || defined(YR_TEXTURE_TRANSCODE) || defined(YR_AUDIO) || \
-    defined(YR_LIGHT2D) || defined(YR_LIGHT3D_ADVANCED)
+    defined(YR_LIGHT2D) || defined(YR_LIGHT3D_ADVANCED) || defined(YR_SCRIPT_RUNTIME)
 #error "a module option is OFF but its definition reaches the app"
 #endif
 

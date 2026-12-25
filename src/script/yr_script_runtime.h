@@ -2,6 +2,7 @@
 #define YR_SCRIPT_RUNTIME_H_
 
 // 해석 단위 싣기(spec-51 JR5). 원본 글 → 컴파일(ScriptCompiler) → 부품마다 타입 지운 저장소(SoftManager) → StageRegistry 등록.
+// 빌드 옵션 YERM_SCRIPT_RUNTIME(코드 정의 YR_SCRIPT_RUNTIME, 기본 ON)을 끄면 src/script 를 짓지 않아 부르는 코드는 링크되지 않습니다.
 // 장 파일·인스펙터·편집 API 는 굽기 부품과 같은 길로 해석 부품을 붙이고, 수명 훅(update·onReady·onDestroy)은 저장소가 VM 으로 부릅니다.
 //
 //   ScriptRuntime rt(registry, scriptApiModules, scriptApiModuleCount);     // 등록표를 쓰는 동안 살아 있어야 함

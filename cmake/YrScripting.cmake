@@ -91,6 +91,10 @@ function(_yr_hard_scripts name out_sources out_includes out_target)
                     # 해석 단위(mode "interpreted", spec-51 JR5c)는 굽지 않음 — 내보내기가 원본 묶음을 팩에 넣고 앱이 ScriptRuntime 으로 실음
                     string(JSON mode ERROR_VARIABLE no_mode GET "${units_json}" ${u} mode)
                     if(NOT no_mode AND mode STREQUAL "interpreted")
+                        # 게임 DLL 구성(엔진 빌드 밖)에는 이 변수가 없음 — 그 길의 툴·호스트는 늘 모듈을 켠 판
+                        if(DEFINED YERM_SCRIPT_RUNTIME AND NOT YERM_SCRIPT_RUNTIME)
+                            message(FATAL_ERROR "unit '${u}' is interpreted but the script runtime is not built (YERM_SCRIPT_RUNTIME=OFF) - add SCRIPT_RUNTIME to YERM_MODULES or export.modules: ${project}")
+                        endif()
                         continue()
                     endif()
                     list(APPEND units "${u}")

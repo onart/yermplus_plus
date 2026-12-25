@@ -24,8 +24,10 @@
 #include "../../../src/platform/yr_file.h"
 #include "../../../src/scene/yr_lit_asset.h"
 #include "../../../src/scene/yr_stage_scene2d.h"
+#if defined(YR_SCRIPT_RUNTIME)   // 빌드 옵션 YERM_SCRIPT_RUNTIME — 끈 판은 내보낸 꼴만(해석 단위 없음)
 #include "../../../src/script/yr_script_policy.h"
 #include "../../../src/script/yr_script_runtime.h"
+#endif
 #include "../../../src/platform/yr_storage.h"
 #include "../../../src/font/yr_font_asset.h"
 #include "../../../src/ui/yr_ui_draw_list.h"
@@ -80,7 +82,9 @@ namespace yr::tool {
                 present.reset();
                 // 장(엔티티·등록표)을 먼저, 그다음 해석 단위(부품 저장소 — 등록표·장보다 오래), 씬·보기. 게임 DLL 은 내리지 않음(머리말)
                 doc.reset();
+#if defined(YR_SCRIPT_RUNTIME)
                 scripts.reset();
+#endif
                 retired.clear();
                 view.reset();
             }
@@ -243,6 +247,10 @@ namespace yr::tool {
                 // 권한(spec-51 「JR 남은 것」): 프로젝트 파일 units.<이름>.permissions·scriptSigners(ScriptPolicy — 없으면 「모드」 표). 내보낸 꼴은
                 // 빌드가 exe 에 구운 판(yr::game::scriptPolicy — game.json 으로는 못 바꿈)이고 signed 단위는 서명 맞는 묶음만, 툴의 실행은 프로젝트
                 // 파일(열 때 읽음)이고 로컬 원본이라 signers 를 비움. 못 실은 단위는 진단을 로그에 남기고 장은 그대로 엶.
+#if !defined(YR_SCRIPT_RUNTIME)
+                // 내보내기 구성이 해석 단위가 있는 프로젝트를 거절하므로(cmake/YrScripting.cmake) game.json 을 손으로 고친 때만
+                if (!gArgs.scripts.empty()) { LOGERROR("[host] script units are not built into this game (YERM_SCRIPT_RUNTIME is OFF)", gArgs.scripts.size()); }
+#else
                 {
                     uint32_t moduleCount = 0;
                     const ScriptApiModule* const* modules = scriptApiModules(&moduleCount);
@@ -294,6 +302,7 @@ namespace yr::tool {
                     if (total) { LOGWITH("[host] script units", loaded, "of", total); }
 #endif
                 }
+#endif
                 String error;
                 if (!doc->open(gArgs.stage, &error)) {
                     LOGERROR("[host] stage", gArgs.stage, error);
@@ -324,7 +333,9 @@ namespace yr::tool {
             AssetRef<PipelineDescriptor> litDescriptor;
             UniquePtr<StageView> view;
             /// 해석 단위(doc 의 등록표에 부품을 올림 — 장보다 오래 삶, 소멸자가 doc 다음에 지움).
+#if defined(YR_SCRIPT_RUNTIME)
             UniquePtr<ScriptRuntime> scripts;
+#endif
             UniquePtr<StageDoc> doc;
             UniquePtr<PresentGraph> present;
             Array<Pair<uint32_t, UniquePtr<PassGraph>>> retired;

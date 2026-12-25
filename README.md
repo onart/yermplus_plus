@@ -224,7 +224,7 @@ Android Gradle Plugin이 정합니다.
   경로로 `yr_add_shaders`·`yr_add_pack` 등을 불러 앱 리포 빌드 폴더에 굽습니다. 엔진 루트는 `YERM_ROOT`.
 - 쓰지 않는 엔진 모듈은 `YERM_MODULES` 에 켤 것만 적어 뺍니다(예: `-DYERM_MODULES="MIN2D;AUDIO"` 또는 `add_subdirectory(engine)` 앞의
   `set`). 프리셋은 `MIN2D`(모두 끔)·`BASE3D`(텍스처 압축 변환·오디오)·`ALL`, 모듈 이름은 최상위 `CMakeLists.txt` 의 모듈 옵션에서
-  `YERM_` 을 뺀 것(`GLTF_IMPORT`·`PHYSICS2D`·`PHYSICS3D`·`TEXTURE_TRANSCODE`·`AUDIO`·`LIGHT2D`·`LIGHT3D_ADVANCED`)입니다. 비우면 옵션마다 정합니다(기본 모두 켬).
+  `YERM_` 을 뺀 것(`GLTF_IMPORT`·`PHYSICS2D`·`PHYSICS3D`·`TEXTURE_TRANSCODE`·`AUDIO`·`LIGHT2D`·`LIGHT3D_ADVANCED`·`SCRIPT_RUNTIME`)입니다. 비우면 옵션마다 정합니다(기본 모두 켬).
   툴의 게임 내보내기는 `project.yrproject` 의 `"export": { "modules": ["MIN2D", "AUDIO"] }` 를 씁니다.
 - 호스트 도구는 앱 리포마다 짓지 않고 전역 폴더 `YERM_TOOLS_DIR`(기본 `%USERPROFILE%\.yerm\tools`)의
   `<도구>/<해시>/bin` 을 나눠 씁니다(`cmake/YrTools.cmake`). 해시는 도구가 실제로 읽은 엔진 파일 목록(`inputs.txt`)으로 정하므로
