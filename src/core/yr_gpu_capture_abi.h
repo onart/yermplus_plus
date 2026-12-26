@@ -19,10 +19,10 @@
 namespace yr {
 
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_CAPTURE_ABI = 1;
+    inline constexpr uint32_t GPU_CAPTURE_ABI = 2;
 
     /// 캡처를 연 방법(JSON 의 "capture").
-    enum class GpuCaptureScope : uint32_t { FRAME, RANGE, GRAPH };
+    enum class GpuCaptureScope : uint32_t { FRAME, RANGE, GRAPH, RESOURCE };
 
     enum class GpuCaptureNodeKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
 
@@ -36,6 +36,7 @@ namespace yr {
         LOW_LEVEL,          // 명령 줄이 아니라 노드의 「저수준 접근 있었음」 표시가 됨
         // ---- 노드 밖 ----
         CREATE, UPDATE, UPDATE_RANGE, UPDATE_REGION, TABLE_ADD, TABLE_REPLACE, TABLE_REMOVE, RELEASE, READBACK,
+        CAPTURE_RESOURCE, ATTACH,   // GpuCapture::captureResource·attach(내용이 이 명령에 달림)
         COUNT
     };
 
@@ -93,6 +94,7 @@ namespace yr {
         const char* file;       // UTF-8 경로
         GpuCaptureScope scope;
         uint64_t frame;         // Context::frameSN(비교에 안 드는 칸)
+        uint64_t maxBytes;      // 담는 내용의 상한(넘는 것은 뺀 까닭을 적음)
     };
 
     /// 엔진이 모듈에 넘기는 것.
@@ -107,12 +109,40 @@ namespace yr {
         uint32_t index = 0;
     };
 
+    /// GpuCaptureToken::index 가 이것이면 명령이 아니라 노드에 달린 내용.
+    inline constexpr uint32_t GPU_CAPTURE_NODE_LEVEL = 0xFFFFFFFFu;
+
+    /// 담는 내용의 종류(FC2). 글 이름은 모듈이 듭니다.
+    enum class GpuCaptureContentKind : uint32_t {
+        COLOR, DEPTH,           // 노드 끝의 타깃(slot = 색 번호)
+        TEXTURE,                // 고른 텍스처의 (layer, mip) 하나. 3D 는 z 칸이 layer
+        VERTICES, INDICES,      // 고른 메시
+        BUFFER,                 // 고른 저장 버퍼
+        INDIRECT,               // 간접 인자가 읽은 범위(노드 끝의 값)
+        UNIFORM,                // 묶은 유니폼 칸(묶을 때의 바이트). slot = 세트 안 차례(정적 먼저, 이어서 동적), element = 칸 번호
+        ATTACHMENT              // 앱이 붙인 바이트
+    };
+
+    /// 내용 하나. missing 이 있으면 바이트 없이 까닭만 적습니다. 글은 부르는 동안만 유효합니다(모듈이 복사).
+    struct GpuCaptureContent {
+        GpuCaptureContentKind kind = GpuCaptureContentKind::BUFFER;
+        const GpuCaptureResource* resource = nullptr;
+        const char* name = nullptr;      // ATTACHMENT 의 이름
+        const char* format = nullptr;    // 텍셀 포맷 이름(열거형 이름 그대로). 널이면 그냥 바이트
+        uint32_t width = 0, height = 0;  // 그림이면. 행 사이 패딩은 없음
+        uint32_t slot = 0, element = 0;
+        uint32_t mip = 0, layer = 0;
+        uint64_t offset = 0;             // 자원 안에서 읽은 자리(버퍼)
+        uint64_t size = 0;
+        const char* missing = nullptr;
+    };
+
     /// 노드 밖 명령의 node 자리(commandBegin 이 지금의 「노드 밖」 갈래로 바꿈).
     inline void* const GPU_CAPTURE_OUTSIDE = reinterpret_cast<void*>(uintptr_t(1));
 
     enum class GpuCapturePoll : uint32_t {
         IDLE,           // 닫는 중인 캡처가 없음
-        CLOSING,        // 기록 중인 병렬 노드를 기다림
+        CLOSING,        // 기록 중인 병렬 노드나 GPU 에서 읽어 오는 내용을 기다림
         DONE,           // 방금 파일을 다 썼음
         WRITE_FAILED    // 방금 끝냈으나 파일을 못 씀
     };
@@ -132,6 +162,11 @@ namespace yr {
         GpuCaptureToken (*commandBegin)(void* node, GpuCaptureOp op);
         void (*commandArg)(GpuCaptureToken command, const GpuCaptureArg* arg);
         void (*commandSent)(GpuCaptureToken command);
+        /// 내용 하나의 자리를 잡음(tick). data 를 주면 그 자리에서 끝나고 0. 아니면 나중에 contentData 로 채울 번호 — 0 이면 채울 것이 없음
+        /// (missing 이 있거나 상한을 넘음). 번호는 캡처를 넘어 다시 쓰이지 않습니다.
+        uint32_t (*contentAdd)(GpuCaptureToken at, const GpuCaptureContent* info, const void* data);
+        /// 읽어 온 바이트(size 는 contentAdd 의 것과 같음), 또는 missing 에 못 읽은 까닭. 버린 캡처의 번호면 아무것도 안 함.
+        void (*contentData)(uint32_t id, const void* data, uint64_t size, const char* missing);
     };
     /// 모듈이 내보내는 진입(extern "C" yrGpuCaptureEntry). abi 가 다르면 false.
     using GpuCaptureEntryFn = bool (*)(uint32_t abi, const GpuCaptureHost* host, GpuCaptureHooks* hooks);

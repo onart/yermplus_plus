@@ -1,8 +1,8 @@
-// 캡처 모듈(src/gpucapture/yr_gpucapture.cpp, spec-65 FC1) 단위 시험. 엔진 쪽은 이 파일이 흉내 냅니다 — 모듈은 진입(yrGpuCaptureEntry)이
+// 캡처 모듈(src/gpucapture/yr_gpucapture.cpp, spec-65 FC1·FC2) 단위 시험. 엔진 쪽은 이 파일이 흉내 냅니다 — 모듈은 진입(yrGpuCaptureEntry)이
 // 채운 함수 표로만 부릅니다.
 //   진입 거절(판 다름), 노드 차례(병렬 노드가 뒤섞여 끝나도 연 차례), 기록 스레드 넷이 저마다 적기, 직렬·병렬 결과가 같음("unstable" 만 다름),
 //   자원 번호(처음 나온 차례, 뒤에 붙은 이름, 빈 핸들), 실행 번호, 건너뜀·저수준 표시, 노드 밖 갈래(노드 사이·기록 도중), 인자 종류, 닫는 중 기다림,
-//   버리기, 쓰기 실패.
+//   버리기, 쓰기 실패. 내용(.bin): 자리와 바이트, 늦게 온 읽기, 같은 바이트 합치기, 상한, 까닭, 버린 캡처의 번호, 파일 지우기·쓰기 실패.
 
 #include "../../../src/core/yr_gpu_capture_abi.h"
 #include "../../../src/core/yr_array.h"
@@ -35,8 +35,8 @@ namespace {
 
     String pathOf(const char* name) { return folder + "/" + name; }
 
-    void beginCapture(const String& path, uint64_t frame = 1) {
-        const GpuCaptureBegin info{ path.cStr(), GpuCaptureScope::RANGE, frame };
+    void beginCapture(const String& path, uint64_t frame = 1, uint64_t maxBytes = 1u << 20) {
+        const GpuCaptureBegin info{ path.cStr(), GpuCaptureScope::RANGE, frame, maxBytes };
         hooks.begin(&info);
     }
 
@@ -200,7 +200,7 @@ namespace {
         Json j = readJson(path);
         CHECK(j.isObject());
         if(!j.isObject()) return;
-        CHECK(j.value("format", 0) == 1 && textIs(j["backend"], "fake") && textIs(j["capture"], "range"));
+        CHECK(j.value("format", 0) == 2 && textIs(j["backend"], "fake") && textIs(j["capture"], "range"));
         Json& nodes = j["nodes"];
         CHECK(nodes.size() == 6);
         if(nodes.size() != 6) return;
@@ -222,6 +222,177 @@ namespace {
         CHECK(c["list"].size() == 2 && c["list"].at(0).asInt64() == 1 && c["list"].at(1).asInt64() == 0);
         CHECK(textIs(list.at(1)["op"], "dispatch") && list.at(1).value("skipped", false));
         CHECK(j["resources"].size() == 2 && textIs(j["resources"].at(0)["name"], "late"));
+    }
+
+    Array<uint8_t> readBytes(const String& path) {
+        Array<uint8_t> out;
+        if(std::FILE* f = std::fopen(path.cStr(), "rb")) {
+            uint8_t buffer[4096];
+            for(size_t n; (n = std::fread(buffer, 1, sizeof(buffer), f)) > 0;) out.insert(out.end(), buffer, buffer + n);
+            std::fclose(f);
+        }
+        return out;
+    }
+
+    uint32_t addContent(GpuCaptureToken at, uint64_t size, const void* data, const char* missing = nullptr,
+                        GpuCaptureContentKind kind = GpuCaptureContentKind::BUFFER) {
+        GpuCaptureContent c;
+        c.kind = kind;
+        c.size = size;
+        c.missing = missing;
+        return hooks.contentAdd(at, &c, data);
+    }
+
+    /// 내용 k 의 바이트가 want 인가(.bin 의 "at" 자리).
+    bool bytesAre(const Json& list, size_t k, const Array<uint8_t>& bin, const void* want, size_t size) {
+        if(k >= list.size() || !list.at(k).find("at") || size_t(list.at(k).value("size", 0)) != size) return false;
+        const size_t at = size_t(list.at(k).value("at", 0));
+        return at % 16 == 0 && at + size <= bin.size() && std::memcmp(bin.data() + at, want, size) == 0;
+    }
+
+    void testContents() {
+        const String path = pathOf("contents.json"), binPath = pathOf("contents.bin");
+        uint8_t a[20], b[20], late[48];
+        for(uint32_t i = 0; i < 20; ++i) { a[i] = uint8_t(i + 1); b[i] = uint8_t(200 - i); }
+        for(uint32_t i = 0; i < 48; ++i) late[i] = uint8_t(i * 5);
+        beginCapture(path);
+        void* node = openNode("contents");
+        const GpuCaptureToken end{ node, GPU_CAPTURE_NODE_LEVEL };
+        GpuCaptureToken t = hooks.commandBegin(node, GpuCaptureOp::LOW_LEVEL);   // 줄이 아니라 뒤 명령의 번호를 당김
+        hooks.commandSent(t);
+        t = hooks.commandBegin(node, GpuCaptureOp::BIND_SET);
+        GpuCaptureResource r;
+        r.serial = 70;
+        r.type = GpuCaptureResourceType::UNIFORM_BUFFER;
+        r.name = "묶은 것";
+        GpuCaptureContent c;
+        c.kind = GpuCaptureContentKind::UNIFORM;
+        c.resource = &r;
+        c.slot = 1;
+        c.element = 3;
+        c.size = 20;
+        CHECK(hooks.contentAdd(t, &c, a) == 0);   // 바로 준 것은 채울 번호가 없음
+        CHECK(addContent(t, 20, b) == 0);
+        CHECK(addContent(t, 20, a) == 0);         // 첫째와 같은 바이트
+        c = GpuCaptureContent();
+        c.kind = GpuCaptureContentKind::COLOR;
+        c.slot = 2;
+        c.format = "RGBA8_UNORM";
+        c.width = 4;
+        c.height = 3;
+        c.mip = 1;
+        c.layer = 5;
+        c.size = 48;
+        const uint32_t first = hooks.contentAdd(end, &c, nullptr);
+        const uint32_t second = addContent(end, 20, nullptr);
+        const uint32_t wrongSize = addContent(end, 20, nullptr);
+        const uint32_t broken = addContent(end, 20, nullptr);
+        CHECK(first && second && wrongSize && broken && first != second);
+        CHECK(addContent(end, 0, nullptr, "못 읽음") == 0);
+        hooks.nodeClose(node);
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::CLOSING);   // 읽어 오는 것을 기다림
+        hooks.contentData(second, b, 20, nullptr);        // 거꾸로 옴
+        hooks.contentData(wrongSize, b, 19, nullptr);
+        hooks.contentData(broken, nullptr, 0, "gone");
+        CHECK(hooks.poll() == GpuCapturePoll::CLOSING);
+        hooks.contentData(first, late, 48, nullptr);
+        hooks.contentData(first, a, 20, "twice");         // 이미 끝난 번호
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+
+        Json j = readJson(path);
+        const Array<uint8_t> bin = readBytes(binPath);
+        CHECK(j.isObject());
+        if(!j.isObject()) return;
+        CHECK(textIs(j["data"]["file"], "contents.bin") && size_t(j["data"].value("bytes", 0)) == bin.size() && !j["data"].contains("dropped"));
+        Json& list = j["nodes"].at(0)["contents"];
+        CHECK(list.size() == 8);
+        if(list.size() != 8) return;
+        CHECK(bytesAre(list, 0, bin, a, 20) && bytesAre(list, 1, bin, b, 20) && bytesAre(list, 2, bin, a, 20));
+        CHECK(list.at(0).value("at", -1) == list.at(2).value("at", -2) && list.at(0).value("at", 0) != list.at(1).value("at", 0));
+        CHECK(textIs(list.at(0)["kind"], "uniform") && list.at(0).value("slot", 0) == 1 && list.at(0).value("element", 0) == 3);
+        CHECK(list.at(0).value("command", -1) == 0 && list.at(0).value("resource", -1) == 0 && textIs(j["resources"].at(0)["name"], "묶은 것"));
+        CHECK(bytesAre(list, 3, bin, late, 48) && bytesAre(list, 4, bin, b, 20));
+        CHECK(textIs(list.at(3)["kind"], "color") && textIs(list.at(3)["format"], "RGBA8_UNORM") && !list.at(3).contains("command"));
+        CHECK(list.at(3).value("width", 0) == 4 && list.at(3).value("height", 0) == 3 && list.at(3).value("mip", 0) == 1
+              && list.at(3).value("layer", 0) == 5 && list.at(3).value("slot", 0) == 2);
+        CHECK(textIs(list.at(5)["missing"], "unexpected size") && !list.at(5).contains("at"));
+        CHECK(textIs(list.at(6)["missing"], "gone") && textIs(list.at(7)["missing"], "못 읽음"));
+    }
+
+    void testContentLimit() {
+        const String path = pathOf("limit.json");
+        uint8_t a[40] = { 1 }, b[40] = { 2 }, small[8] = { 3 };
+        beginCapture(path, 1, 64);
+        void* node = openNode("limit");
+        const GpuCaptureToken end{ node, GPU_CAPTURE_NODE_LEVEL };
+        CHECK(addContent(end, 40, a) == 0);
+        CHECK(addContent(end, 40, b) == 0);        // 넘음
+        CHECK(addContent(end, 40, nullptr) == 0);  // 넘음(기다릴 것도 없음)
+        CHECK(addContent(end, 40, a) == 0);        // 이미 쓴 바이트는 상한을 쓰지 않음
+        CHECK(addContent(end, 8, small) == 0);     // 남은 자리에 드는 것은 담음
+        CHECK(addContent(end, UINT64_MAX, nullptr) == 0);
+        hooks.nodeClose(node);
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        Json j = readJson(path);
+        const Array<uint8_t> bin = readBytes(pathOf("limit.bin"));
+        CHECK(j.isObject());
+        if(!j.isObject()) return;
+        Json& list = j["nodes"].at(0)["contents"];
+        CHECK(list.size() == 6 && j["data"].value("dropped", 0) == 3 && j["data"].value("maxBytes", 0) == 64);
+        if(list.size() != 6) return;
+        CHECK(bytesAre(list, 0, bin, a, 40) && bytesAre(list, 3, bin, a, 40) && bytesAre(list, 4, bin, small, 8));
+        for(size_t k : { size_t(1), size_t(2), size_t(5) }) CHECK(textIs(list.at(k)["missing"], "over the size limit") && !list.at(k).contains("at"));
+    }
+
+    void testContentDrop() {
+        const String path = pathOf("gone.json"), binPath = pathOf("gone.bin");
+        const uint8_t a[16] = { 7 }, stale[16] = { 9 };
+        beginCapture(path);
+        void* node = openNode("gone");
+        addContent({ node, GPU_CAPTURE_NODE_LEVEL }, 16, a);
+        const uint32_t old = addContent({ node, GPU_CAPTURE_NODE_LEVEL }, 16, nullptr);
+        CHECK(exists(binPath));
+        hooks.nodeClose(node);
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::CLOSING);
+        hooks.abort();
+        CHECK(hooks.poll() == GpuCapturePoll::IDLE);
+        CHECK(!exists(path) && !exists(binPath));
+        hooks.contentData(old, stale, 16, nullptr);   // 버린 캡처의 늦은 읽기
+        CHECK(!exists(binPath));
+
+        beginCapture(path);   // 다음 캡처를 옛 번호가 채우지 않음
+        node = openNode("next");
+        const uint32_t fresh = addContent({ node, GPU_CAPTURE_NODE_LEVEL }, 16, nullptr);
+        CHECK(fresh && fresh != old);
+        hooks.nodeClose(node);
+        hooks.end();
+        hooks.contentData(old, stale, 16, nullptr);
+        CHECK(hooks.poll() == GpuCapturePoll::CLOSING);
+        hooks.contentData(fresh, a, 16, nullptr);
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        Json j = readJson(path);
+        CHECK(j.isObject() && bytesAre(j["nodes"].at(0)["contents"], 0, readBytes(binPath), a, 16));
+
+        beginCapture(pathOf("no_such_folder/y.json"));   // .bin 을 못 엶
+        node = openNode("lost");
+        addContent({ node, GPU_CAPTURE_NODE_LEVEL }, 16, a);
+        hooks.nodeClose(node);
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::WRITE_FAILED);
+
+        const String other = pathOf("name.capture");   // .json 이 아닌 이름은 뒤에 붙임, 내용이 없으면 .bin 도 없음
+        beginCapture(other);
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::DONE && !exists(pathOf("name.capture.bin")));
+        beginCapture(other);
+        node = openNode("x");
+        addContent({ node, GPU_CAPTURE_NODE_LEVEL }, 16, a);
+        hooks.nodeClose(node);
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::DONE && exists(pathOf("name.capture.bin")));
     }
 
     void testDropAndFail() {
@@ -252,8 +423,12 @@ int main(int argc, char** argv) {
     testEntry();
     testParallel();
     testArguments();
+    testContents();
+    testContentLimit();
+    testContentDrop();
     testDropAndFail();
-    static const char* const FILES[] = { "serial.json", "parallel.json", "arguments.json", "empty.json" };
+    static const char* const FILES[] = { "serial.json", "parallel.json", "arguments.json", "empty.json", "contents.json", "contents.bin",
+                                         "limit.json", "limit.bin", "gone.json", "gone.bin", "name.capture", "name.capture.bin" };
     for(const char* f : FILES) std::remove(pathOf(f).cStr());
     std::printf("gpucapture: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

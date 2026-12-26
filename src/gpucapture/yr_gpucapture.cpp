@@ -3,7 +3,9 @@
 //   목록   노드 자리는 tick 이 도는 차례대로 잡고, 기록 스레드는 자기 노드에만 씁니다(잠금 없음).
 //          노드 밖 명령은 「노드 밖」 갈래에 — 앞뒤 노드와의 차례가 남게 노드 목록 사이에 끼웁니다.
 //   쓰기   노드 하나씩 글로 바꿔 파일에 잇고 바로 놓습니다. 자원 번호는 이때 처음 나온 차례로 매기고 자원 표는 끝에 씁니다.
-//   꼴     { "format", "backend", "capture", "unstable", "nodes": [ 줄마다 노드 하나 ], "resources": [ 줄마다 하나 ] }
+//   꼴     { "format", "backend", "capture", "unstable", "nodes": [ 줄마다 노드 하나 ], "resources": [ 줄마다 하나 ], "data": { … } }
+//   내용   바이트는 JSON 옆의 .bin 에 오는 대로 잇고(16 바이트 정렬), 노드의 "contents" 가 자리("at")·크기를 가리킵니다. "command" 는 그 노드의
+//          명령 줄 번호(없으면 노드 끝의 것). 바로 준 바이트(유니폼 칸)는 같은 것이면 한 번만 씁니다. 못 담은 것은 "missing".
 //          "unstable" 은 실행마다 다를 수 있는 값(프레임 번호·병렬 기록) — 두 캡처를 견줄 때 뺍니다.
 
 #include <atomic>
@@ -31,7 +33,7 @@
 
 namespace yr::gpucapture {
     namespace {
-        constexpr int FORMAT = 1;             // JSON 꼴의 판
+        constexpr int FORMAT = 2;             // JSON 꼴의 판
         constexpr uint32_t NAME_BYTES = 64;   // 디버그 이름 칸(63 바이트 + 널)
         constexpr uint32_t NO_INDEX = 0xFFFFFFFFu;
 
@@ -68,6 +70,8 @@ namespace yr::gpucapture {
                 case GpuCaptureOp::TABLE_REMOVE: return "tableRemove";
                 case GpuCaptureOp::RELEASE: return "release";
                 case GpuCaptureOp::READBACK: return "readback";
+                case GpuCaptureOp::CAPTURE_RESOURCE: return "captureResource";
+                case GpuCaptureOp::ATTACH: return "attach";
                 case GpuCaptureOp::COUNT: break;
             }
             return "unknown";
@@ -94,6 +98,21 @@ namespace yr::gpucapture {
             return "unknown";
         }
 
+        const char* contentKindName(GpuCaptureContentKind kind) {
+            switch(kind) {
+                case GpuCaptureContentKind::COLOR: return "color";
+                case GpuCaptureContentKind::DEPTH: return "depth";
+                case GpuCaptureContentKind::TEXTURE: return "texture";
+                case GpuCaptureContentKind::VERTICES: return "vertices";
+                case GpuCaptureContentKind::INDICES: return "indices";
+                case GpuCaptureContentKind::BUFFER: return "buffer";
+                case GpuCaptureContentKind::INDIRECT: return "indirect";
+                case GpuCaptureContentKind::UNIFORM: return "uniform";
+                case GpuCaptureContentKind::ATTACHMENT: return "attachment";
+            }
+            return "unknown";
+        }
+
         const char* nodeKindName(GpuCaptureNodeKind kind) {
             switch(kind) {
                 case GpuCaptureNodeKind::PASS: return "pass";
@@ -110,6 +129,7 @@ namespace yr::gpucapture {
                 case GpuCaptureScope::FRAME: return "frame";
                 case GpuCaptureScope::RANGE: return "range";
                 case GpuCaptureScope::GRAPH: return "graph";
+                case GpuCaptureScope::RESOURCE: return "resource";
             }
             return "unknown";
         }
@@ -140,6 +160,18 @@ namespace yr::gpucapture {
             uint32_t size[4];
         };
 
+        struct Content {
+            GpuCaptureContentKind kind;
+            uint32_t command;                // GPU_CAPTURE_NODE_LEVEL 이면 노드에 달림
+            uint32_t serial;                 // 자원(0 이면 없음)
+            char name[NAME_BYTES];
+            char format[32];
+            char missing[80];                // 비면 바이트가 있음
+            uint32_t width, height, slot, element, mip, layer;
+            uint64_t offset, size;
+            uint64_t at;                     // .bin 안 자리
+        };
+
         struct Node {
             bool outside = false;            // 노드 밖 갈래
             const Node* during = nullptr;    // 노드 밖 갈래: 이 직렬 노드를 기록하던 중(그 노드 앞에 실려 나감)
@@ -153,6 +185,21 @@ namespace yr::gpucapture {
             Array<uint8_t> bytes;
             Array<Resource> resources;       // 이 노드에서 처음 본 것마다 하나(닫기 전에 자원이 죽을 수 있어 그때 복사)
             HashMap<uint32_t, uint32_t> resourceAt;   // serial → resources 자리
+            Array<Content> contents;
+
+            void see(const GpuCaptureResource& r);
+        };
+
+        /// 바로 준 바이트(유니폼 칸) 하나: 같은 것을 다시 쓰지 않으려고 사본을 듦.
+        struct Blob {
+            uint64_t at;
+            uint32_t next;        // 같은 해시의 다음
+            Array<uint8_t> bytes;
+        };
+
+        struct Waiting {
+            Node* node;
+            uint32_t index;
         };
 
         GpuCaptureHost gHost{};
@@ -163,6 +210,17 @@ namespace yr::gpucapture {
         Array<char> gFile;
         GpuCaptureScope gScope = GpuCaptureScope::FRAME;
         uint64_t gFrame = 0;
+        // ---- 내용 ----
+        std::FILE* gData = nullptr;          // .bin(첫 바이트에서 엶)
+        Array<char> gDataFile;
+        uint64_t gDataBytes = 0;             // 지금까지 쓴 바이트
+        uint64_t gReserved = 0, gMaxBytes = 0;
+        uint32_t gDropped = 0;               // 상한에 걸려 뺀 수
+        bool gDataFailed = false;
+        uint32_t gNextContent = 1;           // 캡처를 넘어 다시 쓰지 않음(늦게 온 읽기가 다른 캡처를 채우지 않게)
+        HashMap<uint32_t, Waiting> gWaiting;
+        Array<Blob> gBlobs;
+        HashMap<uint64_t, uint32_t> gBlobAt; // 해시 → gBlobs 자리
 
         void copyName(char (&out)[NAME_BYTES], const char* name) {
             size_t n = name ? std::strlen(name) : 0;
@@ -171,7 +229,69 @@ namespace yr::gpucapture {
             out[n] = 0;
         }
 
+        std::FILE* openFile(const char* path) {
+#ifdef _WIN32
+            wchar_t wide[1024];
+            return MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 1024) ? _wfsopen(wide, L"wb", _SH_DENYWR) : nullptr;
+#else
+            return std::fopen(path, "wb");
+#endif
+        }
+
+        void removeFile(const char* path) {
+#ifdef _WIN32
+            wchar_t wide[1024];
+            if(MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 1024)) DeleteFileW(wide);
+#else
+            std::remove(path);
+#endif
+        }
+
+        /// 처음 본 자원이면 그때의 모습을 적어 둠.
+        void Node::see(const GpuCaptureResource& r) {
+            const uint32_t* at = resourceAt.find(r.serial);
+            if(at) {   // 만든 뒤에 이름을 다는 것이 보통이라, 처음 본 때 비어 있었으면 채움
+                Resource& s = resources[*at];
+                if(!s.name[0]) copyName(s.name, r.name);
+                return;
+            }
+            Resource s{};
+            s.serial = r.serial;
+            s.type = r.type;
+            copyName(s.name, r.name);
+            std::memcpy(s.size, r.size, sizeof(s.size));
+            resourceAt.tryEmplace(r.serial, uint32_t(resources.size()));
+            resources.pushBack(s);
+        }
+
+        /// .bin 끝에 잇고 그 자리를 돌려줌.
+        uint64_t appendData(const void* data, uint64_t size) {
+            if(!gData && !gDataFailed) {
+                gData = openFile(gDataFile.data());
+                gDataFailed = !gData;
+            }
+            if(gDataFailed) return 0;
+            static const uint8_t ZERO[16] = {};
+            const size_t pad = size_t((16 - gDataBytes % 16) % 16);
+            gDataFailed = std::fwrite(ZERO, 1, pad, gData) != pad || std::fwrite(data, 1, size_t(size), gData) != size;
+            const uint64_t at = gDataBytes + pad;
+            gDataBytes = at + size;
+            return at;
+        }
+
         void dropAll() {
+            if(gData) {   // 끝까지 쓰지 않은 것(다 썼으면 poll 이 먼저 닫음)
+                std::fclose(gData);
+                gData = nullptr;
+                removeFile(gDataFile.data());
+            }
+            gDataFile = Array<char>();
+            gDataBytes = gReserved = 0;
+            gDropped = 0;
+            gDataFailed = false;
+            gWaiting = HashMap<uint32_t, Waiting>();
+            gBlobs = Array<Blob>();
+            gBlobAt = HashMap<uint64_t, uint32_t>();
             for(Node* n : gNodes) delete n;
             gNodes = Array<Node*>();
             gFile = Array<char>();
@@ -187,6 +307,12 @@ namespace yr::gpucapture {
             const size_t n = std::strlen(info->file) + 1;
             gFile.resize(n);
             std::memcpy(gFile.data(), info->file, n);
+            // <이름>.json → <이름>.bin, 그 밖의 확장자면 뒤에 붙임
+            const size_t stem = n > 5 && std::memcmp(info->file + n - 6, ".json", 5) == 0 ? n - 6 : n - 1;
+            gDataFile.resize(stem + 5);
+            std::memcpy(gDataFile.data(), info->file, stem);
+            std::memcpy(gDataFile.data() + stem, ".bin", 5);
+            gMaxBytes = info->maxBytes;
             gScope = info->scope;
             gFrame = info->frame;
         }
@@ -255,21 +381,7 @@ namespace yr::gpucapture {
                 case GpuCaptureArgKind::RESOURCES: {
                     auto r = static_cast<const GpuCaptureResource*>(arg->pointer);
                     a.count = r->serial;
-                    if(!r->serial) break;
-                    const uint32_t* at = n->resourceAt.find(r->serial);
-                    if(!at) {
-                        Resource s{};
-                        s.serial = r->serial;
-                        s.type = r->type;
-                        copyName(s.name, r->name);
-                        std::memcpy(s.size, r->size, sizeof(s.size));
-                        n->resourceAt.tryEmplace(r->serial, uint32_t(n->resources.size()));
-                        n->resources.pushBack(s);
-                    }
-                    else {   // 만든 뒤에 이름을 다는 것이 보통이라, 처음 본 때 비어 있었으면 채움
-                        Resource& s = n->resources[*at];
-                        if(!s.name[0]) copyName(s.name, r->name);
-                    }
+                    if(r->serial) n->see(*r);
                     break;
                 }
             }
@@ -292,18 +404,97 @@ namespace yr::gpucapture {
             if(n->commands[command.index].op == GpuCaptureOp::LOW_LEVEL) n->lowLevel = true;
         }
 
+        void copyText(char* out, size_t capacity, const char* text) {
+            size_t n = text ? std::strlen(text) : 0;
+            if(n > capacity - 1) n = capacity - 1;
+            if(n) std::memcpy(out, text, n);
+            out[n] = 0;
+        }
+
+        uint32_t contentAdd(GpuCaptureToken at, const GpuCaptureContent* info, const void* data) {
+            auto n = static_cast<Node*>(at.node);
+            Content c{};
+            c.kind = info->kind;
+            c.command = at.index;
+            c.serial = info->resource ? info->resource->serial : 0;
+            if(c.serial) n->see(*info->resource);
+            copyName(c.name, info->name);
+            copyText(c.format, sizeof(c.format), info->format);
+            copyText(c.missing, sizeof(c.missing), info->missing);
+            c.width = info->width;
+            c.height = info->height;
+            c.slot = info->slot;
+            c.element = info->element;
+            c.mip = info->mip;
+            c.layer = info->layer;
+            c.offset = info->offset;
+            c.size = info->size;
+            // 바로 준 작은 바이트: 이미 쓴 것과 같으면 그 자리를 가리킴
+            constexpr uint64_t SHARED_MAX = 65536;
+            const bool shared = !info->missing && data && info->size <= SHARED_MAX;
+            uint64_t hash = 14695981039346656037ull;
+            if(shared) {
+                for(uint64_t i = 0; i < info->size; ++i) hash = (hash ^ static_cast<const uint8_t*>(data)[i]) * 1099511628211ull;
+                const uint32_t* first = gBlobAt.find(hash);
+                for(uint32_t b = first ? *first : NO_INDEX; b != NO_INDEX; b = gBlobs[b].next) {
+                    if(gBlobs[b].bytes.size() != info->size || std::memcmp(gBlobs[b].bytes.data(), data, size_t(info->size)) != 0) continue;
+                    c.at = gBlobs[b].at;
+                    n->contents.pushBack(c);
+                    return 0;
+                }
+            }
+            if(!info->missing && info->size > gMaxBytes - gReserved) {
+                copyText(c.missing, sizeof(c.missing), "over the size limit");
+                ++gDropped;
+            }
+            if(c.missing[0]) {
+                n->contents.pushBack(c);
+                return 0;
+            }
+            gReserved += info->size;
+            uint32_t id = 0;
+            if(data) {
+                c.at = appendData(data, info->size);
+                if(shared) {
+                    Blob b;
+                    b.at = c.at;
+                    b.next = NO_INDEX;
+                    b.bytes.resize(size_t(info->size));
+                    std::memcpy(b.bytes.data(), data, size_t(info->size));
+                    if(uint32_t* first = gBlobAt.find(hash)) {
+                        b.next = *first;
+                        *first = uint32_t(gBlobs.size());
+                    }
+                    else gBlobAt.tryEmplace(hash, uint32_t(gBlobs.size()));
+                    gBlobs.pushBack(static_cast<Blob&&>(b));
+                }
+            }
+            else {
+                id = gNextContent++;
+                if(!gNextContent) gNextContent = 1;
+                gWaiting.tryEmplace(id, Waiting{ n, uint32_t(n->contents.size()) });
+            }
+            n->contents.pushBack(c);
+            return id;
+        }
+
+        void contentData(uint32_t id, const void* data, uint64_t size, const char* missing) {
+            const Waiting* w = gWaiting.find(id);
+            if(!w) return;
+            Content& c = w->node->contents[w->index];
+            if(!missing && (!data || size != c.size)) missing = "unexpected size";
+            if(missing) copyText(c.missing, sizeof(c.missing), missing);
+            else c.at = appendData(data, size);
+            gWaiting.erase(id);
+        }
+
         // ---- 쓰기 ----
 
         /// 닫은 캡처를 파일로. 자원 번호는 여기서 처음 나온 차례로.
         class Writer {
         public:
             bool write() {
-#ifdef _WIN32
-                wchar_t wide[1024];
-                file = MultiByteToWideChar(CP_UTF8, 0, gFile.data(), -1, wide, 1024) ? _wfsopen(wide, L"wb", _SH_DENYWR) : nullptr;
-#else
-                file = std::fopen(gFile.data(), "wb");
-#endif
+                file = openFile(gFile.data());
                 if(!file) return false;
                 Json head = Json::object();
                 head["format"] = FORMAT;
@@ -324,10 +515,23 @@ namespace yr::gpucapture {
                     gNodes[i]->args = Array<Arg>();
                     gNodes[i]->bytes = Array<uint8_t>();
                     gNodes[i]->resources = Array<Resource>();
+                    gNodes[i]->contents = Array<Content>();
                 }
                 put("\n],\n\"resources\":[", 17);
                 for(size_t i = 0; i < resources.size(); ++i) line(resource(resources[i], uint32_t(i)), i == 0);
-                put("\n]}\n", 4);
+                put("\n],\n\"data\":", 11);
+                Json data = Json::object();
+                const char* base = gDataFile.data();
+                for(const char* p = base; *p; ++p) if(*p == '/' || *p == '\\') base = p + 1;
+                if(gDataBytes) data["file"] = base;
+                data["bytes"] = static_cast<unsigned long long>(gDataBytes);
+                if(gDropped) {
+                    data["dropped"] = gDropped;
+                    data["maxBytes"] = static_cast<unsigned long long>(gMaxBytes);
+                }
+                const String tail = data.dump();
+                put(tail.cStr(), tail.size());
+                put("}\n", 2);
                 const bool ok = !failed && !std::ferror(file);
                 return std::fclose(file) == 0 && ok;
             }
@@ -367,6 +571,49 @@ namespace yr::gpucapture {
                     ++commandCount;
                 }
                 j["commands"] = static_cast<Json&&>(list);
+                if(!n.contents.empty()) {
+                    Json contents = Json::array();
+                    for(const Content& c : n.contents) contents.pushBack(content(n, c));
+                    j["contents"] = static_cast<Json&&>(contents);
+                }
+                return j;
+            }
+
+            Json content(const Node& n, const Content& c) {
+                Json j = Json::object();
+                j["kind"] = contentKindName(c.kind);
+                if(c.command != GPU_CAPTURE_NODE_LEVEL) {   // 저수준 표시는 줄이 아니므로 그 앞의 수만큼 당김
+                    uint32_t line = c.command;
+                    for(uint32_t i = 0; i < c.command; ++i) if(n.commands[i].op == GpuCaptureOp::LOW_LEVEL) --line;
+                    j["command"] = line;
+                }
+                if(c.serial) j["resource"] = resourceId(n, c.serial);
+                if(c.name[0]) j["name"] = c.name;
+                switch(c.kind) {
+                    case GpuCaptureContentKind::COLOR: j["slot"] = c.slot; break;
+                    case GpuCaptureContentKind::UNIFORM:
+                        j["slot"] = c.slot;
+                        j["element"] = c.element;
+                        break;
+                    case GpuCaptureContentKind::DEPTH:
+                    case GpuCaptureContentKind::TEXTURE:
+                    case GpuCaptureContentKind::VERTICES:
+                    case GpuCaptureContentKind::INDICES:
+                    case GpuCaptureContentKind::BUFFER:
+                    case GpuCaptureContentKind::INDIRECT:
+                    case GpuCaptureContentKind::ATTACHMENT: break;
+                }
+                if(c.format[0]) j["format"] = c.format;
+                if(c.width) {
+                    j["width"] = c.width;
+                    j["height"] = c.height;
+                }
+                if(c.mip) j["mip"] = c.mip;
+                if(c.layer) j["layer"] = c.layer;
+                if(c.offset) j["offset"] = static_cast<unsigned long long>(c.offset);
+                if(c.size) j["size"] = static_cast<unsigned long long>(c.size);
+                if(c.missing[0]) j["missing"] = c.missing;
+                else j["at"] = static_cast<unsigned long long>(c.at);
                 return j;
             }
 
@@ -456,12 +703,18 @@ namespace yr::gpucapture {
 
         GpuCapturePoll poll() {
             if(!gClosing) return GpuCapturePoll::IDLE;
-            if(gRecording.load(std::memory_order_acquire) != 0) return GpuCapturePoll::CLOSING;
+            if(gRecording.load(std::memory_order_acquire) != 0 || !gWaiting.empty()) return GpuCapturePoll::CLOSING;
             const size_t nodes = gNodes.size();
             Writer w;
-            const bool ok = w.write();
+            bool ok = !gDataFailed;
+            if(ok && gData) {
+                ok = std::fclose(gData) == 0;
+                gData = nullptr;
+            }
+            ok = ok && w.write();
             char text[1200];
-            if(ok) std::snprintf(text, sizeof(text), "%u nodes, %u commands -> %s", unsigned(nodes), unsigned(w.commandCount), gFile.data());
+            if(ok) std::snprintf(text, sizeof(text), "%u nodes, %u commands, %llu content bytes%s -> %s", unsigned(nodes), unsigned(w.commandCount),
+                                 static_cast<unsigned long long>(gDataBytes), gDropped ? " (some over the size limit)" : "", gFile.data());
             else std::snprintf(text, sizeof(text), "cannot write %s", gFile.data());
             gHost.log(text);
             dropAll();
@@ -483,5 +736,7 @@ YR_GPUCAPTURE_EXPORT bool yrGpuCaptureEntry(uint32_t abi, const yr::GpuCaptureHo
     hooks->commandBegin = commandBegin;
     hooks->commandArg = commandArg;
     hooks->commandSent = commandSent;
+    hooks->contentAdd = contentAdd;
+    hooks->contentData = contentData;
     return true;
 }

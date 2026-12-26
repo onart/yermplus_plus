@@ -327,6 +327,14 @@ namespace yr {
         }
     }
 
+#if YR_GPU_CAPTURE
+    namespace {
+        void captureTouched();   // GpuCapture::captureResource(아래 읽기 절, spec-65 FC2)
+
+        void captureMeshSize(const Mesh& mesh, uint32_t (&out)[4]);
+    }
+#endif
+
     bool Graphics::init(const GraphicsConfig&) {
         if(ctx) return true;
         Window& w = Window::getMainWindow();
@@ -463,6 +471,7 @@ namespace yr {
             "anisotropy", ctx->maxAnisotropy, "compression rgtc bptc etc2 astc", ctx->compressionRgtc, ctx->compressionBptc,
             ctx->compressionEtc2, ctx->compressionAstc);
         owner.release();
+        YR_CAPTURE(detail::gpuCaptureReadNow = captureTouched; detail::gpuCaptureMeshSize = captureMeshSize;)
 #if YR_GPU_PROFILE
         {   // GPU 측정 모듈에 GL 함수 주소 얻기(주 컨텍스트가 현재 — spec-29 GT ②b)
             GpuProfileHost host;
@@ -595,7 +604,7 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             uint32_t bindSize = 0;      // 동적 UBO 칸을 묶을 크기(칸 크기를 16 의 배수로, 칸 간격 이하)
             bool dynamic = false;
-            /// 최신 내용(메시는 정점 용량만큼 뒤에 인덱스). detail::keepsForRestore 일 때만 있고, 있으면 디바이스를 잃은 뒤 되살아납니다(spec-62).
+            /// 최신 내용(메시는 정점 용량만큼 뒤에 인덱스). detail::keepsForRestore 나 캡처 준비(GpuCapture::prepare)일 때만 있고, 앞의 것이면 디바이스를 잃은 뒤 되살아납니다(spec-62).
             /// 고정 메시에는 없습니다.
             Array<uint8_t> shadow;
 
@@ -670,7 +679,9 @@ namespace yr {
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
             return {};
         }
-        if(!o.fixed && detail::keepsForRestore()) {
+        bool keep = detail::keepsForRestore();
+        YR_CAPTURE(keep = keep || detail::gpuCapturePrepared();)   // 캡처가 인덱스를 여기서 읽음(WebGL 은 인덱스 버퍼를 복사할 수 없음, spec-65 FC2)
+        if(!o.fixed && keep) {
             const size_t vertexBytes = size_t(o.vertexStride) * o.vertexCount;
             b->shadow.assign(vertexBytes + size_t(b->indexSize) * b->indexCapacity, 0);
             if(o.vertices) std::memcpy(b->shadow.data(), o.vertices, vertexBytes);
@@ -811,7 +822,9 @@ namespace yr {
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
             return {};
         }
-        if(detail::keepsForRestore()) b->shadow = std::move(init);
+        bool keep = detail::keepsForRestore();
+        YR_CAPTURE(keep = keep || detail::gpuCapturePrepared();)   // 캡처가 묶은 칸을 여기서 읽음(spec-65 FC2)
+        if(keep) b->shadow = std::move(init);
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -2097,6 +2110,10 @@ namespace yr {
             RenderPass passes[MAX_SUB];
             UniquePtr<ChainPassGraph> nodes[MAX_SUB];
             uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
+#if YR_GPU_CAPTURE
+            void* captureNode = nullptr;   // 내용을 담는 마지막 서브패스의 캡처 노드(닫을 때 남은 첨부를 여기에 적음)
+            uint32_t captureEpoch = 0;     // 그 노드가 속한 캡처(gpuCaptureEpoch)
+#endif
             bool merged = false; // framebuffer fetch 로 엮음(chainMerges): 첨부 전부를 붙인 FBO 하나(fbo)를 서브패스 패스들이 같이 씀
             GLuint fbo = 0;
 
@@ -2887,6 +2904,32 @@ namespace yr {
         YR_CAPTURE(cap.sent();)
     }
 
+#if YR_GPU_CAPTURE
+    namespace {
+        /// 묶은 세트의 내용(spec-65 FC2): 유니폼 칸의 바이트는 지금, 고른 텍스처는 노드 끝에 뜨게 적어 둠.
+        void captureSet(detail::GpuCaptureCommand& cap, const SetObject* s, const uint32_t* dynamicIndices) {
+            if(!cap.wantsContents()) return;
+            for(const Texture& t : s->textures) cap.touch(t);
+            const uint32_t fixedCount = static_cast<uint32_t>(s->uniformBuffers.size());
+            for(uint32_t i = 0; i < fixedCount + s->dynamicUniformBuffers.size(); ++i) {
+                const UniformBuffer& h = i < fixedCount ? s->uniformBuffers[i] : s->dynamicUniformBuffers[i - fixedCount];
+                auto b = static_cast<const BufferObject*>(h.get());
+                GpuCaptureResource r;
+                detail::gpuCaptureDescribe(h, &r);
+                GpuCaptureContent c;
+                c.kind = GpuCaptureContentKind::UNIFORM;
+                c.resource = &r;
+                c.slot = i;
+                c.element = i < fixedCount ? 0 : dynamicIndices[i - fixedCount];
+                c.size = b->elementSize;
+                const size_t at = size_t(b->elementStride) * c.element;
+                if(b->shadow.size() < at + b->elementSize) c.missing = "no CPU copy: created before GpuCapture::prepare";
+                detail::gpuCaptureContentAdd(cap.at(), c, c.missing ? nullptr : b->shadow.data() + at);
+            }
+        }
+    }
+#endif
+
     void RenderPass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
         auto p = static_cast<RenderPassObject*>(get());
         YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::BIND_SET); cap.uintArg("slot", slot).resourceArg("set", set).uintsArg("dynamicIndices", dynamicIndices, dynamicIndexCount);)
@@ -2918,7 +2961,7 @@ namespace yr {
             w.indices[i] = dynamicIndices[i];
         }
         p->wanted[slot] = w;
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(captureSet(cap, s, dynamicIndices); cap.sent();)
     }
 
     void RenderPass::push(const void* data, uint32_t size, uint32_t offset) {
@@ -3467,6 +3510,208 @@ namespace yr {
         };
     }
 
+#if YR_GPU_CAPTURE
+    // ---- 프레임 캡처의 내용(spec-65 FC2) ----
+    // 노드 끝에서 읽기용 버퍼로 옮기고 펜스를 겁니다(읽기 요청과 같은 길). 사슬은 서브패스 사이를 끊지 않게 끝에서 한 번에 합니다.
+
+    namespace {
+        /// ReadbackRequest 가 GL 오류를 지우므로, 그 앞의 오류를 노드 끝의 확인처럼 셉니다(디버그 빌드).
+        void countErrors() {
+#ifndef NDEBUG
+            for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
+                ++ctx->errors;
+                LOGWITH("GLES error before capturing contents:", e);
+            }
+#endif
+        }
+
+        void failContent(uint32_t id) {
+            ReadbackResult r;
+            r.result = GfxResult::BACKEND_ERROR;
+            detail::gpuCaptureArrived(r, reinterpret_cast<void*>(uintptr_t(id)));
+        }
+
+        /// 텍스처의 밉·층(3D 는 z 조각) 하나.
+        void captureImage(GpuCaptureToken at, GpuCaptureContent c, const TextureObject* t, uint32_t mip, uint32_t layer) {
+            const bool depth = isDepthFormat(t->engineFormat);
+            c.mip = mip;
+            c.layer = layer;
+            c.width = yr::max(t->width >> mip, 1u);
+            c.height = yr::max(t->height >> mip, 1u);
+            c.format = detail::gpuCaptureFormatName(depth ? TextureFormat::D32_FLOAT : t->engineFormat);
+            if(!c.missing) {
+                if(isCompressedFormat(t->engineFormat)) c.missing = "a compressed format";
+                else if(!t->texture) c.missing = "a multisampled image";
+                else if(depth && (t->target != GL_TEXTURE_2D || mip)) c.missing = "only the base level of a 2D depth texture can be read here";
+            }
+            bool attached = false;
+            if(!c.missing && !depth) {
+                if(!ctx->copyReadFbo) glGenFramebuffers(1, &ctx->copyReadFbo);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, ctx->copyReadFbo);
+                if(t->target == GL_TEXTURE_2D || t->target == GL_TEXTURE_CUBE_MAP) {
+                    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                        t->target == GL_TEXTURE_2D ? GL_TEXTURE_2D : GLenum(GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer), t->texture, GLint(mip));
+                }
+                else glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, t->texture, GLint(mip), GLint(layer));
+                attached = true;
+                if(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) c.missing = "this device cannot read the format";
+            }
+            if(!c.missing) c.size = uint64_t(c.width) * c.height * (depth ? 4 : formatBytes(t->engineFormat));
+            const uint32_t id = detail::gpuCaptureContentAdd(at, c);
+            if(id) {
+                const ShaderBaseType base = depth ? ShaderBaseType::FLOAT : formatBaseType(t->engineFormat);
+                const bool wide = !depth && (base != ShaderBaseType::FLOAT || t->engineFormat == TextureFormat::RGBA16_FLOAT
+                    || t->engineFormat == TextureFormat::RG16_FLOAT || t->engineFormat == TextureFormat::R32_FLOAT);
+                const uint64_t readBytes = uint64_t(c.width) * c.height * (wide ? 16 : 4);
+                ReadbackRequest q;
+                GLuint packed = 0;
+                bool ok = q.open(readBytes) == GL_NO_ERROR;
+                if(ok && depth) {   // 깊이는 바로 못 읽어 RGBA8 로 포장해 그린 것을 읽음
+                    if(ctx->activeUnit != 0) {
+                        glActiveTexture(GL_TEXTURE0);
+                        ctx->activeUnit = 0;
+                    }
+                    glGenTextures(1, &packed);
+                    glBindTexture(GL_TEXTURE_2D, packed);
+                    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, GLsizei(c.width), GLsizei(c.height));
+                    glBindTexture(GL_TEXTURE_2D, 0);
+                    ctx->bound.textures[0] = 0;
+                    ok = TransferRecording::packDepth(t->texture, 0, 0, c.width, c.height, packed);
+                    if(ok) TransferRecording::readPixels(packed, 0, 0, c.width, c.height, false, q.staging.buffer);
+                    else ctx->freeStaging.pushBack(q.staging);
+                }
+                else if(ok) {
+                    glBindBuffer(GL_PIXEL_PACK_BUFFER, q.staging.buffer);
+                    glReadPixels(0, 0, GLsizei(c.width), GLsizei(c.height), base == ShaderBaseType::FLOAT ? GL_RGBA : GL_RGBA_INTEGER,
+                        base == ShaderBaseType::UINT ? GL_UNSIGNED_INT : base == ShaderBaseType::INT ? GL_INT : wide ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+                    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+                }
+                if(ok) {
+                    ReadbackResult meta;
+                    meta.width = c.width;
+                    meta.height = c.height;
+                    meta.size = size_t(c.size);
+                    q.submit(detail::gpuCaptureArrived, reinterpret_cast<void*>(uintptr_t(id)), meta, depth ? TextureFormat::D32_FLOAT : t->engineFormat, readBytes);
+                }
+                else failContent(id);
+                if(packed) glDeleteTextures(1, &packed);
+            }
+            if(attached) TransferRecording::unbindRead();
+        }
+
+        /// 노드가 쓴 고른 자원(gpuCaptureTouched)을 뜨고 비웁니다. captureResource 의 gpuCaptureReadNow 이기도 합니다.
+        void captureTouched() {
+            Array<detail::GpuCaptureTouch> list;
+            list.swap(detail::gpuCaptureTouched());
+            if(!ctx || list.empty()) return;
+            countErrors();
+            for(const detail::GpuCaptureTouch& q : list) {
+                GpuCaptureResource d;
+                GpuCaptureContent c;
+                c.resource = &d;
+                if(q.texture) {
+                    auto t = static_cast<const TextureObject*>(q.texture.get());
+                    detail::gpuCaptureDescribe(q.texture, &d);
+                    c.kind = GpuCaptureContentKind::TEXTURE;
+                    if(!t->isCurrent()) c.missing = "the device was lost";
+                    for(uint32_t m = 0; m < t->mipLevels; ++m) {
+                        const uint32_t n = t->target == GL_TEXTURE_3D ? yr::max(t->depth >> m, 1u) : t->layers;
+                        for(uint32_t l = 0; l < n; ++l) captureImage(q.at, c, t, m, l);
+                    }
+                }
+                else if(q.mesh) {
+                    auto b = static_cast<const BufferObject*>(q.mesh.get());
+                    detail::gpuCaptureDescribe(q.mesh, &d);
+                    if(!b->isCurrent()) c.missing = "the device was lost";
+                    c.kind = GpuCaptureContentKind::VERTICES;
+                    c.size = uint64_t(b->vertexStride) * b->vertexCapacity;
+                    if(const uint32_t id = detail::gpuCaptureContentAdd(q.at, c)) {
+                        ReadbackRequest r;
+                        if(r.open(c.size) == GL_NO_ERROR) {
+                            glBindBuffer(GL_COPY_READ_BUFFER, b->buffer);
+                            glBindBuffer(GL_COPY_WRITE_BUFFER, r.staging.buffer);
+                            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, GLsizeiptr(c.size));
+                            glBindBuffer(GL_COPY_READ_BUFFER, 0);
+                            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+                            ReadbackResult meta;
+                            meta.size = size_t(c.size);
+                            r.submit(detail::gpuCaptureArrived, reinterpret_cast<void*>(uintptr_t(id)), meta, TextureFormat::NONE, c.size);
+                        }
+                        else failContent(id);
+                    }
+                    if(!b->indexSize) continue;
+                    c.kind = GpuCaptureContentKind::INDICES;
+                    c.format = b->indexSize == 2 ? "R16_UINT" : "R32_UINT";
+                    c.offset = 0;
+                    const size_t vertexBytes = size_t(c.size);
+                    c.size = uint64_t(b->indexSize) * b->indexCapacity;
+                    const bool kept = b->shadow.size() == vertexBytes + size_t(c.size);
+                    if(!kept && !c.missing) c.missing = "an index buffer without a CPU copy cannot be read here";
+                    detail::gpuCaptureContentAdd(q.at, c, kept ? b->shadow.data() + vertexBytes : nullptr);
+                }
+            }
+        }
+
+        void captureMeshSize(const Mesh& mesh, uint32_t (&out)[4]) {
+            auto b = static_cast<const BufferObject*>(mesh.get());
+            const uint32_t size[4] = { b->vertexCapacity, b->vertexStride, b->indexCapacity, b->indexSize };
+            std::memcpy(out, size, sizeof(out));
+        }
+
+        /// 패스 노드의 끝(화면 포함). 사슬의 안쪽 패스는 부르지 않습니다.
+        void capturePassContents(void* node, const RenderPassObject* rp) {
+            countErrors();
+            const RenderPassCreationOptions& o = rp->options;
+            for(uint32_t i = 0; i <= rp->colorCount; ++i) {
+                const bool isDepth = i == rp->colorCount;
+                if((isDepth ? o.depth.format : o.color[i].format) == TextureFormat::NONE) continue;
+                const Texture& h = isDepth ? rp->depth : rp->colors[i];
+                GpuCaptureResource d;
+                GpuCaptureContent c;
+                c.kind = isDepth ? GpuCaptureContentKind::DEPTH : GpuCaptureContentKind::COLOR;
+                c.slot = isDepth ? 0 : i;
+                if((isDepth ? o.depth.store : o.color[i].store) == StoreOp::DISCARD) c.missing = "discarded at the end of the pass";
+                if(!h) {
+                    c.missing = rp->screen ? (isDepth ? "the depth of the screen" : "the screen image") : "a multisampled depth without a result";
+                    detail::gpuCaptureContentAdd({ node, GPU_CAPTURE_NODE_LEVEL }, c);
+                    continue;
+                }
+                detail::gpuCaptureDescribe(h, &d);
+                c.resource = &d;
+                const bool texture = static_cast<bool>(isDepth ? o.depth.texture : o.color[i].texture);   // 텍스처 타깃이면 그 (layer, mip)
+                captureImage({ node, GPU_CAPTURE_NODE_LEVEL }, c, static_cast<const TextureObject*>(h.get()),
+                    !texture ? 0 : isDepth ? o.depth.mip : o.color[i].mip, !texture ? 0 : isDepth ? o.depth.layer : o.color[i].layer);
+            }
+            captureTouched();
+        }
+
+        /// 사슬이 끝난 뒤: 남은 첨부와 서브패스들이 쓴 고른 자원.
+        void captureChainContents(ChainObject* chain) {
+            void* const node = chain->captureNode;
+            chain->captureNode = nullptr;
+            if(!node || chain->captureEpoch != detail::gpuCaptureEpoch()) return;
+            countErrors();
+            const RenderPassChainCreationOptions& o = chain->options;
+            for(uint32_t i = 0; i <= TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                const bool isDepth = i == TargetLayout::MAX_COLOR_TARGETS;
+                if((isDepth ? chain->layout.depth : chain->layout.color[i]) == TextureFormat::NONE) continue;
+                const Texture& h = isDepth ? chain->depth : chain->colors[i];
+                GpuCaptureResource d;
+                detail::gpuCaptureDescribe(h, &d);
+                GpuCaptureContent c;
+                c.kind = isDepth ? GpuCaptureContentKind::DEPTH : GpuCaptureContentKind::COLOR;
+                c.slot = isDepth ? 0 : i;
+                c.resource = &d;
+                if(isDepth ? o.depth.store != StoreOp::STORE && !o.depth.sampledAfter : o.color[i].store != StoreOp::STORE && !o.color[i].sampledAfter) {
+                    c.missing = "discarded at the end of the chain";
+                }
+                captureImage({ node, GPU_CAPTURE_NODE_LEVEL }, c, static_cast<const TextureObject*>(h.get()), 0, 0);
+            }
+            captureTouched();
+        }
+    }
+#endif
+
     // ---- 받는 쪽 만들기 ----
 
     CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
@@ -3713,6 +3958,7 @@ namespace yr {
                 const size_t n = size_t(res.width) * res.height;
                 const uint8_t* src = raw.data();
                 switch(p.source) {
+                    case TextureFormat::NONE:   // 버퍼 원본
                     case TextureFormat::RGBA8_UNORM:
                     case TextureFormat::RGBA8_SRGB:
                     case TextureFormat::D32_FLOAT:   // 포장 바이트가 곧 float32(작은 끝)
@@ -3784,7 +4030,6 @@ namespace yr {
                         src = out.data();
                         break;
                     }
-                    case TextureFormat::NONE:
                     case TextureFormat::D24_UNORM_S8_UINT:
                     case TextureFormat::BC4_UNORM:
                     case TextureFormat::BC7_UNORM:
@@ -3966,7 +4211,8 @@ namespace yr {
                 YR_CAPTURE(if(copied) cap.sent();)
             }
         }
-        YR_CAPTURE(if(!rp->chainRun) detail::gpuCaptureNodeClose(captureNode);)
+        YR_CAPTURE(if(!rp->chainRun && detail::gpuCaptureWants(captureNode)) capturePassContents(captureNode, rp);
+                   if(!rp->chainRun) detail::gpuCaptureNodeClose(captureNode);)
 #if YR_GPU_PROFILE
         // 노드 끝은 오류 확인 앞(spec-29 GT ②c): WebGL 의 glGetError 는 GPU 프로세스까지 동기로 다녀오며 그때까지를 내보내, 뒤 자국이 그 뒤에
         // 오면 경과 시간 질의가 다음 내보내기까지의 CPU 시간을 품음(빈 패스가 0.4 ~ 15 ms, Edge 2026-11-22)
@@ -4058,7 +4304,8 @@ namespace yr {
             TransferPass pass(&d);
             recorder->record(pass);
         }
-        YR_CAPTURE(detail::gpuCaptureNodeClose(d.captureNode); d.captureNode = nullptr;)
+        YR_CAPTURE(if(detail::gpuCaptureWants(d.captureNode)) captureTouched();
+                   detail::gpuCaptureNodeClose(d.captureNode); d.captureNode = nullptr;)
         d.recording = false;
 #if YR_GPU_PROFILE
         profileMark.end();   // 노드 끝은 오류 확인 앞(PassGraph::execute 의 까닭)
@@ -4312,7 +4559,8 @@ namespace yr {
         rp->beginRecording();
         if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->endRecording();
-        YR_CAPTURE(detail::gpuCaptureNodeClose(captureNode);)
+        YR_CAPTURE(if(detail::gpuCaptureWants(captureNode)) capturePassContents(captureNode, rp);
+                   detail::gpuCaptureNodeClose(captureNode);)
 
         // 패스 닫기: 깊이의 StoreOp::DISCARD 는 표시 전에 버림(색은 표시할 내용). MSAA 면 본체 → 기본 프레임버퍼로 resolve(가위·색 쓰기
         // 마스크를 열고) 뒤 본체·깊이를 모두 버리고 기본 프레임버퍼로 돌아갑니다(GLPlatform::present 가 그쪽을 표시)
@@ -4538,6 +4786,7 @@ namespace yr {
             next = 0;
             if(!isCurrent()) return;
             for(uint32_t k = from; k < layout.subpassCount; ++k) runSubpass(k, nullptr);
+            YR_CAPTURE(captureChainContents(this);)
         }
     }
 
@@ -4648,6 +4897,7 @@ namespace yr {
             t->width = o.width;
             t->height = o.height;
             t->sampled = sampledAfter;
+            t->engineFormat = format;
             if(sampledAfter || ((inputs >> a) & 1u)) {
                 SamplerCreationOptions so;
                 // 입력으로 읽는 첨부(sampledAfter 여도): 기본 샘플러는 입력 첨부 짝(샘플러 없음)이 쓰므로 NEAREST — LINEAR 면 거를 수 없는 포맷(D32_FLOAT
@@ -4921,7 +5171,15 @@ namespace yr {
         ctx->profileSubpassName = debugName();   // GPU 측정: 안쪽 패스(PassGraph::execute)가 FBO 를 묶은 뒤 이 이름으로 잼(GT ②b)
 #endif
         YR_CAPTURE(ctx->captureSubpassNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::SUBPASS, debugName(), false);)
+#if YR_GPU_CAPTURE
+        if(subpass == 0) c->captureNode = nullptr;
+        if(detail::gpuCaptureWants(ctx->captureSubpassNode)) {
+            c->captureNode = ctx->captureSubpassNode;
+            c->captureEpoch = detail::gpuCaptureEpoch();
+        }
+#endif
         c->runSubpass(subpass, recorder);
+        YR_CAPTURE(if(c->next == 0) captureChainContents(c);)
         YR_CAPTURE(detail::gpuCaptureNodeClose(ctx->captureSubpassNode); ctx->captureSubpassNode = nullptr;)
 #if YR_GPU_PROFILE
         ctx->profileSubpassName = nullptr;

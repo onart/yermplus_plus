@@ -13,6 +13,7 @@
 #include "../../src/core/yr_debug_param.h"
 #include "../../src/core/yr_debug_param_enum.h"
 #include "../../src/core/yr_gfx.h"
+#include "../../src/core/yr_gpu_capture.h"
 #include "../../src/core/yr_gpu_profile.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_mesh_asset.h"
@@ -62,6 +63,15 @@ EM_JS(char*, yr_lightlab_query_args, (), {
     const v = new URLSearchParams(location.search).get('yr_args');
     return v === null ? 0 : stringToNewUTF8(v);
 });
+// 프레임 캡처 파일을 브라우저의 내려받기로(가상 파일은 페이지를 닫으면 사라짐)
+EM_JS(void, yr_lightlab_download, (const char* name, const void* data, int size), {
+    const url = URL.createObjectURL(new Blob([HEAPU8.slice(data, data + size)]));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = UTF8ToString(name);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+});
 #endif
 
 namespace yr::lab {
@@ -104,6 +114,7 @@ namespace yr::lab {
         const char* const P_FOV = "config/시야각";
         const char* const P_SPEED = "config/날기 속도";
         const char* const P_RESET = "config/처음 자리로";
+        const char* const P_CAPTURE = "config/프레임 캡처";
         const char* const P_RENDER = "config/렌더 길";
         const char* const P_OUTPUT = "config/출력";
         const char* const P_SHADOW = "config/그림자";
@@ -330,6 +341,9 @@ namespace yr::lab {
             bool ready = false;
             bool failed = false;
             uint32_t frame = 0;
+            // ---- 프레임 캡처(spec-65 FC2) ----
+            bool captureReady = false;   // 손으로 볼 때만(재기·순회는 비용이 달라지지 않게 안 켬), 캡처를 뺀 빌드면 거짓
+            String captureFile;          // 잡는 중인 파일(비었으면 없음)
             uint32_t recordWidth = 0, recordHeight = 0;   // 화면 패스 크기(record 가 봄)
             // ---- 길 순회(--cycle N, spec-27 축 8): 조합 번호·그 조합에서 지난 프레임·센 것 ----
             uint32_t cycleIndex = 0, cycleFrame = 0;
@@ -363,6 +377,7 @@ namespace yr::lab {
             }
 
             bool setup() {
+                captureReady = !gArgs.hidden && gArgs.frames == 0 && gArgs.cycle == 0 && GpuCapture::prepare() == GfxReason::NONE;   // 패스를 만들기 전
                 if (!renderer.create()) { fail("ui renderer"); return false; }
                 if (!attachAssetPack(lightlab_yrpack, lightlab_yrpack_size)) {
                     LOGERROR("[lightlab] attachAssetPack reason", unsigned(lastAssetReason()));
@@ -1422,6 +1437,41 @@ namespace yr::lab {
                 if (DebugParam::popTrigger(P_RESET, 12)) { camera.reset(); }
             }
 
+            /// 단추를 누르면 다음 프레임을 실행 폴더의 lightlab_f<프레임>.json·.bin 에 잡습니다(웹은 내려받기). 보기는 scripts/gpucapture.py.
+            void captureParam() {
+                if (!captureReady) { return; }
+                GfxReason r = GfxReason::NONE;
+                if (!captureFile.empty() && GpuCapture::isDone(&r)) {
+                    if (r != GfxReason::NONE) { LOGERROR("[lightlab] frame capture failed: reason", unsigned(r)); }
+                    else {
+                        LOGWITH("[lightlab] frame capture:", captureFile + ".json");
+#ifdef __EMSCRIPTEN__
+                        for (const char* extension : { ".json", ".bin" }) {
+                            const String name = captureFile + extension;
+                            FILE* fp = std::fopen(name.cStr(), "rb");
+                            if (!fp) { continue; }
+                            std::fseek(fp, 0, SEEK_END);
+                            Array<uint8_t> bytes;
+                            bytes.resize(size_t(std::ftell(fp)));
+                            std::fseek(fp, 0, SEEK_SET);
+                            if (std::fread(bytes.data(), 1, bytes.size(), fp) == bytes.size()) { yr_lightlab_download(name.cStr(), bytes.data(), int(bytes.size())); }
+                            std::fclose(fp);
+                            std::remove(name.cStr());
+                        }
+#endif
+                    }
+                    captureFile = String();
+                }
+                if (DebugParam::popTrigger(P_CAPTURE, 13) && captureFile.empty()) {
+                    captureFile = "lightlab_f" + String::number(frame + 1);
+                    r = GpuCapture::captureFrame(captureFile + ".json");
+                    if (r != GfxReason::NONE) {
+                        LOGERROR("[lightlab] frame capture: reason", unsigned(r));
+                        captureFile = String();
+                    }
+                }
+            }
+
             /// 길 스위치를 읽어 원하는 꼴을 냅니다(다시 세움 손잡이 — 칸 해상도·캐스케이드 수 — 도 여기서, 그림자 맵 길일 때만 등록).
             PathConfig readSwitches(uint32_t w, uint32_t h) {
                 PathConfig c;
@@ -1750,6 +1800,7 @@ namespace yr::lab {
                 }
                 if (pw == 0 || ph == 0) { return; }
                 cameraParams();
+                captureParam();
                 if (gArgs.cycle > 0 && !cycleStep(pw, ph, w)) { return; }
                 // 길: 원하는 꼴 → 잠금 → 바뀌었으면 다시 세움(프레임 맨 앞 — Debug Parameter 반영 뒤)
                 const PathConfig want = readSwitches(pw, ph);

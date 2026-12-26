@@ -36,6 +36,14 @@ namespace yr {
             uint32_t armedFrames = 0;       // 다음 tick 시작에 열 captureFrame(0 = 없음)
             const ExecGraph* armedGraph = nullptr;   // 다음에 돌 때 잡을 그래프
             String file;                    // 걸어 둔 것의 경로
+            // ---- 내용(FC2) ----
+            bool prepared = false;
+            bool contents = false;          // 아래 넷은 걸어 둔 것·열린 것의 GpuCaptureOptions
+            uint64_t maxBytes = 0;
+            Array<String> resources, nodes;
+            void* contentNode = nullptr;    // 지금 기록 중이고 내용을 담는 노드
+            uint32_t epoch = 0;             // 캡처를 열 때마다 1 씩
+            Array<detail::GpuCaptureTouch> touched;
             GfxReason result = GfxReason::NONE;      // 마지막 캡처의 결과
             // ---- 지금 도는 싱크 ----
             const ExecGraph* sink = nullptr;
@@ -69,14 +77,18 @@ namespace yr {
         }
 
         void openCapture(GpuCaptureScope scope) {
-            GpuCaptureBegin info{ gCapture.file.cStr(), scope, uint64_t(Context::frameSN) };
+            GpuCaptureBegin info{ gCapture.file.cStr(), scope, uint64_t(Context::frameSN), gCapture.maxBytes };
             gCapture.hooks.begin(&info);
             gCapture.scope = scope;
             gCapture.open = true;
+            gCapture.touched.clear();
+            ++gCapture.epoch;
         }
 
         void closeCapture() {
             gCapture.open = false;
+            if(gCapture.contents) gCapture.contentNode = nullptr;   // 목록만이면 늘 비어 있음(기록 스레드가 읽는 중일 수 있어 쓰지 않음)
+            gCapture.touched.clear();   // 닫히지 않은 사슬에서 쓴 것(내용을 뜰 자리가 오지 않음)
             gCapture.closing = true;
             gCapture.hooks.end();
             pollCapture();
@@ -86,6 +98,64 @@ namespace yr {
             if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
             pollCapture();
             if(gCapture.open || gCapture.closing || gCapture.armedFrames || gCapture.armedGraph) return GfxReason::GPU_CAPTURE_BUSY;
+            return GfxReason::NONE;
+        }
+
+        void keepOptions(StringView file, const GpuCaptureOptions& o) {
+            gCapture.file = String(file);
+            gCapture.contents = o.contents;
+            gCapture.maxBytes = o.maxBytes;
+            gCapture.resources.clear();
+            for(uint32_t i = 0; o.resources && i < o.resourceCount; ++i) gCapture.resources.pushBack(String(o.resources[i]));
+            gCapture.nodes.clear();
+            for(uint32_t i = 0; o.nodes && i < o.nodeCount; ++i) gCapture.nodes.pushBack(String(o.nodes[i]));
+        }
+
+        /// 고른 이름이고 이 노드에서 처음이면 목록에 칸을 만들어 돌려줌.
+        detail::GpuCaptureTouch* newTouch(GpuCaptureToken at, const detail::GfxObject* o) {
+            if(!o || detail::isLostObject(o) || o->debugName.empty()) return nullptr;
+            bool picked = false;
+            for(const String& name : gCapture.resources) picked = picked || std::strcmp(name.cStr(), o->debugName.cStr()) == 0;
+            if(!picked) return nullptr;
+            for(const detail::GpuCaptureTouch& t : gCapture.touched) {
+                if(t.at.node == at.node && !t.indirect && (t.texture.get() == o || t.buffer.get() == o || t.mesh.get() == o)) return nullptr;
+            }
+            gCapture.touched.pushBack(detail::GpuCaptureTouch{});
+            detail::GpuCaptureTouch& t = gCapture.touched.back();
+            t.at.node = at.node;
+            t.at.index = GPU_CAPTURE_NODE_LEVEL;
+            return &t;
+        }
+
+        /// 자원 하나: 여닫기를 한자리에서. slot 은 목록 칸에서 이 핸들이 들어갈 자리.
+        template<class H>
+        GfxReason captureOne(const H& h, StringView file, H detail::GpuCaptureTouch::* slot) {
+            const GfxReason r = readyToOpen();
+            if(r != GfxReason::NONE) return r;
+            GpuCaptureOptions o;
+            o.maxBytes = UINT64_MAX;
+            keepOptions(file, o);
+            openCapture(GpuCaptureScope::RESOURCE);
+            {
+                detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::CAPTURE_RESOURCE);
+                cap.resourceArg("resource", h);
+                if(h && !detail::isLostObject(h.get()) && detail::gpuCaptureReadNow) {
+                    gCapture.touched.pushBack(detail::GpuCaptureTouch{});
+                    gCapture.touched.back().at = cap.at();
+                    gCapture.touched.back().*slot = h;
+                    detail::gpuCaptureReadNow();
+                    cap.sent();
+                }
+                else {
+                    GpuCaptureResource d;
+                    detail::gpuCaptureDescribe(h, &d);
+                    GpuCaptureContent c;
+                    c.resource = &d;
+                    c.missing = !h ? "empty handle" : detail::gpuCaptureReadNow ? "the device was lost" : "this backend cannot read contents yet";
+                    detail::gpuCaptureContentAdd(cap.at(), c);
+                }
+            }
+            closeCapture();
             return GfxReason::NONE;
         }
 
@@ -199,6 +269,8 @@ namespace yr {
         void gpuCaptureDeviceLost() {
             if(!gCapture.loaded || (!gCapture.open && !gCapture.closing)) return;
             gCapture.hooks.abort();
+            if(gCapture.contents) gCapture.contentNode = nullptr;
+            gCapture.touched.clear();
             gCapture.open = false;
             gCapture.closing = false;
             gCapture.result = GfxReason::GPU_CAPTURE_DEVICE_LOST;
@@ -208,11 +280,85 @@ namespace yr {
         void* gpuCaptureNodeOpen(const ExecGraph* graph, GpuCaptureNodeKind kind, const char* name, bool parallel) {
             if(!gCapture.open) return nullptr;
             const GpuCaptureNode info{ kind, name, gCapture.runCount, gCapture.sinkInFrame, graph == gCapture.sink, parallel };
-            return gCapture.hooks.nodeOpen(&info);
+            void* const node = gCapture.hooks.nodeOpen(&info);
+            if(gCapture.contents) {
+                bool wanted = gCapture.nodes.empty();
+                for(const String& n : gCapture.nodes) wanted = wanted || (name && std::strcmp(n.cStr(), name) == 0);
+                gCapture.contentNode = wanted ? node : nullptr;
+            }
+            return node;
         }
 
         void gpuCaptureNodeClose(void* node) {
             if(node) gCapture.hooks.nodeClose(node);
+        }
+
+        bool gpuCapturePrepared() noexcept { return gCapture.prepared; }
+        bool gpuCaptureContents() noexcept { return gCapture.open && gCapture.contents; }
+        bool gpuCaptureWants(void* node) noexcept { return node && node == gCapture.contentNode; }
+        uint32_t gpuCaptureEpoch() noexcept { return gCapture.open ? gCapture.epoch : 0; }
+        Array<GpuCaptureTouch>& gpuCaptureTouched() noexcept { return gCapture.touched; }
+
+        const char* gpuCaptureFormatName(TextureFormat format) noexcept {
+            switch(format) {
+                case TextureFormat::NONE: return "NONE";
+                case TextureFormat::RGBA8_UNORM: return "RGBA8_UNORM";
+                case TextureFormat::RGBA8_SRGB: return "RGBA8_SRGB";
+                case TextureFormat::BGRA8_UNORM: return "BGRA8_UNORM";
+                case TextureFormat::BGRA8_SRGB: return "BGRA8_SRGB";
+                case TextureFormat::R8_UNORM: return "R8_UNORM";
+                case TextureFormat::RG8_UNORM: return "RG8_UNORM";
+                case TextureFormat::RGBA16_FLOAT: return "RGBA16_FLOAT";
+                case TextureFormat::R32_FLOAT: return "R32_FLOAT";
+                case TextureFormat::D24_UNORM_S8_UINT: return "D24_UNORM_S8_UINT";
+                case TextureFormat::D32_FLOAT: return "D32_FLOAT";
+                case TextureFormat::BC4_UNORM: return "BC4_UNORM";
+                case TextureFormat::BC7_UNORM: return "BC7_UNORM";
+                case TextureFormat::BC7_SRGB: return "BC7_SRGB";
+                case TextureFormat::EAC_R11_UNORM: return "EAC_R11_UNORM";
+                case TextureFormat::ETC2_RGBA8_UNORM: return "ETC2_RGBA8_UNORM";
+                case TextureFormat::ETC2_RGBA8_SRGB: return "ETC2_RGBA8_SRGB";
+                case TextureFormat::ASTC_4X4_UNORM: return "ASTC_4X4_UNORM";
+                case TextureFormat::ASTC_4X4_SRGB: return "ASTC_4X4_SRGB";
+                case TextureFormat::RG16_FLOAT: return "RG16_FLOAT";
+                case TextureFormat::R32_UINT: return "R32_UINT";
+                case TextureFormat::R32_SINT: return "R32_SINT";
+                case TextureFormat::RG32_UINT: return "RG32_UINT";
+            }
+            return "UNKNOWN";
+        }
+
+        uint32_t gpuCaptureContentAdd(GpuCaptureToken at, const GpuCaptureContent& info, const void* data) {
+            return gCapture.open ? gCapture.hooks.contentAdd(at, &info, data) : 0;
+        }
+
+        void gpuCaptureArrived(const ReadbackResult& result, void* user) {
+            if(!gCapture.loaded) return;
+            const char* missing = nullptr;
+            if(result.result == GfxResult::DEVICE_LOST) missing = "the device was lost";
+            else if(result.result != GfxResult::OK) missing = "the readback failed";
+            gCapture.hooks.contentData(uint32_t(uintptr_t(user)), result.data, result.size, missing);
+        }
+
+        void gpuCaptureTouch(GpuCaptureToken at, const Texture& h) {
+            if(GpuCaptureTouch* t = newTouch(at, h.get())) t->texture = h;
+        }
+        void gpuCaptureTouch(GpuCaptureToken at, const StorageBuffer& h) {
+            if(GpuCaptureTouch* t = newTouch(at, h.get())) t->buffer = h;
+        }
+        void gpuCaptureTouch(GpuCaptureToken at, const Mesh& h) {
+            if(GpuCaptureTouch* t = newTouch(at, h.get())) t->mesh = h;
+        }
+
+        void GpuCaptureCommand::indirect(const StorageBuffer& args, uint64_t offset, uint64_t size) {
+            if(!wantsContents()) return;
+            gCapture.touched.pushBack(GpuCaptureTouch{});
+            GpuCaptureTouch& t = gCapture.touched.back();
+            t.at = token;
+            t.buffer = args;
+            t.indirect = true;
+            t.offset = offset;
+            t.size = size;
         }
 
         void* gpuCaptureOutside() noexcept { return gCapture.open ? GPU_CAPTURE_OUTSIDE : nullptr; }
@@ -310,11 +456,7 @@ namespace yr {
 
         void gpuCaptureDescribe(const Mesh& h, GpuCaptureResource* out) {
             if(!describeHandle(h, GpuCaptureResourceType::MESH, out)) return;
-            const MeshByteLayout l = h.byteLayout();
-            out->size[0] = l.vertexCount;
-            out->size[1] = l.vertexStride;
-            out->size[2] = l.indexCount;
-            out->size[3] = l.indexSize;
+            if(gpuCaptureMeshSize) gpuCaptureMeshSize(h, out->size);
         }
         void gpuCaptureDescribe(const UniformBuffer& h, GpuCaptureResource* out) { describeHandle(h, GpuCaptureResourceType::UNIFORM_BUFFER, out); }
         void gpuCaptureDescribe(const StorageBuffer& h, GpuCaptureResource* out) { describeHandle(h, GpuCaptureResourceType::STORAGE_BUFFER, out); }
@@ -345,18 +487,24 @@ namespace yr {
         void gpuCaptureDescribe(const RenderPassChain& h, GpuCaptureResource* out) { describeHandle(h, GpuCaptureResourceType::PASS_CHAIN, out); }
     }
 
-    GfxReason GpuCapture::captureFrame(StringView file, uint32_t frames) {
+    GfxReason GpuCapture::prepare() {
+        if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
+        gCapture.prepared = true;
+        return GfxReason::NONE;
+    }
+
+    GfxReason GpuCapture::captureFrame(StringView file, uint32_t frames, const GpuCaptureOptions& options) {
         const GfxReason r = readyToOpen();
         if(r != GfxReason::NONE) return r;
-        gCapture.file = String(file);
+        keepOptions(file, options);
         gCapture.armedFrames = frames ? frames : 1;
         return GfxReason::NONE;
     }
 
-    GfxReason GpuCapture::begin(StringView file) {
+    GfxReason GpuCapture::begin(StringView file, const GpuCaptureOptions& options) {
         const GfxReason r = readyToOpen();
         if(r != GfxReason::NONE) return r;
-        gCapture.file = String(file);
+        keepOptions(file, options);
         openCapture(GpuCaptureScope::RANGE);
         return GfxReason::NONE;
     }
@@ -377,11 +525,39 @@ namespace yr {
         return GfxReason::GPU_CAPTURE_NOT_OPEN;
     }
 
-    GfxReason GpuCapture::captureGraph(const ExecGraph& graph, StringView file) {
+    GfxReason GpuCapture::captureGraph(const ExecGraph& graph, StringView file, const GpuCaptureOptions& options) {
         const GfxReason r = readyToOpen();
         if(r != GfxReason::NONE) return r;
-        gCapture.file = String(file);
+        keepOptions(file, options);
         gCapture.armedGraph = &graph;
+        return GfxReason::NONE;
+    }
+
+    GfxReason GpuCapture::captureResource(const Texture& h, StringView file) { return captureOne(h, file, &detail::GpuCaptureTouch::texture); }
+    GfxReason GpuCapture::captureResource(const StorageBuffer& h, StringView file) { return captureOne(h, file, &detail::GpuCaptureTouch::buffer); }
+    GfxReason GpuCapture::captureResource(const Mesh& h, StringView file) { return captureOne(h, file, &detail::GpuCaptureTouch::mesh); }
+
+    GfxReason GpuCapture::attach(StringView name, const void* data, size_t size, TextureFormat format, uint32_t width, uint32_t height) {
+        if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
+        if(!gCapture.open) return GfxReason::GPU_CAPTURE_NOT_OPEN;
+        const String text(name);
+        detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::ATTACH);
+        cap.textArg("name", text.cStr());
+        const bool image = format != TextureFormat::NONE && width && height;
+        // 그림이면 크기가 맞아야 함. 안 맞으면 그냥 바이트로 담음(건너뜀으로 표시)
+        const bool fits = !image || (!isCompressedFormat(format) && uint64_t(width) * height * formatBytes(format) == size);
+        GpuCaptureContent c;
+        c.kind = GpuCaptureContentKind::ATTACHMENT;
+        c.name = text.cStr();
+        if(image && fits) {
+            c.format = detail::gpuCaptureFormatName(format);
+            c.width = width;
+            c.height = height;
+        }
+        c.size = data ? size : 0;
+        if(!c.size) c.missing = "no data";
+        detail::gpuCaptureContentAdd(cap.at(), c, data);
+        if(fits && c.size) cap.sent();
         return GfxReason::NONE;
     }
 
@@ -391,10 +567,15 @@ namespace yr {
         return !gCapture.open && !gCapture.closing && !gCapture.armedFrames && !gCapture.armedGraph;
     }
 #else
-    GfxReason GpuCapture::captureFrame(StringView, uint32_t) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
-    GfxReason GpuCapture::begin(StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::prepare() { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::captureFrame(StringView, uint32_t, const GpuCaptureOptions&) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::begin(StringView, const GpuCaptureOptions&) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     GfxReason GpuCapture::end() { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
-    GfxReason GpuCapture::captureGraph(const ExecGraph&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::captureGraph(const ExecGraph&, StringView, const GpuCaptureOptions&) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::captureResource(const Texture&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::captureResource(const StorageBuffer&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::captureResource(const Mesh&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::attach(StringView, const void*, size_t, TextureFormat, uint32_t, uint32_t) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     bool GpuCapture::isDone(GfxReason* reason) {
         if(reason) *reason = GfxReason::GPU_CAPTURE_BUILD_OFF;
         return true;

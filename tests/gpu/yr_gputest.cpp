@@ -158,16 +158,26 @@ namespace yr {
                 captureArmed = false;
                 if(r != GfxReason::NONE) { fail(("--gpu-capture result (reason " + String::number(uint32_t(r)) + ")").cStr()); return true; }
 #ifdef __EMSCRIPTEN__
-                Array<uint8_t> bytes;
-                if(FILE* fp = std::fopen(capturePath().cStr(), "rb")) {
-                    std::fseek(fp, 0, SEEK_END);
-                    bytes.resize(size_t(std::ftell(fp)));
-                    std::fseek(fp, 0, SEEK_SET);
-                    const bool ok = std::fread(bytes.data(), 1, bytes.size(), fp) == bytes.size();
-                    std::fclose(fp);
-                    if(ok && emitFile(captureName(), bytes)) return true;
+                // 목록(.json)과 내용(.bin, 담은 것이 없으면 없음)
+                for(int k = 0; k < 2; ++k) {
+                    String path = capturePath(), name = captureName();
+                    if(k) {
+                        path = String(path.cStr(), path.size() - 5) + ".bin";
+                        name = String(name.cStr(), name.size() - 5) + ".bin";
+                    }
+                    FILE* fp = std::fopen(path.cStr(), "rb");
+                    if(!fp && k) break;
+                    Array<uint8_t> bytes;
+                    bool ok = fp != nullptr;
+                    if(fp) {
+                        std::fseek(fp, 0, SEEK_END);
+                        bytes.resize(size_t(std::ftell(fp)));
+                        std::fseek(fp, 0, SEEK_SET);
+                        ok = std::fread(bytes.data(), 1, bytes.size(), fp) == bytes.size();
+                        std::fclose(fp);
+                    }
+                    if(!ok || !emitFile(name, bytes)) { fail("--gpu-capture: cannot read the file back"); return true; }
                 }
-                fail("--gpu-capture: cannot read the file back");
 #endif
                 return true;
             }
@@ -380,6 +390,7 @@ namespace yr {
                     fail(("--stage-pack " + args.stagePack + " (reason " + String::number(uint32_t(lastAssetReason())) + ")").cStr());
                     return false;
                 }
+                if(args.gpuCapture) { (void)GpuCapture::prepare(); }   // 블록과 틀의 패스보다 먼저(타깃 내용까지 담음). 안 되면 armCapture 가 알림
                 block.reset(entry->create());
                 if(!block) { fail("block create"); return false; }
                 RenderPassCreationOptions o = block->passOptions();

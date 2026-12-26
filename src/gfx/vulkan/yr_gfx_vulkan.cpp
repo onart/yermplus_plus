@@ -2093,6 +2093,13 @@ namespace yr {
 
     }
 
+#if YR_GPU_CAPTURE
+    namespace {   // 아래 읽기 절(spec-65 FC2)
+        void captureReadNow();
+        void captureMeshSize(const Mesh& mesh, uint32_t (&out)[4]);
+    }
+#endif
+
     bool Graphics::init(const GraphicsConfig& config) {
         if(ctx) return true;
         // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
@@ -2106,6 +2113,7 @@ namespace yr {
         // 병렬 기록: 노드마다 명령 풀이 따로라(한 노드는 한 번에 한 스레드만 기록) 풀을 스레드별로 나눌 필요가 없습니다.
         if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
+        YR_CAPTURE(detail::gpuCaptureReadNow = captureReadNow; detail::gpuCaptureMeshSize = captureMeshSize;)
         return true;
     }
 
@@ -3520,6 +3528,7 @@ namespace yr {
             bool target = false;      // 패스 타깃(레이아웃은 아래 layout 이 따라감 — 타깃 공유로 패스 여럿이 같은 이미지를 쓸 수 있음)
             VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // 패스 타깃: 기록 순서대로 따라가는 지금 레이아웃
             VkImageUsageFlags usage = 0;   // 패스 타깃: 만든 용도(공유하는 패스의 sampledAfter·copySource 검사)
+            bool copyable = false;    // 패스 타깃: 복사 원본 용도가 있음 — copySource 이거나 캡처 준비(usage 에는 옵션이 청한 것만 적음, spec-65 FC2)
             bool keptSamples = false; // MSAA 본체를 keepSamples 로 만듦(지연 할당 아님 — LOAD·공유 가능)
             bool shared = false;      // 다른 패스가 shareFrom 으로 빌렸음(이 이미지를 쓰는 노드는 직렬로 기록 — 레이아웃 추적이 기록 순서를 따름)
             VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
@@ -5491,6 +5500,10 @@ namespace yr {
             uint32_t profileNode[MAX_SUB]{};           // 서브패스마다 GPU 측정 자리(노드가 tick 에서 잡음 — 닫을 때 렌더 패스 앞에서 비움, 자국은 보조 명령 버퍼 안)
 #endif
             uint64_t* recordedSlot[MAX_SUB]{};         // 그 버퍼를 기록한 노드 슬롯의 번호 칸(닫을 때 제출 번호를 찍음)
+#if YR_GPU_CAPTURE
+            void* captureNode = nullptr;               // 내용을 담는 마지막 서브패스의 캡처 노드(닫을 때 남은 첨부를 여기에 적음)
+            uint32_t captureEpoch = 0;                 // 그 노드가 속한 캡처(gpuCaptureEpoch) — 닫기 전에 캡처가 끝났으면 노드가 없음
+#endif
             Array<uint64_t*> used[MAX_SUB];      // 서브패스 기록이 쓴 리소스의 graphicsUse(닫을 때 제출 번호로 찍음)
 
             /// 기록한 서브패스를 렌더 패스 하나로 엮어 제출 목록에 넣습니다(남은 서브패스는 빈 채로). 열려 있지 않으면 아무것도 안 함.
@@ -6834,6 +6847,10 @@ namespace yr {
                 ii.tiling = VK_IMAGE_TILING_OPTIMAL;
                 ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
                     | (sampled || stencilRead || msRead ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (copySource ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+                VkImageUsageFlags captureUsage = 0;
+                YR_CAPTURE(if(!body && !discard && !copySource && detail::gpuCapturePrepared()) captureUsage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;)
+                ii.usage |= captureUsage;
+                tex->copyable = copySource || captureUsage;
                 ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
                 ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 VmaAllocationCreateInfo ai{};
@@ -6850,7 +6867,7 @@ namespace yr {
                     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
                     r = vmaCreateImage(ctx->vma, &ii, &ai, &tex->image, &tex->alloc, nullptr);
                 }
-                tex->usage = ii.usage;
+                tex->usage = ii.usage & ~captureUsage;
                 // 텍스처의 뷰: 색은 그대로, 깊이는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부용 두 면 뷰는 아래에서 따로.
                 VkImageViewCreateInfo vi{};
                 vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -7271,6 +7288,35 @@ namespace yr {
         YR_CAPTURE(cap.sent();)
     }
 
+#if YR_GPU_CAPTURE
+    namespace {
+        /// 묶은 세트의 내용(spec-65 FC2): 유니폼 칸의 바이트는 지금, 고른 텍스처·저장 버퍼는 노드 끝에 뜨게 적어 둠.
+        void captureSet(detail::GpuCaptureCommand& cap, const SetObject* s, const uint32_t* dynamicIndices) {
+            if(!cap.wantsContents()) return;
+            for(const Texture& t : s->textures) cap.touch(t);
+            for(const Texture& t : s->storageTextures) cap.touch(t);
+            for(const StorageBuffer& b : s->storageBuffers) cap.touch(b);
+            for(const StorageBuffer& b : s->dynamicStorageBuffers) cap.touch(b);
+            const uint32_t fixedCount = static_cast<uint32_t>(s->uniformBuffers.size());
+            for(uint32_t i = 0; i < fixedCount + s->dynamicUniformBuffers.size(); ++i) {
+                const UniformBuffer& h = i < fixedCount ? s->uniformBuffers[i] : s->dynamicUniformBuffers[i - fixedCount];
+                auto b = static_cast<const BufferObject*>(h.get());
+                GpuCaptureResource r;
+                detail::gpuCaptureDescribe(h, &r);
+                GpuCaptureContent c;
+                c.kind = GpuCaptureContentKind::UNIFORM;
+                c.resource = &r;
+                c.slot = i;
+                c.element = i < fixedCount ? 0 : dynamicIndices[i - fixedCount];
+                c.size = b->elementSize;
+                const size_t at = size_t(b->elementStride) * c.element;
+                if(b->shadow.size() < at + b->elementSize) c.missing = "a fixed buffer keeps no CPU copy";
+                detail::gpuCaptureContentAdd(cap.at(), c, c.missing ? nullptr : b->shadow.data() + at);
+            }
+        }
+    }
+#endif
+
     void RenderPass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
         auto p = static_cast<RenderPassObject*>(get());
         YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::BIND_SET); cap.uintArg("slot", slot).resourceArg("set", set).uintsArg("dynamicIndices", dynamicIndices, dynamicIndexCount);)
@@ -7304,7 +7350,7 @@ namespace yr {
             w.offsets[i] = dynamicIndices[i] * b->elementStride;
         }
         p->wanted[slot] = w;
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(captureSet(cap, s, dynamicIndices); cap.sent();)
     }
 
     // 자원 표(spec-34 IBc): 표는 SetObject 라 그리기의 세트 길(레이아웃 대조·지금 사본·피드백 검사·번호 찍기)을 그대로 탐.
@@ -7323,7 +7369,7 @@ namespace yr {
         RenderPassObject::WantedSet w;
         w.set = s;
         p->wanted[slot] = w;
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(captureSet(cap, s, nullptr); cap.sent();)
     }
 
     void RenderPass::push(const void* data, uint32_t size, uint32_t offset) {
@@ -7587,7 +7633,7 @@ namespace yr {
                 else vkCmdDrawIndirect(p->cmd, ac.buffer, at, 1, stride);
             }
         }
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.sent();)
     }
 
     // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + vkCmdDraw(Indexed)IndirectCount. 1.2 drawIndirectCount 가 없으면
@@ -7728,7 +7774,7 @@ namespace yr {
                 else vkCmdDrawIndirect(p->cmd, ac.buffer, at, 1, stride);
             }
         }
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); cap.sent();)
     }
 
 #if YR_GPU_PROFILE
@@ -8199,6 +8245,247 @@ namespace yr {
             }
         };
     }
+
+#if YR_GPU_CAPTURE
+    // ---- 프레임 캡처의 내용(spec-65 FC2) ----
+    // 노드의 명령 버퍼 끝에(렌더 패스 밖) 복사를 덧붙이고, 받은 중간 버퍼는 읽기 펌프(ctx->readbacks)가 그 제출이 끝난 뒤 넘깁니다. 내용을 담는
+    // 동안은 모든 노드가 직렬이라 tick 에서만 부릅니다. 원본의 레이아웃은 되돌립니다.
+
+    namespace {
+        struct ContentCopier {
+            TransferRecording rec;
+            Array<uint32_t> ids;     // 건 읽기(captureReadNow 가 제출에 실패하면 거둠)
+
+            /// 자리를 잡고 받을 버퍼를 만듭니다. 담을 것이 없으면(까닭만·상한) VK_NULL_HANDLE.
+            VkBuffer add(GpuCaptureToken at, const GpuCaptureContent& c, bool depth24) {
+                const uint32_t id = detail::gpuCaptureContentAdd(at, c);
+                if(!id) return VK_NULL_HANDLE;
+                VulkanContext::PendingReadback p;
+                VkBufferCreateInfo bi{};
+                bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+                bi.size = alignUp(yr::max<VkDeviceSize>(c.size, 4), 4096);
+                bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                VmaAllocationCreateInfo ai{};
+                ai.usage = VMA_MEMORY_USAGE_AUTO;
+                ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+                VmaAllocationInfo info{};
+                if(vmaCreateBuffer(ctx->vma, &bi, &ai, &p.staging.buffer, &p.staging.alloc, &info) != VK_SUCCESS) {
+                    ReadbackResult failed;
+                    failed.result = GfxResult::OUT_OF_DEVICE_MEMORY;
+                    detail::gpuCaptureArrived(failed, reinterpret_cast<void*>(uintptr_t(id)));
+                    return VK_NULL_HANDLE;
+                }
+                p.staging.mapped = static_cast<uint8_t*>(info.pMappedData);
+                p.staging.capacity = bi.size;
+                p.ticket = detail::issueReadbackTicket();
+                p.callback = detail::gpuCaptureArrived;
+                p.user = reinterpret_cast<void*>(uintptr_t(id));
+                p.serial = rec.serial;
+                p.depth24 = depth24;
+                p.meta.size = static_cast<size_t>(c.size);
+                p.meta.width = c.width;
+                p.meta.height = c.height;
+                if(ids.empty()) rec.begin();
+                ids.pushBack(id);
+                ctx->readbacks.pushBack(p);
+                return p.staging.buffer;
+            }
+
+            /// 텍스처의 밉·층(3D 는 z 조각) 하나. layout 은 그 하위 자원의 지금 레이아웃.
+            void image(GpuCaptureToken at, GpuCaptureContent c, TextureObject* t, VkImageLayout layout, uint32_t mip, uint32_t layer) {
+                const bool depth = isDepthFormat(t->engineFormat);
+                c.mip = mip;
+                c.layer = layer;
+                c.width = yr::max(t->width >> mip, 1u);
+                c.height = yr::max(t->height >> mip, 1u);
+                c.format = detail::gpuCaptureFormatName(depth ? TextureFormat::D32_FLOAT : t->engineFormat);
+                if(!c.missing) {
+                    if(isCompressedFormat(t->engineFormat)) c.missing = "a compressed format";
+                    else if(t->stencilOnly) c.missing = "a stencil view";
+                    else if(t->keptSamples) c.missing = "a multisampled image";
+                    else if(t->target && !t->copyable) c.missing = "created before GpuCapture::prepare, or its contents are discarded";
+                    else if(layout == VK_IMAGE_LAYOUT_UNDEFINED) c.missing = "never written";
+                }
+                if(!c.missing) c.size = uint64_t(c.width) * c.height * (depth ? 4 : formatBytes(t->engineFormat));
+                const VkBuffer dst = add(at, c, t->engineFormat == TextureFormat::D24_UNORM_S8_UINT);
+                if(!dst) return;
+                const VkImageAspectFlags aspects = !depth ? VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT)
+                    : hasStencil(t->engineFormat) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT);
+                const bool general = layout == VK_IMAGE_LAYOUT_GENERAL;
+                const VkImageLayout from = general ? layout : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                VkImageMemoryBarrier b = layoutTransitionBarrier(t->image, layout, from, 0, VK_ACCESS_TRANSFER_READ_BIT, 1, 1);
+                b.subresourceRange = { aspects, mip, 1, t->volume ? 0 : layer, 1 };
+                if(!general) vkCmdPipelineBarrier(rec.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+                VkBufferImageCopy r{};
+                r.imageSubresource = { depth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), mip,
+                    t->volume ? 0 : layer, 1 };
+                r.imageOffset = { 0, 0, t->volume ? int32_t(layer) : 0 };
+                r.imageExtent = { c.width, c.height, 1 };
+                vkCmdCopyImageToBuffer(rec.cmd, t->image, from, dst, 1, &r);
+                b.oldLayout = from;
+                b.newLayout = layout;
+                b.srcAccessMask = 0;
+                b.dstAccessMask = AFTER_COPY_ACCESS;
+                vkCmdPipelineBarrier(rec.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, AFTER_COPY_STAGES, 0, 0, nullptr, 0, nullptr, general ? 0 : 1, &b);
+                rec.markUsed(t->graphicsUse);
+            }
+
+            void buffer(GpuCaptureToken at, GpuCaptureContent c, BufferObject* b, uint64_t offset, uint64_t size) {
+                c.offset = offset;
+                c.size = size;
+                const VkBuffer dst = size ? add(at, c, false) : VK_NULL_HANDLE;
+                if(!dst) return;
+                BufferCopy& src = b->copies[b->fixed ? 0 : b->current];
+                const VkBufferCopy r{ offset, 0, size };
+                vkCmdCopyBuffer(rec.cmd, src.buffer, dst, 1, &r);
+                rec.markUsed(b->graphicsUse);
+                rec.markUsed(src.graphicsUse);
+            }
+
+            /// 노드가 쓴 고른 자원과 간접 인자(gpuCaptureTouched)를 뜨고 비웁니다.
+            void touched() {
+                Array<detail::GpuCaptureTouch> list;
+                list.swap(detail::gpuCaptureTouched());
+                for(const detail::GpuCaptureTouch& q : list) {
+                    GpuCaptureResource d;
+                    GpuCaptureContent c;
+                    c.resource = &d;
+                    if(q.texture) {
+                        auto t = static_cast<TextureObject*>(q.texture.get());
+                        detail::gpuCaptureDescribe(q.texture, &d);
+                        c.kind = GpuCaptureContentKind::TEXTURE;
+                        if(!isCurrent(t)) c.missing = "the device was lost";
+                        for(uint32_t m = 0; m < t->mipLevels; ++m) {
+                            const uint32_t n = t->volume ? yr::max(t->depth >> m, 1u) : t->layers;
+                            for(uint32_t l = 0; l < n; ++l) image(q.at, c, t, t->target ? t->layout : t->shaderLayout, m, l);
+                        }
+                        continue;
+                    }
+                    if(q.mesh) detail::gpuCaptureDescribe(q.mesh, &d);
+                    else detail::gpuCaptureDescribe(q.buffer, &d);
+                    auto b = static_cast<BufferObject*>(q.mesh ? q.mesh.get() : q.buffer.get());
+                    if(!isCurrent(b)) c.missing = "the device was lost";
+                    if(q.mesh) {
+                        c.kind = GpuCaptureContentKind::VERTICES;
+                        buffer(q.at, c, b, 0, uint64_t(b->vertexStride) * b->vertexCapacity);
+                        c.kind = GpuCaptureContentKind::INDICES;
+                        c.format = b->indexSize == 2 ? "R16_UINT" : "R32_UINT";
+                        buffer(q.at, c, b, b->indexOffset, uint64_t(b->indexSize) * b->indexCapacity);
+                    }
+                    else {
+                        c.kind = q.indirect ? GpuCaptureContentKind::INDIRECT : GpuCaptureContentKind::BUFFER;
+                        buffer(q.at, c, b, q.offset, q.indirect ? q.size : b->size);
+                    }
+                }
+            }
+
+            /// 패스 노드의 타깃. missing 이 이미 있으면(화면) 까닭만.
+            void targets(void* node, RenderPassObject* rp) {
+                const RenderPassCreationOptions& o = rp->options;
+                for(uint32_t i = 0; i <= rp->colorCount; ++i) {
+                    const bool isDepth = i == rp->colorCount;
+                    if((isDepth ? o.depth.format : o.color[i].format) == TextureFormat::NONE) continue;
+                    const Texture& h = isDepth ? rp->depth : rp->colors[i];
+                    GpuCaptureResource d;
+                    GpuCaptureContent c;
+                    c.kind = isDepth ? GpuCaptureContentKind::DEPTH : GpuCaptureContentKind::COLOR;
+                    c.slot = isDepth ? 0 : i;
+                    if((isDepth ? o.depth.store : o.color[i].store) == StoreOp::DISCARD) c.missing = "discarded at the end of the pass";
+                    if(!h) {
+                        c.missing = isDepth ? "a multisampled depth without a result" : "the screen image";
+                        detail::gpuCaptureContentAdd({ node, GPU_CAPTURE_NODE_LEVEL }, c);
+                        continue;
+                    }
+                    detail::gpuCaptureDescribe(h, &d);
+                    c.resource = &d;
+                    auto t = static_cast<TextureObject*>(h.get());
+                    const bool texture = rp->textureTarget[isDepth ? RenderPassObject::DEPTH_TARGET : i];
+                    image({ node, GPU_CAPTURE_NODE_LEVEL }, c, t, texture ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : t->layout,
+                        !texture ? 0 : isDepth ? o.depth.mip : o.color[i].mip, !texture ? 0 : isDepth ? o.depth.layer : o.color[i].layer);
+                }
+            }
+
+            /// 사슬이 끝난 뒤 남은 첨부(표본 > 1 이면 결과).
+            void chainTargets(void* node, ChainObject* chain) {
+                const RenderPassChainCreationOptions& o = chain->options;
+                for(uint32_t i = 0; i <= ChainObject::MAX_COLOR; ++i) {
+                    const bool isDepth = i == ChainObject::MAX_COLOR;
+                    if((isDepth ? chain->layout.depth : chain->layout.color[i]) == TextureFormat::NONE) continue;
+                    const Texture& h = isDepth ? chain->depth : chain->results[i] ? chain->results[i] : chain->colors[i];
+                    GpuCaptureResource d;
+                    detail::gpuCaptureDescribe(h, &d);
+                    GpuCaptureContent c;
+                    c.kind = isDepth ? GpuCaptureContentKind::DEPTH : GpuCaptureContentKind::COLOR;
+                    c.slot = isDepth ? 0 : i;
+                    c.resource = &d;
+                    const bool kept = isDepth ? o.depth.store == StoreOp::STORE || o.depth.sampledAfter
+                        : chain->results[i] || o.color[i].store == StoreOp::STORE || o.color[i].sampledAfter;
+                    if(!kept || (chain->layout.samples > 1 && (isDepth || !chain->results[i]))) c.missing = "discarded at the end of the chain";
+                    auto t = static_cast<TextureObject*>(h.get());
+                    image({ node, GPU_CAPTURE_NODE_LEVEL }, c, t, t->layout, 0, 0);
+                }
+            }
+
+            /// 받은 것을 CPU 가 읽게 넘김. 마지막에 한 번.
+            void finish() {
+                if(ids.empty()) return;
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                vkCmdPipelineBarrier(rec.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+            }
+        };
+
+        /// 노드 끝. rp·chain 은 있는 쪽 하나(컴퓨트·복사 노드는 둘 다 없음).
+        void captureNodeContents(VkCommandBuffer cmd, uint64_t serial, void* node, RenderPassObject* rp, ChainObject* chain) {
+            ContentCopier c;
+            c.rec.cmd = cmd;
+            c.rec.serial = serial;
+            if(rp) c.targets(node, rp);
+            if(chain) c.chainTargets(node, chain);
+            c.touched();
+            c.finish();
+        }
+
+        void captureMeshSize(const Mesh& mesh, uint32_t (&out)[4]) {
+            auto b = static_cast<const BufferObject*>(mesh.get());
+            const uint32_t size[4] = { b->vertexCapacity, b->vertexStride, b->indexCapacity, b->indexSize };
+            std::memcpy(out, size, sizeof(out));
+        }
+
+        /// GpuCapture::captureResource: 노드 밖에서 자기 명령 버퍼로.
+        void captureReadNow() {
+            if(!ctx || !ctx->device) return;
+            collectRetired();
+            ReadbackRequest q;
+            const VkResult r = q.open(4);
+            if(r != VK_SUCCESS) {
+                failVk(r);
+                GpuCaptureContent failed;
+                failed.missing = "the readback failed";
+                for(const detail::GpuCaptureTouch& t : detail::gpuCaptureTouched()) detail::gpuCaptureContentAdd(t.at, failed);
+                detail::gpuCaptureTouched().clear();
+                return;
+            }
+            const size_t first = ctx->readbacks.size();
+            ContentCopier c;
+            c.rec.cmd = q.cmd;
+            c.rec.serial = q.rec.serial;
+            c.touched();
+            c.finish();
+            ReadbackResult meta;
+            meta.size = 4;
+            const size_t count = ctx->readbacks.size() - first;
+            q.submit([](const ReadbackResult&, void*) {}, nullptr, meta, false);
+            // 제출이 실패했으면 submit 이 기다리는 읽기를 더하지 않음: 건 것을 잃은 것으로
+            if(ctx->readbacks.size() == first + count) {
+                for(size_t i = first; i < first + count; ++i) ctx->readbacks[i].lost = true;
+            }
+        }
+    }
+#endif
 
     // ---- 받는 쪽 만들기 ----
 
@@ -8771,6 +9058,7 @@ namespace yr {
         copyRequests.clear();
         // 다른 패스와 함께 쓰는 이미지(타깃 공유)가 있으면 직렬: 레이아웃 추적이 기록 순서를 따르므로(spec-04q G9b)
         bool parallel = isParallel() && ctx->pool && !rp->sharesImages();
+        YR_CAPTURE(parallel = parallel && !detail::gpuCaptureContents();)   // 내용을 담는 동안은 직렬(복사가 tick 의 상태를 씀)
         if(parallel && rp->parallelBusy) {
             LOGWITH("Two parallel pass nodes hold the same render pass; recording the second one serially");
             waitRecording();
@@ -8968,6 +9256,7 @@ namespace yr {
                     YR_CAPTURE(if(copied) cap.sent();)
                 }
             }
+            YR_CAPTURE(if(detail::gpuCaptureWants(d->captureNode)) captureNodeContents(cmd, serial, d->captureNode, rp, nullptr);)
 #if YR_GPU_PROFILE
             detail::gpuProfileLabelEnd(cmd);
             if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, true);
@@ -9189,6 +9478,15 @@ namespace yr {
                 vkCmdPipelineBarrier(cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     0, 0, nullptr, 0, nullptr, n, barriers);
             }
+#if YR_GPU_CAPTURE
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {   // 사슬 밖에서 이 텍스처를 뜰 때(captureResource·고른 자원) 보는 레이아웃
+                if(colors[a]) static_cast<TextureObject*>(colors[a].get())->layout = colorLayout[a];
+                if(results[a]) static_cast<TextureObject*>(results[a].get())->layout = resultLayout[a];
+            }
+            if(depth) static_cast<TextureObject*>(depth.get())->layout = depthLayout;
+            if(captureNode && captureEpoch == detail::gpuCaptureEpoch()) captureNodeContents(cmd, serial, captureNode, nullptr, this);
+            captureNode = nullptr;
+#endif
             vkEndCommandBuffer(cmd);
 
             // 5. 번호 찍기: 서브패스 기록이 쓴 것, 첨부, 서브패스 패스, 사슬, 보조 명령 버퍼를 기록한 노드 슬롯
@@ -9343,6 +9641,7 @@ namespace yr {
             const bool input = ((inputs >> a) & 1u) != 0;   // 깊이(a = MAX_COLOR_TARGETS)는 CHAIN_INPUT_DEPTH_BIT 와 같은 자리
             auto t = makeUnique<TextureObject>();
             t->format = toVkFormat(format);
+            t->engineFormat = format;
             t->width = o.width;
             t->height = o.height;
             t->target = true;
@@ -9358,6 +9657,8 @@ namespace yr {
             ii.tiling = VK_IMAGE_TILING_OPTIMAL;
             ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
                 | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (input ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0);
+            YR_CAPTURE(t->copyable = samples == 1 && (store == StoreOp::STORE || sampled) && detail::gpuCapturePrepared();
+                       if(t->copyable) ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;)
             ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             VmaAllocationCreateInfo ai{};
@@ -9406,6 +9707,7 @@ namespace yr {
             const bool sampled = o.color[a].sampledAfter;
             auto t = makeUnique<TextureObject>();
             t->format = toVkFormat(o.color[a].format);
+            t->engineFormat = o.color[a].format;
             t->width = o.width;
             t->height = o.height;
             t->target = true;
@@ -9420,6 +9722,7 @@ namespace yr {
             ii.samples = VK_SAMPLE_COUNT_1_BIT;
             ii.tiling = VK_IMAGE_TILING_OPTIMAL;
             ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0);
+            YR_CAPTURE(t->copyable = detail::gpuCapturePrepared(); if(t->copyable) ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;)
             ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             VmaAllocationCreateInfo ai{};
@@ -9759,8 +10062,15 @@ namespace yr {
             rp->profileLabel = debugName();              // 보조 명령 버퍼 안 패스 표시(③a — 기록 동안 노드가 살아 있음)
         }
 #endif
+        bool parallel = isParallel() && ctx->pool && !rp->parallelBusy;
 #if YR_GPU_CAPTURE
-        d->captureNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::SUBPASS, debugName(), isParallel() && ctx->pool && !rp->parallelBusy);
+        parallel = parallel && !detail::gpuCaptureContents();   // 내용을 담는 동안은 직렬
+        d->captureNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::SUBPASS, debugName(), parallel);
+        if(subpass == 0) c->captureNode = nullptr;
+        if(detail::gpuCaptureWants(d->captureNode)) {
+            c->captureNode = d->captureNode;
+            c->captureEpoch = detail::gpuCaptureEpoch();
+        }
         detail::gpuCaptureTargets(d->captureNode, d->passRef, rp->options, rp->colors, rp->colorCount, rp->depth);
         rp->captureNode = d->captureNode;
 #endif
@@ -9809,7 +10119,7 @@ namespace yr {
             YR_CAPTURE(detail::gpuCaptureNodeClose(d->captureNode); d->captureNode = nullptr;)
         };
 
-        if(isParallel() && ctx->pool && !rp->parallelBusy) {
+        if(parallel) {
             // 작업 스레드로. 닫기(waitRecording)가 거둡니다
             d->parallelJob = true;
             rp->parallelBusy = true;
@@ -10060,7 +10370,7 @@ namespace yr {
             w.offsets[i] = dynamicIndices[i] * b->elementStride;
         }
         d->wanted[slot] = w;
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(captureSet(cap, s, dynamicIndices); cap.sent();)
     }
 
     void ComputePass::bindTable(uint32_t slot, const TextureTable& table) {
@@ -10078,7 +10388,7 @@ namespace yr {
         RenderPassObject::WantedSet w;
         w.set = s;
         d->wanted[slot] = w;
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(captureSet(cap, s, nullptr); cap.sent();)
     }
 
     void ComputePass::push(const void* data, uint32_t size, uint32_t offset) {
@@ -10208,7 +10518,7 @@ namespace yr {
         d->markUsed(a->graphicsUse);
         d->markUsed(ac.graphicsUse);
         vkCmdDispatchIndirect(d->cmd, ac.buffer, offset);
-        YR_CAPTURE(cap.sent();)
+        YR_CAPTURE(cap.indirect(args, offset, sizeof(DispatchIndirectArgs)); cap.sent();)
     }
 
     void ComputePass::memoryBarrier() {
@@ -10366,7 +10676,8 @@ namespace yr {
         d->serial = serial;
         d->computeRecorder = recorder;
         d->profileName = debugName();
-        const bool parallel = isParallel() && ctx->pool;
+        bool parallel = isParallel() && ctx->pool;
+        YR_CAPTURE(parallel = parallel && !detail::gpuCaptureContents();)   // 내용을 담는 동안은 직렬
         d->parallelJob = parallel;   // 기록 몸통의 markUsed 가 봄(던지기 전에 정함)
         YR_CAPTURE(d->captureNode = detail::gpuCaptureNodeOpen(this, GpuCaptureNodeKind::COMPUTE, debugName(), parallel);)
 
@@ -10430,6 +10741,7 @@ namespace yr {
                 if(ctx->rq.enabled) dst |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, dst, 0, 1, &mb, 0, nullptr, 0, nullptr);
             }
+            YR_CAPTURE(if(detail::gpuCaptureWants(d->captureNode)) captureNodeContents(cmd, d->serial, d->captureNode, nullptr, nullptr);)
 #if YR_GPU_PROFILE
             detail::gpuProfileLabelEnd(cmd);
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, true);
@@ -10614,6 +10926,7 @@ namespace yr {
             TransferPass pass(d);
             recorder->record(pass);
         }
+        YR_CAPTURE(if(detail::gpuCaptureWants(d->captureNode)) captureNodeContents(sl.cmd, serial, d->captureNode, nullptr, nullptr);)
         YR_CAPTURE(detail::gpuCaptureNodeClose(d->captureNode); d->captureNode = nullptr;)
         d->rec.cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
 #if YR_GPU_PROFILE
@@ -10839,6 +11152,12 @@ namespace yr {
                 ii.tiling = VK_IMAGE_TILING_OPTIMAL;
                 ii.usage = isBody ? VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                     | (dt.sampledAfter ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (dt.copySource ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+                t->engineFormat = isBody ? p->colorFormat : dt.format;
+                t->copyable = !isBody && dt.copySource;
+                YR_CAPTURE(if(!isBody && !msaa && (dt.store == StoreOp::STORE || dt.sampledAfter) && detail::gpuCapturePrepared()) {
+                    t->copyable = true;
+                    ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                })
                 ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
                 ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 VmaAllocationCreateInfo ai{};
@@ -11119,6 +11438,7 @@ namespace yr {
             endDst |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         }
         vkCmdPipelineBarrier(sl.cmd, endSrc, endDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+        YR_CAPTURE(if(detail::gpuCaptureWants(captureNode)) captureNodeContents(sl.cmd, serial, captureNode, rp, nullptr);)
 #if YR_GPU_PROFILE
         detail::gpuProfileLabelEnd(sl.cmd);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);

@@ -198,21 +198,27 @@ node GPU_PROFILE_MODULE
 node GPU_CAPTURE_ABI
   what  캡처 모듈의 경계 꼴(spec-65 FC): 빌드 스위치 YR_GPU_CAPTURE 의 기본값, 엔진과 모듈이 주고받는 함수 표·명령 종류
   file  src/core/yr_gpu_capture_abi.h
-  test  unit/gpucapture gpu/gpucapture
+  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
   work  FC
 
 node GPU_CAPTURE
   what  프레임 캡처 고리(spec-65 FC): 빌드 스위치·GpuCapture(프레임·구간·그래프 하나)·모듈 올리기·백엔드가 명령을 적는 GpuCaptureCommand, 모듈 경계 꼴
   needs GPU_CAPTURE_ABI GFX EXEC_GRAPH LOG CONTAINERS
   file  src/core/yr_gpu_capture.h src/core/yr_gpu_capture.cpp
-  test  unit/gpucapture gpu/gpucapture
+  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
   work  FC
 
 node GPU_CAPTURE_MODULE
   what  캡처 모듈 yr_gpucapture(spec-65 FC — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 노드별 명령 목록·자원 번호·JSON 쓰기
   needs GPU_CAPTURE_ABI JSON CONTAINERS
   file  src/gpucapture/*
-  test  unit/gpucapture gpu/gpucapture
+  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
+  work  FC
+
+node GPU_CAPTURE_VIEW
+  what  캡처 보기(spec-65 FC2): 목록(.json)과 내용(.bin)을 자료가 다 든 HTML 한 장으로, 또는 PNG·원시 파일로 뽑음
+  needs GPU_CAPTURE_MODULE
+  file  scripts/gpucapture.py scripts/gpucapture.html
   work  FC
 
 node CONTEXT
@@ -1526,7 +1532,7 @@ node TOOL_BASE
 
 node LIGHTLAB
   what  라이팅 실험장 손 앱(spec-27 — samples/lightlab: LabApp·LabCamera·LabMaterial·고정 장·UI)
-  needs APP SETTINGS CONTEXT WINDOW GFX UPDATE ASSET_MANAGER DEBUG_PARAM UI_DEBUG_PARAM MESH_ASSET MODEL_ASSET PIPELINE_DESCRIPTOR STAGE STAGE_RECORD STAGE_SCENE TEXTURE_ASSET FONT_ASSET MATH TRANSFORM FILE LIT LIT_ASSET MATERIAL_FORMAT SCENE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG FRAME_STATS ALGORITHM PACK_TOOL FONTBAKE GLTF_TOOL RAY_SHADOW_MASK AMBIENT_OCCLUSION CONTACT_SHADOW DEPTH_PYRAMID PROBE_GI SCREEN_REFLECTION SHADERC
+  needs APP SETTINGS CONTEXT WINDOW GFX UPDATE ASSET_MANAGER DEBUG_PARAM UI_DEBUG_PARAM MESH_ASSET MODEL_ASSET PIPELINE_DESCRIPTOR STAGE STAGE_RECORD STAGE_SCENE TEXTURE_ASSET FONT_ASSET MATH TRANSFORM FILE LIT LIT_ASSET MATERIAL_FORMAT SCENE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG FRAME_STATS ALGORITHM PACK_TOOL FONTBAKE GLTF_TOOL RAY_SHADOW_MASK AMBIENT_OCCLUSION CONTACT_SHADOW DEPTH_PYRAMID PROBE_GI SCREEN_REFLECTION SHADERC GPU_CAPTURE
   file  samples/lightlab/*.h samples/lightlab/*.cpp samples/lightlab/stages/** samples/lightlab/ui/* samples/lightlab/shaders/*
   test  tool/lightlab
   work  LL DW

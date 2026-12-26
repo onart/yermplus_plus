@@ -26,6 +26,9 @@
 
 namespace yr {
     namespace {
+        /// 목록만(내용은 gpucapturedata 블록이 봄 — 내용을 담으면 병렬 표시가 직렬이 되어 B·C 를 볼 수 없음).
+        const GpuCaptureOptions LIST{ false };
+
         class GpuCaptureBlock final : public GpuTestBlock {
         public:
             bool setup(PassGraph& target) override {
@@ -100,7 +103,7 @@ namespace yr {
 #if !YR_GPU_CAPTURE
                 (void)frame;
                 GfxReason done = GfxReason::NONE;
-                want(GpuCapture::captureFrame(paths[0]) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: captureFrame");
+                want(GpuCapture::captureFrame(paths[0], 1, LIST) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: captureFrame");
                 want(GpuCapture::begin(paths[0]) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: begin");
                 want(GpuCapture::end() == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: end");
                 want(GpuCapture::captureGraph(*side, paths[0]) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: captureGraph");
@@ -113,8 +116,8 @@ namespace yr {
                 switch (frame) {
                     case 2:
                         want(GpuCapture::end() == GfxReason::GPU_CAPTURE_NOT_OPEN, "end without a capture");
-                        want(GpuCapture::captureFrame(paths[0]) == GfxReason::NONE, "arm A");   // 프레임 3
-                        want(GpuCapture::captureFrame(paths[1]) == GfxReason::GPU_CAPTURE_BUSY, "arm twice");
+                        want(GpuCapture::captureFrame(paths[0], 1, LIST) == GfxReason::NONE, "arm A");   // 프레임 3
+                        want(GpuCapture::captureFrame(paths[1], 1, LIST) == GfxReason::GPU_CAPTURE_BUSY, "arm twice");
                         want(!GpuCapture::isDone(), "armed is not done");
                         break;
                     case 3:
@@ -124,22 +127,22 @@ namespace yr {
                     case 4:
                         want(GpuCapture::isDone(&r) && r == GfxReason::NONE, "A done");
                         side->setParallel(true);
-                        want(GpuCapture::captureFrame(paths[1]) == GfxReason::NONE, "arm B");   // 프레임 5
+                        want(GpuCapture::captureFrame(paths[1], 1, LIST) == GfxReason::NONE, "arm B");   // 프레임 5
                         break;
                     case 6:
                         want(GpuCapture::isDone(&r) && r == GfxReason::NONE, "B done");
-                        want(GpuCapture::captureFrame(paths[2]) == GfxReason::NONE, "arm C");   // 프레임 7
+                        want(GpuCapture::captureFrame(paths[2], 1, LIST) == GfxReason::NONE, "arm C");   // 프레임 7
                         break;
                     case 8: {
                         want(GpuCapture::isDone(&r) && r == GfxReason::NONE, "C done");
                         side->setParallel(false);
                         GfxGraph& loose = compute ? static_cast<GfxGraph&>(*compute) : *side;
-                        want(GpuCapture::begin(paths[3]) == GfxReason::NONE, "begin D");
+                        want(GpuCapture::begin(paths[3], LIST) == GfxReason::NONE, "begin D");
                         uniform.update(value);
                         loose.run(0);
                         want(GpuCapture::end() == GfxReason::NONE, "end D");
                         want(GpuCapture::isDone(&r) && r == GfxReason::NONE, "D done");
-                        want(GpuCapture::captureGraph(loose, paths[4]) == GfxReason::NONE, "arm E");
+                        want(GpuCapture::captureGraph(loose, paths[4], LIST) == GfxReason::NONE, "arm E");
                         uniform.update(value);
                         loose.run(0);
                         uniform.update(value);

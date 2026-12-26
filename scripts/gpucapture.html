@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>프레임 캡처</title>
+<!-- gpucapture.py 의 화면 틀(spec-65 FC2). 목록은 아래 D 에, 바이트는 끝의 script#b<번호>(zlib + base64)에 들어옴 -->
+<style>
+:root{--bg:#f3f4f1;--panel:#fff;--fg:#1c2421;--muted:#5e6b66;--line:#d3d9d5;--hl:#0f6e66;--sel:#dcebe7;--bad:#a63a2c;
+ --sans:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;--mono:Consolas,ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#141917;--panel:#1d2421;--fg:#e4ebe7;--muted:#9aa8a2;--line:#36413d;--hl:#5cc6b9;--sel:#23413c;--bad:#f0907f;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans);display:grid;grid-template-columns:270px minmax(0,1fr) minmax(0,1.2fr);height:100vh}
+nav,main,aside{overflow:auto;padding:14px 12px}
+nav,main{border-right:1px solid var(--line)}
+h1{font-size:15px;margin:0 6px 2px;overflow-wrap:anywhere}h2{font-size:17px;margin:0;overflow-wrap:anywhere}h3{font-size:13px;margin:18px 0 6px}
+.mute{color:var(--muted);font-size:12px}nav .mute{margin:0 6px 10px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--hl);outline-offset:1px}
+.item{display:flex;flex-wrap:wrap;gap:0 6px;width:100%;border-radius:6px;padding:4px 6px;font:12.5px/1.45 var(--mono);overflow-wrap:anywhere}
+.item>span:first-child{flex:1 1 auto;max-width:100%}
+summary{cursor:pointer;margin:10px 6px 4px;font-size:13px}
+.item:hover{background:var(--sel)}.item[aria-current=true]{background:var(--sel)}
+ol{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:12.5px/1.5 var(--mono)}
+ol li{display:grid;grid-template-columns:3em minmax(0,1fr);padding:3px 8px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+ol li:first-child{border-top:0}li.skipped{color:var(--muted)}li.skipped b{text-decoration:line-through}
+li.on{background:var(--sel)}
+.chip{color:var(--hl);text-decoration:underline;text-underline-offset:3px;padding:0 4px 0 0;font:inherit}
+.bad{color:var(--bad)}
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:10px 0;font-size:13px}
+.bar input[type=number]{width:7.5em}.bar input,.bar select,.bar .do{font:12.5px var(--mono);background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:3px 6px}
+#stage{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#8885 0 25%,#8882 0 50%) 0 0/16px 16px}
+canvas{display:block;image-rendering:pixelated;cursor:crosshair}
+#value{font:12.5px/1.5 var(--mono);min-height:3em;white-space:pre-wrap}
+table{border-collapse:collapse;font:12.5px/1.5 var(--mono)}td,th{padding:1px 10px 1px 0;text-align:right;white-space:nowrap}th{color:var(--muted);font-weight:400}
+.scroll{overflow:auto;max-height:70vh}
+@media (max-width:1000px){body{display:block;height:auto}nav,main{border-right:0;border-bottom:1px solid var(--line)}nav{max-height:35vh}}
+</style></head><body>
+<nav aria-label="노드"><h1 id="title"></h1><p class="mute" id="sum"></p><div id="nodes"></div></nav>
+<main id="main"></main><aside id="view" aria-label="내용"><p class="mute">가운데에서 내용을 고르세요.</p></aside>
+<script>
+const D=__DATA__;
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const KIND={outside:"노드 밖",pass:"패스",subpass:"서브패스",compute:"컴퓨트",transfer:"복사",present:"화면"};
+const WHAT={color:"색",depth:"깊이",texture:"텍스처",vertices:"정점",indices:"인덱스",buffer:"저장 버퍼",indirect:"간접 인자",uniform:"유니폼",attachment:"붙인 자료"};
+// 포맷 → [채널 수, 칸 형, 파랑 먼저]
+const FORMAT={RGBA8_UNORM:[4,"n8"],RGBA8_SRGB:[4,"n8"],BGRA8_UNORM:[4,"n8",1],BGRA8_SRGB:[4,"n8",1],R8_UNORM:[1,"n8"],RG8_UNORM:[2,"n8"],RGBA16_FLOAT:[4,"f16"],
+ RG16_FLOAT:[2,"f16"],R32_FLOAT:[1,"f32"],D32_FLOAT:[1,"f32"],R32_UINT:[1,"u32"],R32_SINT:[1,"i32"],RG32_UINT:[2,"u32"]};
+const BYTES={n8:1,u8:1,f16:2,u16:2,f32:4,u32:4,i32:4};
+const bytes=n=>n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KiB":(n/1048576).toFixed(1)+" MiB";
+let node=0,shown=0;
+function half(h){const s=h&0x8000?-1:1,e=h>>10&31,m=h&1023;return e===0?s*m*2**-24:e===31?(m?NaN:s*Infinity):s*(1+m/1024)*2**(e-15)}
+function reader(view,type){ // 칸 번호 → 값(작은 끝)
+ switch(type){case"n8":return i=>view.getUint8(i)/255;case"u8":return i=>view.getUint8(i);case"f16":return i=>half(view.getUint16(i*2,true));case"u16":return i=>view.getUint16(i*2,true);
+  case"f32":return i=>view.getFloat32(i*4,true);case"u32":return i=>view.getUint32(i*4,true);default:return i=>view.getInt32(i*4,true)}}
+const show=(v,type)=>type[0]==="f"||type[0]==="n"?(Number.isInteger(v)?String(v):String(+v.toPrecision(7))):String(v);
+async function load(c){
+ const raw=Uint8Array.from(atob($("b"+c.blob).textContent),x=>x.charCodeAt(0));
+ const out=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+ return new DataView(out)}
+const resource=i=>{const r=D.resources[i];return r?(r.name||r.type)+" #"+i:"#"+i};
+// 값이 자원 번호인 인자(백엔드의 resourceArg·resourcesArg 이름)
+const REF=new Set(["accelerationStructures","args","buffer","colors","computeShader","count","depth","dynamicStorageBuffers","dynamicUniformBuffers","fragmentShader","inputChain","instances","mesh","pass","pipeline","resource","samplers","set","shader","source","storageBuffers","storageTextures","structure","table","target","texture","textures","uniformBuffers","vertexShader"]);
+// 같은 이름이 수로도 쓰이는 것: 세트 만들기의 set(번호), 그리기의 count, 텍스처 만들기의 depth
+const isResource=(op,k)=>k==="set"?op!=="create":k==="count"?/indirect/i.test(op):k==="depth"?op==="targets":REF.has(k);
+function argument(op,k,v){
+ if(isResource(op,k)&&Array.isArray(v))return esc(k)+"=["+v.map(x=>x===null?"-":esc(resource(x))).join(", ")+"]";
+ if(Number.isInteger(v)&&isResource(op,k)&&D.resources[v])return `${esc(k)}=<span title="${esc(JSON.stringify(D.resources[v]))}">${esc(resource(v))}</span>`;
+ return esc(k)+"="+esc(typeof v==="string"?v:JSON.stringify(v))}
+function label(c){
+ let s=WHAT[c.kind]||c.kind;
+ if(c.kind==="color")s+=" "+c.slot;
+ if(c.kind==="uniform")s+=` 자리 ${c.slot} 칸 ${c.element}`;
+ if(c.name)s+=" "+c.name;
+ if("resource" in c)s+=" · "+resource(c.resource);
+ if(c.kind==="texture")s+=` · 층 ${c.layer||0} 밉 ${c.mip||0}`;
+ return s}
+const detail=c=>c.missing?c.missing:(c.width?`${c.format} ${c.width}×${c.height}`:(c.format?c.format+" ":"")+bytes(c.size));
+document.title=D.title;
+$("title").textContent=D.title;
+$("sum").textContent=`${D.backend} · 노드 ${D.nodes.length} · 자원 ${D.resources.length}`+(D.data?` · 내용 ${bytes(D.data.bytes)}`:"")+(D.data&&D.data.dropped?` · 상한에 걸려 뺀 것 ${D.data.dropped}`:"");
+function side(){
+ $("nodes").innerHTML=D.nodes.map((n,i)=>`<button class="item" data-node="${i}" aria-current="${i===node}"><span>${i} ${esc(n.name||KIND[n.kind]||n.kind)}</span><span class="mute">${esc(KIND[n.kind]||n.kind)} ${n.commands.length}${n.contents?"+"+n.contents.length:""}</span></button>`).join("")}
+function middle(){
+ const n=D.nodes[node],list=n.contents||[];
+ const at=new Map;list.forEach((c,i)=>{if("command" in c)at.set(c.command,[...(at.get(c.command)||[]),i])});
+ const row=i=>`<button class="item" data-content="${i}"><span>${esc(label(list[i]))}</span><span class="${list[i].missing?"bad":"mute"}">${esc(detail(list[i]))}</span></button>`;
+ const own=[...list.keys()].filter(i=>!("command" in list[i])),bound=[...list.keys()].filter(i=>"command" in list[i]);   // 타깃·고른 자원이 유니폼에 묻히지 않게
+ $("main").innerHTML=`<h2>${esc(n.name||KIND[n.kind]||n.kind)}</h2><p class="mute">${esc(KIND[n.kind]||n.kind)}${n.inFrame===false?" · 프레임 트리 밖":""}${n.sink?" · 실행을 부른 노드":""}</p>`+
+  (own.length?`<h3>내용</h3>`+own.map(row).join(""):"")+(bound.length?`<details><summary>명령에 묶인 내용 ${bound.length}</summary>`+bound.map(row).join("")+`</details>`:"")+
+  `<h3>명령</h3>`+(n.commands.length?`<ol>`+n.commands.map((c,i)=>`<li id="c${i}" class="${c.skipped?"skipped":""}"><span class="mute">${i}</span><span><b>${esc(c.op)}</b>${c.skipped?" (건너뜀)":""} `+
+   Object.entries(c).filter(([k])=>k!=="op"&&k!=="skipped").map(([k,v])=>argument(c.op,k,v)).join(" ")+
+   (at.has(i)?" "+at.get(i).map(k=>`<button class="chip" data-content="${k}">${esc(WHAT[list[k].kind])} 내용</button>`).join(""):"")+`</span></li>`).join("")+`</ol>`:`<p class="mute">없음</p>`)}
+async function open(i){
+ const c=D.nodes[node].contents[i],turn=++shown;
+ document.querySelectorAll("#main .item").forEach(b=>b.setAttribute("aria-current",b.dataset.content==i));
+ document.querySelectorAll("#main li").forEach(l=>l.classList.toggle("on",l.id==="c"+c.command));
+ const head=`<h2>${esc(label(c))}</h2><p class="mute">${esc(detail(c))}${c.offset?` · 자리 ${c.offset}`:""}</p>`;
+ if(c.missing){$("view").innerHTML=head+`<p>담지 못했습니다: ${esc(c.missing)}</p>`;return}
+ const view=await load(c);
+ if(turn!==shown)return;
+ $("view").innerHTML=head+`<div id="body"></div>`;
+ c.width&&FORMAT[c.format]?image(c,view):table(c,view)}
+function image(c,view){
+ const [channels,type,bgr]=FORMAT[c.format],read=reader(view,type),W=c.width,H=c.height,integer=type==="u32"||type==="i32";
+ const value=(x,y,k)=>read((y*W+x)*channels+(bgr&&k<3?2-k:k));
+ let low=Infinity,high=-Infinity;   // 유한한 값의 범위(알파 뺌)
+ for(let i=0,n=W*H*channels;i<n;++i){if(channels===4&&i%4===3)continue;const v=read(i);if(Number.isFinite(v)){if(v<low)low=v;if(v>high)high=v}}
+ if(low>high){low=0;high=1}
+ const fit=c.format==="D32_FLOAT"||integer;
+ const names=["R","G","B","A"].slice(0,channels);
+ $("body").innerHTML=`<div class="bar"><label>채널 <select id="ch">${channels>1?`<option value="-1">${names.slice(0,3).join("")}</option>`:""}${names.map((n,k)=>`<option value="${k}">${n}</option>`).join("")}</select></label>`+
+  `<label>범위 <input type="number" step="any" id="lo" value="${fit?low:0}"></label><label>~ <input type="number" step="any" id="hi" value="${fit?high:1}"></label>`+
+  `<button class="do" id="auto">값에 맞춤</button><button class="do" id="unit">0 ~ 1</button>`+
+  `<label>배율 <select id="zoom">${[.25,.5,1,2,4,8,16].map(z=>`<option value="${z}">${z}×</option>`).join("")}</select></label>`+
+  (type[0]==="f"&&c.format!=="D32_FLOAT"?`<label><input type="checkbox" id="gamma"> 감마 2.2</label>`:"")+`</div>`+
+  `<p class="mute">값 범위 ${show(low,type)} ~ ${show(high,type)}${channels===4?" (A 뺌)":""}</p><div id="stage"><canvas id="cv" width="${W}" height="${H}"></canvas></div><p id="value" class="mute">그림 위에 마우스를 올리면 픽셀 값이 나옵니다.</p>`;
+ const cv=$("cv"),g=cv.getContext("2d");
+ function draw(){
+  const px=g.createImageData(W,H),o=px.data,one=+$("ch").value,lo=+$("lo").value,span=(+$("hi").value-lo)||1,gamma=$("gamma")&&$("gamma").checked;
+  for(let y=0,p=0;y<H;++y)for(let x=0;x<W;++x,p+=4){
+   for(let k=0;k<3;++k){
+    let v=one>=0?value(x,y,one):k<channels?value(x,y,k):lo;
+    v=(v-lo)/span;v=v>0?Math.min(v,1):0;
+    o[p+k]=(gamma?v**(1/2.2):v)*255+.5}
+   if(one>=0?!Number.isFinite(value(x,y,one)):[0,1,2].some(k=>k<channels&&!Number.isFinite(value(x,y,k)))){o[p]=255;o[p+1]=0;o[p+2]=255}   // 유한하지 않은 값은 자홍
+   o[p+3]=255}
+  g.putImageData(px,0,0)}
+ function zoom(){const z=+$("zoom").value;cv.style.width=W*z+"px";cv.style.height=H*z+"px"}
+ const room=$("stage").clientWidth/W;$("zoom").value=[16,8,4,2,1,.5].find(z=>z<=room)||.25;
+ zoom();draw();
+ for(const id of["ch","lo","hi","gamma"])if($(id))$(id).onchange=draw;
+ $("zoom").onchange=zoom;
+ $("auto").onclick=()=>{$("lo").value=low;$("hi").value=high;draw()};
+ $("unit").onclick=()=>{$("lo").value=0;$("hi").value=1;draw()};
+ cv.onmousemove=e=>{
+  const r=cv.getBoundingClientRect(),x=Math.min(W-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*W))),y=Math.min(H-1,Math.max(0,Math.floor((e.clientY-r.top)/r.height*H)));
+  $("value").textContent=`(${x}, ${y})\n`+names.map((n,k)=>n+" "+show(value(x,y,k),type)+(type==="n8"?` (${Math.round(value(x,y,k)*255)})`:"")).join("   ")}}
+function table(c,view){
+ const stride=c.kind==="vertices"&&"resource" in c?vertexStride(c):0;
+ const start=c.format==="R16_UINT"?"u16":c.kind==="indices"||c.kind==="indirect"?"u32":"f32";
+ $("body").innerHTML=`<div class="bar"><label>형 <select id="ty">${["f32","u32","i32","f16","u16","u8"].map(t=>`<option${t===start?" selected":""}>${t}</option>`).join("")}</select></label>`+
+  `<label>줄 바이트 <input type="number" id="row" min="1" value="${stride||(c.kind==="indices"?3*(start==="u16"?2:4):16)}"></label><label>첫 줄 <input type="number" id="from" min="0" value="0"></label></div><p class="mute" id="range"></p><div class="scroll"><table id="tb"></table></div>`;
+ const LINES=512;
+ function draw(){
+  const type=$("ty").value,b=BYTES[type],row=Math.max(b,Math.floor((+$("row").value||16)/b)*b),read=reader(view,type),lines=Math.ceil(view.byteLength/row),from=Math.min(Math.max(0,+$("from").value||0),Math.max(0,lines-1)),to=Math.min(lines,from+LINES);
+  $("range").textContent=`줄 ${from} ~ ${to-1} / ${lines}`;
+  let h=`<tr><th>줄</th>${Array.from({length:row/b},(_,k)=>`<th>+${k*b}</th>`).join("")}</tr>`;
+  for(let y=from;y<to;++y){h+=`<tr><th>${y}</th>`;for(let k=0;k<row/b;++k){const p=y*row+k*b;h+=`<td>${p+b<=view.byteLength?show(read(p/b),type):""}</td>`}h+="</tr>"}
+  $("tb").innerHTML=h}
+ for(const id of["ty","row","from"])$(id).onchange=draw;
+ draw()}
+function vertexStride(c){const r=D.resources[c.resource];return r&&r.stride||0}
+$("nodes").onclick=e=>{const b=e.target.closest("[data-node]");if(!b)return;node=+b.dataset.node;++shown;side();middle();$("main").scrollTop=0;$("view").innerHTML=`<p class="mute">가운데에서 내용을 고르세요.</p>`};
+$("main").onclick=e=>{const b=e.target.closest("[data-content]");if(b)open(+b.dataset.content)};
+</script>
+__BLOBS__<script>side();middle()</script>
+</body></html>

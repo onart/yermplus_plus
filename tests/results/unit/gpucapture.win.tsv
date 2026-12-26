@@ -1,5 +1,5 @@
-# testrec=1	test=unit/gpucapture	platform=win	suite=e20da3b6a287
-# own=6f6e6fb757dd	tree=728c21fe1c423f2e7c620242f71974326dfbc93e	commit=c9d05eb5b84217b351967ba01ecbb3c04f1060c7	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-25T18:13:32	mut=-
+# testrec=1	test=unit/gpucapture	platform=win	suite=7321dd0d377b
+# own=d9b23a501ea1	tree=4c44f07a308b6fe720abea1057d6860041cb1d84	commit=9f494f1ad253e3190ffb6cc24084945d2de39d95	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-26T11:53:43	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	5520	728c21fe1c42	c9d05eb5b842+	2026-12-25
+pass	0	6305	4c44f07a308b	9f494f1ad253+	2026-12-26

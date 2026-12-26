@@ -64,8 +64,9 @@ gpu	textareainput	-	-	0	0	0	-	externals/fonts/notosansmono/**,externals/fonts/no
 gpu	litreset	-	-	0	0	0	-	-	noref	LitPipeline::reset 의 종류 다시 씀(spec-27) — 블록 자기 검사가 판정, 그림은 방출 사각형 하나(백엔드 사이 대조는 안 봄)
 unit	gpuprofile	-	-	-	-	-	-	-	-	GPU 측정 모듈 공통(spec-29 GT ①): 가짜 백엔드·시계로 링·늦게 읽기·이름 묶기·1 초 창·구간·켬/끔
 gpu	gpuprofile	-	-	0	0	0	-	-	noref,skip=avd	GPU 측정(spec-29 GT ①·②a·②b·②c) — 블록 자기 검사가 판정(win 넷·android 둘·web 둘 시간, 노드 통계(GLES·웹은 없음)·구간 SCOPE_STATS(웹은 구간 없음)·타일 표시), 그림은 빈 바탕. avd 는 아직 안 봄
-unit	gpucapture	-	-	-	-	-	-	-	-	캡처 모듈(spec-65 FC1): 가짜 엔진으로 노드 차례·기록 스레드 넷·직렬=병렬·자원 번호·인자 종류·건너뜀·버리기·쓰기 실패
+unit	gpucapture	-	-	-	-	-	-	-	-	캡처 모듈(spec-65 FC1·FC2): 가짜 엔진으로 노드 차례·기록 스레드 넷·직렬=병렬·자원 번호·인자 종류·건너뜀·버리기·쓰기 실패
 gpu	gpucapture	-	-	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2,skip=android+avd,notimpl=d3d11+d3d12+gl3+webgpu	프레임 캡처(spec-65 FC1) — 블록 자기 검사가 JSON 을 판정(vulkan·webgl, 나머지 백엔드는 notImplemented — FC3), 그림은 왼쪽 절반 빨강. android 는 모듈이 아직 없음(FC3)
+gpu	gpucapturedata	-	-	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2,skip=android+avd,notimpl=d3d11+d3d12+gl3+webgpu	프레임 캡처의 내용(spec-65 FC2) — 블록 자기 검사가 담은 바이트를 답과 견줌(타깃·사슬·유니폼·고른 자원·간접 인자·captureResource 포맷마다·상한·붙인 자료)
 gpu	viewray	-	-	0	0	0	-	-	noref	raster 절반이 백엔드의 오프스크린 규약을 따름(백엔드 사이 비교는 늘 다름, G9 메모)
 gpu	proxybox	-	-	0	0	0	-	-	android_tol:1	frames > 6
 gpu	rayquery	-	-	0	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상)

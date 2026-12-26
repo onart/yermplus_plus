@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/gpucapture	tree=728c21fe1c423f2e7c620242f71974326dfbc93e	commit=c9d05eb5b84217b351967ba01ecbb3c04f1060c7
+# testrec_cov=1	test=unit/gpucapture	tree=4c44f07a308b6fe720abea1057d6860041cb1d84	commit=9f494f1ad253e3190ffb6cc24084945d2de39d95
 # files=23
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -6,7 +6,7 @@ src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
 src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
 src/core/yr_engine_dll.h	whole	82aff344436f7672e6c430736a6fd630186e4f2a	-	-
-src/core/yr_gpu_capture_abi.h	whole	dcf85c90d8a06c6e262b51102f4618db530d71ca	-	-
+src/core/yr_gpu_capture_abi.h	whole	d60c7767a6a34132a8a4cfaafb4984d1398a749e	-	-
 src/core/yr_hash_map.cpp	whole	a35742cbf0ccca40316ea8150acef3e4a4672365	-	-
 src/core/yr_hash_map.h	whole	cb9146fa290f861455336c5cf3caea62e7f1f1e8	-	-
 src/core/yr_json.cpp	whole	a6b2fba5ed20bb8fc00f6f9e6bbe7bc631eeb74b	-	-
@@ -21,6 +21,6 @@ src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
 src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
-src/gpucapture/yr_gpucapture.cpp	whole	1bc72ba28aa5920438808a661691b3de54496890	-	-
+src/gpucapture/yr_gpucapture.cpp	whole	653be7c4f5b605cea92e971bd4b8bfa3c8a16dee	-	-
 tests/unit/gpucapture/build.bat	whole	827cc07158d7fac454dde93e5dd2ec33f0111ef7	-	-
-tests/unit/gpucapture/test_gpucapture.cpp	whole	7902a1d6a7f28fe3d0cc4b717b028800186ba0b1	-	-
+tests/unit/gpucapture/test_gpucapture.cpp	whole	0dce3dd7d7a5e72c35a6ed98040e55bf7517733f	-	-
