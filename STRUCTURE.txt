@@ -719,7 +719,7 @@ node SCENE
   what  렌더 씬 핵심: Scene3D·View3D(등록·정렬·기록·실행)·RenderItem·SceneLight·ScenePass·Material 바탕, 씬 기하 셰이더
   needs GFX TRANSFORM MATH EXEC_GRAPH LOG OCCLUSION ALGORITHM
   file  src/scene/yr_scene.h src/scene/yr_scene.cpp src/scene/yr_scene_occluder.cpp src/scene/yr_material.h src/scene/yr_material.cpp src/shaders/scene/scene_geometry.glsl
-  test  gpu/proxybox
+  test  gpu/proxybox gpu/devicerecreate   # 되살린 뒤 보기가 다시 그림
   work  S
 
 node SCENE_2D

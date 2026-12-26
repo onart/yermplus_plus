@@ -71,7 +71,7 @@ namespace yr {
         void processDeviceLost();
         /// 회수한 디바이스를 다시 만들고 onDeviceRestored 를 알립니다(tick 스레드). DeviceLostPolicy::RECREATE 가 씁니다. 디바이스가 있거나 만들지 못하면 false.
         bool restoreDevice();
-        /// 잃은 디바이스의 핸들 o 를 묶으려 함: 객체마다 한 번만 남깁니다(릴리스에서도). 빈 핸들(nullptr)이면 아무것도 안 함. 어느 스레드에서나.
+        /// 잃은 디바이스의 핸들 o 를 묶거나 그 내용을 고치려 함: 객체마다 한 번만 남깁니다(릴리스에서도). 빈 핸들(nullptr)이면 아무것도 안 함. 어느 스레드에서나.
         void logStaleHandle(const GfxObject* o, const char* kind) noexcept;
 
         // 링크된 백엔드가 정의합니다(아직 다루지 않는 백엔드는 빈 구현).

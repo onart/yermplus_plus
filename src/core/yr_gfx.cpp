@@ -348,7 +348,7 @@ namespace yr {
         std::lock_guard<std::mutex> lock(gStaleMutex);
         if(o->staleLogged) return;
         o->staleLogged = true;
-        LOGERROR(kind, "handle belongs to a lost graphics device; draws using it are skipped until it is created again:", static_cast<const void*>(o));
+        LOGERROR(kind, "handle belongs to a lost graphics device; draws and updates using it are skipped until it is created again:", static_cast<const void*>(o));
     }
 
     // =====================================================================

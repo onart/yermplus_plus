@@ -704,7 +704,11 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("vertexCount", vertexCount).uintArg("indexCount", indexCount);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if(b) {
+                detail::logStaleHandle(b, "Buffer");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("buffer handle is empty");
             return false;
         }
         if(b->fixed || vertexCount > b->vertexCapacity || indexCount > b->indexCapacity
@@ -737,7 +741,11 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("firstVertex", firstVertex).uintArg("vertexCount", vertexCount).uintArg("firstIndex", firstIndex).uintArg("indexCount", indexCount);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if(b) {
+                detail::logStaleHandle(b, "Buffer");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("buffer handle is empty");
             return false;
         }
         if(b->fixed || (vertexCount && !vertices) || (indexCount && !indices)
@@ -768,7 +776,11 @@ namespace yr {
     bool Mesh::isUploaded() const {
         auto b = static_cast<const BufferObject*>(get());
         if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if(b) {
+                detail::logStaleHandle(b, "Buffer");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("buffer handle is empty");
             return false;
         }
         return true;   // 만드는 즉시 들어감
@@ -842,7 +854,11 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("index", index).uintArg("offset", offset).uintArg("size", size);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if(b) {
+                detail::logStaleHandle(b, "Buffer");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("buffer handle is empty");
             return false;
         }
         if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
@@ -861,7 +877,11 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("first", first).uintArg("count", count);)
         auto b = static_cast<BufferObject*>(get());
         if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if(b) {
+                detail::logStaleHandle(b, "Buffer");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("buffer handle is empty");
             return false;
         }
         if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
@@ -892,7 +912,11 @@ namespace yr {
     bool UniformBuffer::isUploaded() const {
         auto b = static_cast<const BufferObject*>(get());
         if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if(b) {
+                detail::logStaleHandle(b, "Buffer");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("buffer handle is empty");
             return false;
         }
         return true;
@@ -1261,7 +1285,11 @@ namespace yr {
     bool Texture::isUploaded() const {
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !t->isCurrent()) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return false;
         }
         return true;
@@ -1274,7 +1302,11 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_REGION); cap.resourceArg("resource", *this).uintArg("layer", layer).uintArg("mip", mip).uintArg("x", x).uintArg("y", y).uintArg("width", width).uintArg("height", height);)
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !t->isCurrent()) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return false;
         }
         uint32_t rowSize = 0, rows = 0;
@@ -2991,7 +3023,9 @@ namespace yr {
         BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
         BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
         if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            if((mesh && !m) || (instances && !inst)) { YR_DEBUG_ALERT("buffer handle is empty"); }
+            if(m && !m->isCurrent()) { detail::logStaleHandle(m, "Buffer"); }
+            if(inst && !inst->isCurrent()) { detail::logStaleHandle(inst, "Buffer"); }
             return;
         }
         if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::draw got a buffer that is not a mesh"); return; }

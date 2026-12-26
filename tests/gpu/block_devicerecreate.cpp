@@ -9,6 +9,8 @@
 //             텍스처·글꼴만 다시 읽고, 글을 빌려준 문서·스타일·아틀라스는 그대로 둠(enableReload 로 쓰는 쪽을 알아도). 클래스를 뺐다 넣어
 //             속성을 처음부터 다시 풂.
 //   잃음 2~4  되살리자마자 잃기를 세 번 더: 두 번은 되살리고 세 번째는 그만둠(디바이스 없이 남고, 앱은 정상 종료).
+//   그만둔 뒤 몇 tick 더 돎(앱 요청 E42): 매 tick 움직이는 2D·3D 장면(항목마다 DYNAMIC·SEMI 하나씩)이 계속 갱신되고, 잃은 디바이스의 버퍼·메시·
+//             텍스처·머티리얼 값을 고치면 알림 없이 false 와 DEVICE_LOST. 처음부터 끝까지 디버그 알림 수가 처음과 같아야 함.
 // 저장 버퍼·컴퓨트를 쓰지 않아 gles3 도 돕니다. 흉내가 없는 빌드(NDEBUG)·백엔드는 notImplemented 로 통과합니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
@@ -21,6 +23,10 @@
 #include "../../src/font/yr_font_asset.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
+#include "../../src/core/yr_transform.h"
+#include "../../src/scene/yr_shape2d.h"
+#include "../../src/scene/yr_sprite.h"
+#include "../../src/scene/yr_unlit.h"
 #include "../../src/ui/yr_ui_asset.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_draw_list.h"
@@ -68,7 +74,11 @@ namespace yr {
         class DeviceRecreateBlock final : public GpuTestBlock, public PassRecorder, public DeviceListener {
         public:
             DeviceRecreateBlock() : DeviceListener(0) {}
-            ~DeviceRecreateBlock() override { Graphics::setDeviceLostPolicy(DeviceLostPolicy::NOTIFY); }
+            ~DeviceRecreateBlock() override {
+                if (node2D) { view2D.removeTarget(node2D.get()); }
+                if (node3D) { view3D.removeTarget(node3D.get()); }
+                Graphics::setDeviceLostPolicy(DeviceLostPolicy::NOTIFY);
+            }
 
             bool setup(PassGraph& target) override {
                 (void)target;
@@ -95,13 +105,14 @@ namespace yr {
                     if (!textures[i]) { YR_LOG("[devicerecreate] %s: result %u detail %u\n", PATHS[i], unsigned(slot.result()), slot.detail()); return false; }
                     address[i] = textures[i].get();
                 }
-                if (!build() || !buildUi()) { return false; }
+                if (!build() || !buildUi() || !buildScenes()) { return false; }
 #if defined(YR_LIGHT2D)
                 if (!lighting.create() || !lighting.setShadowMode(Shadow2DMode::REFERENCE)) { return report("Lighting2D"); }
 #endif
                 cells.reset(new PassGraph(pass));
                 cells->setRecorder(this);
                 screen.reset(new PresentGraph(Window::getMainWindow()));
+                alertsBefore = debugAlertCount();
                 return true;
 #endif
             }
@@ -144,7 +155,11 @@ namespace yr {
                     Mesh meshCopy = quads[i];
                     expect(meshCopy.recreate(quadOptions(i, q)) && !detail::isLostObject(quads[i].get()), "Mesh::recreate through a copy");
                 }
-                if (rebuilt) { cells->setPass(pass); }
+                if (rebuilt) {
+                    cells->setPass(pass);
+                    node2D->setPass(pass2D);
+                    node3D->setPass(pass3D);
+                }
             }
 
             void update(uint32_t frame) override {
@@ -156,6 +171,7 @@ namespace yr {
                     expect(false, "the next step arrived in time");
                     step = Step::DONE;
                 }
+                runScenes();
                 switch (step) {
                     case Step::BEFORE:
                         if (!requested) { draw(&before); }
@@ -214,8 +230,25 @@ namespace yr {
                         }
                         expect(restored == 3, "the fourth quick loss is not restored");
                         expect(!Graphics::isDeviceReady(), "no device after giving up");
+                        next(Step::GAVE_UP);
+                        return;
+                    case Step::GAVE_UP: {
+                        if (waited == 1) {
+                            const float value[4] = {};
+                            const uint8_t texel[4] = {};
+                            Vtx q[4];
+                            quadOptions(0, q);
+                            expect(!updatedColor.update(value) && Graphics::lastResult() == GfxResult::DEVICE_LOST, "UniformBuffer::update on a lost device");
+                            expect(!updatedColor.updateRange(value, 0, 1) && Graphics::lastResult() == GfxResult::DEVICE_LOST, "UniformBuffer::updateRange on a lost device");
+                            expect(!quads[0].updateRange(q, 0, 4, nullptr, 0, 0) && Graphics::lastResult() == GfxResult::DEVICE_LOST, "Mesh::updateRange on a lost device");
+                            expect(!small.updateRegion(texel, 0, 0, 0, 0, 1, 1) && Graphics::lastResult() == GfxResult::DEVICE_LOST, "Texture::updateRegion on a lost device");
+                            expect(!unlit.setColor(vec4(1, 0, 0, 1)) && Graphics::lastResult() == GfxResult::DEVICE_LOST, "a material value on a lost device");
+                        }
+                        if (waited < 5) { return; }
+                        expect(debugAlertCount() == alertsBefore, "no debug alert through the losses");
                         next(Step::DONE);
                         return;
+                    }
                     case Step::DONE:
                         return;
                 }
@@ -250,7 +283,7 @@ namespace yr {
             }
 
         private:
-            enum class Step : uint8_t { BEFORE, RESTORING, AFTER, QUICK, DONE };
+            enum class Step : uint8_t { BEFORE, RESTORING, AFTER, QUICK, GAVE_UP, DONE };
             struct Vtx { float clip[4]; float uv[2]; };
 
             void next(Step s) {
@@ -304,7 +337,56 @@ namespace yr {
                 pass = Graphics::createRenderPass(ro);
                 if (!pass) { return report("pass"); }
                 copy = Graphics::createColorCopyTarget(pass, 0, CopyTargetKind::BUFFER);
-                return copy || report("copy target");
+                if (!copy) { return report("copy target"); }
+                ro.color[0].copySource = false;
+                pass2D = Graphics::createRenderPass(ro);
+                ro.depth.format = TextureFormat::D32_FLOAT;
+                pass3D = Graphics::createRenderPass(ro);
+                return (pass2D && pass3D) || report("scene passes");
+            }
+
+            /// 매 tick 움직이는 2D·3D 장면. 그림은 보지 않습니다(잃은 동안의 올리기가 목적).
+            bool buildScenes() {
+                if (!shapePipe.create() || !shapeMat.create(shapePipe) || !unlitPipe.create() || !unlit.create(unlitPipe, UnlitMode::SOLID)) { return report("scene materials"); }
+                static const float tri[3][5] = { { -1, -1, 5, 0, 0 }, { 0, 1, 5, 0, 1 }, { 1, -1, 5, 1, 0 } };
+                MeshCreationOptions mo;
+                mo.vertices = tri;
+                mo.vertexCount = 3;
+                mo.vertexStride = sizeof(tri[0]);
+                mo.fixed = false;
+                SceneGeometry g;
+                g.mesh = Graphics::createMesh(mo);
+                g.count = 3;
+                if (!g.mesh) { return report("scene mesh"); }
+                const SdfShape shape = SdfShape::rect(vec2(0, 0), vec2(8, 8), 0xFFFFFFFFu);
+                const SceneMotion motions[2] = { SceneMotion::DYNAMIC, SceneMotion::SEMI };
+                bool ok = true;
+                for (uint32_t i = 0; i < 2; ++i) {
+                    ok = ok && shapes[i].setShapes(&shape, 1) && shapes[i].item.setMotion(motions[i]) && solids[i].setMotion(motions[i])
+                        && solids[i].setLocalAABB(AABB3D(vec4(-1, -1, 4, 0), vec4(1, 1, 6, 0)));
+                    shapes[i].item.setMaterial(&shapeMat);
+                    shapes[i].item.source.attachTo(&moves2D[i]);
+                    solids[i].setGeometry(g);
+                    solids[i].setMaterial(&unlit);
+                    solids[i].source.attachTo(&moves3D[i]);
+                    ok = ok && scene2D.add(&shapes[i].item) && scene3D.add(&solids[i]);
+                }
+                node2D.reset(new PassGraph(pass2D));
+                node3D.reset(new PassGraph(pass3D));
+                view3D.setPerspective(1.0f, 0.1f, 50.0f);
+                ok = ok && view2D.addScene(&scene2D) && view2D.addTarget(node2D.get(), 0, &shapePipe.pass(), 1) && view3D.addScene(&scene3D)
+                    && view3D.addTarget(node3D.get(), 0, unlitPipe.passes(), UnlitPipeline::PASS_COUNT);
+                return ok || report("scenes");
+            }
+
+            void runScenes() {
+                const float t = float(++sceneTicks % 32);
+                for (uint32_t i = 0; i < 2; ++i) {
+                    moves2D[i].setLocalPosition(vec2(16 + t, 16 + 24 * float(i)));
+                    moves3D[i].setLocalPosition(vec3(t * 0.01f, float(i), 0));
+                }
+                node2D->run(uint64_t(Context::frameSN));
+                node3D->run(uint64_t(Context::frameSN));
             }
 
             TextureCreationOptions bigOptions() {
@@ -523,6 +605,21 @@ namespace yr {
 #if defined(YR_LIGHT2D)
             Lighting2D lighting;
 #endif
+            uint32_t sceneTicks = 0, alertsBefore = 0;
+            RenderPass pass2D, pass3D;
+            SpritePipeline shapePipe;
+            UnlitPipeline unlitPipe;
+            ShapeMaterial shapeMat;
+            UnlitMaterial unlit;
+            Transform2D<Affine::TRANSLATE> moves2D[2];
+            Transform3D<Affine::TRANSLATE> moves3D[2];
+            ShapeRenderer shapes[2];
+            RenderItem3D<> solids[2];
+            Scene2D<> scene2D;
+            Scene3D<> scene3D;
+            View2D view2D;
+            View3D view3D;
+            UniquePtr<PassGraph> node2D, node3D;
             UniquePtr<PassGraph> cells;
             UniquePtr<PresentGraph> screen;
         };

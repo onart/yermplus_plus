@@ -13,7 +13,7 @@ namespace yr {
     /// 알리는 중에 만든 것은 다음 알림부터 받습니다.
     ///
     /// 잃으면 엔진이 GPU 자원을 모두 회수합니다. 그 전에 만든 핸들은 빈 껍데기가 되어, 묶으면 그 자리를 비우고(그 그리기는 건너뜀) 한 번
-    /// 로그를 남깁니다. GPU 에만 있던 내용(쌓아 그린 캔버스 등)은 되살릴 수 없으므로, 필요하면 앱이 평소 CPU 사본을 남겨야 합니다.
+    /// 로그를 남깁니다. 내용을 고치는 함수(update·updateRange·updateRegion)는 같은 로그 뒤 false(lastResult 가 DEVICE_LOST)입니다. GPU 에만 있던 내용(쌓아 그린 캔버스 등)은 되살릴 수 없으므로, 필요하면 앱이 평소 CPU 사본을 남겨야 합니다.
     class DeviceListener {
     public:
         explicit DeviceListener(int priority = 0);

@@ -1914,6 +1914,8 @@ namespace yr {
         }
         const uint32_t n = static_cast<uint32_t>(slots.size());
         //    아틀라스가 없으면 1×1 빈 깊이(돌지 않는 패스의 깊이 타깃, 처음부터 셰이더 읽기 상태)를 넣습니다. 아틀라스가 바뀌면 세트만 새로.
+        //    패스는 디바이스를 되살려도 돌아오지 않으므로(DeviceLostPolicy::RECREATE) 잃은 것이면 새로 만듭니다.
+        if (emptyAtlasPass && Graphics::isDeviceReady() && detail::isLostObject(emptyAtlasPass.get())) { emptyAtlasPass = RenderPass(); }
         if (!shadowAtlas && !emptyAtlasPass && n > 0) {
             RenderPassCreationOptions po;
             po.width = 1;

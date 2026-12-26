@@ -2956,11 +2956,15 @@ namespace yr {
             return ctx->gq.isDone(ctx->device, b->uploadSerial);
         }
 
-        /// 빈 핸들·옛 디바이스의 핸들이면 알리고 nullptr.
+        /// 빈 핸들이면 알리고, 잃은 디바이스의 핸들이면 한 번 남기고(결과 DEVICE_LOST) nullptr.
         BufferObject* liveBuffer(detail::GfxObject* o) {
             auto b = static_cast<BufferObject*>(o);
             if(!b || !isCurrent(b)) {
-                YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+                if(b) {
+                    detail::logStaleHandle(b, "Buffer");
+                    if(detail::onGfxTickThread()) detail::setGfxResult(GfxResult::DEVICE_LOST);   // 그리기는 기록 스레드에서도 부름
+                }
+                else YR_DEBUG_ALERT("buffer handle is empty");
                 return nullptr;
             }
             return b;
@@ -4134,7 +4138,11 @@ namespace yr {
         YR_GFX_TICK_ONLY({});
         auto t = static_cast<TextureObject*>(get());
         if(!t || !isCurrent(t)) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return {};
         }
         if(!t->stencilSampledAfter) return {};
@@ -4162,7 +4170,11 @@ namespace yr {
         YR_GFX_TICK_ONLY(false);
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !isCurrent(t)) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return false;
         }
         return ctx->gq.isDone(ctx->device, t->uploadSerial);
@@ -4176,7 +4188,11 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_REGION); cap.resourceArg("resource", *this).uintArg("layer", layer).uintArg("mip", mip).uintArg("x", x).uintArg("y", y).uintArg("width", width).uintArg("height", height);)
         auto t = static_cast<TextureObject*>(const_cast<detail::GfxObject*>(get()));
         if(!t || !isCurrent(t)) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return false;
         }
         uint32_t rowSize = 0, rows = 0;
@@ -5152,11 +5168,15 @@ namespace yr {
 
         void destroyAccelRefs(VulkanObject* o, VmaAllocator) { delete static_cast<AccelRefsObject*>(o); }
 
-        /// 빈 핸들·옛 디바이스의 것이면 알리고 nullptr.
+        /// 빈 핸들이면 알리고, 잃은 디바이스의 것이면 한 번 남기고(결과 DEVICE_LOST) nullptr.
         AccelObject* liveAccel(detail::GfxObject* o) {
             auto a = static_cast<AccelObject*>(o);
             if(!a || !isCurrent(a)) {
-                YR_DEBUG_ALERT("acceleration structure handle is empty or belongs to a destroyed device");
+                if(a) {
+                    detail::logStaleHandle(a, "AccelerationStructure");
+                    detail::setGfxResult(GfxResult::DEVICE_LOST);
+                }
+                else YR_DEBUG_ALERT("acceleration structure handle is empty");
                 return nullptr;
             }
             return a;
@@ -5793,7 +5813,11 @@ namespace yr {
         TextureObject* tableTexture(const Texture& texture, const char* what) {
             auto to = static_cast<TextureObject*>(texture.get());
             if(!to || !isCurrent(to)) {
-                YR_DEBUG_ALERT(what, ": empty or stale Texture handle");
+                if(to) {
+                    detail::logStaleHandle(to, "Texture");
+                    detail::setGfxResult(GfxResult::DEVICE_LOST);
+                }
+                else YR_DEBUG_ALERT(what, ": empty Texture handle");
                 return nullptr;
             }
             if(to->arrayType || to->volume || to->layers != 1 || to->stencilOnly || formatBaseType(to->engineFormat) != ShaderBaseType::FLOAT) {
