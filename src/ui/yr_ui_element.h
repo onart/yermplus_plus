@@ -74,6 +74,8 @@ namespace yr::ui {
     class Root;
     class DrawList;
     class Registry;
+    struct DriveCommand;
+    enum class DriveResult : uint8_t;
 
     /// 사각형(x, y 는 왼쪽 위, y 는 아래가 +).
     struct Rect {
@@ -239,6 +241,10 @@ namespace yr::ui {
         bool overlay() const noexcept { return overlay_; }
         /// 이벤트를 받습니다(핸들러 뒤). true 면 부모로 올리지 않습니다(올라가는 이벤트만). 성분 종류(P5)가 씁니다. 기본은 false.
         virtual bool onEvent(const Event& event);
+        /// 위치 없는 조작(Root::drive, yr_ui_drive.h). 루트가 숨음·막힘·꺼짐을 본 뒤 부릅니다. execute 가 false 면 되는지만 답하고 아무것도
+        /// 바꾸지 않습니다(canDrive). true 면 하고, 사람이 했을 때와 같은 이벤트를 emit 으로 냅니다. 기본은 UNSUPPORTED.
+        /// 안쪽 성분에 넘기려면 root()->drive·canDrive 를 부르면 됩니다(출처와 번호는 바깥 조작의 것).
+        virtual DriveResult onDrive(const DriveCommand& command, bool execute);
         /// 이 성분부터 올라가는 이벤트를 냅니다(CLICK·CHANGE 등, target 은 이 성분). 누가 먹으면 true. 루트에 들지 않았으면 false.
         bool emit(Event event);
         // ---- 성분 종류가 onPropertiesResolved 안에서 풀린 값을 고치는 자리 ----
@@ -278,6 +284,8 @@ namespace yr::ui {
         }
 
     private:
+        /// 자기와 조상이 모두 보이는지(visible·투명도·배율·버림). 배치·클립은 보지 않습니다.
+        bool shown() const noexcept;
         struct Property {
             StringView name;
             StringView value;

@@ -1231,7 +1231,7 @@ node UI_DOCUMENT
 node UI_CORE
   what  UI 루트·요소·사건·등록표·그리기 목록(측정·배치)
   needs UI_DOCUMENT MATH WINDOW TEXT_LAYOUT LOG FUNCTION ALGORITHM
-  file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp
+  file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp src/ui/yr_ui_drive.h   # yr_ui_drive.h: 루트·성분 헤더가 쓰는 조작 타입(spec-66)
   work  P ME DW
 
 node UI_COMPONENTS
@@ -1278,6 +1278,14 @@ node UI_TEXT_AREA
   file  src/ui/yr_ui_text_area.cpp
   test  gpu/textarea gpu/textareainput   # 편집 CPU 검사·그림·합성 입력 — 실제 IME·android 손 확인은 남은 것
   work  ME
+
+node UI_DRIVE
+  what  UI 를 위치 없이 조작하기(Root::drive·canDrive 의 판정과 출처, 기초 성분의 onDrive, ui::Input 을 거치는 길 — 빌드 스위치 YERM_UI_DRIVE, spec-66)
+  needs UI_CORE UI_COMPONENTS UI_TOOL_COMPONENTS UI_INPUT UI_TEXT_AREA
+  file  src/ui/yr_ui_drive.cpp
+  sym   src/ui/yr_ui_root.cpp Root::drive Root::blocks setDriveEnabled driveEnabled
+  test  unit/uidrive
+  work  UD
 
 node UI_RENDERER
   what  UI 그리기(9-slice·클립·글리프·둥근 모서리와 테두리, ui 셰이더)
@@ -1385,7 +1393,7 @@ node VECTRACE_APP
 
 node LINEWARP_APP
   what  선 비틀기 손 앱(SI-H4 — samples/linewarp: 키 n 개(최대 8, 왼쪽·오른쪽 칸에 보일 키 고르기·키 더하기·마지막 키 빼기, WK6) 원본 열기, 곡선·짝·닻·현(나누기·합치기)·영역(z)·VT 윤곽 고르기(합집합 + 닫힘)·곡선 연산(껍질·매끄럽게·단순화)·넓이 없음 짝(곡선 사영, WK5) 편집 모드 → 굽힌 커널(WarpKernel, spec-47a WK2·WK3, 둥지 검사) → lineWarpBuild → LineFill 단위·LineWarpCover → LineWarpBlend 사이 그림(spec-47b MK1), t·사이클·테두리 고정, 덮개 문턱·흐림(전역·영역 덮어쓰기, WK4), 키별 접힘 덮개·수, 접힘 덩이 → 짝·닻 구간 강조·짝별 수·넓이 없음 짝 가림 회색(WK4), 커널 열기·저장(.yrwarp·kernels.json 프로토), PC·웹·android)
-  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_COVER LINE_WARP_BLEND WARP_KERNEL JSON VECTRACE STB NOTO_SANS_KR
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER FONT_ASSET TEXTURE_ASSET FILE SCENE SPRITE SHAPE2D TRANSFORM UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC LINE_FILL_GPU LINE_WARP_COVER LINE_WARP_BLEND WARP_KERNEL JSON VECTRACE STB NOTO_SANS_KR UI_DRIVE
   file  samples/linewarp/*.h samples/linewarp/*.cpp samples/linewarp/ui/*
   work  SI
 

@@ -30,6 +30,7 @@
 #include "../core/yr_array.h"
 
 #include "../platform/yr_gui.h"
+#include "yr_ui_drive.h"
 
 namespace yr::ui {
 
@@ -44,8 +45,16 @@ namespace yr::ui {
         void remove(Root* root);
         /// 창의 이번 프레임 입력을 루트들에 줍니다. 입력칸이 있으면 창의 소프트 키보드·조합·캐럿·클립보드도 부릅니다(위).
         void feed(Window& window);
+        /// 넣은 루트들에서 찾아 조작합니다(yr_ui_drive.h). Root::drive 와 같되, 위에 있는 루트가 막는 층을 띄웠거나 최상위가 hit="self" 이고
+        /// 그 루트의 대상을 다 덮으면 BLOCKED 입니다. id 가 여러 루트에 있으면 위 루트의 것.
+        DriveResult drive(StringView id, const DriveCommand& command, uint32_t tag = 0) { return drive(id, nullptr, command, tag, true); }
+        DriveResult drive(Element* e, const DriveCommand& command, uint32_t tag = 0) { return drive(StringView(), e, command, tag, true); }
+        DriveResult canDrive(StringView id, const DriveCommand& command) { return drive(id, nullptr, command, 0, false); }
+        DriveResult canDrive(Element* e, const DriveCommand& command) { return drive(StringView(), e, command, 0, false); }
 
     private:
+        /// e 가 nullptr 이면 id 로 찾음.
+        DriveResult drive(StringView id, Element* e, const DriveCommand& command, uint32_t tag, bool execute);
         struct Owner {
             int64_t pointer;
             Root* root;

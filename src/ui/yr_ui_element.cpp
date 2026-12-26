@@ -1,8 +1,10 @@
 #include "yr_ui_element.h"
+#include "yr_ui_drive.h"
 #include "yr_ui_registry.h"
 #include "yr_ui_root.h"
 #include "../core/yr_log.h"
 #include "../core/yr_unique_ptr.h"
+#include <cmath>
 
 namespace yr::ui {
 
@@ -108,6 +110,19 @@ namespace yr::ui {
     }
 
     bool Element::onEvent(const Event&) { return false; }
+
+    DriveResult Element::onDrive(const DriveCommand&, bool) { return DriveResult::UNSUPPORTED; }
+
+    bool Element::shown() const noexcept {
+        // Root::place 가 갈래를 건너뛰는 조건과 같음(클립만 뺌).
+        float opacity = 1;
+        for (const Element* e = this; e; e = e->parent_) {
+            opacity *= e->opacity_;
+            if (!e->layout_.visible || e->removing_ || !(e->scale_ != 0) || !std::isfinite(e->scale_) || !std::isfinite(e->rotation_)
+                || !std::isfinite(e->offset_.x) || !std::isfinite(e->offset_.y)) { return false; }
+        }
+        return opacity > 0;
+    }
 
     bool Element::emit(Event event) {
         if (!root_) { return false; }

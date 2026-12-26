@@ -227,7 +227,9 @@ namespace yr::ui {
         }
     }
 
-    void TextField::pasteText(StringView s) {
+    void TextField::pasteText(StringView s) { change(s, false); }
+
+    void TextField::change(StringView s, bool all) {
         Array<char32_t> in;
         for (size_t i = 0; i < s.size();) {
             const unsigned char c = static_cast<unsigned char>(s[i]);
@@ -247,7 +249,13 @@ namespace yr::ui {
             }
             in.pushBack(u);
         }
-        if (!enabled() || !comp_.empty() || !replaceSelection(in.data(), in.size())) { return; }
+        if (!enabled() || !comp_.empty()) { return; }
+        if (all) {
+            if (in.size() == chars_.size() && yr::equal(in.begin(), in.end(), chars_.begin())) { return; }
+            anchor_ = 0;
+            caret_ = uint32_t(chars_.size());
+        }
+        if (!replaceSelection(in.data(), in.size())) { return; }
         rebuild();
         Event ev;
         ev.type = EventType::CHANGE;

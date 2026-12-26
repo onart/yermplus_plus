@@ -6,6 +6,7 @@
 #include "../core/yr_log.h"
 
 #include "../core/yr_algorithm.h"
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include "../core/yr_unique_ptr.h"
@@ -979,6 +980,8 @@ namespace yr::ui {
         ev.target = target;
         ev.shift = (modifiers_ & 3) != 0;
         ev.control = (modifiers_ & 12) != 0;
+        ev.source = source_;
+        ev.driveTag = driveTag_;
         vec2 local;
         if (target->toLocal(ev.pos, &local)) { ev.local = local; }
         ++dispatching_;
@@ -999,6 +1002,8 @@ namespace yr::ui {
         ev.target = e;
         ev.shift = (modifiers_ & 3) != 0;
         ev.control = (modifiers_ & 12) != 0;
+        ev.source = source_;
+        ev.driveTag = driveTag_;
         vec2 local;
         if (e->toLocal(ev.pos, &local)) { ev.local = local; }
         ++dispatching_;
@@ -1337,6 +1342,80 @@ namespace yr::ui {
             return;
         }
     }
+
+    // ---- 위치 없는 조작(spec-66 UD) ----
+
+#if YR_UI_DRIVE
+    namespace {
+        std::atomic<bool> gDriveEnabled{ false };
+    }
+
+    void setDriveEnabled(bool enabled) noexcept { gDriveEnabled.store(enabled, std::memory_order_relaxed); }
+    bool driveEnabled() noexcept { return gDriveEnabled.load(std::memory_order_relaxed); }
+
+    DriveResult Root::drive(Element* e, const DriveCommand& command, uint32_t tag, bool execute) {
+        if (!driveEnabled()) { return DriveResult::TURNED_OFF; }
+        if (dispatching_) { return DriveResult::BUSY; }
+        if (!e || e->root_ != this) { return DriveResult::NOT_FOUND; }
+        for (const Element* a = e; a; a = a->parent_) {
+            if (a->removing_) { return DriveResult::NOT_FOUND; }
+        }
+        // 숨음. hit 이 pass 인 성분은 자기가 눌리지 않습니다 — 단 접기·닫기·고르기는 안쪽 성분이 눌리는 성분이 있어 여기서 막지 않습니다
+        // (자기가 눌리는 dropdown·tree 는 스스로 봄).
+        if (!e->shown()) { return DriveResult::HIDDEN; }
+        for (const Element* a = e; a; a = a->parent_) {
+            if (a->hit_ == HitMode::NONE) { return DriveResult::HIDDEN; }
+        }
+        const DriveAction act = command.action;
+        const bool byParts = act == DriveAction::SELECT || act == DriveAction::SET_COLLAPSED || act == DriveAction::CLOSE;
+        if (e->hit_ != HitMode::SELF && !byParts) { return DriveResult::HIDDEN; }
+        // 막힘: e 가 든 층(없으면 바닥)보다 위에 보이는 막는 층이 있음. 고르는 성분이 스스로 띄운 층(펼친 드롭다운의 목록)은 그 성분을 막지 않습니다.
+        size_t above = 0;
+        for (const Element* a = e; a && above == 0; a = a->parent_) {
+            for (size_t i = 0; i < layers_.size() && a->layered_; ++i) {
+                if (layers_[i].element == a) { above = i + 1; }
+            }
+        }
+        for (size_t i = above; i < layers_.size(); ++i) {
+            const Layer& l = layers_[i];
+            if (!l.blockBelow || !l.element->shown()) { continue; }
+            if (act == DriveAction::SELECT && l.element->parent_ == e) { continue; }
+            return DriveResult::BLOCKED;
+        }
+        if (!e->enabled_) { return DriveResult::DISABLED; }
+        if (!execute) { return e->onDrive(command, false); }
+        // 조작하는 동안 이 루트의 이벤트에 출처를 답니다. 성분이 안쪽 성분을 조작한 것이면(겹침) 바깥 것을 그대로 둡니다.
+        const bool outermost = source_ == EventSource::USER;
+        if (outermost) {
+            source_ = EventSource::DRIVE;
+            driveTag_ = tag;
+        }
+        DriveResult result;
+        {
+            InputScope scope(this);
+            result = e->onDrive(command, true);
+        }
+        if (outermost) {
+            source_ = EventSource::USER;
+            driveTag_ = 0;
+        }
+        return result;
+    }
+
+    bool Root::blocks(const Root& below) const {
+        for (const Layer& l : layers_) {
+            if (l.blockBelow && l.element->shown()) { return true; }
+        }
+        const Rect &t = target_, &b = below.target_;
+        return top_ && top_->hit_ == HitMode::SELF && top_->shown() && t.x <= b.x && t.y <= b.y && t.x + t.width >= b.x + b.width
+            && t.y + t.height >= b.y + b.height;
+    }
+#else
+    void setDriveEnabled(bool) noexcept {}
+    bool driveEnabled() noexcept { return false; }
+    DriveResult Root::drive(Element*, const DriveCommand&, uint32_t, bool) { return DriveResult::NOT_BUILT; }
+    bool Root::blocks(const Root&) const { return false; }
+#endif
 
     bool Root::capturePointer(int64_t pointer, Element* e) {
         if (!e || e->root_ != this) { YR_DEBUG_ALERT("Root::capturePointer: not an element of this root"); return false; }

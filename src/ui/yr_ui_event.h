@@ -39,7 +39,7 @@ namespace yr::ui {
         OUTSIDE_PRESS,
         /// 성분이 눌렸음(버튼 등 — 누른 뒤 안에서 뗌, 포커스 중 CONFIRM). 성분이 냅니다(Element::emit).
         CLICK,
-        /// 성분의 값이 사용자 조작으로 바뀜(value 에 새 값). 코드가 set* 로 바꾼 것은 내지 않습니다.
+        /// 성분의 값이 사용자 조작(이나 Root::drive)으로 바뀜(value 에 새 값). 코드가 set* 로 바꾼 것은 내지 않습니다.
         CHANGE,
         /// 입력칸에서 Enter(손조합·IME 의 마지막 확정 뒤). 성분이 냅니다.
         SUBMIT,
@@ -68,6 +68,9 @@ namespace yr::ui {
 
     /// DROP 이 놓인 자리(트리 보기가 채움): 항목 앞·안(마지막 아이로)·뒤. 다른 성분은 NONE.
     enum class DropPlace : uint8_t { NONE, BEFORE, INSIDE, AFTER };
+
+    /// 이벤트를 일으킨 쪽: 사람(합성 입력도) / 이 엔진의 조작 기능(Root::drive, yr_ui_drive.h).
+    enum class EventSource : uint8_t { USER, DRIVE };
 
     struct Event {
         EventType type = EventType::POINTER_MOVE;
@@ -103,6 +106,10 @@ namespace yr::ui {
         Element* dragSource = nullptr;
         StringView payload;
         DropPlace place = DropPlace::NONE;
+        /// 누가 일으켰는지. 루트가 답니다(성분이 채워도 덮어씀).
+        EventSource source = EventSource::USER;
+        /// DRIVE: drive 를 부른 쪽이 준 번호(누가 조작했는지 앱이 가름). USER 면 0.
+        uint32_t driveTag = 0;
     };
 }
 

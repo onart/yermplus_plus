@@ -159,6 +159,7 @@
 
 #include "../core/yr_gfx_resource.h"
 #include "../font/yr_text_layout.h"
+#include "yr_ui_drive.h"
 #include "yr_ui_element.h"
 #include "yr_ui_syntax.h"
 
@@ -218,6 +219,9 @@ namespace yr::ui {
     class Button : public Text {
     protected:
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
         /// 눌렸을 때(기본: CLICK 을 냄).
         virtual void click();
         /// 이 이벤트의 target 이 이 성분이거나 층을 거치지 않은 하위인지.
@@ -237,8 +241,13 @@ namespace yr::ui {
         void onPropertiesResolved() override;
         void drawContent(DrawList* list) const override;
         void click() override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
 
     private:
+        /// 사용자 조작으로 바꿈: 다르면 바꾸고 CHANGE.
+        void change(bool checked);
         bool checked_ = false;
         String checkedText_;   // 마지막으로 따른 checked 속성 글
         uint32_t markColor_ = 0;
@@ -285,6 +294,9 @@ namespace yr::ui {
         void measureContent(float availWidth, float availHeight, float* width, float* height) override;
         void drawContent(DrawList* list) const override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
         bool arrangeChildren(const Rect& content) override;
 
     private:
@@ -292,6 +304,8 @@ namespace yr::ui {
         void beginEdit();
         /// 입력 모드를 끝냄(commit 이면 글을 읽어 값으로, 바뀌면 CHANGE).
         void finishEdit(bool commit);
+        /// 값이 old 에서 바뀌었으면 CHANGE.
+        void emitChange(float old);
         /// 값 글을 다시 씀.
         void reformat();
 
@@ -399,9 +413,14 @@ namespace yr::ui {
     protected:
         void onPropertiesResolved() override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
         void click() override;
 
     private:
+        /// 사용자 조작으로 고름: 펼쳐 있으면 닫고, 다르면 바꾸고 CHANGE.
+        void choose(uint32_t index);
         Array<String> options_;
         Array<uint8_t> optionOff_;   // options_ 마다 1 = 끔(setOptionEnabled)
         bool codeOptions_ = false;
@@ -448,10 +467,15 @@ namespace yr::ui {
         void onPropertiesResolved() override;
         void drawContent(DrawList* list) const override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
         void pasteText(StringView textu8) override;
         void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const override;
 
     private:
+        /// 사용자 조작으로 글을 넣음(붙이기 규칙으로 거름): 선택 자리에, all 이면 글 전체 대신(같은 글이면 아무 일 없음). 바뀌면 CHANGE.
+        void change(StringView textu8, bool all);
         /// 선택을 지우고 캐럿 자리에 넣음(사용자 조작). 바뀌었으면 true.
         bool replaceSelection(const char32_t* chars, size_t count);
         /// 보이는 글(확정 + 캐럿 자리의 조합)을 다시 만들고 배치를 더럽힘.
@@ -532,10 +556,15 @@ namespace yr::ui {
         void measureContent(float availWidth, float availHeight, float* width, float* height) override;
         void drawContent(DrawList* list) const override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
         void pasteText(StringView textu8) override;
         void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const override;
 
     private:
+        /// 사용자 조작으로 글을 넣음(붙이기 규칙으로 거름, 되돌리기 하나): 선택 자리에, all 이면 글 전체 대신(같은 글이면 아무 일 없음). 바뀌면 CHANGE.
+        void change(StringView textu8, bool all);
         /// 배치 셈(place 가 채움). 픽셀, 성분의 놓인 좌표.
         struct Place {
             /// 글 보기 상자(내용 상자에서 스크롤 막대를 뺀 것).
@@ -663,6 +692,9 @@ namespace yr::ui {
         void onChildrenChanged() override;
         void onArranged() override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
     public:
         /// 탭을 끄는 동안 MOVE(놓을 자리 위) / NOT_ALLOWED, 아니면 cursor 속성.
         CursorShape cursorAt(vec2 pos) const override;
@@ -670,6 +702,8 @@ namespace yr::ui {
     private:
         /// 머리줄·쪽의 visible 을 쪽 목록에 맞춤.
         void sync();
+        /// 사용자 조작으로 고름: 다르면 바꾸고 CHANGE.
+        void choose(uint32_t index);
         Element* bar_ = nullptr;
         Element* preview_ = nullptr;
         /// 끄는 동안의 겹(스타일 없는 panel — 층): 유령(text.dock-ghost)과 안내 칸들(panel.dock-guide, 칸이 모자라면 늘림).
@@ -722,10 +756,15 @@ namespace yr::ui {
         void onChildrenChanged() override;
         void onArranged() override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
 
     private:
         /// 기억한 자리(없으면 배치한 자리)를 부모 안으로 자르고 픽셀에 맞춰 offset 으로 옮깁니다.
         void settle();
+        /// 사용자 조작으로 접거나 폄: 다르면 바꾸고 CHANGE.
+        void change(bool collapsed);
         bool hitOverlay(vec2 local, int64_t pointer) const override { return resizeZone(local, pointer) != 0; }
         /// 놓인 좌표 local 의 크기 손잡이: 왼 1·위 2·오른 4·아래 8 의 합, 아니면 0.
         uint32_t resizeZone(vec2 local, int64_t pointer) const;
@@ -765,9 +804,14 @@ namespace yr::ui {
     protected:
         void onPropertiesResolved() override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
         void onArranged() override;
 
     private:
+        /// 사용자 조작으로 고름: 닫고 CHANGE.
+        void choose(uint32_t index);
         bool open_ = false;
         /// 띄운 자리(대상 좌표 픽셀). 놓인 뒤 대상 밖이면 안쪽으로 밂.
         vec2 at_{ 0, 0 };
@@ -803,6 +847,9 @@ namespace yr::ui {
         void measureContent(float availWidth, float availHeight, float* width, float* height) override;
         void drawContent(DrawList* list) const override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
 
     private:
         struct Item {
@@ -816,6 +863,8 @@ namespace yr::ui {
         };
         /// 보이는 행 목록을 다시 셈(rowsDirty_ 일 때).
         void buildRows() const;
+        /// 고른 항목이 before 에서 바뀌었으면 CHANGE.
+        void emitChange(uint32_t before);
         Array<Item> items_;
         Array<uint32_t> free_;
         uint32_t firstRoot_ = NONE, lastRoot_ = NONE;
@@ -853,10 +902,15 @@ namespace yr::ui {
     protected:
         void onPropertiesResolved() override;
         bool onEvent(const Event& event) override;
+#if YR_UI_DRIVE
+        DriveResult onDrive(const DriveCommand& command, bool execute) override;
+#endif
 
     private:
         /// 입력 모드를 끝냄(commit 이면 글을 읽어 값으로).
         void finishEdit(bool commit, bool submit);
+        /// 값이 old 에서 바뀌었으면 CHANGE, 이어서 submit 이면 SUBMIT.
+        void emitChange(float old, bool submit);
         float value_ = 0, min_ = 0, max_ = 0, step_ = 0.01f, threshold_ = 3;
         /// scientific-above: |값| 이 이것을 넘으면 지수 표기(0 이면 늘).
         float scientificAbove_ = 1e7f;

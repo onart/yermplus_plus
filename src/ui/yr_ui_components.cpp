@@ -326,8 +326,11 @@ namespace yr::ui {
         markDrawDirty();
     }
 
-    void Check::click() {
-        setChecked(!checked_);
+    void Check::click() { change(!checked_); }
+
+    void Check::change(bool checked) {
+        if (checked == checked_) { return; }
+        setChecked(checked);
         Event ev;
         ev.type = EventType::CHANGE;
         ev.value = checked_ ? 1.0f : 0.0f;
@@ -672,12 +675,15 @@ namespace yr::ui {
         removeChild(f);
         removeClass("editing");
         markDrawDirty();
-        if (value_ != old) {
-            Event ev;
-            ev.type = EventType::CHANGE;
-            ev.value = value_;
-            emit(ev);
-        }
+        emitChange(old);
+    }
+
+    void Slider::emitChange(float old) {
+        if (value_ == old) { return; }
+        Event ev;
+        ev.type = EventType::CHANGE;
+        ev.value = value_;
+        emit(ev);
     }
 
     bool Slider::onEvent(const Event& event) {
@@ -765,12 +771,7 @@ namespace yr::ui {
                     longPress_ = false;
                     // 누른 자리로 옮긴 값은 되돌림.
                     setValue(pressValue_);
-                    if (value_ != old) {
-                        Event ev;
-                        ev.type = EventType::CHANGE;
-                        ev.value = value_;
-                        emit(ev);
-                    }
+                    emitChange(old);
                     beginEdit();
                     return true;
                 }
@@ -785,12 +786,7 @@ namespace yr::ui {
             }
         }
         else { return false; }
-        if (value_ != old) {
-            Event ev;
-            ev.type = EventType::CHANGE;
-            ev.value = value_;
-            emit(ev);
-        }
+        emitChange(old);
         return true;
     }
 
@@ -1303,21 +1299,24 @@ namespace yr::ui {
         r->setFocus(this);
     }
 
+    void Dropdown::choose(uint32_t index) {
+        close();
+        if (index == selected_) { return; }
+        selected_ = index;
+        setShownOverride(options_[selected_]);
+        Event ev;
+        ev.type = EventType::CHANGE;
+        ev.value = float(index);
+        emit(ev);
+    }
+
     bool Dropdown::onEvent(const Event& event) {
         if (list_) {
             if (event.type == EventType::CLICK && event.target && event.target->parent() == list_) {
                 uint32_t index = 0;
                 while (list_->child(index) != event.target) { ++index; }
                 if (optionOff_[index]) { return true; }   // 끈 항목(기초 성분은 끈 동안 누름이 없지만 코드로 온 CLICK 도 막음)
-                close();
-                if (index != selected_) {
-                    selected_ = index;
-                    setShownOverride(options_[selected_]);
-                    Event ev;
-                    ev.type = EventType::CHANGE;
-                    ev.value = float(index);
-                    emit(ev);
-                }
+                choose(index);
                 return true;
             }
             if (event.type == EventType::OUTSIDE_PRESS && event.target == list_) {
@@ -1409,6 +1408,14 @@ namespace yr::ui {
         if (collapseButton_) { collapseButton_->setProperty("text", collapsed ? "+" : "-"); }
         if (collapsed) { addClass("collapsed"); }
         else { removeClass("collapsed"); }
+    }
+
+    void FloatingWindow::change(bool collapsed) {
+        if (collapsed == collapsed_) { return; }
+        setCollapsed(collapsed);
+        Event ev;
+        ev.type = EventType::CHANGE;
+        emit(ev);
     }
 
     uint32_t FloatingWindow::resizeZone(vec2 local, int64_t pointer) const {
@@ -1531,10 +1538,12 @@ namespace yr::ui {
     bool FloatingWindow::onEvent(const Event& event) {
         const bool pointer = event.type == EventType::POINTER_DOWN || event.type == EventType::POINTER_MOVE || event.type == EventType::POINTER_UP;
         if (event.type == EventType::CLICK && event.target && (event.target == collapseButton_ || event.target == closeButton_)) {
-            Event ev;
-            ev.type = event.target == closeButton_ ? EventType::CLOSE : EventType::CHANGE;
-            if (ev.type == EventType::CHANGE) { setCollapsed(!collapsed_); }
-            emit(ev);
+            if (event.target == collapseButton_) { change(!collapsed_); }
+            else {
+                Event ev;
+                ev.type = EventType::CLOSE;
+                emit(ev);
+            }
             return true;
         }
         if (event.type == EventType::POINTER_DOWN && !dragging_ && !zone_ && event.target == this && event.pointer >= -1) {

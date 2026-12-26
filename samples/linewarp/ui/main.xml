@@ -9,7 +9,7 @@
         <dropdown id="key-right" class="dropdown" focusable="true"/>
       </panel>
       <panel width="fill" layout="row" gap="6">
-        <button id="key-add" class="btn" focusable="true">키 더하기</button>
+        <button id="key-add" class="btn" focusable="true">키 더하기 (F2)</button>
         <button id="key-remove" class="btn" focusable="true">마지막 키 빼기</button>
       </panel>
       <panel width="fill" layout="row" gap="6">

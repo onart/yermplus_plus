@@ -1082,6 +1082,7 @@ namespace yr::lw {
                 }
                 if (root.build(document, uiRegistry) != ui::Root::Result::OK) { fail("ui build"); return false; }
                 input.add(&root);
+                ui::setDriveEnabled(true);   // 단축키(F2)가 단추를 누름
                 mainPanel = root.find("main");
                 side = root.find("side");
                 viewBox = root.find("view");
@@ -4154,6 +4155,8 @@ namespace yr::lw {
                 }
                 root.update();
                 input.feed(w);
+                // F2 = 「키 더하기」 단추(spec-66 견본): 목록이 스크롤돼 단추가 안 보여도 되고, 모달 아래면 안 됨.
+                if (w.isKeyDownNow(Key::F2)) { input.drive("key-add", ui::DriveCommand::press()); }
                 root.update();
                 viewInput(w, k);
                 if (gArgs.sweep && ready) {

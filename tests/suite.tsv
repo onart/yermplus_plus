@@ -222,6 +222,7 @@ unit	inputgen	-	-	-	-	-	-	-	-	합성 입력 자리(spec-42 IG-0): 질의·KeyInp
 unit	inputreplay	-	-	-	-	-	-	-	-	입력 녹화·재생(spec-42 IG-1): 녹화 붙잡기(종류·안 남기는 것·모두 떼기·클립보드·프레임)·저장/읽기·같은 dt 재생 상태 해시·다른 dt 차례·seek·restoreInputState(창 없음)
 unit	inputbehavior	-	-	-	-	-	-	-	-	입력 ↔ 행동 트리(spec-42 IG-2): 각본 빌더(프레임·dt·거절·탭/클릭/글)·각본 재생 잎(끝에 SUCCESS·중단/죽음에 모두 떼기·창 없음/짓기 실패 FAILURE)·InputBoard(바뀐 것만·커서 처음·탭 기준·풀기/소멸/이동 뗌)(창 없음)
 unit	debugparam	-	-	-	-	-	-	-	-	Debug Parameter 표(spec-11 M1 — 켠 판·끈 판은 build.bat off 로 따로)
+unit	uidrive	-	-	-	-	-	-	-	-	UI 를 위치 없이 조작하기(spec-66 UD1 — 켠 판, 끈 판·AUTO·ASan 은 build.bat off·autodebug·autorelease·asan 으로 따로)
 unit	updateprofile	-	-	-	-	-	-	-	-	ECS update 프로파일(spec-45 V): EMA·안 돈 tick 0·튀는 값 1 초 칸·이름 뽑기·등록 이름·진짜 Manager(프레임당·주기 따라잡기·NEVER·사라진 Manager)·정렬 셋·끔/다시 켬·로그(끈 판은 build.bat off, 재기 비용은 build.bat bench)
 unit	softmanager	-	-	-	-	-	-	-	-	타입 지운 부품 저장소(spec-51 JR1): 같은 무작위 수열을 Manager 와 SoftManager 에 거울로 돌려 네 수거 정책의 dense 순서·Stats·update/onDestroy/훑기 기록 대조(콜백 안 변경·겹친 훑기 포함), update 주기, 모자란 ops·지운 뒤 Pointer·정렬 64·크기 0·트림·finalize
 unit	scriptvm	-	-	-	-	-	-	-	-	해석 단위 VM 코어(spec-51 JR2): 정수 32·64·float·변환·vec 의미를 끝값·무작위 값으로 기준 함수와 맞대기, 루프·재귀·빌림·struct 칸·상수, 기록 타입으로 생성·복사·이동·대입·파괴 순서와 String·메모리 셈, 단계·깊이·스택·메모리·시간 상한 뒤 파괴·예산·보고, 중단 훅, 검사 거부, (JR3) quat 곱·회전·vec/float 를 yr_math 와 비트까지, save→load 같은 결과·자르기·비트 뒤집기 거부(체크섬), (JR4) 엔진 연결 NCALL·NFIELD·PCHECK·PGET·PHAS·NULL_ACCESS 중단 정리·연결 함수 인자 파괴 셈·이름으로 캐시 다시 묶기 · JR5 부품 기술(값 ops·캐시·finish 거부); JR5b-2 PATTACH·PREMOVE·부품 표 묶기(안 묶인 줄·bindPart·칸 바꿈)

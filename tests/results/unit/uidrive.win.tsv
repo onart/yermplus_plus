@@ -1,0 +1,5 @@
+# testrec=1	test=unit/uidrive	platform=win	suite=ef85613a7914
+# own=98994f45d203	tree=1190f640a0418aba964754d3377d3b58c56e3dbb	commit=d8cfa708b595de2b37bc82cec8dd571083d428e0	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-26T11:22:28	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	6116	1190f640a041	d8cfa708b595+	2026-12-26

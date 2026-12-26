@@ -765,7 +765,9 @@ namespace yr::ui {
         }
     }
 
-    void TextArea::pasteText(StringView s) {
+    void TextArea::pasteText(StringView s) { change(s, false); }
+
+    void TextArea::change(StringView s, bool all) {
         // UTF-8 → 코드 포인트. 줄바꿈은 \n·\r\n·\r, 탭은 그대로, 그 밖의 제어 문자·틀린 바이트는 버림.
         Array<char32_t> in;
         bool cr = false;
@@ -787,7 +789,22 @@ namespace yr::ui {
             if (!ok || (u < 0x20 && u != U'\t' && u != U'\n') || (u >= 0x7F && u <= 0x9F) || (u >= 0xD800 && u <= 0xDFFF) || u > 0x10FFFF) { continue; }
             in.pushBack(u);
         }
-        if (!enabled() || !comp_.empty() || !replace(caret_, anchor_, in.data(), in.size(), Record::EDIT)) { return; }
+        if (!enabled() || !comp_.empty()) { return; }
+        if (all) {
+            // 같은 글인지(줄 사이는 '\n')
+            size_t at = 0;
+            bool same = true;
+            for (size_t l = 0; l < lines_.size() && same; ++l) {
+                if (l > 0) { same = at < in.size() && in[at++] == U'\n'; }
+                const Array<char32_t>& ln = lines_[l];
+                same = same && in.size() - at >= ln.size() && yr::equal(ln.begin(), ln.end(), in.begin() + ptrdiff_t(at));
+                at += ln.size();
+            }
+            if (same && at == in.size()) { return; }
+            anchor_ = TextPosition{};
+            caret_ = TextPosition{ uint32_t(lines_.size() - 1), uint32_t(lines_.back().size()) };
+        }
+        if (!replace(caret_, anchor_, in.data(), in.size(), Record::EDIT)) { return; }
         keepCaretVisible();
         Event ev;
         ev.type = EventType::CHANGE;

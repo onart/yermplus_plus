@@ -39,6 +39,7 @@
 //     트리 자리를 따르고, 조상의 클립은 따르지 않습니다(팝업이 스크롤 목록 밖으로 나오게 — 단 조상이 클립으로 통째 빠지면 층도 빠짐). blockBelow 면 그 층(과 위)에서 맞지 않은
 //     포인터는 아래로 가지 않고 먹은 것이 되며, 누름은 그 층 성분에 OUTSIDE_PRESS 로 갑니다. 그 층이 숨어 있으면(조상 포함) 막지 않습니다.
 //     층으로 올린 성분은 부모의 크기 재기(내용에 맞춤)와 쌓기 차례에 들지 않습니다(쌓기 안이면 내용 상자 왼쪽 위에 놓임).
+//   - 위치 없는 조작(drive·canDrive, spec-66): 단추를 그냥 누르고 값을 바로 정합니다. 조건·이벤트·스위치는 yr_ui_drive.h.
 //   - 이벤트 처리 중(핸들러·onEvent 안)에는 build(BUSY 를 냄)와 입력 함수(알리고 false)를 부르지 않습니다. 다른 것(setProperty·
 //     setFocus·pushLayer 등)은 됩니다.
 
@@ -49,6 +50,7 @@
 #include "../core/yr_hash_map.h"
 
 #include "../core/yr_asset_manager.h"
+#include "yr_ui_drive.h"
 #include "yr_ui_element.h"
 #include "yr_ui_registry.h"
 
@@ -60,6 +62,7 @@ namespace yr::ui {
     class Root {
         friend class Element;
         friend class DrawList;
+        friend class Input;
     public:
         enum class Result : uint32_t {
             OK,
@@ -136,6 +139,15 @@ namespace yr::ui {
         void popLayer(Element* e);
         size_t layerCount() const noexcept { return layers_.size(); }
 
+        // ---- 위치 없는 조작(yr_ui_drive.h) ----
+        /// 사람이 한 것처럼 성분을 조작하고 이벤트를 냅니다. 이 루트의 층만 봅니다(다른 루트의 모달까지는 ui::Input::drive).
+        /// tag 는 이때 나는 이벤트의 Event::driveTag. OK 가 아니면 아무것도 바뀌지 않습니다.
+        DriveResult drive(StringView id, const DriveCommand& command, uint32_t tag = 0) { return drive(find(id), command, tag); }
+        DriveResult drive(Element* e, const DriveCommand& command, uint32_t tag = 0) { return drive(e, command, tag, true); }
+        /// 지금 할 수 있는지와 까닭(drive 와 같은 판정, 아무것도 바꾸지 않음).
+        DriveResult canDrive(StringView id, const DriveCommand& command) { return drive(find(id), command, 0, false); }
+        DriveResult canDrive(Element* e, const DriveCommand& command) { return drive(e, command, 0, false); }
+
     private:
         struct StyleRef;
         struct InputScope;
@@ -172,6 +184,9 @@ namespace yr::ui {
         Element* hitTest(vec2 pos, int64_t pointer, Element** blocking);
         /// e 의 갈래(층으로 올린 갈래는 빼고)에서 pos 에 맞은 리프.
         Element* hit(Element* e, vec2 pos, int64_t pointer);
+        DriveResult drive(Element* e, const DriveCommand& command, uint32_t tag, bool execute);
+        /// 이 루트가 아래 루트 below 를 통째로 막는지: 막는 층이 보이거나, 최상위가 hit="self" 로 보이고 대상이 below 의 대상을 다 덮음.
+        bool blocks(const Root& below) const;
         /// 올라가는 이벤트를 target 부터 줍니다. 누가 먹으면 true.
         bool dispatch(Element* target, Event ev);
         /// 그 성분에게만.
@@ -219,6 +234,9 @@ namespace yr::ui {
         /// 이벤트 처리 깊이와 공개 입력 함수 깊이(InputScope).
         uint32_t dispatching_ = 0;
         uint32_t inputDepth_ = 0;
+        /// 지금 나는 이벤트에 다는 출처와 번호(drive 하는 동안 DRIVE).
+        EventSource source_ = EventSource::USER;
+        uint32_t driveTag_ = 0;
         /// 이벤트 중에 부모에서 뗀 갈래(flushRemovals 가 루트 상태에서 빼고 놓음).
         Array<UniquePtr<Element>> pendingRemovals_;
         /// 이번 놓기에서 사각형이 바뀐 성분 중 setArrangeNotify 를 켠 것(update 끝에 onArranged).

@@ -172,6 +172,15 @@ elseif(NOT YERM_DEBUG_PARAM STREQUAL "AUTO")
     message(FATAL_ERROR "YERM_DEBUG_PARAM 은 AUTO·ON·OFF 중 하나입니다: ${YERM_DEBUG_PARAM}")
 endif()
 
+# UI 조작(spec-66 UD): AUTO 는 정의를 넣지 않고 yr_ui_drive.h 가 NDEBUG 로 고름(Debug 켬·Release 끔).
+if(YERM_UI_DRIVE STREQUAL "ON")
+    target_compile_definitions(yr_common INTERFACE YR_UI_DRIVE=1)
+elseif(YERM_UI_DRIVE STREQUAL "OFF")
+    target_compile_definitions(yr_common INTERFACE YR_UI_DRIVE=0)
+elseif(NOT YERM_UI_DRIVE STREQUAL "AUTO")
+    message(FATAL_ERROR "YERM_UI_DRIVE 은 AUTO·ON·OFF 중 하나입니다: ${YERM_UI_DRIVE}")
+endif()
+
 # GPU 측정(spec-29 GT): AUTO 는 정의를 넣지 않고 yr_gfx.h 가 NDEBUG 로 고름(Debug 켬·Release 끔).
 if(YERM_GPU_PROFILE STREQUAL "ON")
     target_compile_definitions(yr_common INTERFACE YR_GPU_PROFILE=1)

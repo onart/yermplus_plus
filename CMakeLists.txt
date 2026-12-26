@@ -55,6 +55,9 @@ option(YERM_USE_CONSOLE "콘솔 창을 띄우고 표준 출력을 사용합니�
 option(YERM_LOG "로그 출력을 켭니다." ON)
 set(YERM_DEBUG_PARAM "AUTO" CACHE STRING "Debug Parameter(spec-11): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
 set_property(CACHE YERM_DEBUG_PARAM PROPERTY STRINGS AUTO ON OFF)
+# UI 를 위치 없이 조작하기(spec-66 UD, ui/yr_ui_drive.h): AUTO = Debug 켬·Release 끔 | ON | OFF. 켜도 실행 중 ui::setDriveEnabled 로 켜야 함(시작은 꺼짐).
+set(YERM_UI_DRIVE "AUTO" CACHE STRING "UI 조작(spec-66 UD): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
+set_property(CACHE YERM_UI_DRIVE PROPERTY STRINGS AUTO ON OFF)
 # GPU 측정·디버그 이름(spec-29 GT): AUTO = Debug 켬·Release 끔 | ON | OFF. 켜면 측정 모듈 yr_gpuprofile 도 짓습니다(win DLL).
 set(YERM_GPU_PROFILE "AUTO" CACHE STRING "GPU 측정(spec-29 GT): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
 set_property(CACHE YERM_GPU_PROFILE PROPERTY STRINGS AUTO ON OFF)

@@ -280,6 +280,15 @@ namespace yr::ui {
         syncing_ = false;
     }
 
+    void TabGroup::choose(uint32_t index) {
+        if (index >= pageCount() || index == selected_) { return; }
+        setSelected(index);
+        Event ev;
+        ev.type = EventType::CHANGE;
+        ev.value = float(index);
+        emit(ev);
+    }
+
     bool TabGroup::onEvent(const Event& event) {
         Root* r = root();
         if (!r) { return false; }
@@ -287,13 +296,7 @@ namespace yr::ui {
         if (event.type == EventType::CLICK && onTab) {
             uint32_t index = 0;
             while (bar_->child(index) != event.target) { ++index; }
-            if (index < pageCount() && index != selected_) {
-                setSelected(index);
-                Event ev;
-                ev.type = EventType::CHANGE;
-                ev.value = float(index);
-                emit(ev);
-            }
+            choose(index);
             return true;
         }
         if (event.type == EventType::POINTER_CANCEL) {
@@ -896,6 +899,14 @@ namespace yr::ui {
         }
     }
 
+    void TreeView::emitChange(uint32_t before) {
+        if (selected_ == before) { return; }
+        Event ev;
+        ev.type = EventType::CHANGE;
+        ev.value = selected_ == NONE ? -1.0f : float(selected_);
+        emit(ev);
+    }
+
     bool TreeView::onEvent(const Event& event) {
         Root* r = root();
         if (!r || !enabled()) { return false; }
@@ -982,12 +993,7 @@ namespace yr::ui {
                                                                                                      : rows_.size();
             const uint32_t item = row < rows_.size() ? rows_[row] : NONE;
             if (item != NONE) { setSelected(item); }
-            if (selected_ != before) {
-                Event ev;
-                ev.type = EventType::CHANGE;
-                ev.value = selected_ == NONE ? -1.0f : float(selected_);
-                emit(ev);
-            }
+            emitChange(before);
             Event ev;
             ev.type = EventType::CONTEXT;
             ev.pointer = event.pointer;
@@ -1064,12 +1070,7 @@ namespace yr::ui {
             }
         }
         else { return false; }
-        if (selected_ != before) {
-            Event ev;
-            ev.type = EventType::CHANGE;
-            ev.value = selected_ == NONE ? -1.0f : float(selected_);
-            emit(ev);
-        }
+        emitChange(before);
         return true;
     }
 
@@ -1160,16 +1161,20 @@ namespace yr::ui {
         setProperty("margin", buf);
     }
 
+    void ContextMenu::choose(uint32_t index) {
+        close();
+        Event ev;
+        ev.type = EventType::CHANGE;
+        ev.value = float(index);
+        emit(ev);
+    }
+
     bool ContextMenu::onEvent(const Event& event) {
         if (!open_) { return false; }
         if (event.type == EventType::CLICK && event.target && event.target->parent() == this) {
-            size_t index = 0;
+            uint32_t index = 0;
             while (child(index) != event.target) { ++index; }
-            close();
-            Event ev;
-            ev.type = EventType::CHANGE;
-            ev.value = float(index);
-            emit(ev);
+            choose(index);
             return true;
         }
         if (event.type == EventType::OUTSIDE_PRESS && event.target == this) {
@@ -1271,6 +1276,10 @@ namespace yr::ui {
         setShownOverride(formatted_);
         if (r && r->focus() == f) { r->setFocus(this); }
         removeChild(f);
+        emitChange(old, submit);
+    }
+
+    void NumberField::emitChange(float old, bool submit) {
         if (value_ != old) {
             Event ev;
             ev.type = EventType::CHANGE;
@@ -1322,12 +1331,7 @@ namespace yr::ui {
             const float mult = event.shift ? 0.1f : event.control ? 10.0f : 1.0f;
             const float old = value_;
             setValue(value_ + d * step_ * mult);
-            if (value_ != old) {
-                Event ev;
-                ev.type = EventType::CHANGE;
-                ev.value = value_;
-                emit(ev);
-            }
+            emitChange(old, false);
             return true;
         }
         if (event.type != EventType::POINTER_UP) { return false; }
