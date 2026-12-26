@@ -242,24 +242,21 @@ namespace yr {
 
         /// 빛 하나의 배정(Lighting2D::execute 와 같은 식) + 아틀라스 칸(반정밀도로 둥근 누적 최솟값).
         struct Horizon {
-            float base = 0, angles = 0, dists = 0, dr = 1, a0 = 0, da = 1;
+            float base = 0, angles = 0, dists = 0, dr = 1, a0 = 0, da = 1, start = 0;   // start = 점·스폿 칸이 시작하는 거리
             bool wrap = true;
             Array<float> cells;  // 누적 최솟값을 낸 칸의 가림체 높이 H_b(반정밀도, 없으면 0)
-            Array<float> argr;   // 그 거리 r_b(반정밀도, 없으면 0) — 방향광은 s_b(fp32 로 되살린 값, 없으면 1e30)
+            Array<float> argr;   // 그 거리 r_b(방향광은 s_b) — 저장한 반정밀도 차에서 fp32 로 되살린 값, 없으면 1e30
             // 방향광(HLf): 격자 모서리 p0, 줄 간격 dl(칸 크기는 dr), 나아가는 2D 방향 d, 고도 기울기 k, 간격 배율 sigma.
             bool directional = false;
             vec2 p0{ 0, 0 }, dvec{ 1, 0 };
             float dl = 1, k = 0, sigma = 1;
             const Light* light = nullptr;
-            static constexpr uint32_t MAX_DISTS = 1024;   // 칸 = 반 화면 픽셀(Lighting2D::execute 와 같게)
+            static constexpr uint32_t MAX_DISTS = 8192;   // 칸 = 반 화면 픽셀(Lighting2D::execute 와 같게)
 
             /// used 칸부터 배정. 예산을 넘으면 false(배정 없음 = 안 가림).
-            bool assign(const Light& L, uint32_t used, uint32_t budget, uint32_t* next) {
+            bool assign(const Light& L, uint32_t used, uint32_t budget, const HeightField& hf, uint32_t* next) {
                 light = &L;
                 angles = 0;
-                const float rangePx = L.range;
-                uint32_t d = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), MAX_DISTS);
-                d += d & 1u;
                 float s0 = -3.14159265f, span = 6.28318531f;
                 wrap = L.type != 2;
                 if (L.type == 2) {
@@ -267,15 +264,39 @@ namespace yr {
                     s0 = std::atan2(L.dir.y, L.dir.x) - outer;
                     span = 2.0f * outer;
                 }
-                const uint32_t na = yr::max(uint32_t(std::ceil(span * yr::max(rangePx, 1.0f))), 1u);
+                // 띠 포함 G 버퍼 사각이 보이는 거리 [start, end]·각 구간만(앱 요청 E41).
+                const float bx0 = -hf.offset.x - L.pos.x, by0 = -hf.offset.y - L.pos.y, bx1 = bx0 + float(hf.w), by1 = by0 + float(hf.ht);
+                const float nx = yr::clamp(0.0f, bx0, bx1), ny = yr::clamp(0.0f, by0, by1);
+                const float fx = yr::max(std::fabs(bx0), std::fabs(bx1)), fy = yr::max(std::fabs(by0), std::fabs(by1));
+                start = std::sqrt(nx * nx + ny * ny);
+                const float end = yr::min(std::sqrt(fx * fx + fy * fy), L.range);
+                if (!(end > start)) { return false; }
+                if (start > 0.0f) {
+                    const float center = std::atan2((by0 + by1) * 0.5f, (bx0 + bx1) * 0.5f);
+                    float lo = 0.0f, hi = 0.0f;
+                    const vec2 cs[4] = { vec2(bx0, by0), vec2(bx1, by0), vec2(bx1, by1), vec2(bx0, by1) };
+                    for (const vec2& c : cs) {
+                        const float a = std::remainder(std::atan2(c.y, c.x) - center, 6.28318531f);
+                        lo = yr::min(lo, a); hi = yr::max(hi, a);
+                    }
+                    if (L.type == 2) {   // 시험 배치에서는 겹침이 한 토막
+                        const float s = std::remainder(s0 + span * 0.5f - center, 6.28318531f);
+                        lo = yr::max(lo, s - span * 0.5f); hi = yr::min(hi, s + span * 0.5f);
+                    }
+                    if (!(hi > lo)) { return false; }
+                    s0 = center + lo; span = hi - lo; wrap = false;
+                }
+                uint32_t d = yr::min(uint32_t(std::ceil(yr::max(2.0f * (end - start), 2.0f))), MAX_DISTS);
+                d += d & 1u;
+                const uint32_t na = yr::max(uint32_t(std::ceil(span * yr::max(end, 1.0f))), 1u);
                 const uint64_t total = uint64_t(na) * d;
                 if (used + total > budget) { return false; }
-                base = float(used); angles = float(na); dists = float(d); dr = L.range / float(d); a0 = s0; da = span / float(na);
+                base = float(used); angles = float(na); dists = float(d); dr = (end - start) / float(d); a0 = s0; da = span / float(na);
                 *next = used + uint32_t(total);
                 return true;
             }
             /// halfV: fragment 길(HLd)처럼 후보 기울기도 반정밀도로(min(v, 6e4) 를 둥글려) 견줌.
-            /// 배분이 정한 해상도로 배정(HLe — Lighting2D::execute 의 배정 뒤 단계와 같은 식).
+            /// 배분이 정한 해상도로 배정(HLe — Lighting2D::execute 의 배정 뒤 단계와 같은 식). 범위가 G 버퍼 안 광원에서 가장 먼 모서리보다 짧을 때만.
             void assignFixed(const Light& L, uint32_t na, uint32_t nd) {
                 light = &L;
                 wrap = L.type != 2;
@@ -397,7 +418,7 @@ namespace yr {
                     // 표본이 든 텍셀의 가림체 후보 — shadow2d_scan.comp 의 yrBlockerAt(카메라 항등: G 버퍼 = 월드 + 오프셋).
                     const float g0x = light->pos.x + hf.offset.x, g0y = light->pos.y + hf.offset.y;
                     for (int j = 0; j < nd; ++j) {
-                        const float r = float(j + 1) * dr;
+                        const float r = start + float(j + 1) * dr;
                         const float gxf = g0x + cx * r, gyf = g0y + sy * r;
                         const int tx = int(std::floor(gxf)), ty = int(std::floor(gyf));
                         if (hf.inside(tx, ty)) {
@@ -409,8 +430,11 @@ namespace yr {
                             if (halfV) { v = toHalf(yr::min(v, 6.0e4f)); }
                             if (v < run) { run = v; runR = rx; runH = hh; }
                         }
-                        cells[size_t(a) * size_t(nd) + size_t(j)] = toHalf(runH);
-                        argr[size_t(a) * size_t(nd) + size_t(j)] = toHalf(runR);
+                        const size_t idx = size_t(a) * size_t(nd) + size_t(j);
+                        cells[idx] = toHalf(runH);
+                        if (run > 1e29f) { argr[idx] = 1e30f; }
+                        else if (halfV) { const float hi = toHalf(runR); argr[idx] = hi + toHalf(runR - hi); }   // fragment 길: 상위 + 나머지
+                        else { argr[idx] = r + toHalf(runR - r); }
                     }
                 }
             }
@@ -425,9 +449,10 @@ namespace yr {
                 if (angles < 0.5f) { return 1.0f; }
                 const float dx = p.x - light->pos.x, dy = p.y - light->pos.y;
                 const float r = std::sqrt(dx * dx + dy * dy);
-                const float fr = r / dr - 2.0f;
+                const float fr = (r - start) / dr - 2.0f;
                 if (fr < 0.0f) { return 1.0f; }
-                const float fa = (std::atan2(dy, dx) - a0) / da - 0.5f;
+                float fa = (std::atan2(dy, dx) - a0) / da - 0.5f;
+                if (!wrap) { fa = std::remainder(std::atan2(dy, dx) - (a0 + 0.5f * angles * da), 6.28318531f) / da + 0.5f * angles - 0.5f; }
                 const vec3 toL = sub(light->pos, p);
                 const float dist = std::sqrt(dot3(toL, toL));
                 const float alpha = yr::max(std::atan(light->radius / yr::max(dist, 1e-4f)), 1e-4f);
@@ -444,7 +469,7 @@ namespace yr {
                 auto one = [&](int aa, int jj) {
                     const float hb = cells[size_t(aa) * size_t(nd) + size_t(jj)];
                     const float rb = argr[size_t(aa) * size_t(nd) + size_t(jj)];
-                    if (rb <= 0.0f || rb >= r) { return 1.0f; }
+                    if (!(rb < r)) { return 1.0f; }
                     const float betaB = std::atan((hb - p.z) / (r - rb));
                     return 1.0f - compare(betaL, std::tan(betaB), alpha);   // 빛 각 > 지평선 각이면 밝음
                 };

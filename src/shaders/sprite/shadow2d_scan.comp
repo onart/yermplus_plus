@@ -1,17 +1,17 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
 // 2D 높이장 그림자 주 경로(spec-32 HLc, Shadow2DMode::HORIZON)의 누적: 작업 그룹 하나가 광원 하나의 줄 하나를 맡습니다.
-// 점·스폿(극좌표): 줄 a 의 각 θ = 시작 각 + (a + 0.5)·각 간격, 칸 j(0..거리 칸 − 1) 의 표본 거리 r_j = (j + 1)·칸 크기(월드, 칸 크기 ≈ 0.5 화면 픽셀).
+// 점·스폿(극좌표): 줄 a 의 각 θ = 시작 각 + (a + 0.5)·각 간격, 칸 j(0..거리 칸 − 1) 의 표본 거리 r_j = 시작 거리 + (j + 1)·칸 크기(월드, 칸 크기 ≈ 0.5 화면 픽셀, 시작 거리 = 빛에서 G 버퍼까지 — 앱 요청 E41).
 // 표본이 든 G 버퍼 텍셀(가까운 텍셀)의 높이 H 와, 광선이 그 텍셀을 빠져나가는 거리 r_x(텍셀 가장자리 — 각도에 따라 연속)로 가림체 후보
 // (기울기 (h_L − H) / r_x, 거리 r_x, 높이 H)를 냅니다. 가림체 꼭대기의 가장 먼 점이 가장 작은 기울기를 주고, r_x 가 연속이라 r_b 가 칸으로
 // 끊겨 그림자 끝이 계단이 되던 것이 없어집니다. 표본 간격이 반 텍셀이라 경계에서 표본 하나의 텍셀이 백엔드 cos·sin 정밀도로 뒤집혀도 같은
 // 텍셀을 다른 표본이 잡습니다(결정 기록 HLc). 띠 밖은 가리지 않음. 공유 메모리 스캔으로 누적 최솟값을 낸 후보(같으면 가까운 쪽)의
-// (H_b, r_b) 를 칸마다 packHalf2x16 으로 씁니다(가림체 없음은 (0, 0)). m 대신 H_b 를 두는 것은 H_b = h_L − m·r_b 되살리기가 비슷한 큰 수의
+// (H_b, r_b − r_j) 를 칸마다 packHalf2x16 으로 씁니다(가림체 없음은 (0, 65504), r_b 그대로는 1024 를 넘으면 반정밀도 간격이 1 이상). m 대신 H_b 를 두는 것은 H_b = h_L − m·r_b 되살리기가 비슷한 큰 수의
 // 뺄셈이라 반정밀도 오차가 불어나기 때문이고, 넣기 전에 반정밀도 격자로 가장 가까운 짝수 반올림(yrRoundHalf)을 해 두어 백엔드의 변환
 // 반올림(D3D f32tof16 은 0 쪽 버림)과 무관하게 같은 비트가 됩니다.
 // 방향광(회전 격자, HLf — angle.y = 1): 줄 a 의 시작점 = 격자 모서리 + (a + 0.5)·줄 간격·n(n = d 의 왼쪽 수직), 칸 j 의 표본 거리 s_j = j·칸 크기를
 // d(빛이 나아가는 2D 방향) 쪽으로. 후보 값은 −(H + k·s_x)(k = 고도각 tan, s_x 는 빠져나가는 거리)로 같은 누적 최솟값(= H + k·s 의 누적 최댓값)이고,
-// 칸에는 (H_b, s_b − s_j) 를 씁니다(가림체 없음은 (0, 65504)) — s_b 그대로는 줄 길이(수천)에서 반정밀도 간격이 2 라서.
+// 칸에는 같은 꼴로 (H_b, s_b − s_j) 를 씁니다.
 // 줄이 1024 칸(스레드 256 × 4)보다 길면 1024 칸 묶음마다 스캔하고 앞 묶음의 끝 값을 이어 받습니다(축 7). 디스패치 = 광원 하나(push), x = 줄 수.
 // tests/gpu/hl_shadow_cpu.h 의 Horizon 과 같은 식입니다.
 #include "yr_shader.glsl"
@@ -40,7 +40,7 @@ layout(push_constant) uniform Push {
     vec4 light;     // 점·스폿: 자리 xy, 높이, 시작 각 / 방향광: 격자 모서리 xy, k, 0
     vec4 angle;     // 점·스폿: 각 간격, 0, G 버퍼 너비·높이 / 방향광: 줄 간격, 1, G 버퍼 너비·높이
     vec4 view;      // 월드 → G 버퍼 2×2 (00, 01, 10, 11)
-    vec4 offset;    // 월드 → G 버퍼 이동 xy, 방향광은 d xy(점·스폿 0, 0)
+    vec4 offset;    // 월드 → G 버퍼 이동 xy, 방향광은 d xy(점·스폿은 시작 거리, 0)
 } pc;
 
 // 시작점 o 에서 dir 쪽 거리 r 의 표본이 든 텍셀의 (높이, 빠져나가는 거리). 띠 밖이면 거리 −1.
@@ -86,7 +86,7 @@ void main() {
         for (uint k = 0u; k < uint(YR_SCAN_CELLS); ++k) {
             uint j = c0 + t * uint(YR_SCAN_CELLS) + k;
             if (j < dists) {
-                float r = directional ? float(j) * pc.cells.w : float(j + 1u) * pc.cells.w;
+                float r = directional ? float(j) * pc.cells.w : pc.offset.z + float(j + 1u) * pc.cells.w;
                 vec2 b = yrBlockerAt(o, r, dir, size);
                 if (b.y >= 0.0) {
                     float v = directional ? -(b.x + pc.light.z * b.y) : (pc.light.z - b.x) / b.y;
@@ -114,9 +114,8 @@ void main() {
             uint j = c0 + t * uint(YR_SCAN_CELLS) + k;
             if (j < dists) {
                 vec3 c = before.x <= s[k].x ? before : s[k];
-                vec2 outv;
-                if (directional) { outv = c.x < 1e29 ? vec2(yrRoundHalf(c.z), yrRoundHalf(c.y - float(j) * pc.cells.w)) : vec2(0.0, 65504.0); }
-                else { outv = vec2(yrRoundHalf(c.z), yrRoundHalf(c.y)); }   // 가림체 없음은 (0, 0)
+                float at = directional ? float(j) * pc.cells.w : pc.offset.z + float(j + 1u) * pc.cells.w;
+                vec2 outv = c.x < 1e29 ? vec2(yrRoundHalf(c.z), yrRoundHalf(c.y - at)) : vec2(0.0, 65504.0);
                 atlas.words[base + j] = packHalf2x16(outv);
             }
         }

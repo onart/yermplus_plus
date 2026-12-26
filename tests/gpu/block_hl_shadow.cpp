@@ -17,6 +17,9 @@
 // 프레임 1 은 예산을 700k 칸으로 줄여 배분이 배율을 낮추는지(shadowScale < 1, 끈 빛 0 — HLe) 보고 프레임 2 부터 기본 예산으로 되돌림.
 // 판 hl_shadow_horizon_fragment(YR_HL_SHADOW=horizon_fragment, spec-32 HLd): 같은 것을 Horizon2DPath::FRAGMENT(텍스처 ping-pong)로 —
 // CPU 주 경로도 후보 기울기를 반정밀도로 견줌.
+// 판 hl_shadow_horizon_wide·hl_shadow_horizon_fragment_wide(YR_HL_SHADOW=horizon_wide·horizon_fragment_wide, 앱 요청 E41): 점광·스폿을 화면 밖
+// 멀리(범위 3000·3500 픽셀, 스폿은 구간이 ±π 를 넘음) 둠 — 칸이 G 버퍼가 보이는 구간에만 놓이고 줄이 1024 칸보다 긺. 기준 판 대비 0.5 판정
+// 뒤집힘이 WIDE_FLIPS 이하인지도 봄(칸이 범위 전체에 1024 개면 3 픽셀 안팎이라 넘음).
 #if defined(YR_LIGHT2D)   // YERM_LIGHT2D 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "hl_shadow_cpu.h"
@@ -60,8 +63,9 @@ namespace yr {
             bool setup(PassGraph& node) override {
                 if (node.getPass().width() != W || node.getPass().height() != H) { std::printf("[hl_shadow] size must be 640x360\n"); return false; }
                 const char* modeEnv = std::getenv("YR_HL_SHADOW");
-                fragment = modeEnv && std::strcmp(modeEnv, "horizon_fragment") == 0;
-                horizon = fragment || (modeEnv && std::strcmp(modeEnv, "horizon") == 0);
+                fragment = modeEnv && (std::strcmp(modeEnv, "horizon_fragment") == 0 || std::strcmp(modeEnv, "horizon_fragment_wide") == 0);
+                wide = modeEnv && (std::strcmp(modeEnv, "horizon_wide") == 0 || std::strcmp(modeEnv, "horizon_fragment_wide") == 0);
+                horizon = fragment || wide || (modeEnv && std::strcmp(modeEnv, "horizon") == 0);
                 if (!pipe.create()) { std::printf("[hl_shadow] pipeline\n"); return false; }
                 SamplerCreationOptions so;
                 so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
@@ -150,8 +154,8 @@ namespace yr {
                     uint32_t used = 0, next = 0;
                     hor[0].assignDirectional(L[0], DIRECTIONAL_BUDGET, hf);
                     hor[0].build(hf, fragment);
-                    hor[1].assign(L[1], used, BUDGET, &next); used = next;
-                    hor[2].assign(L[2], used, BUDGET, &next);
+                    ok = ok && hor[1].assign(L[1], used, budget(), hf, &next); used = next;
+                    ok = ok && hor[2].assign(L[2], used, budget(), hf, &next);
                     hor[1].build(hf, fragment);
                     hor[2].build(hf, fragment);
                     ok = ok && lighting.setShadowBudget(SMALL_BUDGET);   // 프레임 1: 스폿이 자리를 못 받음
@@ -165,7 +169,7 @@ namespace yr {
                 if (frame == 2) {   // 프레임 1 의 갱신 결과
                     droppedSmall = lighting.shadowDroppedCount();
                     scaleSmall = lighting.shadowScale();
-                    lighting.setShadowBudget(BUDGET);
+                    lighting.setShadowBudget(budget());
                 }
             }
 
@@ -230,6 +234,14 @@ namespace yr {
                     std::printf("[hl_shadow] budget: small scale %.3f (want < 1) dropped %d (want 0), now scale %.3f dropped %u (want 1, 0)\n", double(scaleSmall),
                                 droppedSmall, double(lighting.shadowScale()), lighting.shadowDroppedCount());
                     pass = pass && droppedSmall == 0 && scaleSmall < 1.0f && lighting.shadowDroppedCount() == 0 && lighting.shadowScale() == 1.0f;
+                    if (wide) {
+                        for (int k = 1; k < 3; ++k) {
+                            const float ratio = float(flips[k]) / float(yr::max(errCount[k], 1));
+                            std::printf("[hl_shadow] wide %s: %d rows x %d cells from %.1f, cell %.3f (want > 1024 cells, <= 0.5), flips %.3f%% (want <= %.1f%%)\n", names[k],
+                                        int(hor[k].angles), int(hor[k].dists), double(hor[k].start), double(hor[k].dr), double(100.0f * ratio), double(100.0f * WIDE_FLIPS));
+                            pass = pass && hor[k].dists > 1024.0f && hor[k].dr <= 0.5f && errCount[k] > 1000 && ratio <= WIDE_FLIPS;
+                        }
+                    }
                     const float ds = lighting.directionalShadowScale();
                     std::printf("[hl_shadow] directional grid: %d rows x %d cells, scale gpu %.4f cpu %.4f (want same within 1e-3, > 1)\n", int(hor[0].angles), int(hor[0].dists),
                                 double(ds), double(hor[0].sigma));
@@ -245,7 +257,7 @@ namespace yr {
             static constexpr uint32_t GROUND = 0xFF999999u, PILLAR = 0xFFD8D8D8u;
             static inline const vec2 PILLARS[4] = { vec2(200, 120), vec2(440, 110), vec2(380, 260), vec2(-40, 200) };
 
-            static const Light* lights() {
+            const Light* lights() const {
                 static const float dl = std::sqrt(1.25f);
                 static const float c30 = std::cos(PI / 6.0f), s30 = std::sin(PI / 6.0f);
                 static const Light L[3] = {
@@ -253,8 +265,14 @@ namespace yr {
                     { 1, vec3(320, 180, 80), 320, vec3(1, 0, 0), vec3(1.0f, 0.9f, 0.7f), 1, 1, 6.0f },
                     { 2, vec3(60, 330, 70), 400, vec3(0.70710678f, -0.70710678f, 0), vec3(0.6f, 0.7f, 1.0f), std::cos(0.4f), std::cos(0.9f), 4.0f },
                 };
-                return L;
+                static const Light distant[3] = {
+                    L[0],
+                    { 1, vec3(-1400, 100, 900), 3000, vec3(1, 0, 0), vec3(1.0f, 0.9f, 0.7f), 1, 1, 20.0f },
+                    { 2, vec3(1900, 200, 900), 3500, vec3(-1, 0, 0), vec3(0.6f, 0.7f, 1.0f), std::cos(0.4f), std::cos(0.9f), 20.0f },
+                };
+                return wide ? distant : L;
             }
+            uint32_t budget() const { return wide ? BUDGET * 2 : BUDGET; }
             static float rampHeight(int i) { return toHalf(std::nearbyint(255.0f * float(i) / 63.0f) / 255.0f * 30.0f); }
 
             /// G 버퍼 높이장(LIT 판이 쓰는 값을 해석으로): 바닥 0, 기둥 60, 벽 40, 경사 텍스처.
@@ -335,10 +353,12 @@ namespace yr {
             }
 
             static constexpr uint32_t BUDGET = 2048u * 1024u, SMALL_BUDGET = 700000u, DIRECTIONAL_BUDGET = 1024u * 1024u;
+            static constexpr float WIDE_FLIPS = 0.01f;
             UniquePtr<PassGraph> gbufferNode;
             HeightField hf;
             bool horizon = false;
             bool fragment = false;   // 판 hl_shadow_horizon_fragment(Horizon2DPath::FRAGMENT)
+            bool wide = false;       // 판 *_wide(먼 광원)
             Horizon hor[3];
             int droppedSmall = -1;
             float scaleSmall = 1.0f;

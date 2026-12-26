@@ -41,11 +41,10 @@ namespace yr {
         constexpr uint32_t TILE = 16;
         constexpr uint32_t LIGHT_WORDS = sizeof(SceneLightData2D) / 4;
         constexpr uint32_t RECORD_WORDS = 8;      // 그림자 배정 기록(shadow2d_horizon.glsl "기록")
-        constexpr uint32_t SCAN_MAX_DISTS = 1024; // shadow2d_scan.comp 의 스레드 × 칸
         constexpr float TWO_PI = 6.28318531f;
         constexpr uint32_t ATLAS_WIDTH = 2048;    // fragment 길 아틀라스 폭(shadow2d_fragment.glsl)
-        constexpr uint32_t DIRECTIONAL_MAX_CELLS = 8192;   // 방향광 줄당 칸 상한(fragment 길 걸음 13 = Lighting2D::FRAGMENT_STEPS)
-        constexpr uint32_t DIRECTIONAL_MAX_ROWS = 65535;   // 디스패치 x 상한
+        constexpr uint32_t SHADOW_MAX_CELLS = 8192;   // 줄당 칸 상한(fragment 길 걸음 13 = Lighting2D::FRAGMENT_STEPS)
+        constexpr uint32_t SHADOW_MAX_ROWS = 65535;   // 디스패치 x 상한
     }
 
     Lighting2D::Lighting2D() : DeviceListener(PRIORITY_ASSET), scanNode(nullptr) {
@@ -432,8 +431,8 @@ namespace yr {
     }
 
     bool Lighting2D::setShadowMinResolution(uint32_t angles, uint32_t dists) {
-        if (angles < 1 || dists < 2 || angles > 65536 || dists > SCAN_MAX_DISTS) {
-            YR_DEBUG_ALERT("Lighting2D::setShadowMinResolution: 줄 1~65536·칸 2~1024 밖", angles, dists);
+        if (angles < 1 || dists < 2 || angles > 65536 || dists > SHADOW_MAX_CELLS) {
+            YR_DEBUG_ALERT("Lighting2D::setShadowMinResolution: 줄 1~65536·칸 2~8192 밖", angles, dists);
             return false;
         }
         minAngles = angles;
@@ -604,7 +603,7 @@ namespace yr {
         listed = n;
 
         // 3. 그림자 주 경로(HLc·HLd·HLe·HLf): 점·스폿은 배분(allocate) 뒤 빛 차례로 아틀라스 배정, 방향광은 그 뒤 방향광 예산에(머리말 "그림자").
-        //    기록은 빛마다 2 vec4 (시작 칸, 각도 줄, 거리 칸, 칸 크기), (시작 각, 각 간격, 감쌈, 0) — 방향광은 (시작 칸, 줄, 줄당 칸, 칸 크기),
+        //    기록은 빛마다 2 vec4 (시작 칸, 각도 줄, 거리 칸, 칸 크기), (시작 각, 각 간격, 감쌈, −시작 거리) — 방향광은 (시작 칸, 줄, 줄당 칸, 칸 크기),
         //    (격자 모서리 xy, 줄 간격, 1) — compute 길은 빛 단어 뒤에, fragment 길은 기록 UBO 에.
         const float sx = std::sqrt(worldToCam.entry[0] * worldToCam.entry[0] + worldToCam.entry[1] * worldToCam.entry[1]);
         const float sy = std::sqrt(worldToCam.entry[4] * worldToCam.entry[4] + worldToCam.entry[5] * worldToCam.entry[5]);
@@ -625,6 +624,13 @@ namespace yr {
             const float rx0 = -float(gwOff), ry0 = -float(ghOff), rx1 = float(w) + float(gwOff), ry1 = float(h) + float(ghOff);
             requests.clear();
             requestLight.clear();
+            requestSpans.clear();
+            // G 버퍼(띠 포함) 사각의 월드 모서리(둘레 차례) — 점·스폿의 칸은 이 사각이 보이는 거리·각 구간에만 둠(앱 요청 E41, 밖은 어차피 가리지 않음).
+            const vec2 rim[4] = { vec2(g.entry[0] * rx0 + g.entry[4] * ry0 + g.entry[8], g.entry[1] * rx0 + g.entry[5] * ry0 + g.entry[9]),
+                                  vec2(g.entry[0] * rx1 + g.entry[4] * ry0 + g.entry[8], g.entry[1] * rx1 + g.entry[5] * ry0 + g.entry[9]),
+                                  vec2(g.entry[0] * rx1 + g.entry[4] * ry1 + g.entry[8], g.entry[1] * rx1 + g.entry[5] * ry1 + g.entry[9]),
+                                  vec2(g.entry[0] * rx0 + g.entry[4] * ry1 + g.entry[8], g.entry[1] * rx0 + g.entry[5] * ry1 + g.entry[9]) };
+            float cappedScale = 1.0f;   // 줄당 칸 상한에 걸린 만큼(shadowScale 에 드러냄)
             uint32_t dirShadows = 0;   // 그림자 드리우는 방향광(2D 방향이 있는 것)
             for (uint32_t i = 0; i < directional; ++i) {
                 const SceneLightData2D& d = gathered[i];
@@ -635,14 +641,52 @@ namespace yr {
                 if (!(d.spot.z > 0.5f)) { continue; }
                 if (frag && (i >= LIGHT2D_UNIFORM_MAX || requests.size() + dirShadows >= LIGHT2D_UNIFORM_MAX)) { ++shadowDropped; continue; }   // 기록·작업 UBO 상한
                 const float rangePx = d.positionRange.w * scale;
-                uint32_t dists = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), SCAN_MAX_DISTS);   // 칸 = 반 화면 픽셀(scan 머리말)
-                dists += dists & 1u;
-                float span = TWO_PI;
-                if (d.directionType.w > 1.5f) { span = 2.0f * std::acos(yr::clamp(d.spot.y, -1.0f, 1.0f)); }
-                const uint32_t angles = yr::max(uint32_t(std::ceil(span * yr::max(rangePx, 1.0f))), 1u);
-                // 원과 사각의 겹침 넓이: x 띠 32 개로 적분.
                 const float cx = m[0] * d.positionRange.x + m[4] * d.positionRange.y + m[8];
                 const float cy = m[1] * d.positionRange.x + m[5] * d.positionRange.y + m[9];
+                const bool spot = d.directionType.w > 1.5f, inside = cx >= rx0 && cx <= rx1 && cy >= ry0 && cy <= ry1;
+                const float outer = spot ? std::acos(yr::clamp(d.spot.y, -1.0f, 1.0f)) : 0.0f;
+                const float aim = spot ? std::atan2(d.directionType.y, d.directionType.x) : 0.0f;
+                // 거리 [near, far]: 사각까지 가장 가까운 거리(안이면 0) ~ 가장 먼 모서리(범위까지). 각: 안이면 한 바퀴·스폿의 바깥 각, 밖이면 사각이
+                // 보이는 각(반 바퀴보다 작음)과의 겹침.
+                RequestSpan sp{ 0.0f, 0.0f, spot ? aim - outer : -3.14159265f, spot ? 2.0f * outer : TWO_PI, !spot };
+                if (!inside) { sp.start = INFINITY; }
+                for (int k = 0; k < 4; ++k) {
+                    const float ax = rim[k].x - d.positionRange.x, ay = rim[k].y - d.positionRange.y;
+                    sp.end = yr::max(sp.end, std::sqrt(ax * ax + ay * ay));
+                    if (inside) { continue; }
+                    const float ex = rim[(k + 1) & 3].x - rim[k].x, ey = rim[(k + 1) & 3].y - rim[k].y;
+                    const float t = yr::clamp(-(ax * ex + ay * ey) / yr::max(ex * ex + ey * ey, 1e-20f), 0.0f, 1.0f);
+                    const float qx = ax + ex * t, qy = ay + ey * t;
+                    sp.start = yr::min(sp.start, std::sqrt(qx * qx + qy * qy));
+                }
+                sp.end = yr::min(sp.end, d.positionRange.w);
+                if (!(sp.end > sp.start)) { continue; }   // 닿는 픽셀이 없음
+                if (!inside) {
+                    const float center = std::atan2((rim[0].y + rim[2].y) * 0.5f - d.positionRange.y, (rim[0].x + rim[2].x) * 0.5f - d.positionRange.x);
+                    float lo = 0.0f, hi = 0.0f;
+                    for (const vec2& c : rim) {
+                        float a = std::atan2(c.y - d.positionRange.y, c.x - d.positionRange.x) - center;
+                        a -= TWO_PI * std::floor(a / TWO_PI + 0.5f);
+                        lo = yr::min(lo, a); hi = yr::max(hi, a);
+                    }
+                    if (spot) {   // 스폿 구간을 한 바퀴씩 옮긴 셋과의 겹침을 감싸는 구간
+                        float s = aim - center, first = INFINITY, last = -INFINITY;
+                        s -= TWO_PI * std::floor(s / TWO_PI + 0.5f);
+                        for (int turn = -1; turn <= 1; ++turn) {
+                            const float from = yr::max(lo, s + float(turn) * TWO_PI - outer), to = yr::min(hi, s + float(turn) * TWO_PI + outer);
+                            if (to > from) { first = yr::min(first, from); last = yr::max(last, to); }
+                        }
+                        lo = first; hi = last;
+                    }
+                    if (!(hi > lo)) { continue; }
+                    sp.angle = center + lo; sp.span = hi - lo; sp.wrap = false;
+                }
+                const float want = std::ceil(yr::max(2.0f * (sp.end - sp.start) * scale, 2.0f));   // 칸 = 반 화면 픽셀(scan 머리말)
+                uint32_t dists = uint32_t(yr::min(want, float(SHADOW_MAX_CELLS)));
+                dists += dists & 1u;
+                cappedScale = yr::min(cappedScale, float(dists) / want);
+                const uint32_t angles = uint32_t(yr::clamp(std::ceil(sp.span * yr::max(sp.end * scale, 1.0f)), 1.0f, float(SHADOW_MAX_ROWS)));
+                // 원과 사각의 겹침 넓이: x 띠 32 개로 적분.
                 const float xa = yr::max(cx - rangePx, rx0), xb = yr::min(cx + rangePx, rx1);
                 float area = 0.0f;
                 if (xb > xa) {
@@ -657,31 +701,27 @@ namespace yr {
                 const float bright = yr::max(d.colorIntensity.x, yr::max(d.colorIntensity.y, d.colorIntensity.z)) * d.colorIntensity.w;
                 requests.pushBack({ angles, dists, bright * area });
                 requestLight.pushBack(i);
+                requestSpans.pushBack(sp);
             }
             allocation.resize(requests.size());
             lastScale = requests.empty() ? 1.0f : detail::ShadowAtlas2D::allocate(requests.data(), uint32_t(requests.size()), shadowBudget, minAngles, minDists, allocation.data());
+            lastScale = yr::min(lastScale, cappedScale);
             for (size_t k = 0; k < requests.size(); ++k) {
                 const uint32_t i = requestLight[k];
                 const SceneLightData2D& d = gathered[i];
                 const uint32_t angles = allocation[k].angles, dists = allocation[k].dists;
                 if (angles == 0) { ++shadowDropped; continue; }
-                const bool spot = d.directionType.w > 1.5f;
-                float a0 = -3.14159265f, span = TWO_PI;
-                if (spot) {
-                    const float outer = std::acos(yr::clamp(d.spot.y, -1.0f, 1.0f));
-                    a0 = std::atan2(d.directionType.y, d.directionType.x) - outer;
-                    span = 2.0f * outer;
-                }
+                const RequestSpan& sp = requestSpans[k];
                 const uint64_t cells = uint64_t(angles) * dists;
-                const float dr = d.positionRange.w / float(dists), da = span / float(angles);
+                const float dr = (sp.end - sp.start) / float(dists), da = sp.span / float(angles);
                 recordData[size_t(i) * 2] = vec4(float(used), float(angles), float(dists), dr);
-                recordData[size_t(i) * 2 + 1] = vec4(a0, da, spot ? 0.0f : 1.0f, 0.0f);
+                recordData[size_t(i) * 2 + 1] = vec4(sp.angle, da, sp.wrap ? 1.0f : 0.0f, -sp.start);
                 ScanJob jb;
                 jb.cells = vec4(float(used), float(angles), float(dists), dr);
-                jb.light = vec4(d.positionRange.x, d.positionRange.y, d.positionRange.z, a0);
+                jb.light = vec4(d.positionRange.x, d.positionRange.y, d.positionRange.z, sp.angle);
                 jb.angle = vec4(da, 0.0f, float(sources[1].width()), float(sources[1].height()));
                 jb.view = toG;
-                jb.offset = offG;
+                jb.offset = vec4(offG.x, offG.y, sp.start, 0.0f);
                 jb.rows = angles;
                 jobs.pushBack(jb);
                 used += uint32_t(cells);
@@ -713,7 +753,7 @@ namespace yr {
                         *rows = yr::max(uint32_t(std::ceil((l1 - l0) / (dlBase * sigma))), 1u);
                         *cellsPerRow = uint32_t(std::ceil((s1 - s0) / (drBase * sigma))) + 1u;
                     };
-                    auto over = [&](uint32_t r, uint32_t cc) { return uint64_t(r) * cc > per || cc > DIRECTIONAL_MAX_CELLS || r > DIRECTIONAL_MAX_ROWS; };
+                    auto over = [&](uint32_t r, uint32_t cc) { return uint64_t(r) * cc > per || cc > SHADOW_MAX_CELLS || r > SHADOW_MAX_ROWS; };
                     float sigma = 1.0f;
                     uint32_t rowsN, cellsN;
                     fit(sigma, &rowsN, &cellsN);

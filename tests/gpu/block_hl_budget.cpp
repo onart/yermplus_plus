@@ -173,7 +173,7 @@ namespace yr {
             /// Lighting2D::execute 와 같은 원 해상도·중요도(카메라 항등, 화면+띠 사각 [−80, 720] × [−45, 405]).
             static detail::ShadowAtlas2D::Request requestOf(const Light& L) {
                 const float rangePx = L.range;
-                uint32_t dists = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), 1024u);
+                uint32_t dists = yr::min(uint32_t(std::ceil(yr::max(2.0f * rangePx, 2.0f))), 8192u);
                 dists += dists & 1u;
                 const uint32_t angles = yr::max(uint32_t(std::ceil(6.28318531f * yr::max(rangePx, 1.0f))), 1u);
                 const float xa = yr::max(L.pos.x - rangePx, -OX), xb = yr::min(L.pos.x + rangePx, float(W) + OX);

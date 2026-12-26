@@ -27,7 +27,7 @@ void main() {
         float th = light.w + (float(row) + 0.5) * extra.x;
         dir = vec2(cos(th), sin(th));
         o = light.xy;
-        r = float(j + 1u) * cells.w;
+        r = extra.z + float(j + 1u) * cells.w;
     }
     vec2 g0 = vec2(horizonJobs.view.x * o.x + horizonJobs.view.z * o.y, horizonJobs.view.y * o.x + horizonJobs.view.w * o.y) + horizonJobs.offset.xy;
     vec2 dg = vec2(horizonJobs.view.x * dir.x + horizonJobs.view.z * dir.y, horizonJobs.view.y * dir.x + horizonJobs.view.w * dir.y);
@@ -39,11 +39,7 @@ void main() {
     float ex = dg.x > 1e-9 ? (float(tx.x + 1) - g0.x) / dg.x : dg.x < -1e-9 ? (float(tx.x) - g0.x) / dg.x : 1e30;
     float ey = dg.y > 1e-9 ? (float(tx.y + 1) - g0.y) / dg.y : dg.y < -1e-9 ? (float(tx.y) - g0.y) / dg.y : 1e30;
     float rx = max(min(ex, ey), r);
-    if (directional) {
-        float hi = yrRoundHalf(rx);
-        outCell = vec4(0.0, hi, yrRoundHalf(h), yrRoundHalf(rx - hi));
-        return;
-    }
-    float v = min((light.z - h) / rx, 6.0e4);
-    outCell = vec4(yrRoundHalf(v), yrRoundHalf(rx), yrRoundHalf(h), 0.0);
+    float hi = yrRoundHalf(rx);
+    float v = directional ? 0.0 : yrRoundHalf(min((light.z - h) / rx, 6.0e4));
+    outCell = vec4(v, hi, yrRoundHalf(h), yrRoundHalf(rx - hi));
 }
