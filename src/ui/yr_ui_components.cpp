@@ -632,6 +632,7 @@ namespace yr::ui {
         if (!f) { YR_DEBUG_ALERT("Slider: no input in the registry"); return; }
         String number;
         format_.writeNumber(value_, &number);
+        markPart(f);
         f->addClass("value-input");
         f->setProperty("text", number.view());
         f->setProperty("focusable", "true");
@@ -1271,6 +1272,7 @@ namespace yr::ui {
         String label;
         for (size_t i = 0; i < options_.size(); ++i) {
             Element* it = l->addChild("button");
+            markPart(it);
             it->addClass("dropdown-item");
             if (i == selected_) { it->addClass("selected"); }
             // 목록 폭을 다 채움(글 폭이면 항목 옆 빈 곳을 누를 때 목록 판이 눌림 — E5).
@@ -1415,7 +1417,9 @@ namespace yr::ui {
         setCollapsed(collapsed);
         Event ev;
         ev.type = EventType::CHANGE;
+        collapsing_ = true;
         emit(ev);
+        collapsing_ = false;   // 핸들러가 버려도 입력 함수가 끝날 때까지는 살아 있음(InputScope)
     }
 
     uint32_t FloatingWindow::resizeZone(vec2 local, int64_t pointer) const {
@@ -1513,11 +1517,13 @@ namespace yr::ui {
                 }
                 collapseButton_ = bar_->addChild("button");
                 if (collapseButton_) {
+                    markPart(collapseButton_);
                     collapseButton_->addClass("window-collapse");
                     collapseButton_->setProperty("text", collapsed_ ? "+" : "-");
                 }
                 closeButton_ = bar_->addChild("button");
                 if (closeButton_) {
+                    markPart(closeButton_);
                     closeButton_->addClass("window-close");
                     closeButton_->setProperty("text", "x");
                 }

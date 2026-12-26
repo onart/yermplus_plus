@@ -1231,7 +1231,7 @@ node UI_DOCUMENT
 node UI_CORE
   what  UI 루트·요소·사건·등록표·그리기 목록(측정·배치)
   needs UI_DOCUMENT MATH WINDOW TEXT_LAYOUT LOG FUNCTION ALGORITHM
-  file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp src/ui/yr_ui_drive.h   # yr_ui_drive.h: 루트·성분 헤더가 쓰는 조작 타입(spec-66)
+  file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp src/ui/yr_ui_drive.h src/ui/yr_ui_drive_record.h   # yr_ui_drive*.h: 루트·성분이 쓰는 조작·녹화 타입(spec-66)
   work  P ME DW
 
 node UI_COMPONENTS
@@ -1285,6 +1285,13 @@ node UI_DRIVE
   file  src/ui/yr_ui_drive.cpp
   sym   src/ui/yr_ui_root.cpp Root::drive Root::blocks setDriveEnabled driveEnabled
   test  unit/uidrive
+  work  UD
+
+node UI_DRIVE_RECORD
+  what  UI 조작의 녹화·재생(DriveRecording JSON·DriveRecorder·DriveReplay, 기초 성분의 onRecord — id + 동작 + 값, spec-66 UD2)
+  needs UI_DRIVE UI_CORE UI_COMPONENTS UI_TOOL_COMPONENTS UI_INPUT UI_TEXT_AREA JSON LOG CONTAINERS
+  file  src/ui/yr_ui_drive_record.cpp
+  test  unit/uidriverecord
   work  UD
 
 node UI_RENDERER

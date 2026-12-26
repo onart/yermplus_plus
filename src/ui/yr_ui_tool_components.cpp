@@ -262,6 +262,7 @@ namespace yr::ui {
             while (bar_->childCount() < n) {
                 Element* t = bar_->addChild("button");
                 if (!t) { break; }
+                markPart(t);
                 t->addClass("tab");
             }
             for (size_t i = 0; i < bar_->childCount(); ++i) {
@@ -1094,6 +1095,7 @@ namespace yr::ui {
             Element* it = i < childCount() ? child(i) : addChild("button");
             if (!it) { return; }
             if (!it->hasClass("menu-item")) {
+                markPart(it);
                 it->addClass("menu-item");
                 it->setProperty("focusable", "true");
             }
@@ -1347,6 +1349,7 @@ namespace yr::ui {
         // 끌지 않고 뗌: 입력 모드
         TextField* f = dynamic_cast<TextField*>(addChild("input"));
         if (!f) { YR_DEBUG_ALERT("NumberField: no input in the registry"); return true; }
+        markPart(f);
         f->setProperty("text", formatted_);
         f->setProperty("width", "fill");
         f->setProperty("height", "fill");

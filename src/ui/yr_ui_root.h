@@ -58,11 +58,13 @@ namespace yr::ui {
 
     class Document;
     class DrawList;
+    class DriveRecorder;
 
     class Root {
         friend class Element;
         friend class DrawList;
         friend class Input;
+        friend class DriveRecorder;
     public:
         enum class Result : uint32_t {
             OK,
@@ -237,6 +239,8 @@ namespace yr::ui {
         /// 지금 나는 이벤트에 다는 출처와 번호(drive 하는 동안 DRIVE).
         EventSource source_ = EventSource::USER;
         uint32_t driveTag_ = 0;
+        /// 붙은 녹화기(yr_ui_drive_record.h).
+        DriveRecorder* recorder_ = nullptr;
         /// 이벤트 중에 부모에서 뗀 갈래(flushRemovals 가 루트 상태에서 빼고 놓음).
         Array<UniquePtr<Element>> pendingRemovals_;
         /// 이번 놓기에서 사각형이 바뀐 성분 중 setArrangeNotify 를 켠 것(update 끝에 onArranged).

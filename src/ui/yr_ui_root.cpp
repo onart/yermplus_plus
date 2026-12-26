@@ -1,4 +1,5 @@
 #include "yr_ui_root.h"
+#include "yr_ui_drive_record.h"
 #include "yr_ui_document.h"
 #include "yr_ui_draw_list.h"
 #include "yr_ui_style.h"
@@ -80,6 +81,9 @@ namespace yr::ui {
 
     Root::Root() = default;
     Root::~Root() {
+#if YR_UI_DRIVE
+        if (recorder_) { recorder_->remove(this); }
+#endif
         // 트리가 문서의 글을 가리키므로 문서 핸들보다 먼저 놓습니다.
         pendingRemovals_.clear();
         top_.reset();
@@ -984,6 +988,9 @@ namespace yr::ui {
         ev.driveTag = driveTag_;
         vec2 local;
         if (target->toLocal(ev.pos, &local)) { ev.local = local; }
+#if YR_UI_DRIVE
+        if (recorder_ && source_ == EventSource::USER) { recorder_->observe(this, target, ev); }
+#endif
         ++dispatching_;
         bool eaten = false;
         for (Element* e = target; e && !eaten; e = e->parent_) {

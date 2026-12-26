@@ -46,6 +46,7 @@
 //   focusable   true 면 포커스·방향 이동 후보이고, 누르면(이 성분이나 하위를) 포커스를 받습니다. 기본 false.
 //   enabled     false 면 포커스·방향 이동 후보가 아니고 누름으로 포커스를 받지 않으며, 클래스 disabled 가 붙습니다(스타일이 모양을
 //               바꿈). 이벤트는 그대로 오고, 기초 성분(P5)은 끈 동안 반응하지 않습니다. 기본 true.
+//   record      false 면 이 성분과 하위의 조작을 녹화(DriveRecorder, spec-66)에 적지 않습니다(비밀번호 칸 등). 기본 true.
 //   cursor      이 성분 위의 커서 모양(CSS 이름): arrow(기본)·text·pointer·crosshair·ew-resize·ns-resize·nwse-resize·nesw-resize·move·
 //               not-allowed. 하위가 따로 두지 않으면 하위에도 씁니다(CSS 처럼 물려받음). 성분 종류가 cursorAt 으로 바꿀 수 있습니다
 //               (input = text, number = ew-resize, split = 방향 따라, 탭 끌기 = move/not-allowed). 엔진은 커서를 놓지 않고
@@ -139,6 +140,7 @@ namespace yr::ui {
     class Element {
         friend class Root;
         friend class DrawList;
+        friend class DriveRecorder;
     public:
         Element();
         virtual ~Element();
@@ -245,6 +247,11 @@ namespace yr::ui {
         /// 바꾸지 않습니다(canDrive). true 면 하고, 사람이 했을 때와 같은 이벤트를 emit 으로 냅니다. 기본은 UNSUPPORTED.
         /// 안쪽 성분에 넘기려면 root()->drive·canDrive 를 부르면 됩니다(출처와 번호는 바깥 조작의 것).
         virtual DriveResult onDrive(const DriveCommand& command, bool execute);
+        /// 녹화(yr_ui_drive_record.h): 이 성분이 막 내려는 이벤트를 같은 일을 하는 동작으로 바꿔 줍니다(onDrive 의 짝). 기본은 false(적지 않음).
+        /// 글을 넣으면 부르는 동안 살아 있어야 합니다.
+        virtual bool onRecord(const Event& event, DriveCommand* command) const;
+        /// 이 성분이 스스로 만든 부품(id 없는 단추 등)으로 표시합니다 — 녹화가 바깥 성분의 이벤트로 적으므로 못 적은 것으로 세지 않음.
+        static void markPart(Element* e) noexcept { e->part_ = true; }
         /// 이 성분부터 올라가는 이벤트를 냅니다(CLICK·CHANGE 등, target 은 이 성분). 누가 먹으면 true. 루트에 들지 않았으면 false.
         bool emit(Event event);
         // ---- 성분 종류가 onPropertiesResolved 안에서 풀린 값을 고치는 자리 ----
@@ -333,6 +340,8 @@ namespace yr::ui {
         /// 버리기로 함(이벤트 처리가 끝나면 루트가 버림).
         bool removing_ = false;
         bool cullChildren_ = false;
+        /// 성분이 스스로 만든 부품(markPart).
+        bool part_ = false;
         bool overlay_ = false;
         // ---- 크기 한계·떠 있는 창 ----
         /// 배치에 쓰는 한계(속성의 한계, 창이면 부모의 내용 상자와 겹친 것). limited_ 가 false 면 보지 않습니다.

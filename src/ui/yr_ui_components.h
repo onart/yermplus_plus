@@ -221,6 +221,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
         /// 눌렸을 때(기본: CLICK 을 냄).
         virtual void click();
@@ -243,6 +244,7 @@ namespace yr::ui {
         void click() override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
 
     private:
@@ -296,6 +298,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
         bool arrangeChildren(const Rect& content) override;
 
@@ -415,6 +418,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
         void click() override;
 
@@ -469,6 +473,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
         void pasteText(StringView textu8) override;
         void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const override;
@@ -558,6 +563,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
         void pasteText(StringView textu8) override;
         void textContext(const char32_t** chars, size_t* count, uint32_t* anchor, uint32_t* caret) const override;
@@ -694,6 +700,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
     public:
         /// 탭을 끄는 동안 MOVE(놓을 자리 위) / NOT_ALLOWED, 아니면 cursor 속성.
@@ -758,6 +765,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
 
     private:
@@ -765,6 +773,8 @@ namespace yr::ui {
         void settle();
         /// 사용자 조작으로 접거나 폄: 다르면 바꾸고 CHANGE.
         void change(bool collapsed);
+        /// change 가 내는 CHANGE 인지(옮기기·크기의 것과 가름 — 녹화).
+        bool collapsing_ = false;
         bool hitOverlay(vec2 local, int64_t pointer) const override { return resizeZone(local, pointer) != 0; }
         /// 놓인 좌표 local 의 크기 손잡이: 왼 1·위 2·오른 4·아래 8 의 합, 아니면 0.
         uint32_t resizeZone(vec2 local, int64_t pointer) const;
@@ -806,6 +816,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
         void onArranged() override;
 
@@ -849,6 +860,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
 
     private:
@@ -904,6 +916,7 @@ namespace yr::ui {
         bool onEvent(const Event& event) override;
 #if YR_UI_DRIVE
         DriveResult onDrive(const DriveCommand& command, bool execute) override;
+        bool onRecord(const Event& event, DriveCommand* command) const override;
 #endif
 
     private:

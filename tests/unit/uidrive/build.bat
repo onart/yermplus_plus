@@ -29,9 +29,9 @@ if "%MODE%"=="autorelease" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG /DEXPECT_BUILT=0"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /DNDEBUG /DYR_UI_DRIVE=1 /fsanitize=address"
 
 set "SRC="%~dp0test_uidrive.cpp""
-for %%F in (atlas binding components document draw_list drive element input registry root style syntax text_area text_field tool_components values xml) do call set "SRC=%%SRC%% "%ROOT%\src\ui\yr_ui_%%F.cpp""
+for %%F in (atlas binding components document draw_list drive drive_record element input registry root style syntax text_area text_field tool_components values xml) do call set "SRC=%%SRC%% "%ROOT%\src\ui\yr_ui_%%F.cpp""
 for %%F in (font text_layout string_table) do call set "SRC=%%SRC%% "%ROOT%\src\font\yr_%%F.cpp""
-for %%F in (array string log published hash_map map deque time shared_ptr mutex) do call set "SRC=%%SRC%% "%ROOT%\src\core\yr_%%F.cpp""
+for %%F in (array string json log published hash_map map deque time shared_ptr mutex) do call set "SRC=%%SRC%% "%ROOT%\src\core\yr_%%F.cpp""
 cl %FLAGS% /Fe:"%OUT%\test_uidrive.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" %SRC% || exit /b 1
 "%OUT%\test_uidrive.exe"
 exit /b %ERRORLEVEL%

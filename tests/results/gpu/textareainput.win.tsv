@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/textareainput	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=06dbab4ba1fe	own=e51dfc36b37b	tree=db515e247e54db7be0aa92fba0dd950637eeb3ea
-# commit=40455c9dd208ee2eb1ff6081f74e87f3fdf8cece	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-25T13:37:29	build_s=msvc_vulkan:1,msvc_d3d11:1,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=06dbab4ba1fe	own=e51dfc36b37b	tree=ba83aa884a89a09ed97fda81d3ea72ad81433355
+# commit=94ecb19975987d331c8c4fed59712fe8f41c9c50	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-26T12:37:38	build_s=msvc_vulkan:0,msvc_d3d11:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	textareainput_vulkan_f10	pass	0,0	385,253	0	same	525952390a6f9f24	ref	-	-	same	db515e247e54	40455c9dd208+	2026-12-25
-d3d11	textareainput_d3d11_f10	pass	0,0	102,98	0	same	525952390a6f9f24	same	0	0	same	db515e247e54	40455c9dd208+	2026-12-25
+vulkan	textareainput_vulkan_f10	pass	0,0	85,84	0	same	525952390a6f9f24	ref	-	-	same	ba83aa884a89	94ecb1997598+	2026-12-26
+d3d11	textareainput_d3d11_f10	pass	0,0	75,79	0	same	525952390a6f9f24	same	0	0	same	ba83aa884a89	94ecb1997598+	2026-12-26
 d3d12	textareainput_d3d12_f10	pass	0,0	110,108	0	same	525952390a6f9f24	same	0	0	same	db515e247e54	40455c9dd208+	2026-12-25
 gl3	textareainput_opengl3_f10	pass	0,0	377,94	0	same	525952390a6f9f24	same	0	0	same	db515e247e54	40455c9dd208+	2026-12-25

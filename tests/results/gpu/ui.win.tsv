@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/ui	platform=win	config=Debug
 # size=640x360	frames=10	tol=8	depth_tol=0
-# allow=0	suite=4c1af4672dc2	own=ee9922ed8372	tree=db515e247e54db7be0aa92fba0dd950637eeb3ea
-# commit=40455c9dd208ee2eb1ff6081f74e87f3fdf8cece	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-25T13:36:33	build_s=msvc_vulkan:1,msvc_d3d11:1,msvc_d3d12:0,msvc_gl3:0	mut=-
+# allow=0	suite=4c1af4672dc2	own=ee9922ed8372	tree=ba83aa884a89a09ed97fda81d3ea72ad81433355
+# commit=94ecb19975987d331c8c4fed59712fe8f41c9c50	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-26T12:37:27	build_s=msvc_vulkan:0,msvc_d3d11:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ui_vulkan_f10	pass	0,0	1213,1200	0	same	6a8548f606a92a76	ref	-	-	same	db515e247e54	40455c9dd208+	2026-12-25
-d3d11	ui_d3d11_f10	pass	0,0	1207,1187	0	same	51e83c9a2879db69	within	3	0	same	db515e247e54	40455c9dd208+	2026-12-25
+vulkan	ui_vulkan_f10	pass	0,0	1223,1188	0	same	6a8548f606a92a76	ref	-	-	same	ba83aa884a89	94ecb1997598+	2026-12-26
+d3d11	ui_d3d11_f10	pass	0,0	1181,1183	0	same	51e83c9a2879db69	within	3	0	same	ba83aa884a89	94ecb1997598+	2026-12-26
 d3d12	ui_d3d12_f10	pass	0,0	1209,1200	0	same	51e83c9a2879db69	within	3	0	same	db515e247e54	40455c9dd208+	2026-12-25
 gl3	ui_opengl3_f10	pass	0,0	1213,1219	0	same	6a8548f606a92a76	same	0	0	same	db515e247e54	40455c9dd208+	2026-12-25

@@ -113,6 +113,8 @@ namespace yr::ui {
 
     DriveResult Element::onDrive(const DriveCommand&, bool) { return DriveResult::UNSUPPORTED; }
 
+    bool Element::onRecord(const Event&, DriveCommand*) const { return false; }
+
     bool Element::shown() const noexcept {
         // Root::place 가 갈래를 건너뛰는 조건과 같음(클립만 뺌).
         float opacity = 1;

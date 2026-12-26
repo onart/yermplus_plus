@@ -28,6 +28,7 @@
 //   window    SET_COLLAPSED → CHANGE, CLOSE → CLOSE(그 단추가 있을 때만). 창을 앞으로 가져오지 않습니다
 //   값이 그대로면 CHANGE 를 내지 않습니다(menu 와 PRESS 는 늘 냄). 성분의 set*(이벤트 없음)은 그대로입니다.
 // 사용자 성분은 Element::onDrive 를 채우면 같은 길로 움직입니다.
+// 사람이 한 것을 이 동작들로 녹화하고 다시 재생하기는 yr_ui_drive_record.h.
 // 스레드: 다른 UI 함수와 같습니다(루트를 쓰는 스레드). setDriveEnabled·driveEnabled 만 어디서나 부를 수 있습니다.
 // 빌드 스위치: CMake YERM_UI_DRIVE(AUTO = Debug 켬·Release 끔 | ON | OFF) → YR_UI_DRIVE 1·0. 끄면 성분의 구현이 빠지고 drive·canDrive 는 늘
 //   NOT_BUILT 입니다(앱 코드와 onDrive 를 채운 성분은 그대로 지어짐). 배포본에서 쓰려면 ON 을 주십시오.
