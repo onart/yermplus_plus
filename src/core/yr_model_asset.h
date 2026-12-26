@@ -41,6 +41,9 @@ namespace yr {
         float scale[3] = { 1, 1, 1 };
         /// ModelAsset::skin 번호 또는 MODEL_FILE_NONE(스킨 메시 노드만).
         uint32_t skin = MODEL_FILE_NONE;
+        /// 스킨 경계(노드 지역, 스킨 메시 노드만): 쉼 자세와 같은 원본의 모든 클립을 덮는 고정 AABB(yr_model_format.h 머리말).
+        float skinBoundsMin[3] = { 0, 0, 0 };
+        float skinBoundsMax[3] = { 0, 0, 0 };
     };
     /// 골격 하나(spec-58 AN1). 관절 i 의 행렬 = 노드 joints[i] 의 모델 공간 변환 · inverseBinds[i](행 우선 4x4, 16 개씩).
     struct ModelSkin {

@@ -25,6 +25,7 @@
 #include "../core/yr_mesh_format.h"
 #include "../core/yr_model_format.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -585,6 +586,8 @@ namespace yr {
         // ---- 메시 굽기
         Array<Array<String>> meshSlots(outMeshes.size());   // 메시마다 칸 → 머티리얼 경로
         Array<String> meshPaths(outMeshes.size());
+        Array<MeshBounds> meshBounds(outMeshes.size());
+        Array<Array<float>> jointBoxes(outMeshes.size());   // 스킨 메시마다 관절 번호 → 그 관절이 움직이는 정점들의 AABB(min 3·max 3, 비었으면 min > max)
         for (size_t om = 0; om < outMeshes.size(); ++om) {
             const OutMesh& mesh = outMeshes[om];
             Array<GltfBakeVertex> vtx;
@@ -819,6 +822,24 @@ namespace yr {
             h.lodCount = lods;
             h.materialSlotCount = uint32_t(slotMaterials.size());
             h.bounds = all.finish(allR2);
+            meshBounds[om] = h.bounds;
+            if (mesh.skinned) {
+                Array<float>& boxes = jointBoxes[om];
+                for (const GltfBakePart& p : parts) {
+                    for (uint32_t i = p.first; i < p.first + p.count; ++i) {
+                        const GltfBakeVertex& v = vtx[idx[i]];
+                        for (int k = 0; k < 4; ++k) {
+                            if (!(v.wgt[k] > 0.0f) || !(v.jnt[k] >= 0.0f && v.jnt[k] <= 65535.0f)) { continue; }
+                            const size_t at = size_t(v.jnt[k]) * 6;
+                            while (boxes.size() < at + 6) { for (int c = 0; c < 6; ++c) { boxes.pushBack(c < 3 ? FLT_MAX : -FLT_MAX); } }
+                            for (int c = 0; c < 3; ++c) {
+                                boxes[at + c] = yr::min(boxes[at + c], v.pos[c]);
+                                boxes[at + 3 + c] = yr::max(boxes[at + 3 + c], v.pos[c]);
+                            }
+                        }
+                    }
+                }
+            }
             ByteWriter w;
             w.put(&h, sizeof(h));
             if (!args.cpuOnly) {
@@ -974,6 +995,74 @@ namespace yr {
                 if (n->skin && fileNodes[i].mesh != MODEL_FILE_NONE) { fileNodes[i].skin = skinEntry[size_t(n->skin - data->skins)]; }
             }
 
+            // ---- 스킨 경계(v3, 앱 요청 E39): 자세마다 관절 상자를 관절 행렬로 옮겨 모읍니다. 스킨한 정점은 제 관절들이 옮긴 자리의 볼록
+            // 결합이라 이 상자 안입니다. 자세 = 노드마다 이동 3·회전 4·크기 3(파일 노드와 같은 차례).
+            Array<uint32_t> skinnedNodes;
+            for (size_t i = 0; i < fileNodes.size(); ++i) { if (fileNodes[i].skin != MODEL_FILE_NONE) { skinnedNodes.pushBack(uint32_t(i)); } }
+            Array<float> restPose, pose, globals, poseBounds;
+            if (!skinnedNodes.empty()) {
+                restPose.resize(fileNodes.size() * 10);
+                globals.resize(fileNodes.size() * 12);
+                for (size_t i = 0; i < fileNodes.size(); ++i) {
+                    std::memcpy(restPose.data() + i * 10, fileNodes[i].translation, 12);
+                    std::memcpy(restPose.data() + i * 10 + 3, fileNodes[i].rotation, 16);
+                    std::memcpy(restPose.data() + i * 10 + 7, fileNodes[i].scale, 12);
+                }
+                for (size_t i = 0; i < skinnedNodes.size(); ++i) { for (int c = 0; c < 6; ++c) { poseBounds.pushBack(c < 3 ? FLT_MAX : -FLT_MAX); } }
+            }
+            auto mulAffine = [](const float* a, const float* b, float* o) {   // 3×4 행 우선, o 는 a·b 와 겹치지 않음
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 4; ++c) { o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + (c == 3 ? a[r * 4 + 3] : 0.0f); }
+                }
+            };
+            auto addPose = [&](const Array<float>& trs) {
+                for (size_t i = 0; i < fileNodes.size(); ++i) {
+                    const float* t = trs.data() + i * 10;
+                    const float *q = t + 3, *s = t + 7;
+                    const float x = q[0], y = q[1], z = q[2], w = q[3];
+                    const float local[12] = {
+                        (1 - 2 * (y * y + z * z)) * s[0], 2 * (x * y - w * z) * s[1], 2 * (x * z + w * y) * s[2], t[0],
+                        2 * (x * y + w * z) * s[0], (1 - 2 * (x * x + z * z)) * s[1], 2 * (y * z - w * x) * s[2], t[1],
+                        2 * (x * z - w * y) * s[0], 2 * (y * z + w * x) * s[1], (1 - 2 * (x * x + y * y)) * s[2], t[2] };
+                    if (fileNodes[i].parent == MODEL_FILE_NONE) { std::memcpy(globals.data() + i * 12, local, sizeof(local)); }
+                    else { mulAffine(globals.data() + size_t(fileNodes[i].parent) * 12, local, globals.data() + i * 12); }
+                }
+                for (size_t n = 0; n < skinnedNodes.size(); ++n) {
+                    const ModelFileNode& node = fileNodes[skinnedNodes[n]];
+                    const ModelFileSkin& skin = fileSkins[node.skin];
+                    const Array<float>& boxes = jointBoxes[size_t(fileSource[skinnedNodes[n]]->mesh - data->meshes)];
+                    // 항목은 노드 변환을 받으므로 노드 지역으로(Animator3D 의 관절 행렬과 같은 셈). 납작한 노드는 되돌릴 수 없어 뺌.
+                    const float* m = globals.data() + size_t(skinnedNodes[n]) * 12;
+                    const float c00 = m[5] * m[10] - m[6] * m[9], c10 = m[6] * m[8] - m[4] * m[10], c20 = m[4] * m[9] - m[5] * m[8];
+                    const float det = m[0] * c00 + m[1] * c10 + m[2] * c20;
+                    if (det == 0.0f) { continue; }
+                    const float k = 1.0f / det;
+                    float inv[12] = { c00 * k, (m[2] * m[9] - m[1] * m[10]) * k, (m[1] * m[6] - m[2] * m[5]) * k, 0,
+                                      c10 * k, (m[0] * m[10] - m[2] * m[8]) * k, (m[2] * m[4] - m[0] * m[6]) * k, 0,
+                                      c20 * k, (m[1] * m[8] - m[0] * m[9]) * k, (m[0] * m[5] - m[1] * m[4]) * k, 0 };
+                    for (int r = 0; r < 3; ++r) { inv[r * 4 + 3] = -(inv[r * 4] * m[3] + inv[r * 4 + 1] * m[7] + inv[r * 4 + 2] * m[11]); }
+                    float* b = poseBounds.data() + n * 6;
+                    for (uint32_t j = 0; j < skin.jointCount && size_t(j) * 6 < boxes.size(); ++j) {
+                        const float* box = boxes.data() + size_t(j) * 6;
+                        if (box[0] > box[3]) { continue; }
+                        const ModelFileJoint& fj = fileJoints[skin.firstJoint + j];
+                        float jm[12], p[12];
+                        mulAffine(globals.data() + size_t(fj.node) * 12, fj.inverseBind, jm);
+                        mulAffine(inv, jm, p);
+                        for (int r = 0; r < 3; ++r) {
+                            float center = p[r * 4 + 3], extent = 0.0f;
+                            for (int c = 0; c < 3; ++c) {
+                                center += p[r * 4 + c] * (box[c] + box[3 + c]) * 0.5f;
+                                extent += std::fabs(p[r * 4 + c]) * (box[3 + c] - box[c]) * 0.5f;
+                            }
+                            b[r] = yr::min(b[r], center - extent);
+                            b[3 + r] = yr::max(b[3 + r], center + extent);
+                        }
+                    }
+                }
+            };
+            if (!skinnedNodes.empty()) { addPose(restPose); }
+
             // ---- 애니메이션 클립(spec-58 AN1): glTF 애니메이션 하나 = .yranim 하나. 대상은 노드 이름 id + 모델 노드 번호.
             {
                 // 이름이 비었거나 모델 안에서 겹치는 노드(다른 모델에는 쓸 수 없음 — 번호로 찾음)
@@ -1081,6 +1170,55 @@ namespace yr {
                     }
                     if (chans.empty() && events.empty()) { warnings.pushBack("애니메이션 " + anName + ": 받을 채널이 없어 내지 않음"); continue; }
                     if (lengthNs == 0) { lengthNs = 1; }   // 키 하나뿐인 자세 클립(타임라인 길이는 0 보다 커야 함)
+                    // 스킨 경계: 모든 채널의 키 시각(1 ms 안에 붙은 것은 하나로)과 그 사이를 1/30 초(구간마다 많아야 32 조각)로 훑음.
+                    // 보간은 재생기(AnimPlayer::sample)와 같음.
+                    if (!skinnedNodes.empty() && !chans.empty()) {
+                        pose = restPose.clone();
+                        Array<uint32_t> cursor(chans.size(), 0u);
+                        uint64_t t = 0, segEnd = 0, step = 1;
+                        for (;;) {
+                            const bool segStart = t >= segEnd;
+                            if (segStart) { segEnd = lengthNs; }
+                            for (size_t c = 0; c < chans.size(); ++c) {
+                                const AnimFileChannel& fc = chans[c];
+                                auto keyTime = [&](uint32_t key) { const AnimFileTime& kt = times[fc.firstTime + key]; return (uint64_t(kt.hi) << 32) | kt.lo; };
+                                uint32_t& key = cursor[c];
+                                while (key + 1 < fc.keyCount && keyTime(key + 1) <= t) { ++key; }
+                                if (segStart) {
+                                    uint32_t next = keyTime(key) > t ? key : key + 1;
+                                    while (next < fc.keyCount && keyTime(next) <= t + 1000000u) { ++next; }
+                                    if (next < fc.keyCount) { segEnd = yr::min(segEnd, keyTime(next)); }
+                                }
+                                const bool rotation = fc.path == uint32_t(AnimPath::ROTATION), cubic = fc.interp == uint32_t(AnimInterp::CUBIC);
+                                const uint32_t comps = rotation ? 4 : 3, stride = cubic ? comps * 3 : comps;
+                                const float* a = values.data() + fc.firstValue + (cubic ? comps : 0) + size_t(key) * stride;
+                                float* dst = pose.data() + size_t(fc.targetNode) * 10 + (rotation ? 3 : fc.path == uint32_t(AnimPath::SCALE) ? 7 : 0);
+                                if (t <= keyTime(key) || key + 1 >= fc.keyCount || fc.interp == uint32_t(AnimInterp::STEP)) { std::memcpy(dst, a, comps * sizeof(float)); continue; }
+                                const float* b = a + stride;
+                                const uint64_t span = keyTime(key + 1) - keyTime(key);
+                                const float u = float(double(t - keyTime(key)) / double(span));
+                                float wa = 1.0f - u, wb = u, wo = 0.0f, wi = 0.0f;   // 값 둘과 기울기 둘의 무게
+                                if (cubic) {
+                                    const float u2 = u * u, u3 = u2 * u, dt = float(double(span) * 1e-9);
+                                    wa = 2 * u3 - 3 * u2 + 1; wb = 3 * u2 - 2 * u3; wo = (u3 - 2 * u2 + u) * dt; wi = (u3 - u2) * dt;
+                                }
+                                else if (rotation && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f) { wb = -u; }   // 짧은 길
+                                float len = 0.0f;
+                                for (uint32_t i = 0; i < comps; ++i) {
+                                    dst[i] = a[i] * wa + b[i] * wb + (cubic ? a[comps + i] * wo + (b - comps)[i] * wi : 0.0f);
+                                    len += dst[i] * dst[i];
+                                }
+                                if (rotation) { const float inv = len > 0.0f ? 1.0f / std::sqrt(len) : 0.0f; for (int i = 0; i < 4; ++i) { dst[i] *= inv; } }
+                            }
+                            addPose(pose);
+                            if (t >= lengthNs) { break; }
+                            if (segStart) {
+                                const uint64_t pieces = yr::min((segEnd - t) / 33333333u + 1, uint64_t(32));
+                                step = (segEnd - t + pieces - 1) / pieces;
+                            }
+                            t = yr::min(t + step, segEnd);
+                        }
+                    }
                     AnimFileHeader ah{};
                     ah.magic = ANIM_FILE_MAGIC; ah.version = ANIM_FILE_VERSION;
                     ah.length = AnimFileTime{ uint32_t(lengthNs), uint32_t(lengthNs >> 32) };
@@ -1104,6 +1242,22 @@ namespace yr {
                     af.bytes = std::move(aw.bytes);
                     out->files.pushBack(std::move(af));
                 }
+            }
+
+            // 스킨 경계 = 모은 자세의 상자 + 가장 긴 변의 5%(표본 사이·클립 섞기의 여유), 메시 경계(스킨하지 않은 항목도 그림)와 합침
+            for (size_t n = 0; n < skinnedNodes.size(); ++n) {
+                ModelFileNode& node = fileNodes[skinnedNodes[n]];
+                const MeshBounds& mb = meshBounds[size_t(fileSource[skinnedNodes[n]]->mesh - data->meshes)];
+                const float* b = poseBounds.data() + n * 6;
+                bool ok = true;
+                for (int c = 0; c < 6; ++c) { ok = ok && std::isfinite(b[c]); }
+                ok = ok && b[0] <= b[3];
+                const float pad = ok ? 0.05f * yr::max(b[3] - b[0], yr::max(b[4] - b[1], b[5] - b[2])) : 0.0f;
+                for (int c = 0; c < 3; ++c) {
+                    node.skinBoundsMin[c] = ok ? yr::min(mb.aabbMin[c], b[c] - pad) : mb.aabbMin[c];
+                    node.skinBoundsMax[c] = ok ? yr::max(mb.aabbMax[c], b[3 + c] + pad) : mb.aabbMax[c];
+                }
+                if (!ok) { warnings.pushBack("스킨 메시 노드 " + String::number(skinnedNodes[n]) + ": 자세의 경계를 셈하지 못해 메시 경계를 씀"); }
             }
 
             ModelFileHeader h{};

@@ -15,6 +15,9 @@
 //   픽셀 수와 오른쪽 반의 그림자 픽셀 수 — 있고 없음이 다른 줄 ≤ 4, 수 차의 합 ≤ 모델 픽셀의 20%(vulkan 통과 0 줄·9~11%). 스킨 BLAS 가
 //   자세를 따라 refit 되지 않으면(첫 빌드 뒤 refit 을 멈춘 돌연변이: frame 15·45 가 3~13 줄·27~34% 로 실패, 30 은 걷는 주기가 첫 프레임과
 //   거의 같은 자세라 통과) 다리 줄이 어긋납니다. RAY_QUERY 가 없는 백엔드는 건너뜁니다(skipped).
+// 판 animmodel_bounds(YR_ANIM_BOUNDS=1, 앱 요청 E39): 뿌리 관절이 x 로 10 m 가는 작은 스킨 모델(skin_mover_glb.h)을 화면 밖에 놓아, 움직인 뒤의 자리만
+//   화면에 보입니다. 왼쪽 반 컴퓨트·오른쪽 반 정점 길. frame < BOUNDS_OLD_FRAME 은 펼치기가 넣은 경계(모델에 구운 스킨 경계) 그대로 — 두 반 모두
+//   그려져야 하고, 그 뒤는 메시 경계(수리 전)로 바꿔 두 반 모두 사라져야 합니다(시험이 컬링을 실제로 거치는지). 프레임 10·30.
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
@@ -27,6 +30,7 @@
 #include "../../src/scene/yr_scene.h"
 #include "../../src/scene/yr_skinning.h"
 #include "../../src/scene/yr_stage_scene.h"
+#include "skin_mover_glb.h"
 #include "yr_gputest_gltfsrc_yrpack.h"
 
 #include <cmath>
@@ -41,6 +45,7 @@ namespace yr {
         constexpr uint64_t DT_NS = 33333333;
         constexpr uint32_t FADE_FRAME = 20;
         constexpr uint64_t FADE_NS = 500000000;
+        constexpr uint32_t BOUNDS_OLD_FRAME = 20;
         const uint8_t CLEAR[4] = { 40, 44, 52, 255 };
         // rt 판: 모델 z 5, 벽 z WALL_Z, 빛 기울기 RT_SLOPE(x/z) — 그림자가 x 로 반 화면 옮겨짐. 기울기가 작아 깊이에 따른 밀림이 작음
         // (모델 두께 ~0.6 → ~0.15, 13 픽셀)
@@ -86,6 +91,7 @@ namespace yr {
             bool setup(PassGraph& target) override {
                 if (target.getPass().width() != W || target.getPass().height() != H) { YR_LOG("[animmodel] size must be 640x360\n"); return false; }
                 rt = std::getenv("YR_ANIM_RT") != nullptr;
+                boundsOnly = !rt && std::getenv("YR_ANIM_BOUNDS") != nullptr;
                 if (rt && !Graphics::supports(GfxFeature::RAY_QUERY)) {
                     YR_LOG("[animmodel] animmodel_rt: no RAY_QUERY on this backend (reason %u)\n", unsigned(Graphics::lastReason()));
                     skipped = true;
@@ -102,6 +108,7 @@ namespace yr {
                     YR_LOG("[animmodel] LitPipeline::create (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     return false;
                 }
+                if (boundsOnly) { return setupBounds(target); }
                 if (!importModel(cesium, "CesiumMan.glb", "an/cesium", 1) || (!rt && !importModel(fox, "Fox.glb", "an/fox", 3))) { return false; }
                 const GltfImportedClip* walk = rt ? nullptr : fox.imported.findClip("1_walk");
                 run = rt ? nullptr : fox.imported.findClip("2_run");
@@ -160,6 +167,16 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 if (skipped) { return; }
+                if (boundsOnly) {
+                    for (int h = 0; h < 2; ++h) { cesium.animator[h].update(DT_NS, cesium.spawned[h][0]); }
+                    if (frame == BOUNDS_OLD_FRAME) {
+                        const MeshBounds& b = cesium.meshes[0]->bounds();
+                        for (RenderItem3D<>* it : moverItems) {
+                            it->setLocalAABB(AABB3D(vec4(b.aabbMin[0], b.aabbMin[1], b.aabbMin[2], 0), vec4(b.aabbMax[0], b.aabbMax[1], b.aabbMax[2], 0)));
+                        }
+                    }
+                    return;
+                }
                 for (int h = 0; h < (rt ? 1 : 2); ++h) {
                     if (!rt && frame == FADE_FRAME) { fox.animator[h].crossFade(run->clip, AnimLoop::REPEAT, FADE_NS); }
                     cesium.animator[h].update(DT_NS, cesium.spawned[h][0]);
@@ -183,10 +200,44 @@ namespace yr {
                     return false;
                 }
                 if (rt) { return checkShadow(frame, static_cast<const uint16_t*>(r.data)); }
+                if (boundsOnly) {
+                    const uint8_t* px = static_cast<const uint8_t*>(r.data);
+                    uint32_t covered[2] = { 0, 0 };
+                    for (uint32_t y = 0; y < H; ++y) { for (uint32_t x = 0; x < W; ++x) { covered[x >= W / 2] += differs(px + (size_t(y) * W + x) * 4, CLEAR, 2); } }
+                    const bool shown = frame < BOUNDS_OLD_FRAME;
+                    const bool ok = shown ? covered[0] > 1500 && covered[1] > 1500 : covered[0] == 0 && covered[1] == 0;
+                    YR_LOG("[animmodel] bounds frame %u (%s): covered left %u right %u%s\n", frame, shown ? "skin bounds" : "mesh bounds", covered[0], covered[1], ok ? "" : " WRONG");
+                    return ok;
+                }
                 return checkHalves(frame, static_cast<const uint8_t*>(r.data));
             }
 
         private:
+            bool setupBounds(PassGraph& target) {
+                if (!importModel(cesium, nullptr, "an/mover", 1)) { return false; }
+                stageContext = makeUnique<StageSceneContext>(&scene);
+                for (int h = 0; h < 2; ++h) {
+                    if (!place(cesium, h, vec3((h ? HALF_W : -HALF_W) * 0.5f - SKIN_MOVER_DISTANCE, 0.0f, 5.0f), 1.0f, quat::rotation(vec3(0, 1, 0), 0.0f))) { return false; }
+                    cesium.animator[h].setClip(cesium.imported.clips[0].clip.get(), AnimLoop::ONCE);
+                    cesium.animator[h].start();
+                    if (cesium.animator[h].skinnedNodeCount() != 1) { YR_LOG("[animmodel] bounds: not skinned\n"); return false; }
+                    for (Entity& e : cesium.spawned[h]) {
+                        const auto r = e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                        if (r) { for (RenderItem3D<>* it : r->items) { moverItems.pushBack(it); } }
+                    }
+                }
+                if (moverItems.size() != 2) { YR_LOG("[animmodel] bounds: items %u\n", unsigned(moverItems.size())); return false; }
+                scene.setAmbient(vec3(0.6f, 0.6f, 0.6f), vec3(0.6f, 0.6f, 0.6f));
+                view.addScene(&scene);
+                view.camera.attachTo(&camT);
+                view.setOrthographic(ORTHO_H, 0.1f, 50.0f);
+                node = &target;
+                if (Skinning::supported()) { target.setPredecessor(-7, &skinning); }
+                if (!view.addTarget(&target, 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[animmodel] addTarget\n"); return false; }
+                return true;
+            }
+
+            /// file 이 nullptr 이면 코드로 지은 skin_mover_glb.
             bool importModel(Sample& s, const char* file, const char* path, uint32_t clipCount) {
                 GltfImporter importer(1);
                 GltfImportOptions o;
@@ -194,10 +245,11 @@ namespace yr {
                 o.lit = &lit;
                 o.read = readSource;
                 bool fired = false;
-                const GltfImportOrder id = importer.importGltf(readAsset(AssetType::BLOB, ("g/" + String(file)).cStr()), o, [&](GltfImportResult&& r) {
+                const GltfImportOrder id = importer.importGltf(file ? readAsset(AssetType::BLOB, ("g/" + String(file)).cStr()) : skinMoverGlb(), o, [&](GltfImportResult&& r) {
                     s.imported = std::move(r);
                     fired = true;
                 });
+                if (!file) { file = "mover"; }
                 if (id == 0 || !importer.wait(id) || !fired || !s.imported.ok()) {
                     YR_LOG("[animmodel] %s import: status %u detail %u %s\n", file, unsigned(s.imported.status), s.imported.detail, s.imported.error.cStr());
                     return false;
@@ -336,6 +388,8 @@ namespace yr {
                 return ok;
             }
 
+            bool boundsOnly = false;
+            Array<RenderItem3D<>*> moverItems;
             bool rt = false, skipped = false, bad = false, wallAdded = false;
             PassGraph* node = nullptr;
             LitPipeline lit;

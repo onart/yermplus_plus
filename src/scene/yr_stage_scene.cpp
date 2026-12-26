@@ -377,8 +377,10 @@ namespace yr {
                 g.vertexLayout = mesh.vertexLayout();
                 item->setGeometry(g);
                 item->setMaterial(data->materials[mm.firstSlot + mp.materialSlot]);
-                if (!item->setLocalAABB(AABB3D(vec4(mp.bounds.aabbMin[0], mp.bounds.aabbMin[1], mp.bounds.aabbMin[2], 0),
-                                               vec4(mp.bounds.aabbMax[0], mp.bounds.aabbMax[1], mp.bounds.aabbMax[2], 0)))) {
+                // 스킨 메시 노드는 모든 클립을 덮는 고정 경계(모델에 구움, 앱 요청 E39)
+                const float* lo = n.skin != MODEL_FILE_NONE ? n.skinBoundsMin : mp.bounds.aabbMin;
+                const float* hi = n.skin != MODEL_FILE_NONE ? n.skinBoundsMax : mp.bounds.aabbMax;
+                if (!item->setLocalAABB(AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0)))) {
                     ok = false;
                     break;
                 }
@@ -615,8 +617,10 @@ namespace yr {
                             g.vertexLayout = mesh.vertexLayout();
                             item->setGeometry(g);
                             item->setMaterial(r.model->materials[mm.firstSlot + mp.materialSlot]);
-                            if (!item->setLocalAABB(AABB3D(vec4(mp.bounds.aabbMin[0], mp.bounds.aabbMin[1], mp.bounds.aabbMin[2], 0),
-                                                           vec4(mp.bounds.aabbMax[0], mp.bounds.aabbMax[1], mp.bounds.aabbMax[2], 0)))) {
+                            // 스킨 메시 노드는 모든 클립을 덮는 고정 경계(모델에 구움, 앱 요청 E39)
+                            const float* lo = n.skin != MODEL_FILE_NONE ? n.skinBoundsMin : mp.bounds.aabbMin;
+                            const float* hi = n.skin != MODEL_FILE_NONE ? n.skinBoundsMax : mp.bounds.aabbMax;
+                            if (!item->setLocalAABB(AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0)))) {
                                 return false;
                             }
                             item->setMotion(r.modelMotion);
@@ -719,8 +723,10 @@ namespace yr {
                     g.vertexLayout = mesh.vertexLayout();
                     item->setGeometry(g);
                     item->setMaterial(data->materials[mm.firstSlot + mp.materialSlot]);
-                    if (!item->setLocalAABB(AABB3D(vec4(mp.bounds.aabbMin[0], mp.bounds.aabbMin[1], mp.bounds.aabbMin[2], 0),
-                                                   vec4(mp.bounds.aabbMax[0], mp.bounds.aabbMax[1], mp.bounds.aabbMax[2], 0)))) {
+                    // 스킨 메시 노드는 모든 클립을 덮는 고정 경계(모델에 구움, 앱 요청 E39)
+                    const float* lo = n.skin != MODEL_FILE_NONE ? n.skinBoundsMin : mp.bounds.aabbMin;
+                    const float* hi = n.skin != MODEL_FILE_NONE ? n.skinBoundsMax : mp.bounds.aabbMax;
+                    if (!item->setLocalAABB(AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0)))) {
                         return false;
                     }
                     item->setMotion(motion);

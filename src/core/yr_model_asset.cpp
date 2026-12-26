@@ -1,5 +1,6 @@
 #include "yr_model_asset.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace yr {
@@ -62,6 +63,13 @@ namespace yr {
             std::memcpy(n.rotation, f.rotation, sizeof(n.rotation));
             std::memcpy(n.scale, f.scale, sizeof(n.scale));
             n.skin = f.skin;
+            if (f.skin != MODEL_FILE_NONE) {
+                for (int k = 0; k < 3; ++k) {
+                    if (!std::isfinite(f.skinBoundsMin[k]) || !std::isfinite(f.skinBoundsMax[k]) || f.skinBoundsMin[k] > f.skinBoundsMax[k]) { return Result::CORRUPT; }
+                }
+                std::memcpy(n.skinBoundsMin, f.skinBoundsMin, sizeof(n.skinBoundsMin));
+                std::memcpy(n.skinBoundsMax, f.skinBoundsMax, sizeof(n.skinBoundsMax));
+            }
         }
         m.skins_.resize(h.skinCount);
         for (uint32_t i = 0; i < h.skinCount; ++i) {

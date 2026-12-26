@@ -19,6 +19,9 @@
 // 스킨(v2): 스킨 메시 노드는 skin 을 가리킵니다. 관절 행렬 = 관절 노드의 모델 공간 변환 · 역바인드 행렬이고, 스킨 메시는 자기 노드 변환
 // 대신 모델 공간에 놓입니다(glTF 규약 — 스킨 메시 노드의 변환은 쓰지 않음). 역바인드 행렬은 행 우선(rmat4 와 같은 저장, 열벡터를
 // 오른쪽에 곱함)이고 엔진 좌표로 바꾼 것입니다(Z 뒤집기 S = diag(1, 1, −1, 1) 로 S·M·S, 이동 칸에 배율).
+// 스킨 경계(v3): 스킨 메시 노드는 skinBounds 를 가집니다 — 쉼 자세와 같은 glTF 의 모든 클립에서 스킨한 정점이 지나는 자리를 덮는 고정
+// AABB(노드 지역)에 조금의 여유를 두고 메시 경계와 합친 것입니다. 스킨 항목의 컬링 경계로 그대로 씁니다(프레임마다 셈하지 않음).
+// 다른 파일의 클립이나 덮어쓴 관절은 벗어날 수 있습니다. 그때는 쓰는 쪽이 항목의 경계를 넓힙니다.
 
 #include <cstdint>
 
@@ -27,7 +30,7 @@ namespace yr {
     /// 'YRMD'(리틀 엔디언으로 읽은 값).
     constexpr uint32_t MODEL_FILE_MAGIC = 0x444D5259u;
     /// 형식이 바뀌면 올립니다. 다르면 다시 굽습니다.
-    constexpr uint32_t MODEL_FILE_VERSION = 2;
+    constexpr uint32_t MODEL_FILE_VERSION = 3;
     /// 부모·메시가 없음.
     constexpr uint32_t MODEL_FILE_NONE = 0xFFFFFFFFu;
 
@@ -68,6 +71,9 @@ namespace yr {
         float scale[3];
         /// ModelFileSkin 번호 또는 MODEL_FILE_NONE(v2). 메시가 있을 때만 뜻이 있습니다.
         uint32_t skin;
+        /// 스킨 경계(v3, 노드 지역). skin 이 MODEL_FILE_NONE 이면 0.
+        float skinBoundsMin[3];
+        float skinBoundsMax[3];
     };
 
     struct ModelFileSkin {
@@ -88,7 +94,7 @@ namespace yr {
     static_assert(sizeof(ModelFileHeader) == 32, "model file layout");
     static_assert(sizeof(ModelFileMesh) == 16, "model file layout");
     static_assert(sizeof(ModelFileSlot) == 8, "model file layout");
-    static_assert(sizeof(ModelFileNode) == 60, "model file layout");
+    static_assert(sizeof(ModelFileNode) == 84, "model file layout");
     static_assert(sizeof(ModelFileSkin) == 16, "model file layout");
     static_assert(sizeof(ModelFileJoint) == 68, "model file layout");
 }

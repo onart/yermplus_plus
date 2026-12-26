@@ -8,6 +8,7 @@
 #include "../../../src/core/yr_model_asset.h"
 #include "../../../src/core/yr_mesh_format.h"
 #include "../../../externals/cgltf/cgltf.h"
+#include "../../gpu/skin_mover_glb.h"
 
 #include <cmath>
 #include <cstdint>
@@ -427,6 +428,130 @@ namespace {
         return r == size_t(n);
     }
 
+    /// 스킨 경계(모델 v3, 앱 요청 E39): 클립을 굽기와 어긋난 촘촘한 시각(601)으로 재생하며 원본 정점을 CPU 로 스킨해 노드 지역에서 구운
+    /// 상자 안인지 봄. 상자가 헐거운 정도(실제로 지난 자리의 가장 긴 변 대비)와 메시 경계만으로는 벗어났을 표본 수도 찍음.
+    void checkSkinBounds(const char* name, const cgltf_data* data, const ModelAsset& model, const Array<AnimClipAsset>& clips, bool leavesMesh) {
+        const cgltf_node* src = nullptr;
+        uint32_t node = MODEL_FILE_NONE, skinned = 0;
+        for (size_t i = 0; i < data->nodes_count; ++i) { if (data->nodes[i].skin && data->nodes[i].mesh) { src = &data->nodes[i]; ++skinned; } }
+        for (uint32_t i = 0; i < model.nodeCount(); ++i) { if (model.node(i).skin != MODEL_FILE_NONE) { node = i; } }
+        char what[200];
+        std::snprintf(what, sizeof(what), "%s skin bounds: one skinned node", name);
+        expect(skinned == 1 && node != MODEL_FILE_NONE, what);
+        if (skinned != 1 || node == MODEL_FILE_NONE) { return; }
+        const ModelNode& mn = model.node(node);
+        AnimRig rig;
+        if (!AnimRig::fromModel(model, &rig)) { ++failures; return; }
+        struct Vertex { float p[3], w[4]; uint32_t j[4]; };
+        Array<Vertex> verts;
+        float meshLo[3] = { 1e30f, 1e30f, 1e30f }, meshHi[3] = { -1e30f, -1e30f, -1e30f };
+        for (size_t pi = 0; pi < src->mesh->primitives_count; ++pi) {
+            const cgltf_primitive& prim = src->mesh->primitives[pi];
+            const cgltf_accessor *pos = nullptr, *jnt = nullptr, *wgt = nullptr;
+            for (size_t a = 0; a < prim.attributes_count; ++a) {
+                if (prim.attributes[a].type == cgltf_attribute_type_position) { pos = prim.attributes[a].data; }
+                if (prim.attributes[a].type == cgltf_attribute_type_joints && prim.attributes[a].index == 0) { jnt = prim.attributes[a].data; }
+                if (prim.attributes[a].type == cgltf_attribute_type_weights && prim.attributes[a].index == 0) { wgt = prim.attributes[a].data; }
+            }
+            if (!pos || !jnt || !wgt) { ++failures; std::printf("FAIL %s attributes\n", name); return; }
+            for (size_t v = 0; v < pos->count; ++v) {
+                Vertex x;
+                cgltf_uint j[4] = { 0, 0, 0, 0 };
+                cgltf_accessor_read_float(pos, v, x.p, 3);
+                cgltf_accessor_read_float(wgt, v, x.w, 4);
+                cgltf_accessor_read_uint(jnt, v, j, 4);
+                x.p[2] = -x.p[2];
+                const float sum = x.w[0] + x.w[1] + x.w[2] + x.w[3];
+                for (int k = 0; k < 4; ++k) { x.w[k] /= sum; x.j[k] = j[k]; }
+                for (int k = 0; k < 3; ++k) { meshLo[k] = std::fmin(meshLo[k], x.p[k]); meshHi[k] = std::fmax(meshHi[k], x.p[k]); }
+                verts.pushBack(x);
+            }
+        }
+        uint64_t samples = 0, outside = 0, outsideMesh = 0;
+        float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+        for (const AnimClipAsset& clip : clips) {
+            AnimPlayer p; p.setRig(&rig); p.setClip(&clip, AnimLoop::ONCE); p.time().play();
+            for (int s = 0; s <= 601; ++s) {
+                if (s) { p.update(clip.length() / 601 + 1); }
+                const float* m = p.nodeMatrix(node);
+                const float* pal = p.skinMatrices(mn.skin);
+                const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+                for (const Vertex& v : verts) {
+                    float w[3] = { 0, 0, 0 };
+                    for (int k = 0; k < 4; ++k) {
+                        const float* b = pal + size_t(v.j[k]) * 12;
+                        for (int r = 0; r < 3; ++r) { w[r] += v.w[k] * (b[r * 4] * v.p[0] + b[r * 4 + 1] * v.p[1] + b[r * 4 + 2] * v.p[2] + b[r * 4 + 3]); }
+                    }
+                    // 노드 지역으로(크래머)
+                    const float d[3] = { w[0] - m[3], w[1] - m[7], w[2] - m[11] };
+                    const float q[3] = {
+                        (d[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (d[1] * m[10] - m[6] * d[2]) + m[2] * (d[1] * m[9] - m[5] * d[2])) / det,
+                        (m[0] * (d[1] * m[10] - m[6] * d[2]) - d[0] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * d[2] - d[1] * m[8])) / det,
+                        (m[0] * (m[5] * d[2] - d[1] * m[9]) - m[1] * (m[4] * d[2] - d[1] * m[8]) + d[0] * (m[4] * m[9] - m[5] * m[8])) / det };
+                    bool in = true, inMesh = true;
+                    for (int k = 0; k < 3; ++k) {
+                        in = in && q[k] >= mn.skinBoundsMin[k] && q[k] <= mn.skinBoundsMax[k];
+                        inMesh = inMesh && q[k] >= meshLo[k] - 1e-4f && q[k] <= meshHi[k] + 1e-4f;
+                        lo[k] = std::fmin(lo[k], q[k]); hi[k] = std::fmax(hi[k], q[k]);
+                    }
+                    ++samples; outside += !in; outsideMesh += !inMesh;
+                }
+            }
+        }
+        const float real = std::fmax(hi[0] - lo[0], std::fmax(hi[1] - lo[1], hi[2] - lo[2]));
+        float loose = 0.0f;   // 여섯 면 중 가장 헐거운 틈
+        for (int k = 0; k < 3; ++k) { loose = std::fmax(loose, std::fmax(lo[k] - mn.skinBoundsMin[k], mn.skinBoundsMax[k] - hi[k])); }
+        std::printf("  %s: skin bounds [%.3f %.3f %.3f]..[%.3f %.3f %.3f], real [%.3f %.3f %.3f]..[%.3f %.3f %.3f], loosest face %.1f%% of the longest edge, "
+                    "vertex samples %llu, outside %llu (mesh bounds alone: %llu)\n", name,
+                    double(mn.skinBoundsMin[0]), double(mn.skinBoundsMin[1]), double(mn.skinBoundsMin[2]),
+                    double(mn.skinBoundsMax[0]), double(mn.skinBoundsMax[1]), double(mn.skinBoundsMax[2]),
+                    double(lo[0]), double(lo[1]), double(lo[2]), double(hi[0]), double(hi[1]), double(hi[2]), double(100.0f * loose / real),
+                    (unsigned long long)samples, (unsigned long long)outside, (unsigned long long)outsideMesh);
+        std::snprintf(what, sizeof(what), "%s skin bounds hold every sampled vertex", name);
+        expect(samples > 0 && outside == 0, what);
+        std::snprintf(what, sizeof(what), "%s leaves the mesh bounds", name);
+        expect(!leavesMesh || outsideMesh > 0, what);
+    }
+
+    /// 코드로 지은 .glb(뿌리 관절이 10 m 움직임)와, 스킨 경계가 뒤집힌 모델의 거절.
+    void testSkinMover() {
+        const Array<uint8_t> bytes = skinMoverGlb();
+        GltfBakeProfile prof;
+        prof.vertex.pushBack(GltfVertexElement{ uint32_t(VertexSemantic::POSITION), 0, 3, false });
+        GltfBakeOptions o;
+        o.profile = &prof; o.path = "mover"; o.name = "mover";
+        GltfBakeResult res;
+        if (!bakeGltf(bytes.data(), bytes.size(), o, &res)) { std::printf("FAIL bake mover: %s\n", res.error.cStr()); ++failures; return; }
+        ModelAsset model;
+        Array<AnimClipAsset> clips;
+        for (GltfBakeFile& f : res.files) {
+            if (f.kind == GltfBakeKind::ANIM_CLIP) {
+                AnimClipAsset c;
+                expect(AnimClipAsset::open(f.bytes.data(), f.bytes.size(), &c) == AnimClipAsset::Result::OK, "mover clip");
+                clips.pushBack(static_cast<AnimClipAsset&&>(c));
+            }
+            if (f.kind == GltfBakeKind::MODEL) {
+                expect(ModelAsset::open(f.bytes.data(), f.bytes.size(), &model) == ModelAsset::Result::OK, "mover model");
+                ModelFileHeader h;
+                std::memcpy(&h, f.bytes.data(), sizeof(h));
+                const size_t at = sizeof(h) + h.meshCount * sizeof(ModelFileMesh) + h.slotCount * sizeof(ModelFileSlot) + sizeof(ModelFileNode);   // 노드 1
+                ModelFileNode n;
+                std::memcpy(&n, f.bytes.data() + at, sizeof(n));
+                n.skinBoundsMin[0] = n.skinBoundsMax[0] + 1.0f;
+                std::memcpy(f.bytes.data() + at, &n, sizeof(n));
+                ModelAsset broken;
+                expect(ModelAsset::open(f.bytes.data(), f.bytes.size(), &broken) == ModelAsset::Result::CORRUPT, "inverted skin bounds rejected");
+            }
+        }
+        cgltf_options co{};
+        cgltf_data* data = nullptr;
+        if (cgltf_parse(&co, bytes.data(), bytes.size(), &data) != cgltf_result_success || cgltf_load_buffers(&co, data, "") != cgltf_result_success) {
+            std::printf("FAIL cgltf mover\n"); ++failures; return;
+        }
+        checkSkinBounds("mover", data, model, clips, true);
+        cgltf_free(data);
+    }
+
     void testGltf(const char* root, const char* name) {
         char path[512]; std::snprintf(path, sizeof(path), "%s/tests/gpu/models/%s.glb", root, name);
         Array<uint8_t> bytes;
@@ -488,6 +613,7 @@ namespace {
         AnimRig rig;
         std::snprintf(what, sizeof(what), "%s rig from model", name);
         expect(AnimRig::fromModel(model, &rig), what);
+        Array<AnimClipAsset> opened;
         for (size_t a = 0; a < clips.size() && a < data->animations_count; ++a) {
             AnimClipAsset clip;
             const AnimClipAsset::Result r = AnimClipAsset::open(clips[a]->bytes.data(), clips[a]->bytes.size(), &clip);
@@ -536,7 +662,10 @@ namespace {
             }
             std::snprintf(what, sizeof(what), "%s clip %zu palette finite", name, a);
             expect(finite, what);
+            p.setClip(nullptr);
+            opened.pushBack(static_cast<AnimClipAsset&&>(clip));
         }
+        checkSkinBounds(name, data, model, opened, false);
         // 쉼 자세(클립 없음)에서 관절 행렬 = 관절 모델 · 역바인드 — 바인드 자세 모델이면 항등에 가까움(CesiumMan·Fox·RiggedSimple 은 쉼 = 바인드)
         AnimPlayer rest; rest.setRig(&rig);
         float worst = 0.0f;
@@ -560,6 +689,7 @@ int main(int argc, char** argv) {
     testFollow();
     testCrossFade();
     testRestBuild();
+    testSkinMover();
     testGltf(root, "RiggedSimple");
     testGltf(root, "CesiumMan");
     testGltf(root, "Fox");

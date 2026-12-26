@@ -741,7 +741,7 @@ node ANIMATOR3D
   what  3D 애니메이션 장 부품(spec-58 AN3): Animator3D(장 파일 "Animator" — clip·loop·speed·play·expose, 같은 노드 FLAT 모델의 안쪽 Transform 에 노드 TRS, bind 로 펼친 노드, attachPoint 붙임점, Manager 우선순위 ANIMATOR3D_PRIORITY), 스킨은 컴퓨트(Skinning) 또는 정점 길(AN4d — 노드마다 관절 텍스처, 항목 머티리얼을 스킨 판 사본으로), crossFade·bindSpawned(spawnModel 엔티티, AN5)
   needs ANIM_CLIP STAGE_SCENE STAGE MODEL_ASSET MESH_ASSET SKINNING LIT LOG CONTAINERS
   file  src/scene/yr_animator3d.h src/scene/yr_animator3d.cpp
-  test  unit/stage gpu/animmodel gpu/animmodel_rt
+  test  unit/stage gpu/animmodel gpu/animmodel_rt gpu/animmodel_bounds
   work  AN
 node SKINNING
   what  컴퓨트 스키닝(spec-58 AN4): Skinning 노드(스킨 원본 64 B → gpuWritable 출력 메시 Lit 48 B, 관절 행렬 저장 버퍼, 첫 디스패치가 인덱스도 옮김) — Animator3D 가 붙임, BLAS 는 SceneGeometry::deforming 으로 refit
@@ -1063,7 +1063,7 @@ node MESH_FORMAT
   work  K6
 
 node MODEL_FORMAT
-  what  모델 형식(v2: 골격 skin·관절 역바인드 — spec-58 AN1)
+  what  모델 형식(v2: 골격 skin·관절 역바인드 — spec-58 AN1, v3: 스킨 메시 노드의 고정 경계 — 앱 요청 E39)
   file  src/core/yr_model_format.h
   work  K6 AN
 
@@ -1080,9 +1080,9 @@ node MATERIAL_FORMAT
 node GLTF_IMPORT
   what  glTF 변환(bakeGltf: cgltf 읽기·좌표·정점 꼴·접선·양자화·머티리얼 → 구운 꼴 바이트, 굽기 도구와 런타임이 같이 씀 — spec-54)
   needs MESH_FORMAT MODEL_FORMAT ANIM_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE CONTAINERS ALGORITHM
-  file  src/scene/yr_gltf_import.h src/scene/yr_gltf_import.cpp
-  test  gpu/mesh gpu/gltfimport unit/anim   # gltfimport: 런타임 굽기 바이트 = 도구 산출(GL2), anim: 골격·클립 내기(AN1)
-  work  GL AN
+  file  src/scene/yr_gltf_import.h src/scene/yr_gltf_import.cpp tests/gpu/skin_mover_glb.h   # skin_mover_glb.h: 시험 전용 작은 스킨 .glb(unit/anim·gpu/animmodel_bounds)
+  test  gpu/mesh gpu/gltfimport gpu/animmodel_bounds unit/anim   # gltfimport: 런타임 굽기 바이트 = 도구 산출(GL2), anim: 골격·클립 내기(AN1)
+  work  GL AN AR
 
 node GLTF_IMPORTER
   what  런타임 glTF 가져오기(GltfImporter: 작업 스레드 bakeGltf·구운 꼴 열기·PNG/JPEG 풀기, 관리자 스레드 GPU 생성 — spec-54 GL2, 펼치기 GltfImportResult::spawn — GL3, 클립 clips·findClip·spawnAnimated — spec-58 AN5)
