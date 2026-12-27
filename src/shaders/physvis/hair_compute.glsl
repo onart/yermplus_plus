@@ -2,7 +2,7 @@
 // 이번 프레임에 그릴 머리 전부를 디스패치 하나로: 작업 묶음의 y = 머리.
 #include "hair_data.glsl"
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 32) in;         // POINTS 이상(hair_strand 는 묶음 하나 = 가닥 하나)
 
 layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
 layout(set = 1, binding = 0, std430) readonly buffer Heads { HairHead heads[]; };

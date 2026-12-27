@@ -45,8 +45,9 @@ vec3 turn(vec3 a, vec3 b, vec3 x) {
 // 묶인 마디를 묶음 안의 제 자리로 모음. 거꾸로(묶음 → 뿌리) 끌고 바로(뿌리 → 묶음) 맞추기를 번갈아 하고, 옮겨진 만큼 속도에 더함.
 void gather(uint rest, uint at, uint speed, uint link, float dt) {
     uint tied = link & 0xFFu, tie = (link >> 8u) - 1u;
-    vec3 p[POINTS];
-    float len[POINTS], shell[POINTS];
+    // 묶인 마디까지만: 호출마다의 배열이 크면 폰 GPU 가 메모리로 흘려 묶이지 않은 머리까지 느려짐.
+    vec3 p[TIE_NODE + 1u];
+    float len[TIE_NODE + 1u], shell[TIE_NODE + 1u];
     vec3 before = uintBitsToFloat(source[rest].xyz);
     for (uint k = 0u; k <= tied; ++k) {
         vec4 r = uintBitsToFloat(source[rest + k]);
@@ -129,10 +130,13 @@ void moveGuide(uint guide, bool tail) {
         v = vec3(dot(now.move0.xyz, v), dot(now.move1.xyz, v), dot(now.move2.xyz, v));
 
         // 바람: 바람 쪽으로 흘러가는 물결이라 이웃한 가닥이 함께 움직임. 진동수는 모두 0.1 의 배수(때가 되감겨도 이어짐).
-        float along = dot(from, windDirection) * 2.0;
-        float gust = 0.6 * sin(1.3 * time - along) + 0.4 * sin(3.1 * time - along * 1.7 + from.y * 1.5);
-        vec3 air = now.wind.xyz * (1.0 + hold.y * gust);
-        air.y += hold.y * windLength * 0.35 * sin(2.3 * time - along * 1.3 + 2.0 * from.x);
+        vec3 air = vec3(0.0);
+        if (windLength > 0.0) {
+            float along = dot(from, windDirection) * 2.0;
+            float gust = 0.6 * sin(1.3 * time - along) + 0.4 * sin(3.1 * time - along * 1.7 + from.y * 1.5);
+            air = now.wind.xyz * (1.0 + hold.y * gust);
+            air.y += hold.y * windLength * 0.35 * sin(2.3 * time - along * 1.3 + 2.0 * from.x);
+        }
         // 빗어 넘긴 머리는 제 무게에 처지지 않고 서 있던 것이므로, 머리가 바로 서 있고 마디가 정지 자세 쪽을 향하는 동안은 마디를 꺾는 중력만큼
         // 버팁니다(늘어뜨려진 마디는 꺾는 몫이 없어 그대로 흔들림). 기울거나 크게 벗어나면 풀립니다.
         vec3 lie = restStep / len, sag = vec3(0.0, -length(now.gravity.xyz), 0.0);
@@ -155,6 +159,7 @@ void moveGuide(uint guide, bool tail) {
         for (int n = 0; n < 4; ++n) {
             float e = length(p / (radii.xyz * r.w));
             if (e < 1.0) { p /= max(e, 1e-3); }
+            else if (n > 0) { break; }   // 밖에 있고 길이는 이미 맞음
             vec3 d = p - parent;
             float l = length(d);
             p = parent + (l > 1e-6 ? d / l : restStep / len) * len;

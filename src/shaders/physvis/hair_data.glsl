@@ -2,8 +2,9 @@
 #ifndef HAIR_DATA_GLSL_
 #define HAIR_DATA_GLSL_
 
-const uint SEGMENTS = 40u;            // HairGuide::SEGMENTS
+const uint SEGMENTS = 24u;            // HairGuide::SEGMENTS
 const uint POINTS = SEGMENTS + 1u;
+const uint TIE_NODE = 8u;             // HairGroom::TIE_NODE
 
 // 버퍼(셰이더 규칙: 세트마다 저장 버퍼 하나). 한 묶음(HairBatch)의 머리들이 함께 쓰고, 머리마다의 처음 칸은 cells, 수는 counts 에 있습니다.
 //   counts  다발 수, 가닥 수, 기준 가닥 수, 묶음 수

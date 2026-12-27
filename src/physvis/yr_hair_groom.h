@@ -53,7 +53,7 @@ namespace yr {
 
     /// 기준 가닥 하나: 뿌리에서 끝까지의 점. 간격은 고르되, 묶이면 묶음 앞과 뒤가 저마다 고름.
     struct HairGuide {
-        static constexpr uint32_t SEGMENTS = 40;
+        static constexpr uint32_t SEGMENTS = 24;
         /// 뿌리의 방향(단위 구).
         vec3 direction;
         float length = 0.0f;
@@ -114,7 +114,7 @@ namespace yr {
         static constexpr uint32_t MAX_GUIDES = 65535;
         static constexpr uint32_t MAX_TIES = 8;
         /// 묶음이 잇는 마디. 섞는 기준 가닥들이 같은 번째에서 만나야 하므로 모두 같음.
-        static constexpr uint32_t TIE_NODE = 16;
+        static constexpr uint32_t TIE_NODE = 8;
 
         /// 머리 타원체 반지름.
         vec3 headRadii = vec3(0.88f, 1.05f, 1.0f);

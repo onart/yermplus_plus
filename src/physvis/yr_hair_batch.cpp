@@ -28,6 +28,8 @@ namespace yr {
         /// 한 축에 낼 수 있는 작업 묶음 — 가닥 수·머리 수의 상한.
         constexpr uint32_t MAX_GROUPS = 65535;
         constexpr uint32_t MAX_SIM_STEPS = 8;
+        /// hair_compute.glsl 의 묶음 크기.
+        constexpr uint32_t BUILD_SIZE = 32;
         /// 바람의 진동수가 모두 0.1 의 배수라 이만큼 지나면 처음과 같음(hair_sim.comp).
         constexpr float WIND_PERIOD = 62.83185307f;
 
@@ -48,7 +50,7 @@ namespace yr {
         static_assert(HairGroom::TIE_NODE > 1 && HairGroom::TIE_NODE < HairGuide::SEGMENTS, "hair_sim.comp");
         static_assert(HairGroom::HAIRLINE_KNOTS == 8, "hair_head.frag");
         static_assert(HairGuide::SEGMENTS % 8 == 0 && HairGroom::TIE_NODE % 8 == 0, "HairBatch::draw 의 마디 건너뛰기");
-        static_assert(POINTS <= 64, "hair_strand.comp 의 묶음 크기");
+        static_assert(POINTS <= BUILD_SIZE, "hair_strand.comp 의 묶음 크기");
     }
 
     HairBatch::HairBatch() : ComputeGraph(nullptr) {
@@ -406,7 +408,10 @@ namespace yr {
             d.cells[2] = h.slot != NONE ? h.slot * pointCells : 0;
             d.run[1] = h.resetPending ? 1 : 0;
             d.radii = vec4(s.radii, 1.01f);
-            d.hold = vec4(h.motion.hold, h.motion.gust, h.motion.bend, h.motion.follow);
+            // 당김·굽힘은 마디마다의 것이라 같은 세기라도 마디가 적으면 뻣뻣해짐. 마디 40 에서 맞춘 값을 옮겨 씀(한 방향으로 당기는 것은 마디 수에,
+            // 앞 마디에서 쌓이는 굽힘은 그 제곱에 비례).
+            constexpr float NODES = float(HairGuide::SEGMENTS) / 40.0f;
+            d.hold = vec4(h.motion.hold * NODES, h.motion.gust, h.motion.bend * NODES * NODES, h.motion.follow);
             d.shape = vec4(h.shape.clump, h.shape.clumpPower, h.shape.splay, h.shape.strandWidth);
             d.merge = vec4(h.shape.merge, h.shape.mergeLow, h.shape.mergeHigh, h.shape.mergeWidth);
             d.vary = vec4(h.shape.clumpLengthVary, h.shape.strandLengthVary, 0.0f, 0.0f);
@@ -533,13 +538,13 @@ namespace yr {
             pass.bindSet(2, simReadSet);
             pass.bindSet(3, pointSet);
             pass.bindPipeline(centerPipeline);
-            pass.dispatch((buildClumps * POINTS + 63) / 64, builds);
+            pass.dispatch((buildClumps * POINTS + BUILD_SIZE - 1) / BUILD_SIZE, builds);
             pass.memoryBarrier();
             pass.bindPipeline(strandPipeline);
             pass.dispatch(buildStrands, builds);
             pass.memoryBarrier();
             pass.bindPipeline(clumpPipeline);
-            pass.dispatch((buildClumps * POINTS + 63) / 64, builds);
+            pass.dispatch((buildClumps * POINTS + BUILD_SIZE - 1) / BUILD_SIZE, builds);
         }
         running.clear();   // 다음 commit 없이 다시 돌면 할 일 없음
     }

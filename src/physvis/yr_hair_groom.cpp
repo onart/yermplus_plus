@@ -183,15 +183,21 @@ namespace yr {
                 p = end;
                 v = (axis + inside * tie.spread).normal();
             }
+            // 마디 하나를 둘로 나누어 길러, 마디 수가 적어도 굽은 꼴은 매끄럽게.
+            constexpr uint32_t FINE = 2;
+            h /= float(FINE);
             for (uint32_t k = from; k <= HairGuide::SEGMENTS; ++k) {
-                v.y -= o.gravity * h;
-                vec3 q = p + v.normal() * h;
-                // 뿌리에서 온 길이만큼 뜬 타원체 밖으로 — 멀리서 온 가닥이 위에 놓임.
-                const float shell = 1.01f + o.volume * (tied ? 0.0f : 1.0f - std::exp(-1.6f * h * float(k)));
-                const float e = vec3(q.x / R.x, q.y / R.y, q.z / R.z).length();
-                if (e < shell) { q = q * (shell / e); }
-                v = (q - p).normal();
-                p = p + v * h;
+                float shell = 1.0f;
+                for (uint32_t f = 1; f <= FINE; ++f) {
+                    v.y -= o.gravity * h;
+                    vec3 q = p + v.normal() * h;
+                    // 뿌리에서 온 길이만큼 뜬 타원체 밖으로 — 멀리서 온 가닥이 위에 놓임.
+                    shell = 1.01f + o.volume * (tied ? 0.0f : 1.0f - std::exp(-1.6f * h * float((k - 1) * FINE + f)));
+                    const float e = vec3(q.x / R.x, q.y / R.y, q.z / R.z).length();
+                    if (e < shell) { q = q * (shell / e); }
+                    v = (q - p).normal();
+                    p = p + v * h;
+                }
                 g.points[k] = p;
                 g.shell[k] = shell;
             }
