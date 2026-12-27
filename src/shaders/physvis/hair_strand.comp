@@ -14,12 +14,12 @@ void main() {
     float t = s * len * float(SEGMENTS);
     uint i = min(uint(t), SEGMENTS - 1u);
     float f = t - float(i);
-    vec3 p = mix(blendGuides(r, i), blendGuides(r, i + 1u), f);
+    vec3 p = mix(blendGuides(r, i, false), blendGuides(r, i + 1u, false), f);
     vec3 c = mix(result[centerCell(clump, i)].xyz, result[centerCell(clump, i + 1u)].xyz, f);
     // 다발 안에서는 정지 자세보다 크게 벌어지지 않게. 움직이다 기준 가닥끼리 갈라지면 그 사이의 가닥이 얇은 부채처럼 펴지는데, 다발은 뭉쳐
     // 다니므로 틈은 다발과 다발 사이에 나야 합니다.
     HairRoot own = loadRoot(clumpCell(clump));
-    vec3 apart = p - c, restApart = mix(blendRest(r, i) - blendRest(own, i), blendRest(r, i + 1u) - blendRest(own, i + 1u), f);
+    vec3 apart = p - c, restApart = mix(blendGuides(r, i, true) - blendGuides(own, i, true), blendGuides(r, i + 1u, true) - blendGuides(own, i + 1u, true), f);
     float widest = 1.2 * length(restApart) + pc.shape.w;
     apart *= widest / max(length(apart), widest);
     vec3 o = apart * (1.0 - pc.shape.x * pow(s, pc.shape.y)) * (1.0 + pc.shape.z * s * s);

@@ -10,12 +10,13 @@ layout(set = 1, binding = 0, std140) uniform View {
     vec4 hairColor;     // 머리색, w = 다발 색 차
     vec4 skinColor;     // 피부색, w = 가닥 색 차
     vec4 shade;         // 반사 세기, 반사 날카로움, 다발 입체감, 보기 꼴(0 = 그림, 1 = 합침 m, 2 = 다발, 3 = 뿌리 고도)
+    vec4 bandColor;     // 머리끈 색
     vec4 order;         // x = 뿌리 고도로 앞뒤를 정하는 깊이 보정의 세기(세계 단위)
 } view;
 
 layout(push_constant) uniform Push {
     vec4 target;        // x = 세로 부호, y = sRGB 로 쓰는 타깃이면 1, z = 화면 높이(픽셀), w = 덮인 만큼을 알파로(MSAA)
-    uvec4 counts;       // 다발 수, 가닥 수
+    uvec4 counts;       // 다발 수, 가닥 수, 기준 가닥 수
 } pc;
 
 vec4 project(vec3 world) {

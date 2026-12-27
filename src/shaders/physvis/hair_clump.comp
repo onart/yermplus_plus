@@ -9,7 +9,7 @@ void main() {
     if (i >= pc.counts.x * POINTS) { return; }
     uint clump = i / POINTS, k = i % POINTS;
     uvec4 rest = source[clumpCell(clump) + 2u];
-    uint first = rest.z, count = rest.w;
+    uint first = rest.z, count = rest.w & 0xFFFFFFu;
     float sum = 0.0;
     for (uint n = 0u; n < count; ++n) {
         vec3 o = result[pointCell(pc.counts, first + n, k) + 1u].xyz;

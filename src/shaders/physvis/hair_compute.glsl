@@ -16,30 +16,25 @@ layout(push_constant) uniform Push {
 
 HairRoot loadRoot(uint cell) { return HairRoot(uintBitsToFloat(source[cell]), source[cell + 1u], source[cell + 2u]); }
 
-// 뿌리 r 의 가닥에서 k 번째 점: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음.
-vec3 blendGuides(HairRoot r, uint k) {
+// 뿌리 r 의 가닥에서 k 번째 점: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음. rest 면 정지 자세.
+// 묶인 가닥은 기준 가닥이 모두 같은 번째 마디에서 만나므로, 뿌리가 벗어난 만큼을 그 마디까지 줄여 묶음에 모입니다. 0 까지 줄이면 기준 가닥
+// 사이가 비므로 묶음의 굵기에 맞는 만큼(TIED)은 남기고, 묶음을 나와 끝으로 가며 조금 풉니다.
+vec3 blendGuides(HairRoot r, uint k, bool rest) {
     uint index[6] = uint[6](r.guides.x & 0xFFFFu, r.guides.x >> 16u, r.guides.y & 0xFFFFu, r.guides.y >> 16u, r.guides.z & 0xFFFFu, r.guides.z >> 16u);
     uint weight[6] = uint[6](r.guides.w & 0xFFFFu, r.guides.w >> 16u, r.rest.x & 0xFFFFu, r.rest.x >> 16u, r.rest.y & 0xFFFFu, r.rest.y >> 16u);
-    vec3 sum = vec3(0.0);
+    uint tied = r.rest.w >> 24u;
+    const float TIED = 0.22;
+    float loose = 1.0;
+    if (tied > 0u) { loose = k < tied ? mix(1.0, TIED, float(k) / float(tied)) : TIED + 0.35 * float(k - tied) / float(SEGMENTS - tied); }
+    vec3 sum = vec3(0.0), base = vec3(0.0);
     float total = 0.0;
     for (int i = 0; i < 6; ++i) {
         float w = float(weight[i]);
-        sum += w * (result[simPointCell(pc.counts, index[i], k)].xyz - result[simPointCell(pc.counts, index[i], 0u)].xyz);
+        uint at = guideCell(pc.counts, index[i], 0u);
+        sum += w * (rest ? uintBitsToFloat(source[at + k].xyz) : result[simPointCell(pc.counts, index[i], k)].xyz);
+        base += w * uintBitsToFloat(source[at].xyz);
         total += w;
     }
-    return r.root.xyz + sum / max(total, 1.0);
-}
-
-// 같은 섞기를 정지 자세로: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음.
-vec3 blendRest(HairRoot r, uint k) {
-    uint index[6] = uint[6](r.guides.x & 0xFFFFu, r.guides.x >> 16u, r.guides.y & 0xFFFFu, r.guides.y >> 16u, r.guides.z & 0xFFFFu, r.guides.z >> 16u);
-    uint weight[6] = uint[6](r.guides.w & 0xFFFFu, r.guides.w >> 16u, r.rest.x & 0xFFFFu, r.rest.x >> 16u, r.rest.y & 0xFFFFu, r.rest.y >> 16u);
-    vec3 sum = vec3(0.0);
-    float total = 0.0;
-    for (int i = 0; i < 6; ++i) {
-        float w = float(weight[i]);
-        sum += w * (uintBitsToFloat(source[guideCell(pc.counts, index[i], k)].xyz) - uintBitsToFloat(source[guideCell(pc.counts, index[i], 0u)].xyz));
-        total += w;
-    }
-    return r.root.xyz + sum / max(total, 1.0);
+    total = max(total, 1.0);
+    return sum / total + (r.root.xyz - base / total) * loose;
 }

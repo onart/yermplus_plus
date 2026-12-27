@@ -48,6 +48,11 @@ namespace yr::hb {
         constexpr float START_YAW = 0.5f, START_PITCH = 0.1f, START_DIST = 6.0f;
         constexpr float START_TARGET_Y = -0.45f;
 
+        /// 머리 모양의 묶음 꼴(판과 --style).
+        enum class HairStyle : uint32_t { DOWN, PONY, LOW, HALF_UP, TWIN };
+        const char* const STYLE_NAMES[] = { "down", "pony", "low", "halfup", "twin" };
+        constexpr uint32_t STYLE_COUNT = 5;
+
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
         const char* const MOTION_NAMES[] = { "still", "turn", "nod", "tilt", "walk", "jump" };
@@ -63,6 +68,7 @@ namespace yr::hb {
             float yaw = START_YAW, pitch = START_PITCH, dist = START_DIST;
             String shot;
             uint32_t motion = 0;
+            uint32_t style = 0;
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
@@ -80,6 +86,7 @@ namespace yr::hb {
             HairMotion motion;
             float motionSize = 1.0f, motionSpeed = 1.0f;
             float windSpeed = 0.0f, windYaw = 90.0f, gravity = 60.0f;
+            float tieUp = 0.0f, tieBack = 0.0f, tieRadius = 1.0f, tieSpread = HairTie().spread;
             float strandDensity = float(HairScatterOptions().strandDensity);
             float clumpDensity = float(HairScatterOptions().clumpDensity);
             float seed = float(HairScatterOptions().seed);
@@ -122,6 +129,11 @@ namespace yr::hb {
             { "lift", "머리 모양/뿌리 섬", 0.0f, 3.0f, 0.0f, &gSettings.grow.lift, Redo::GROW },
             { "volume", "머리 모양/부피", 0.0f, 0.5f, 0.0f, &gSettings.grow.volume, Redo::GROW },
 
+            { "tieUp", "묶음/자리 위로", -1.5f, 1.5f, 0.0f, &gSettings.tieUp, Redo::GROW },
+            { "tieBack", "묶음/자리 멀리", -0.5f, 1.5f, 0.0f, &gSettings.tieBack, Redo::GROW },
+            { "tieRadius", "묶음/굵기 배율", 0.3f, 3.0f, 0.0f, &gSettings.tieRadius, Redo::GROW },
+            { "tieSpread", "묶음/꼬리 퍼짐", 0.0f, 2.0f, 0.0f, &gSettings.tieSpread, Redo::GROW },
+
             { "motionSize", "머리 움직임/크기", 0.0f, 3.0f, 0.0f, &gSettings.motionSize, Redo::NONE },
             { "motionSpeed", "머리 움직임/빠르기", 0.1f, 4.0f, 0.0f, &gSettings.motionSpeed, Redo::NONE },
             { "wind", "바람/빠르기", 0.0f, 80.0f, 0.0f, &gSettings.windSpeed, Redo::NONE },
@@ -143,6 +155,8 @@ namespace yr::hb {
         const char* const P_VIEW = "보기/보기";
         const char* const P_HEAD = "보기/머리 바탕";
         const char* const P_STRANDS = "보기/가닥";
+        const char* const P_BANDS = "보기/머리끈";
+        const char* const P_STYLE = "묶음/꼴";
         const char* const P_RESET = "보기/처음 보기";
         const char* const P_SIM = "시뮬/움직임";
         const char* const P_SIM_RESET = "시뮬/정지 자세로";
@@ -198,6 +212,7 @@ namespace yr::hb {
             Drag drag = Drag::NONE;
             vec2 lastCursor;
 
+            HairStyle style = HairStyle::DOWN;
             HeadMotion headMotion = HeadMotion::STILL;
             float moved = 0.0f;                     // 지금까지 보낸 시간(초)
             float motionPhase = 0.0f;               // 움직임의 때(바퀴)
@@ -295,6 +310,9 @@ namespace yr::hb {
                 gSettings.view.mode = HairViewMode(DebugParam::get<HairViewMode, UiDropdown>(P_VIEW, HairViewMode(gArgs.view), 1));
                 gSettings.view.drawHead = DebugParam::get<bool, UiCheck>(P_HEAD, true, 2);
                 gSettings.view.drawStrands = DebugParam::get<bool, UiCheck>(P_STRANDS, true, 3);
+                gSettings.view.drawBands = DebugParam::get<bool, UiCheck>(P_BANDS, true, 4);
+                const HairStyle nextStyle = DebugParam::get<HairStyle, UiDropdown>(P_STYLE, HairStyle(gArgs.style), 8);
+                if (nextStyle != style) { style = nextStyle; redo = Redo::GROW; }
                 const bool wasSimulating = simulate;
                 simulate = DebugParam::get<bool, UiCheck>(P_SIM, true, 5);
                 if (hair && (DebugParam::popTrigger(P_SIM_RESET, 6) || wasSimulating != simulate)) { hair->resetMotion(); }
@@ -308,6 +326,53 @@ namespace yr::hb {
                 }
             }
 
+            /// 고른 꼴의 묶음들을 머리 모양에.
+            void setTies() {
+                groom.ties.clear();
+                HairTie t;
+                const vec4 notFront(0.0f, 0.0f, -1.0f, -0.62f);   // 앞머리는 안 묶음
+                switch (style) {
+                case HairStyle::DOWN: return;
+                case HairStyle::PONY:
+                    t.region[0] = notFront;
+                    t.position = vec3(0.0f, 0.55f, -1.12f);
+                    t.axis = vec3(0.0f, 0.35f, -1.0f);
+                    t.radius = 0.17f;
+                    break;
+                case HairStyle::LOW:
+                    t.region[0] = notFront;
+                    t.position = vec3(0.0f, -1.15f, -0.95f);
+                    t.axis = vec3(0.0f, -1.0f, -0.15f);
+                    t.radius = 0.17f;
+                    break;
+                case HairStyle::HALF_UP:
+                    t.region[0] = notFront;
+                    t.region[1] = vec4(0.0f, 1.0f, 0.0f, 0.38f);
+                    t.position = vec3(0.0f, 0.35f, -1.15f);
+                    t.axis = vec3(0.0f, -0.5f, -1.0f);
+                    t.radius = 0.12f;
+                    break;
+                case HairStyle::TWIN:
+                    t.region[0] = notFront;
+                    t.region[1] = vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                    t.position = vec3(0.98f, 0.35f, -0.45f);
+                    t.axis = vec3(1.0f, 0.2f, -0.25f);
+                    t.radius = 0.14f;
+                    break;
+                default: YR_DEBUG_ALERT("hairboard: 모르는 꼴", unsigned(style)); return;
+                }
+                t.position = t.position + vec3(0.0f, gSettings.tieUp, 0.0f) + t.axis.normal() * gSettings.tieBack;
+                t.radius *= gSettings.tieRadius;
+                t.spread = gSettings.tieSpread;
+                groom.ties.pushBack(t);
+                if (style == HairStyle::TWIN) {
+                    t.region[1] = vec4(-1.0f, 0.0f, 0.0f, -1e-6f);
+                    t.position.x = -t.position.x;
+                    t.axis.x = -t.axis.x;
+                    groom.ties.pushBack(t);
+                }
+            }
+
             void refresh() {
                 if (!hair) { return; }
                 if (redo != Redo::NONE) {
@@ -316,6 +381,7 @@ namespace yr::hb {
                     so.strandDensity = uint32_t(gSettings.strandDensity + 0.5f);
                     so.clumpDensity = uint32_t(gSettings.clumpDensity + 0.5f);
                     so.seed = uint64_t(gSettings.seed + 0.5f);
+                    setTies();
                     const bool ok = (redo != Redo::GROW || groom.grow(gSettings.grow)) && groom.scatter(so) && hair->setGroom(groom);
                     redo = Redo::NONE;
                     if (!ok) { fail("groom"); return; }
@@ -560,6 +626,11 @@ namespace yr::hb {
                 a.motion = 0;
                 while (a.motion < MOTION_COUNT && std::strcmp(v, MOTION_NAMES[a.motion]) != 0) { ++a.motion; }
                 if (a.motion == MOTION_COUNT) { a.motion = 0; a.error = String("bad --motion ") + v; }
+            }
+            else if (s == "--style") {
+                a.style = 0;
+                while (a.style < STYLE_COUNT && std::strcmp(v, STYLE_NAMES[a.style]) != 0) { ++a.style; }
+                if (a.style == STYLE_COUNT) { a.style = 0; a.error = String("bad --style ") + v; }
             }
             else if (s == "--at") {
                 a.at = std::strtof(v, &end);

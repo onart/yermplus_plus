@@ -9,13 +9,13 @@
 //   present->setPredecessor(0, &hair);
 //   매 프레임   hair.setHeadPose(position, rotation);  hair.advance(seconds);    // 머리를 옮기고 시간을 보냄. 안 부르면 정지 자세
 //              hair.setShape(shape);  hair.setView(view);      // 바뀐 것만 다시 계산. setView 는 setHeadPose 뒤에
-//   record 안   hair.draw(pass);                                // 머리 바탕 + 가닥
+//   record 안   hair.draw(pass);                                // 머리 바탕 + 가닥 + 머리끈
 //
 // 컴퓨트: 기준 가닥을 섞어 가닥 점을 만들고, 다발 한가운데로 모으고, 다발 마디마다 촘촘한 정도를 잽니다. 그리기는 그 버퍼를 바로 읽습니다
 // (정점 버퍼·CPU 왕복 없음). 모양이 그대로고 시간을 보내지 않으면 컴퓨트는 아무것도 하지 않습니다.
 //
 // 시뮬: 움직이는 것은 기준 가닥뿐이고(백 개쯤) 가닥은 그것을 섞어 따라갑니다. 상태는 머리 좌표에 있고 머리가 움직인 만큼 거꾸로 옮겨 관성을
-// 줍니다 — 뿌리는 늘 두피에 붙습니다. 식은 hair_sim.comp. 길이 단위가 머리 반지름(10 cm 쯤)이라 실제 중력은 98 쯤입니다.
+// 줍니다 — 뿌리는 늘 두피에 붙습니다. 묶음은 기준 가닥의 마디들을 잇고 그 자리는 마디들에서 나옵니다. 식은 hair_sim.comp·hair_tie.comp. 길이 단위가 머리 반지름(10 cm 쯤)이라 실제 중력은 98 쯤입니다.
 // 한 단계는 1/120 초, 한 프레임에 여덟 단계까지(그보다 긴 시간은 버림 — 느린 프레임에서 터지지 않게).
 //
 // 합침(정책): 다발 마디에서 가닥 폭의 합이 다발 폭의 mergeLow 배보다 작으면 가닥으로, mergeHigh 배보다 크면 한 덩어리로 그립니다(사이는 이어짐).
@@ -111,6 +111,7 @@ namespace yr {
 
         vec3 hairColor = vec3(0.47f, 0.26f, 0.15f);
         vec3 skinColor = vec3(0.90f, 0.74f, 0.65f);
+        vec3 bandColor = vec3(0.20f, 0.30f, 0.55f);
         /// 다발끼리·가닥끼리의 밝기 차.
         float clumpTone = 0.25f;
         float strandTone = 0.30f;
@@ -123,6 +124,8 @@ namespace yr {
         HairViewMode mode = HairViewMode::SHADED;
         bool drawHead = true;
         bool drawStrands = true;
+        /// 묶음마다 머리끈.
+        bool drawBands = true;
     };
 
     class HairStrandRenderer final : public ComputeGraph, ComputeRecorder {
@@ -157,7 +160,7 @@ namespace yr {
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인 둘.
         struct Pipelines {
             TargetLayout layout;
-            Pipeline head, strand;
+            Pipeline head, strand, band;
         };
 
     private:
@@ -165,21 +168,21 @@ namespace yr {
 
         /// 셰이더 hair_view.glsl 의 View 와 같은 배치.
         struct ViewData {
-            float v[12][4];
+            float v[13][4];
         };
 
-        ShaderModule simShader;
-        ComputePipeline simPipeline;
+        ShaderModule simShader, tieShader;
+        ComputePipeline simPipeline, tiePipeline;
         ShaderModule centerShader, strandShader, clumpShader;
         ComputePipeline centerPipeline, strandPipeline, clumpPipeline;
-        ShaderModule strandVertex, strandFragment, headVertex, headFragment;
+        ShaderModule strandVertex, strandFragment, headVertex, headFragment, bandVertex, bandFragment;
         Array<Pipelines> pipelines;
         UniformBuffer viewBuffer;
         ShaderResourceSet viewSet;
 
         ShaderResourceSet sourceSet, resultSet;            // 컴퓨트가 쓰는 세트. 버퍼는 세트가 쥠
         ShaderResourceSet drawSourceSet, drawResultSet;    // 같은 버퍼를 그리기가 읽는 세트
-        uint32_t strands = 0, clumps = 0, guides = 0;
+        uint32_t strands = 0, clumps = 0, guides = 0, ties = 0;
         vec3 headRadii;
         float hairline[8] = {};
 
@@ -193,7 +196,7 @@ namespace yr {
         HairShape shape;
         bool dirty = false;          // 머리 모양·모양·기준 가닥이 바뀌어 컴퓨트를 다시 돌려야 함
         bool computed = false;       // 지금 버퍼에 결과가 있음
-        bool drawHead = true, drawStrands = true;
+        bool drawHead = true, drawStrands = true, drawBands = true;
     };
 }
 

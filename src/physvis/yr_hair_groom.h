@@ -8,6 +8,10 @@
 //   scatter   가닥·다발의 뿌리를 뿌리고, 뿌리마다 가까운 기준 가닥 여섯과 무게, 가닥마다 다발을 정합니다. 기준 가닥 뒤에 부릅니다.
 //             가닥은 다발 차례로 늘어놓아 다발 하나의 가닥이 이어진 구간입니다(first·count).
 //
+// 묶음(HairTie): 가닥은 묶여도 뿌리에서 끝까지 한 줄이고 길이도 그대로입니다. 묶음은 그 줄에 이미 있는 마디(TIE_NODE 번째)들을 서로 잇는 것이고, 뒤에
+// 마디가 새로 붙지 않습니다. 자리는 머리 타원체와 상관없는 머리 좌표의 점이며, 정지 자세를 기를 때만 쓰입니다 — 시뮬에서는 이어진 마디들이
+// 움직인 결과가 묶음의 자리입니다(hair_tie.comp).
+//
 // 좌표: 머리 중심이 원점, y 위, +z 얼굴 앞. 방향(단위 구)에 headRadii 를 곱하면 머리 타원체 위 점입니다. 길이 단위는 머리 반지름쯤이 1.
 // 층: 가닥은 뿌리에서 멀리 온 만큼 머리에서 뜹니다(volume). 위에서 온 가닥이 늘 아래에서 난 가닥 위에 놓이므로 다발의 뿌리가 비늘처럼
 // 드러나지 않습니다.
@@ -20,12 +24,28 @@
 
 namespace yr {
 
-    /// 기준 가닥 하나: 뿌리에서 끝까지 같은 간격의 점.
+    /// 묶음 하나: 어느 뿌리의 머리를 어디에 모으는가(정지 자세).
+    struct HairTie {
+        /// 묶는 뿌리: 방향(단위 구)이 두 반공간에 모두 드는 것 — dot(방향, xyz) > w. 여러 묶음에 들면 앞의 것.
+        vec4 region[2] = { vec4(0.0f, 0.0f, 0.0f, -1.0f), vec4(0.0f, 0.0f, 0.0f, -1.0f) };
+        /// 모이는 자리(머리 좌표).
+        vec3 position = vec3(0.0f, 0.4f, -1.2f);
+        /// 묶음을 지나는 머리의 방향(뒤쪽 끝으로, 0 이 아니면 됨).
+        vec3 axis = vec3(0.0f, 0.0f, -1.0f);
+        /// 묶인 머리의 굵기(반지름).
+        float radius = 0.10f;
+        /// 묶음을 나온 머리가 사방으로 퍼지는 정도(0 = 나란히).
+        float spread = 0.6f;
+    };
+
+    /// 기준 가닥 하나: 뿌리에서 끝까지의 점. 간격은 고르되, 묶이면 묶음 앞과 뒤가 저마다 고름.
     struct HairGuide {
         static constexpr uint32_t SEGMENTS = 40;
         /// 뿌리의 방향(단위 구).
         vec3 direction;
         float length = 0.0f;
+        /// 묶음 번호 + 1(0 = 안 묶임).
+        uint32_t tie = 0;
         vec3 points[SEGMENTS + 1];
         /// 점마다 들어가지 못하는 타원체의 비율(머리 타원체 = 1) — 멀리 온 점일수록 큼. 시뮬도 이 층을 지킴.
         float shell[SEGMENTS + 1] = {};
@@ -44,7 +64,11 @@ namespace yr {
         /// 가닥: 다발 번호. 다발: 첫 가닥 번호.
         uint32_t first = 0;
         /// 가닥: 0. 다발: 가닥 수.
-        uint32_t count = 0;
+        uint32_t count : 24;
+        /// 묶인 마디(0 = 안 묶임).
+        uint32_t tieNode : 8;
+
+        HairRoot() : count(0), tieNode(0) {}
     };
     static_assert(sizeof(HairRoot) == 48);
 
@@ -75,6 +99,9 @@ namespace yr {
         static constexpr uint32_t HAIRLINE_KNOTS = 8;
         /// 배열 번호가 16 비트라서의 상한.
         static constexpr uint32_t MAX_GUIDES = 65535;
+        static constexpr uint32_t MAX_TIES = 8;
+        /// 묶음이 잇는 마디. 섞는 기준 가닥들이 같은 번째에서 만나야 하므로 모두 같음.
+        static constexpr uint32_t TIE_NODE = 16;
 
         /// 머리 타원체 반지름.
         vec3 headRadii = vec3(0.88f, 1.05f, 1.0f);
@@ -84,7 +111,12 @@ namespace yr {
         /// 방향의 y 가 두피 끝보다 얼마나 위인가(양수면 두피).
         float scalpHeight(const vec3& direction) const;
 
-        /// 기준 가닥을 새로 기릅니다(뿌린 가닥·다발은 비움). 두피에 심긴 것이 없거나 옵션이 틀리면 알리고 false, 앞 내용은 그대로.
+        /// 묶음들. grow 전에 채웁니다.
+        Array<HairTie> ties;
+        /// 방향 d 의 뿌리가 드는 묶음 번호 + 1(0 = 없음).
+        uint32_t tieOf(const vec3& direction) const;
+
+        /// 묶인 가닥은 묶음에 닿고 조금 남을 만큼은 길어집니다(짧은 머리는 묶이지 않으므로). 기준 가닥을 새로 기릅니다(뿌린 가닥·다발은 비움). 두피에 심긴 것이 없거나 옵션이 틀리면 알리고 false, 앞 내용은 그대로.
         bool grow(const HairGrowOptions& options);
         /// 가닥·다발을 새로 뿌립니다. 기준 가닥이 없거나 두피에 든 가닥·다발이 없으면 알리고 false, 앞 내용은 그대로.
         bool scatter(const HairScatterOptions& options);

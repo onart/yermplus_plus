@@ -4,11 +4,14 @@
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "physvis/hair_sim_comp_yrsh.h"
+#include "physvis/hair_tie_comp_yrsh.h"
 #include "physvis/hair_center_comp_yrsh.h"
 #include "physvis/hair_strand_comp_yrsh.h"
 #include "physvis/hair_clump_comp_yrsh.h"
 #include "physvis/hair_strand_vert_yrsh.h"
 #include "physvis/hair_strand_frag_yrsh.h"
+#include "physvis/hair_band_vert_yrsh.h"
+#include "physvis/hair_band_frag_yrsh.h"
 #include "physvis/hair_head_vert_yrsh.h"
 #include "physvis/hair_head_frag_yrsh.h"
 
@@ -21,6 +24,8 @@ namespace yr {
         constexpr uint32_t POINTS = HairGuide::SEGMENTS + 1;
         /// hair_head.vert 의 경도 64 × 위도 32.
         constexpr uint32_t HEAD_VERTICES = 64 * 32 * 6;
+        /// hair_band.vert 의 둘레 32 × 단면 8.
+        constexpr uint32_t BAND_VERTICES = 32 * 8 * 6;
         /// 한 축에 낼 수 있는 작업 묶음(hair_strand.comp 가 y 로 넘긴 것을 이 수로 되돌림).
         constexpr uint32_t GROUPS_X = 32768;
         constexpr float SIM_STEP = 1.0f / 120.0f;
@@ -35,6 +40,8 @@ namespace yr {
             uint32_t counts[4];
         };
         static_assert(sizeof(SimPush) == 128);
+        static_assert(HairGroom::MAX_TIES <= 8, "hair_tie.comp 의 묶음 크기");
+        static_assert(HairGroom::TIE_NODE > 1 && HairGroom::TIE_NODE < HairGuide::SEGMENTS, "hair_sim.comp");
         static_assert(HairGroom::HAIRLINE_KNOTS == 8, "hair_head.frag");
         static_assert(POINTS <= 64, "hair_strand.comp 의 묶음 크기");
     }
@@ -51,6 +58,7 @@ namespace yr {
     bool HairStrandRenderer::create() {
         if (!supported()) { YR_DEBUG_ALERT("HairStrandRenderer::create: 컴퓨트나 저장 버퍼가 없는 백엔드"); return false; }
         ShaderModule sim = Graphics::createShaderModule({ hair_sim_comp_yrsh, hair_sim_comp_yrsh_size });
+        ShaderModule tie = Graphics::createShaderModule({ hair_tie_comp_yrsh, hair_tie_comp_yrsh_size });
         ShaderModule center = Graphics::createShaderModule({ hair_center_comp_yrsh, hair_center_comp_yrsh_size });
         ShaderModule strand = Graphics::createShaderModule({ hair_strand_comp_yrsh, hair_strand_comp_yrsh_size });
         ShaderModule clump = Graphics::createShaderModule({ hair_clump_comp_yrsh, hair_clump_comp_yrsh_size });
@@ -58,13 +66,17 @@ namespace yr {
         ShaderModule sf = Graphics::createShaderModule({ hair_strand_frag_yrsh, hair_strand_frag_yrsh_size });
         ShaderModule hv = Graphics::createShaderModule({ hair_head_vert_yrsh, hair_head_vert_yrsh_size });
         ShaderModule hf = Graphics::createShaderModule({ hair_head_frag_yrsh, hair_head_frag_yrsh_size });
-        if (!sim || !center || !strand || !clump || !sv || !sf || !hv || !hf) {
+        ShaderModule bv = Graphics::createShaderModule({ hair_band_vert_yrsh, hair_band_vert_yrsh_size });
+        ShaderModule bf = Graphics::createShaderModule({ hair_band_frag_yrsh, hair_band_frag_yrsh_size });
+        if (!sim || !tie || !bv || !bf || !center || !strand || !clump || !sv || !sf || !hv || !hf) {
             YR_DEBUG_ALERT("HairStrandRenderer::create: 셰이더", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
         }
         ComputePipelineCreationOptions co;
         co.computeShader = &sim;
         ComputePipeline simPipe = Graphics::createComputePipeline(co);
+        co.computeShader = &tie;
+        ComputePipeline tiePipe = Graphics::createComputePipeline(co);
         co.computeShader = &center;
         ComputePipeline centerPipe = Graphics::createComputePipeline(co);
         co.computeShader = &strand;
@@ -74,7 +86,7 @@ namespace yr {
         UniformBufferCreationOptions uo;
         uo.size = sizeof(ViewData);
         UniformBuffer uniforms = Graphics::createUniformBuffer(uo);
-        if (!simPipe || !centerPipe || !strandPipe || !clumpPipe || !uniforms) {
+        if (!simPipe || !tiePipe || !centerPipe || !strandPipe || !clumpPipe || !uniforms) {
             YR_DEBUG_ALERT("HairStrandRenderer::create: 파이프라인·보기 버퍼", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
         }
@@ -88,6 +100,10 @@ namespace yr {
         if (!set) { YR_DEBUG_ALERT("HairStrandRenderer::create: 보기 세트", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
         simShader = std::move(sim);
         simPipeline = std::move(simPipe);
+        tieShader = std::move(tie);
+        tiePipeline = std::move(tiePipe);
+        bandVertex = std::move(bv);
+        bandFragment = std::move(bf);
         centerShader = std::move(center);
         strandShader = std::move(strand);
         clumpShader = std::move(clump);
@@ -110,21 +126,31 @@ namespace yr {
         const uint32_t guideCount = uint32_t(groom.guides().size()), strandCount = uint32_t(groom.strands().size()), clumpCount = uint32_t(groom.clumps().size());
         if (!guideCount || !strandCount || !clumpCount) { YR_DEBUG_ALERT("HairStrandRenderer::setGroom: 뿌리지 않은 머리 모양", guideCount, strandCount, clumpCount); return false; }
 
+        const uint32_t tieCount = uint32_t(groom.ties.size());
+        if (tieCount > HairGroom::MAX_TIES) { YR_DEBUG_ALERT("HairStrandRenderer::setGroom: 묶음 수", tieCount); return false; }
+
         // 원본·결과 버퍼의 배치는 hair_data.glsl.
         const size_t clumpBytes = size_t(clumpCount) * sizeof(HairRoot), strandBytes = size_t(strandCount) * sizeof(HairRoot);
         Array<vec4> packed;
-        packed.resize((clumpBytes + strandBytes) / sizeof(vec4) + size_t(guideCount) * POINTS);
+        packed.resize((clumpBytes + strandBytes) / sizeof(vec4) + size_t(guideCount) * POINTS + size_t(tieCount) * 2);
         std::memcpy(packed.data(), groom.clumps().data(), clumpBytes);
         std::memcpy(packed.data() + clumpBytes / sizeof(vec4), groom.strands().data(), strandBytes);
         vec4* guidePoint = packed.data() + (clumpBytes + strandBytes) / sizeof(vec4);
         for (const HairGuide& g : groom.guides()) {
+            // 기르고 나서 묶음을 줄인 머리 모양이면 없는 묶음은 풀림.
+            const uint32_t link = g.tie && g.tie <= tieCount ? g.tie << 8 | HairGroom::TIE_NODE : 0;
             for (uint32_t k = 0; k < POINTS; ++k) { *guidePoint++ = vec4(g.points[k], g.shell[k]); }
+            std::memcpy(&guidePoint[-int(POINTS)].w, &link, sizeof(link));
+        }
+        for (const HairTie& t : groom.ties) {
+            *guidePoint++ = vec4(t.position, 0.0f);
+            *guidePoint++ = vec4(t.axis.normal(), t.radius);
         }
         StorageBufferCreationOptions bo;
         bo.size = uint32_t(packed.size() * sizeof(vec4));
         bo.initialData = packed.data();
         StorageBuffer source = Graphics::createStorageBuffer(bo);
-        bo.size = (clumpCount + strandCount + guideCount) * POINTS * 32;
+        bo.size = (clumpCount + strandCount + guideCount) * POINTS * 32 + tieCount * 16;
         bo.initialData = nullptr;
         bo.writable = true;
         StorageBuffer result = Graphics::createStorageBuffer(bo);
@@ -156,6 +182,7 @@ namespace yr {
         strands = strandCount;
         clumps = clumpCount;
         guides = guideCount;
+        ties = tieCount;
         headRadii = groom.headRadii;
         for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { hairline[i] = groom.hairline[i]; }
         computed = false;
@@ -191,6 +218,7 @@ namespace yr {
         if (!viewBuffer) { YR_DEBUG_ALERT("HairStrandRenderer::setView: create 전"); return; }
         drawHead = v.drawHead;
         drawStrands = v.drawStrands;
+        drawBands = v.drawBands;
         // 헤어는 머리 좌표에 있으므로 보기를 머리 좌표로 옮겨 넘깁니다(그림은 같음).
         const quat toHead = headRotation.conjugate();
         const vec3 eye = toHead.rotate(v.eye - headPosition), forward = toHead.rotate(v.forward), right = toHead.rotate(v.right), up = toHead.rotate(v.up);
@@ -207,6 +235,7 @@ namespace yr {
             { v.hairColor.x, v.hairColor.y, v.hairColor.z, v.clumpTone },
             { v.skinColor.x, v.skinColor.y, v.skinColor.z, v.strandTone },
             { v.gloss, v.glossPower, v.clumpRound, float(uint32_t(v.mode)) },
+            { v.bandColor.x, v.bandColor.y, v.bandColor.z, 0.0f },
             { v.rootOrder, 0.0f, 0.0f, 0.0f },
         } };
         if (!viewBuffer.update(&d)) { YR_DEBUG_ALERT("HairStrandRenderer::setView: 올리기"); }
@@ -234,12 +263,20 @@ namespace yr {
             sim.head = vec4(headRadii, 0.0f);
             sim.hold = vec4(motion.hold, motion.gust, motion.bend, motion.follow);
             sim.counts[0] = clumps; sim.counts[1] = strands; sim.counts[2] = guides; sim.counts[3] = 0;
+            const uint32_t tieCounts[4] = { clumps, strands, guides, ties };
             pass.bindPipeline(simPipeline);
             if (resetPending) {
                 resetPending = false;
                 pass.push(&sim, sizeof(sim));   // 단계 시간 0 = 정지 자세로
                 pass.dispatch((guides + 15) / 16);
                 pass.memoryBarrier();
+                if (ties) {
+                    pass.bindPipeline(tiePipeline);
+                    pass.push(tieCounts, sizeof(tieCounts));
+                    pass.dispatch(1);
+                    pass.memoryBarrier();
+                    pass.bindPipeline(simPipeline);
+                }
                 simPosition = headPosition;
                 simRotation = headRotation;
             }
@@ -268,6 +305,19 @@ namespace yr {
                     pass.push(&sim, sizeof(sim));
                     pass.dispatch((guides + 15) / 16);
                     pass.memoryBarrier();
+                    if (ties) {
+                        // 이어진 마디들이 저마다 움직인 가운데가 묶음의 자리, 그리로 모으고 뒤쪽을 이어서.
+                        pass.bindPipeline(tiePipeline);
+                        pass.push(tieCounts, sizeof(tieCounts));
+                        pass.dispatch(1);
+                        pass.memoryBarrier();
+                        pass.bindPipeline(simPipeline);
+                        sim.counts[3] = 1;
+                        pass.push(&sim, sizeof(sim));
+                        pass.dispatch((guides + 15) / 16);
+                        pass.memoryBarrier();
+                        sim.counts[3] = 0;
+                    }
                     fromPosition = position;
                     fromRotation = rotation;
                 }
@@ -306,11 +356,14 @@ namespace yr {
             po.vertexShader = &headVertex;
             po.fragmentShader = &headFragment;
             made.head = Graphics::createPipeline(po);
+            po.vertexShader = &bandVertex;
+            po.fragmentShader = &bandFragment;
+            made.band = Graphics::createPipeline(po);
             po.vertexShader = &strandVertex;
             po.fragmentShader = &strandFragment;
             po.alphaToCoverage = layout.samples > 1;
             made.strand = Graphics::createPipeline(po);
-            if (!made.head || !made.strand) { YR_DEBUG_ALERT("HairStrandRenderer::draw: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+            if (!made.head || !made.band || !made.strand) { YR_DEBUG_ALERT("HairStrandRenderer::draw: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             pipelines.pushBack(std::move(made));   // 실패해도 넣어 매 프레임 다시 만들지 않음
         }
         const Pipelines& pipe = pipelines[at];
@@ -320,7 +373,7 @@ namespace yr {
         const struct {
             float target[4];
             uint32_t counts[4];
-        } push = { { flipped ? -1.0f : 1.0f, srgb ? 1.0f : 0.0f, float(pass.height()), layout.samples > 1 ? 1.0f : 0.0f }, { clumps, strands, 0, 0 } };
+        } push = { { flipped ? -1.0f : 1.0f, srgb ? 1.0f : 0.0f, float(pass.height()), layout.samples > 1 ? 1.0f : 0.0f }, { clumps, strands, guides, 0 } };
         DrawItem item;
         item.sets[1] = &viewSet;
         item.push = &push;
@@ -337,6 +390,12 @@ namespace yr {
             item.count = HairGuide::SEGMENTS * 6;
             item.instanceCount = strands;
             pass.record(item);
+            if (ties && drawBands && pipe.band) {
+                item.pipeline = &pipe.band;
+                item.count = BAND_VERTICES;
+                item.instanceCount = ties;
+                pass.record(item);
+            }
         }
     }
 }

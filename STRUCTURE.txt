@@ -818,13 +818,13 @@ node SKINNING
   test  gpu/skin gpu/skin_rt gpu/devicescene
   work  AN
 node HAIR_GROOM
-  what  머리 모양(spec-33 H1): 두피에 심은 기준 가닥(HairGuide, 기본 모양 기르기)과 뿌린 가닥·다발의 뿌리(HairRoot — 가까운 기준 가닥 여섯의 무게, 다발 차례)
+  what  머리 모양(spec-33 H1·H3): 두피에 심은 기준 가닥(HairGuide, 기본 모양 기르기)과 뿌린 가닥·다발의 뿌리(HairRoot — 가까운 기준 가닥 여섯의 무게, 다발 차례), 묶음(HairTie — 기준 가닥의 이미 있는 마디들을 이음)
   needs CONTAINERS MATH RANDOM LOG
   file  src/physvis/yr_hair_groom.h src/physvis/yr_hair_groom.cpp
   test  # 없음(빈틈) — H1 은 헤어 보드 눈 확인
   work  PV
 node HAIR_STRAND_RENDERER
-  what  헤어 가닥 시뮬·그리기(spec-33 H1·H2): 컴퓨트로 기준 가닥을 움직이고(FTL·DFTL, 머리 좌표 상태, 바람) 섞고 다발로 모아 촘촘함을 재고, 띠로 그림 — 촘촘한 다발은 한 덩어리로(합침), 겹친 가닥의 앞뒤는 뿌리 고도 깊이 보정
+  what  헤어 가닥 시뮬·그리기(spec-33 H1~H3): 컴퓨트로 기준 가닥을 움직이고(FTL·DFTL, 머리 좌표 상태, 바람, 묶음 자리는 이어진 마디들에서) 섞고 다발로 모아 촘촘함을 재고, 띠로 그림 — 촘촘한 다발은 한 덩어리로(합침), 겹친 가닥의 앞뒤는 뿌리 고도 깊이 보정
   needs HAIR_GROOM COMPUTE GFX LOG CONTAINERS MATH
   file  src/physvis/yr_hair_strand_renderer.h src/physvis/yr_hair_strand_renderer.cpp src/shaders/physvis/hair_*
   test  # 없음(빈틈) — H1·H2 는 헤어 보드 눈 확인
@@ -1517,7 +1517,7 @@ node ROOM3D_APP
   work  PJ
 
 node HAIRBOARD_APP
-  what  헤어 보드(spec-33 H1·H2 — samples/hairboard): 헤어를 돌려 보며 뭉침·합침·가닥·머리 모양·시뮬·바람·머리 움직임을 조절 판(Debug Parameter)으로 바꿈. --shot 으로 PNG(--clip 이면 이어서 여러 장). PC·웹
+  what  헤어 보드(spec-33 H1~H3 — samples/hairboard): 헤어를 돌려 보며 뭉침·합침·가닥·머리 모양·묶음·시뮬·바람·머리 움직임을 조절 판(Debug Parameter)으로 바꿈. --shot 으로 PNG(--clip 이면 이어서 여러 장). PC·웹
   needs APP CONTEXT WINDOW GFX UPDATE HAIR_GROOM HAIR_STRAND_RENDERER DEBUG_PARAM UI_DEBUG_PARAM ASSET_MANAGER FONT_ASSET FILE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC STB
   file  samples/hairboard/*.h samples/hairboard/*.cpp samples/hairboard/ui/*
   work  PV
