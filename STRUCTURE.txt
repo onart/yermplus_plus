@@ -818,7 +818,7 @@ node SKINNING
   test  gpu/skin gpu/skin_rt gpu/devicescene
   work  AN
 node HAIR_GROOM
-  what  머리 모양(spec-33 H1·H3): 두피에 심은 기준 가닥(HairGuide, 기본 모양 기르기)과 뿌린 가닥·다발의 뿌리(HairRoot — 가까운 기준 가닥 여섯의 무게, 다발 차례), 묶음(HairTie — 기준 가닥의 이미 있는 마디들을 이음)
+  what  머리 모양(spec-33 H1·H3): 두피에 심은 기준 가닥(HairGuide, 기본 모양 기르기)과 뿌린 가닥·다발의 뿌리(HairRoot — 가까운 기준 가닥 여섯의 무게, 다발 차례), 묶음(HairTie — 기준 가닥의 이미 있는 마디들을 이음), 앞머리(HairBangs — 섞이지 않는 부위)
   needs CONTAINERS MATH RANDOM LOG
   file  src/physvis/yr_hair_groom.h src/physvis/yr_hair_groom.cpp
   test  # 없음(빈틈) — H1 은 헤어 보드 눈 확인

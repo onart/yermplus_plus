@@ -9,7 +9,8 @@
 // 손 조작: 왼쪽 끌기 = 돌리기, 오른쪽 끌기 = 옮기기, 가운데 끌기 = 머리 돌리기, 휠 = 다가가기, F = 처음 보기, Tab = 판 숨김/보임.
 //
 // 명령줄: [--size WxH] [--hidden] [--frames N] [--view shaded|merge|clumps|roots] [--yaw 도] [--pitch 도] [--dist D] [--set 키=값]...
-//         [--style down|pony|low|halfup|twin] [--motion still|turn|nod|tilt|walk|jump] [--move 초] [--shot 파일.png [--at 초] [--clip 장수] [--panel]]
+//         [--style down|pony|low|halfup|twin] [--bangs none|curtain|full|side]
+//         [--motion still|turn|nod|tilt|walk|jump] [--move 초] [--shot 파일.png [--at 초] [--clip 장수] [--panel]]
 //   --set   조절 판의 수 하나를 처음 값으로(키는 hb_app.cpp 의 KNOBS 표).
 //   --shot  판 없이 헤어만 창 크기로 그린 그림(MSAA)을 읽어 와 PNG 로 쓰고 닫음. --panel 이면 판도 함께.
 //           --at 은 찍기 전에 보낼 시간, --clip 은 1/30 초마다 이어 찍을 장수(이름 끝에 _000 부터).

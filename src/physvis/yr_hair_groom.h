@@ -38,14 +38,27 @@ namespace yr {
         float spread = 0.6f;
     };
 
+    /// 앞머리: 이마 위의 뿌리를 나머지와 섞지 않는 부위로 떼어, 길이·방향·다발 굵기를 따로 정합니다. 묶음보다 먼저라 묶이지 않습니다.
+    struct HairBangs {
+        bool enabled = true;
+        /// 드는 뿌리: 방향(단위 구)의 z 가 이보다 크고 |x| 가 width 보다 작은 것.
+        float start = 0.5f, width = 0.55f;
+        /// 이마의 두피 끝에서부터의 길이(위에서 난 가닥은 거기까지 오는 만큼 더 길어 끝이 나란함).
+        float length = 1.2f;
+        /// 가르마 양옆으로 넘기는 정도: 0 = 곧장 앞으로 내림, 1 = 옆으로. 0.2 보다 작으면 가르마 없이 이어짐.
+        float sweep = 0.75f;
+        /// 기준 가닥·다발을 나머지보다 몇 배 촘촘히 심는가.
+        float guideDetail = 3.0f, clumpDetail = 4.0f;
+    };
+
     /// 기준 가닥 하나: 뿌리에서 끝까지의 점. 간격은 고르되, 묶이면 묶음 앞과 뒤가 저마다 고름.
     struct HairGuide {
         static constexpr uint32_t SEGMENTS = 40;
         /// 뿌리의 방향(단위 구).
         vec3 direction;
         float length = 0.0f;
-        /// 묶음 번호 + 1(0 = 안 묶임).
-        uint32_t tie = 0;
+        /// 부위(HairGroom::regionOf). 부위가 다르면 섞이지 않음.
+        uint32_t region = 0;
         vec3 points[SEGMENTS + 1];
         /// 점마다 들어가지 못하는 타원체의 비율(머리 타원체 = 1) — 멀리 온 점일수록 큼. 시뮬도 이 층을 지킴.
         float shell[SEGMENTS + 1] = {};
@@ -111,10 +124,17 @@ namespace yr {
         /// 방향의 y 가 두피 끝보다 얼마나 위인가(양수면 두피).
         float scalpHeight(const vec3& direction) const;
 
-        /// 묶음들. grow 전에 채웁니다.
+        /// 앞머리의 부위 번호. 1 ~ MAX_TIES 는 묶음 번호 + 1, 0 은 나머지.
+        static constexpr uint32_t BANGS = MAX_TIES + 1;
+
+        /// 묶음들·앞머리·가르마(앞쪽 두피를 나누는 방향의 x). grow 전에 채웁니다.
         Array<HairTie> ties;
-        /// 방향 d 의 뿌리가 드는 묶음 번호 + 1(0 = 없음).
-        uint32_t tieOf(const vec3& direction) const;
+        HairBangs bangs;
+        float part = 0.0f;
+        /// 방향 d 의 뿌리가 드는 부위.
+        uint32_t regionOf(const vec3& direction) const;
+        /// 두 뿌리가 가르마를 사이에 두고 갈라져 있는가(둘 다 region 에 듦).
+        bool parted(const vec3& a, const vec3& b, uint32_t region) const;
 
         /// 묶인 가닥은 묶음에 닿고 조금 남을 만큼은 길어집니다(짧은 머리는 묶이지 않으므로). 기준 가닥을 새로 기릅니다(뿌린 가닥·다발은 비움). 두피에 심긴 것이 없거나 옵션이 틀리면 알리고 false, 앞 내용은 그대로.
         bool grow(const HairGrowOptions& options);

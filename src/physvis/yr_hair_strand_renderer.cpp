@@ -138,7 +138,7 @@ namespace yr {
         vec4* guidePoint = packed.data() + (clumpBytes + strandBytes) / sizeof(vec4);
         for (const HairGuide& g : groom.guides()) {
             // 기르고 나서 묶음을 줄인 머리 모양이면 없는 묶음은 풀림.
-            const uint32_t link = g.tie && g.tie <= tieCount ? g.tie << 8 | HairGroom::TIE_NODE : 0;
+            const uint32_t link = g.region > 0 && g.region <= tieCount ? g.region << 8 | HairGroom::TIE_NODE : 0;
             for (uint32_t k = 0; k < POINTS; ++k) { *guidePoint++ = vec4(g.points[k], g.shell[k]); }
             std::memcpy(&guidePoint[-int(POINTS)].w, &link, sizeof(link));
         }
