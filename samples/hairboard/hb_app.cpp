@@ -138,6 +138,7 @@ namespace yr::hb {
             { "seed", "가닥/씨앗", 0.0f, 50.0f, 1.0f, &gSettings.seed, Redo::SCATTER },
             { "order", "가닥/뿌리 고도 깊이", 0.0f, 0.4f, 0.0f, &gSettings.view.rootOrder, Redo::NONE },
             { "segmentPixels", "가닥/마디 사이 최대(픽셀)", 0.0f, 24.0f, 0.5f, &gSettings.view.segmentPixels, Redo::NONE },
+            { "strandPixels", "가닥/합치는 폭(픽셀)", 0.0f, 8.0f, 0.1f, &gSettings.view.strandPixels, Redo::NONE },
 
             { "length", "머리 모양/길이", 0.3f, 5.0f, 0.0f, &gSettings.grow.length, Redo::GROW },
             { "frontLength", "머리 모양/앞머리 길이", 0.2f, 5.0f, 0.0f, &gSettings.grow.frontLength, Redo::GROW },
@@ -482,6 +483,7 @@ namespace yr::hb {
                 v.up = v.forward.cross(v.right);
                 v.tanY = std::tan(0.3f);
                 v.tanX = v.tanY * W / H;
+                v.targetHeight = H;
                 v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / W : 0.0f;
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
                 if (head != HairBatch::NONE) {
@@ -490,6 +492,7 @@ namespace yr::hb {
                 }
                 HairView tile = v;
                 tile.tanX = tile.tanY = v.tanY * float(crowdColumns);
+                tile.targetHeight = float(gArgs.tile * crowdColumns);
                 uint32_t drawn = 0;
                 for (uint32_t i = 0; i < crowd.size(); ++i) {
                     if ((frame + i) % gArgs.drawEvery != 0) { continue; }

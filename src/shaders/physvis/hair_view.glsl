@@ -2,7 +2,7 @@
 // 한 콜이 같은 타깃의 머리 전부를 그립니다. 정점 셰이더는 인스턴스 번호로 머리를 찾아 viewIndex 에 두고 vHead 로 넘깁니다.
 struct HairView {
     uvec4 counts, cells;         // hair_data.glsl
-    uvec4 flags;                 // 그리는가: 바탕, 가닥, 머리끈
+    uvec4 flags;                 // 그리는가: 바탕, 가닥, 머리끈. w = 가닥을 몇 개마다 하나만 그리는가
     vec4 eye;           // 눈, w = 화면 가운데를 옮길 만큼(NDC x)
     vec4 forward;       // 앞, w = tan(세로 반각)
     vec4 right;         // 오른쪽, w = tan(가로 반각)

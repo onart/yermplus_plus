@@ -30,6 +30,8 @@ namespace yr {
         constexpr uint32_t MAX_SIM_STEPS = 8;
         /// hair_compute.glsl 의 묶음 크기.
         constexpr uint32_t BUILD_SIZE = 32;
+        /// 가닥 합치기: 다발마다 고르게 이만큼은 남김.
+        constexpr uint32_t MIN_CLUMP_STRANDS = 4;
         /// 바람의 진동수가 모두 0.1 의 배수라 이만큼 지나면 처음과 같음(hair_sim.comp).
         constexpr float WIND_PERIOD = 62.83185307f;
 
@@ -383,11 +385,21 @@ namespace yr {
 
         // 도는 머리: 가닥도 펼 것을 앞에.
         for (uint32_t i : shown) {
-            if (!heads[i].dirty) { continue; }
-            const Style& s = styles[heads[i].style];
+            Head& h = heads[i];
+            const Style& s = styles[h.style];
+            uint32_t strandStep = 1;
+            const float depth = h.view.forward.dot(h.position - h.view.eye);
+            if (h.view.targetHeight > 0.0f && depth > h.view.nearPlane && h.shape.strandWidth > 0.0f) {
+                const float pixels = h.shape.strandWidth * h.view.targetHeight / (depth * h.view.tanY);   // 가닥 하나의 폭
+                const uint32_t most = s.counts[1] / (s.counts[0] * MIN_CLUMP_STRANDS);
+                while (strandStep < most && pixels * float(strandStep + 1) <= h.view.strandPixels) { ++strandStep; }
+            }
+            if (strandStep != h.strandStep) { h.strandStep = strandStep; h.dirty = true; }
+            if (!h.dirty) { continue; }
             running.pushBack(i);
             buildClumps = s.counts[0] > buildClumps ? s.counts[0] : buildClumps;
-            buildStrands = s.counts[1] > buildStrands ? s.counts[1] : buildStrands;
+            const uint32_t strands = (s.counts[1] + strandStep - 1) / strandStep;
+            buildStrands = strands > buildStrands ? strands : buildStrands;
         }
         builds = uint32_t(running.size());
         for (uint32_t i = 0; i < heads.size(); ++i) {
@@ -407,6 +419,7 @@ namespace yr {
             d.cells[1] = running[n] * simCells;
             d.cells[2] = h.slot != NONE ? h.slot * pointCells : 0;
             d.run[1] = h.resetPending ? 1 : 0;
+            d.run[2] = h.strandStep;
             d.radii = vec4(s.radii, 1.01f);
             // 당김·굽힘은 마디마다의 것이라 같은 세기라도 마디가 적으면 뻣뻣해짐. 마디 40 에서 맞춘 값을 옮겨 씀(한 방향으로 당기는 것은 마디 수에,
             // 앞 마디에서 쌓이는 굽힘은 그 제곱에 비례).
@@ -480,7 +493,8 @@ namespace yr {
             }
             Group& g = groups[groups.size() - 1];
             ++g.count;
-            g.strands = s.counts[1] > g.strands ? s.counts[1] : g.strands;
+            const uint32_t strands = (s.counts[1] + h.strandStep - 1) / h.strandStep;
+            g.strands = strands > g.strands ? strands : g.strands;
             g.ties = s.counts[3] > g.ties ? s.counts[3] : g.ties;
             // 눈에서 머리 한가운데까지의 깊이로 잼.
             const float depth = v.forward.dot(h.position - v.eye);
@@ -490,17 +504,17 @@ namespace yr {
             g.strand = g.strand || v.drawStrands;
             g.band = g.band || (v.drawStrands && v.drawBands && s.counts[3] > 0);
             views[n] = { { s.counts[0], s.counts[1], s.counts[2], s.counts[3] }, { s.cell, 0, h.slot * pointCells, 0 },
-                         { v.drawHead ? 1u : 0u, v.drawStrands ? 1u : 0u, v.drawStrands && v.drawBands ? 1u : 0u, 0 }, {
+                         { v.drawHead ? 1u : 0u, v.drawStrands ? 1u : 0u, v.drawStrands && v.drawBands ? 1u : 0u, h.strandStep }, {
                 { eye.x, eye.y, eye.z, v.shiftX },
                 { forward.x, forward.y, forward.z, v.tanY },
                 { right.x, right.y, right.z, v.tanX },
                 { up.x, up.y, up.z, v.nearPlane },
                 { light.x, light.y, light.z, v.ambient },
-                { s.radii.x, s.radii.y, s.radii.z, h.shape.strandWidth },
+                { s.radii.x, s.radii.y, s.radii.z, h.shape.strandWidth * float(h.strandStep) },
                 { s.hairline[0], s.hairline[1], s.hairline[2], s.hairline[3] },
                 { s.hairline[4], s.hairline[5], s.hairline[6], s.hairline[7] },
                 { v.hairColor.x, v.hairColor.y, v.hairColor.z, v.clumpTone },
-                { v.skinColor.x, v.skinColor.y, v.skinColor.z, v.strandTone },
+                { v.skinColor.x, v.skinColor.y, v.skinColor.z, v.strandTone / std::sqrt(float(h.strandStep)) },
                 { v.gloss, v.glossPower, v.clumpRound, float(uint32_t(v.mode)) },
                 { v.bandColor.x, v.bandColor.y, v.bandColor.z, 0.0f },
                 { v.rootOrder, v.shiftY, 0.0f, 0.0f },

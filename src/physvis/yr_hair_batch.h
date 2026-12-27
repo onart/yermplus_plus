@@ -137,6 +137,11 @@ namespace yr {
         /// 가닥을 그리는 마디 사이의 최대 길이(픽셀). 이보다 촘촘하면 마디를 건너뜀 — 작게 그리는 머리의 정점이 줄어듦. 0 이면 모두 그림.
         /// 함께 그리는 무리(group)는 가장 촘촘히 그려야 하는 머리에 맞춤.
         float segmentPixels = 12.0f;
+        /// 그리는 타깃의 높이(픽셀). 가닥 합치기에만 쓰고, 0 이면 합치지 않음.
+        float targetHeight = 0.0f;
+        /// 가닥 합치기: 가닥이 이 폭(픽셀)보다 가늘게 보이면 여럿 가운데 하나만 그만큼 굵게 그림(폭이 이 값을 넘지 않는 만큼). 작게 그리는 머리의
+        /// 정점·가닥 펴기·겹쳐 칠하기가 줄어듦. 다발마다 가닥이 넉넉할 때만.
+        float strandPixels = 2.0f;
         HairViewMode mode = HairViewMode::SHADED;
         bool drawHead = true;
         bool drawStrands = true;
@@ -212,6 +217,7 @@ namespace yr {
             bool dirty = false;             // 가닥 점을 다시 펴야 함
             uint32_t style = 0;
             uint32_t slot = NONE;           // 가닥 점 칸
+            uint32_t strandStep = 1;        // 가닥을 몇 개마다 하나만 쓰는가
             uint32_t group = 0;
             HairShape shape;
             HairMotion motion;

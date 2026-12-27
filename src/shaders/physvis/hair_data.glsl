@@ -40,7 +40,7 @@ struct HairStep {
 // 이번 프레임에 계산할 머리 하나(HairBatch 의 HeadData).
 struct HairHead {
     uvec4 counts, cells;
-    uvec4 run;                  // 단계 수, 먼저 정지 자세로 되돌리는가
+    uvec4 run;                  // 단계 수, 먼저 정지 자세로 되돌리는가, 가닥을 몇 개마다 하나만 쓰는가(가닥 합치기)
     vec4 radii;                 // 머리 타원체 반지름 xyz, 가닥이 들어가지 못하는 비율 w
     vec4 hold;                  // 정지 자세의 방향으로 당김(1/s²), 바람의 흔들림, 굽힘(1/s²), DFTL
     vec4 shape;                 // 모음, 모음 지수, 끝 벌어짐, 가닥 반폭

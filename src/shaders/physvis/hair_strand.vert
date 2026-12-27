@@ -18,7 +18,7 @@ layout(location = 5) flat out uint vHead;
 void main() {
     viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
     vHead = viewIndex;
-    uint strand = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex);
+    uint strand = uint(gl_InstanceIndex) % pc.draw.y * view.flags.w, v = uint(gl_VertexIndex);
     if (view.flags.y == 0u || strand >= view.counts.y) { gl_Position = nowhere(); return; }
     uint k = v / 2u * pc.draw.z;
     float u = v % 2u == 0u ? 1.0 : -1.0;

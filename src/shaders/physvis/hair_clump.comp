@@ -11,15 +11,17 @@ void main() {
     if (i >= counts.x * POINTS) { return; }
     uint clump = i / POINTS, k = i % POINTS;
     uvec4 rest = source[clumpCell(cells, clump) + 2u];
-    uint first = rest.z, count = rest.w & 0xFFFFFFu;
+    // 합치면 가닥 step 개마다 하나만 펴져 있고, 그 하나가 step 개 몫의 굵기.
+    uint step = heads[gl_WorkGroupID.y].run.z, first = rest.z, count = rest.w & 0xFFFFFFu, used = 0u;
     float sum = 0.0;
-    for (uint n = 0u; n < count; ++n) {
+    for (uint n = (step - first % step) % step; n < count; n += step) {
         vec3 o = result[pointCell(counts, cells, first + n, k) + 1u].xyz;
         sum += dot(o, o);
+        ++used;
     }
     float members = max(float(count), 1.0);
-    float radius = 1.5 * sqrt(sum / members) + 1e-4;
+    float radius = 1.5 * sqrt(sum / max(float(used), 1.0)) + 1e-4;
     float cover = members * shape.w / radius;
     float m = merge.x * smoothstep(merge.y, max(merge.z, merge.y + 1e-3), cover);
-    result[stateCell(counts, cells, clump, k)] = vec4(radius, cover, m, max(merge.w * radius / sqrt(members), shape.w));
+    result[stateCell(counts, cells, clump, k)] = vec4(radius, cover, m, max(merge.w * radius / sqrt(max(float(used), 1.0)), shape.w * float(step)));
 }
