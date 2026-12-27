@@ -74,8 +74,10 @@ namespace yr {
         ANIM_CLIP,
         /// 이펙트(.yreffect, JSON 텍스트, EffectAsset — 이미터·모듈·그리기·신호, 시트를 참조). spec-68 FX1c.
         EFFECT,
+        /// 머리 스타일(.yrhair, JSON 텍스트, HairStyleAsset — 기르는 값·움직임 성질·색). spec-33 H3g.
+        HAIR_STYLE,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 23;
+    constexpr uint32_t ASSET_TYPE_COUNT = 24;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {
