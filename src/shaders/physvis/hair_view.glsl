@@ -22,7 +22,7 @@ uint viewIndex;
 
 layout(push_constant) uniform Push {
     vec4 target;        // x = 세로 부호, y = sRGB 로 쓰는 타깃이면 1, z = 화면 높이(픽셀), w = 덮인 만큼을 알파로(MSAA)
-    uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수
+    uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수, 가닥을 몇 마디마다 하나로 그리는가
 } pc;
 
 vec4 project(vec3 world) {

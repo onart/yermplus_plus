@@ -57,12 +57,19 @@ if (yrMin2D && (yrGpuTest || yrGpuTestWait || yrLightLab || yrVecTrace || yrLine
 if (yrMin2D) {
     project.layout.buildDirectory.set(file('build-min2d'))
 }
+// 헤어 보드(spec-33 H4, samples/hairboard): -Pyrhairboard 면 .so 를 yerm_hairboard_<b> 로, 패키지에 .hairboard 를 붙이고 산출물은 build-hairboard/.
+// 다른 앱 속성과 함께 줄 수 없습니다.
+def yrHairBoard = project.hasProperty('yrhairboard')
+if (yrHairBoard && (yrGpuTest || yrGpuTestWait || yrLightLab || yrVecTrace || yrLineWarp || yrPlatformer || yrRoom3d || yrMin2D)) { throw new GradleException('-Pyrhairboard 는 다른 앱 속성과 함께 줄 수 없습니다') }
+if (yrHairBoard) {
+    project.layout.buildDirectory.set(file('build-hairboard'))
+}
 // CMake 옵션 넘기기(spec-61): -Pyrcmake="YERM_AUDIO=OFF;YERM_LIGHT2D=OFF" — 이름=값을 ';' 로 이음(값 안의 모듈 목록은 ',' 로 — YERM_MODULES=MIN2D,AUDIO). 어느 앱과도 함께 씁니다.
 def yrCMake = project.hasProperty('yrcmake') ? project.property('yrcmake').toString().split(';').collect { it.trim() }.findAll { it } : []
 yrCMake.each { if (!(it ==~ /\w+=.*/)) { throw new GradleException("-Pyrcmake 는 이름=값 꼴이어야 합니다: ${it}") } }
 // 홈 화면 이름: 벡터 트레이스·선 비틀기 앱만 따로(사용자 2026-12-05), 나머지는 res 의 app_name.
 def yrLabel = yrVecTrace ? '벡터 트레이스' : yrLineWarp ? '선 비틀기' : '@string/app_name'
-def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrGpuTestWait ? "yerm_gputest_wait_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : yrPlatformer ? "yerm_platformer_${b}" : yrRoom3d ? "yerm_room3d_${b}" : yrMin2D ? "min2d_${b}" : "yerm_${b}" }
+def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrGpuTestWait ? "yerm_gputest_wait_${b}" : yrLightLab ? "yerm_lightlab_${b}" : yrVecTrace ? "yerm_vectrace_${b}" : yrLineWarp ? "yerm_linewarp_${b}" : yrPlatformer ? "yerm_platformer_${b}" : yrRoom3d ? "yerm_room3d_${b}" : yrMin2D ? "min2d_${b}" : yrHairBoard ? "yerm_hairboard_${b}" : "yerm_${b}" }
 // GPU 측정(spec-29 GT ②b)·프레임 캡처(spec-65 FC3) 모듈: 대상을 고른 빌드(시험 앱·실험장)도 함께 지어 APK 에 넣음(엔진이 dlopen — 본 앱은 대상을 고르지 않아
 // 늘 들어감). -Pyrcmake 로 끈 것은 CMake 대상이 없으므로 뺌.
 def yrModuleLibs = [YERM_GPU_PROFILE: 'yr_gpuprofile', YERM_GPU_CAPTURE: 'yr_gpucapture'].findAll { !yrCMake.contains("${it.key}=OFF".toString()) }.values() as String[]
@@ -86,6 +93,7 @@ android {
         if (yrPlatformer) { applicationIdSuffix ".platformer" }
         if (yrRoom3d) { applicationIdSuffix ".room3d" }
         if (yrMin2D) { applicationIdSuffix ".min2d" }
+        if (yrHairBoard) { applicationIdSuffix ".hairboard" }
         ndk { abiFilters "arm64-v8a", "x86_64" }
         externalNativeBuild {
             cmake {
@@ -111,6 +119,7 @@ android {
                 if (yrPlatformer) { arguments "-DYERM_PLATFORMER_APP=ON"; targets(yrLib("vulkan"), *yrModuleLibs) }
                 if (yrRoom3d) { arguments "-DYERM_ROOM3D_APP=ON"; targets(yrLib("vulkan"), *yrModuleLibs) }
                 if (yrMin2D) { arguments "-DYERM_MIN2D_APP=ON"; targets(yrLib("vulkan"), *yrModuleLibs) }
+                if (yrHairBoard) { arguments "-DYERM_HAIRBOARD_APP=ON"; targets(yrLib("vulkan"), *yrModuleLibs) }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("vulkan"), appLabel: yrLabel]
         }
@@ -126,6 +135,7 @@ android {
                 if (yrPlatformer) { arguments "-DYERM_PLATFORMER_APP=ON"; targets(yrLib("gles3"), *yrModuleLibs) }
                 if (yrRoom3d) { arguments "-DYERM_ROOM3D_APP=ON"; targets(yrLib("gles3"), *yrModuleLibs) }
                 if (yrMin2D) { arguments "-DYERM_MIN2D_APP=ON"; targets(yrLib("gles3"), *yrModuleLibs) }
+                if (yrHairBoard) { arguments "-DYERM_HAIRBOARD_APP=ON"; targets(yrLib("gles3"), *yrModuleLibs) }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("gles3"), appLabel: yrLabel]
         }
@@ -170,6 +180,7 @@ android {
             if (yrPlatformer) { buildStagingDirectory file('build-platformer/.cxx') }
             if (yrRoom3d) { buildStagingDirectory file('build-room3d/.cxx') }
             if (yrMin2D) { buildStagingDirectory file('build-min2d/.cxx') }
+            if (yrHairBoard) { buildStagingDirectory file('build-hairboard/.cxx') }
         }
     }
 }

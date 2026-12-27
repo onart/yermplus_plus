@@ -1,6 +1,6 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 머리끈: 인스턴스 = 묶음, 둘레 32 × 단면 8 칸의 고리. 자리는 시뮬이 낸 묶음 자리, 방향·굵기는 정지 자세의 것.
+// 머리끈: 인스턴스 = 묶음, 둘레 32 × 단면 8 칸의 고리(삼각형 띠, hair_head.vert 와 같은 꼴). 자리는 시뮬이 낸 묶음 자리, 방향·굵기는 정지 자세의 것.
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
@@ -14,10 +14,10 @@ layout(location = 1) flat out uint vHead;
 void main() {
     viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
     vHead = viewIndex;
-    uint tie = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex), corner = v % 6u, cell = v / 6u;
+    uint tie = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex), at = clamp(v % 68u, 1u, 66u) - 1u;
     if (view.flags.z == 0u || tie >= view.counts.w) { gl_Position = nowhere(); return; }
-    float a = float(cell % 32u + ((corner == 1u || corner == 2u || corner == 4u) ? 1u : 0u)) * 6.2831853 / 32.0;
-    float b = float(cell / 32u + ((corner == 2u || corner == 4u || corner == 5u) ? 1u : 0u)) * 6.2831853 / 8.0;
+    float a = float(at / 2u) * 6.2831853 / 32.0;
+    float b = float(v / 68u + 1u - at % 2u) * 6.2831853 / 8.0;
     vec4 axis = uintBitsToFloat(source[tieCell(view.counts, view.cells, tie) + 1u]);
     vec3 x = normalize(cross(axis.xyz, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), y = cross(axis.xyz, x);
     vec3 ring = x * cos(a) + y * sin(a);

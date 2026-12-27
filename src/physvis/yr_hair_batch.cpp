@@ -22,9 +22,9 @@ namespace yr {
     namespace {
         constexpr uint32_t POINTS = HairGuide::SEGMENTS + 1;
         /// hair_head.vert 의 경도 64 × 위도 32.
-        constexpr uint32_t HEAD_VERTICES = 64 * 32 * 6;
+        constexpr uint32_t HEAD_VERTICES = 32 * (65 * 2 + 2);
         /// hair_band.vert 의 둘레 32 × 단면 8.
-        constexpr uint32_t BAND_VERTICES = 32 * 8 * 6;
+        constexpr uint32_t BAND_VERTICES = 8 * (33 * 2 + 2);
         /// 한 축에 낼 수 있는 작업 묶음 — 가닥 수·머리 수의 상한.
         constexpr uint32_t MAX_GROUPS = 65535;
         constexpr uint32_t MAX_SIM_STEPS = 8;
@@ -47,6 +47,7 @@ namespace yr {
         static_assert(HairGroom::MAX_TIES == 8 && MAX_SIM_STEPS == 8, "hair_sim.comp");
         static_assert(HairGroom::TIE_NODE > 1 && HairGroom::TIE_NODE < HairGuide::SEGMENTS, "hair_sim.comp");
         static_assert(HairGroom::HAIRLINE_KNOTS == 8, "hair_head.frag");
+        static_assert(HairGuide::SEGMENTS % 8 == 0 && HairGroom::TIE_NODE % 8 == 0, "HairBatch::draw 의 마디 건너뛰기");
         static_assert(POINTS <= 64, "hair_strand.comp 의 묶음 크기");
     }
 
@@ -122,11 +123,15 @@ namespace yr {
         std::memcpy(packed.data(), groom.clumps().data(), clumpBytes);
         std::memcpy(packed.data() + clumpBytes / sizeof(vec4), groom.strands().data(), strandBytes);
         vec4* to = packed.data() + (clumpBytes + strandBytes) / sizeof(vec4);
+        float spacing = 0.0f;
         for (const HairGuide& g : groom.guides()) {
             // 기르고 나서 묶음을 줄인 머리 모양이면 없는 묶음은 풀림.
             const uint32_t link = g.region > 0 && g.region <= ties ? g.region << 8 | HairGroom::TIE_NODE : 0;
             for (uint32_t k = 0; k < POINTS; ++k) { *to++ = vec4(g.points[k], g.shell[k]); }
             std::memcpy(&to[-int(POINTS)].w, &link, sizeof(link));
+            float length = 0.0f;
+            for (uint32_t k = 1; k < POINTS; ++k) { length += (g.points[k] - g.points[k - 1]).length(); }
+            spacing = length / float(HairGuide::SEGMENTS) > spacing ? length / float(HairGuide::SEGMENTS) : spacing;
         }
         for (const HairTie& t : groom.ties) {
             *to++ = vec4(t.position, 0.0f);
@@ -135,6 +140,7 @@ namespace yr {
         out->packed = std::move(packed);
         out->counts[0] = clumps; out->counts[1] = strands; out->counts[2] = guides; out->counts[3] = ties;
         out->radii = groom.headRadii;
+        out->spacing = spacing;
         for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { out->hairline[i] = groom.hairline[i]; }
         return true;
     }
@@ -471,6 +477,10 @@ namespace yr {
             ++g.count;
             g.strands = s.counts[1] > g.strands ? s.counts[1] : g.strands;
             g.ties = s.counts[3] > g.ties ? s.counts[3] : g.ties;
+            // 눈에서 머리 한가운데까지의 깊이로 잼.
+            const float depth = v.forward.dot(h.position - v.eye);
+            const float detail = v.segmentPixels > 0.0f ? s.spacing * 0.5f / ((depth > v.nearPlane ? depth : v.nearPlane) * v.tanY * v.segmentPixels) : 1.0f;
+            g.detail = detail > g.detail ? detail : g.detail;
             g.head = g.head || v.drawHead;
             g.strand = g.strand || v.drawStrands;
             g.band = g.band || (v.drawStrands && v.drawBands && s.counts[3] > 0);
@@ -549,6 +559,7 @@ namespace yr {
             made.layout = layout;
             PipelineCreationOptions po;
             po.targets = layout;
+            po.topology = Topology::TRIANGLE_STRIP;
             po.cullMode = Culling::NONE;
             po.depthStencil.depthTest = true;
             po.depthStencil.depthWrite = true;
@@ -573,18 +584,20 @@ namespace yr {
             float target[4];
             uint32_t draw[4];
         };
+        uint32_t step = 1;   // 몇 마디마다 하나를 그리는가
+        while (step < 8 && g.detail * float(pass.height()) * float(step * 2) <= 1.0f) { step *= 2; }
         const struct {
             bool on, strandSets;
             const Pipeline* pipeline;
             uint32_t vertices, perHead;
         } calls[3] = {
             { g.head, false, &pipe.head, HEAD_VERTICES, 1 },
-            { g.strand, true, &pipe.strand, HairGuide::SEGMENTS * 6, g.strands },
+            { g.strand, true, &pipe.strand, (HairGuide::SEGMENTS / step + 1) * 2, g.strands },
             { g.band, true, &pipe.band, BAND_VERTICES, g.ties },
         };
         for (const auto& c : calls) {
             if (!c.on || !*c.pipeline) { continue; }
-            const Push push = { { flipped ? -1.0f : 1.0f, srgb ? 1.0f : 0.0f, float(pass.height()), layout.samples > 1 ? 1.0f : 0.0f }, { g.first, c.perHead, 0, 0 } };
+            const Push push = { { flipped ? -1.0f : 1.0f, srgb ? 1.0f : 0.0f, float(pass.height()), layout.samples > 1 ? 1.0f : 0.0f }, { g.first, c.perHead, step, 0 } };
             DrawItem item;
             item.pipeline = c.pipeline;
             item.sets[1] = &viewSet;

@@ -1,6 +1,6 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 가닥 띠(HairBatch): 인스턴스 = 가닥, 정점 = 마디 40 × 사각형 6. 정점 버퍼 없이 컴퓨트가 쓴 점을 바로 읽습니다.
+// 가닥 띠(HairBatch): 인스턴스 = 가닥, 정점 = 그리는 마디마다 양옆 둘인 삼각형 띠(pc.draw.z = 몇 마디마다 하나를 그리는가). 정점 버퍼 없이 컴퓨트가 쓴 점을 바로 읽습니다.
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
@@ -20,9 +20,8 @@ void main() {
     vHead = viewIndex;
     uint strand = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex);
     if (view.flags.y == 0u || strand >= view.counts.y) { gl_Position = nowhere(); return; }
-    uint corner = v % 6u;
-    uint k = v / 6u + ((corner == 1u || corner == 2u || corner == 4u) ? 1u : 0u);
-    float u = (corner == 2u || corner == 4u || corner == 5u) ? 1.0 : -1.0;
+    uint k = v / 2u * pc.draw.z;
+    float u = v % 2u == 0u ? 1.0 : -1.0;
     uint at = pointCell(view.counts, view.cells, strand, 0u);
     vec4 root = uintBitsToFloat(source[strandCell(view.counts, view.cells, strand)]);
     vec3 p = result[at + k * 2u].xyz, o = result[at + k * 2u + 1u].xyz;

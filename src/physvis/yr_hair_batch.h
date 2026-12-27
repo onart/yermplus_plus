@@ -134,6 +134,9 @@ namespace yr {
         float clumpRound = 1.0f;
         /// 뿌리 고도로 겹친 가닥의 앞뒤를 정하는 깊이 보정의 세기(길이 단위, 0 이면 끔) — 머리말 「앞뒤」.
         float rootOrder = 0.15f;
+        /// 가닥을 그리는 마디 사이의 최대 길이(픽셀). 이보다 촘촘하면 마디를 건너뜀 — 작게 그리는 머리의 정점이 줄어듦. 0 이면 모두 그림.
+        /// 함께 그리는 무리(group)는 가장 촘촘히 그려야 하는 머리에 맞춤.
+        float segmentPixels = 12.0f;
         HairViewMode mode = HairViewMode::SHADED;
         bool drawHead = true;
         bool drawStrands = true;
@@ -200,6 +203,7 @@ namespace yr {
             uint32_t cell = 0;         // 원본 버퍼에서 처음 칸
             vec3 radii;
             float hairline[8] = {};
+            float spacing = 0.0f;      // 가장 긴 기준 가닥의 고른 마디 사이
         };
         struct Head {
             bool used = false;
@@ -222,6 +226,7 @@ namespace yr {
             uint32_t id = 0, first = 0, count = 0;
             uint32_t strands = 0, ties = 0;      // 머리 하나의 최댓값
             bool head = false, strand = false, band = false;
+            float detail = 0.0f;                 // 마디 사이 길이 / 허용 길이, 타깃 높이 1 픽셀마다(가장 큰 머리의 것)
         };
 
         /// 쓰고 있는 머리면 그것, 아니면 알리고 nullptr.

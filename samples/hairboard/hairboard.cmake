@@ -1,8 +1,10 @@
 # ------------------------------------------------------------------ 헤어 보드 (spec-33 H1, 장부 PV)
 # 헤어(HairGroom·HairBatch)를 돌려 보며 뭉침·합침 매개를 바꿔 보는 손 앱 yerm_hairboard_<b>. 엔진 소스 + samples/hairboard.
 # YR_HAIRBOARD 는 yr_app_main.cpp 의 진입 걸이만 켭니다. 조절 판이 Debug Parameter 라 YR_DEBUG_PARAM=1 로 짓습니다(YERM_DEBUG_PARAM=OFF 면 만들지 않음).
-# 컴퓨트·저장 버퍼를 써서 gles·webgl 은 창만 뜨고 그림이 없습니다. PC·웹만(android 는 H4). 동적 꼴(YERM_ENGINE_DLL)에서는 만들지 않습니다.
-if(YR_ENGINE_DYNAMIC OR YR_PLATFORM STREQUAL "android")
+# 컴퓨트·저장 버퍼를 써서 gles·webgl 은 창만 뜨고 그림이 없습니다. PC·웹은 늘 만들고,
+# android 는 gradle 속성 -Pyrhairboard 가 넘기는 YERM_HAIRBOARD_APP 일 때만. 동적 꼴(YERM_ENGINE_DLL)에서는 만들지 않습니다.
+option(YERM_HAIRBOARD_APP "android: 헤어 보드 yerm_hairboard_<b> 를 만듭니다(gradle -Pyrhairboard)." OFF)
+if(YR_ENGINE_DYNAMIC OR (YR_PLATFORM STREQUAL "android" AND NOT YERM_HAIRBOARD_APP))
     return()
 endif()
 if(YERM_DEBUG_PARAM STREQUAL "OFF")
@@ -36,7 +38,13 @@ yr_add_pack(hairboard OUTPUT hairboard.yrpack EMBED
 
 foreach(b ${YR_BACKENDS})
     set(app yerm_hairboard_${b})
-    add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_hb_sources} ${_hb_headers})
+    if(YR_PLATFORM STREQUAL "android")
+        add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_hb_sources} ${_hb_headers})
+        # yr_add_backend 와 같은 까닭(GameActivity JNI 진입점을 끌어옴)
+        target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
+    else()
+        add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_hb_sources} ${_hb_headers})
+    endif()
     get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
     get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
     target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})

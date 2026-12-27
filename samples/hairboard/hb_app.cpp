@@ -79,6 +79,7 @@ namespace yr::hb {
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
+            bool gpu = false;          // --gpu: GPU 측정을 켬(환경 변수 YR_GPU_PROFILE·COMPARE=1 과 같음 — 폰은 환경 변수를 못 줌)
             uint32_t crowd = 0;        // --crowd: 재기용 — 가운데 머리 대신 이만큼의 머리를 창 밖 타깃에
             uint32_t tile = 175;       // --tile: 머리 하나의 한 변(px)
             uint32_t drawEvery = 1;    // --draw-every: 머리마다 몇 프레임에 한 번 그리는가(머리끼리 고르게 나눔)
@@ -136,6 +137,7 @@ namespace yr::hb {
             { "width", "가닥/반폭", 0.001f, 0.03f, 0.0f, &gSettings.shape.strandWidth, Redo::NONE },
             { "seed", "가닥/씨앗", 0.0f, 50.0f, 1.0f, &gSettings.seed, Redo::SCATTER },
             { "order", "가닥/뿌리 고도 깊이", 0.0f, 0.4f, 0.0f, &gSettings.view.rootOrder, Redo::NONE },
+            { "segmentPixels", "가닥/마디 사이 최대(픽셀)", 0.0f, 24.0f, 0.5f, &gSettings.view.segmentPixels, Redo::NONE },
 
             { "length", "머리 모양/길이", 0.3f, 5.0f, 0.0f, &gSettings.grow.length, Redo::GROW },
             { "frontLength", "머리 모양/앞머리 길이", 0.2f, 5.0f, 0.0f, &gSettings.grow.frontLength, Redo::GROW },
@@ -722,6 +724,7 @@ namespace yr::hb {
             const String s = argv[i];
             if (s == "--hidden") { a.hidden = true; continue; }
             if (s == "--panel") { a.panel = true; continue; }
+            if (s == "--gpu") { a.gpu = true; continue; }
             if (s == "--together") { a.together = true; continue; }
             if (i + 1 >= argc) { a.error = "unknown argument or missing value: " + s; break; }
             const char* v = argv[++i];
@@ -807,6 +810,10 @@ namespace yr::hb {
     }
 
     void HairBoard::start(int, char**) {
+        if (gArgs.gpu) {
+            Context::setGpuProfile(true);
+            Context::setGpuProfileCompare(GpuProfileCompare::FRAME);
+        }
         new BoardApp();   // 끝낼 때 스스로 지움
     }
 
