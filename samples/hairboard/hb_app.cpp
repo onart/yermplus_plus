@@ -48,6 +48,13 @@ namespace yr::hb {
         constexpr float START_YAW = 0.5f, START_PITCH = 0.1f, START_DIST = 6.0f;
         constexpr float START_TARGET_Y = -0.45f;
 
+        /// 머리를 움직이는 꼴(판과 --motion).
+        enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
+        const char* const MOTION_NAMES[] = { "still", "turn", "nod", "tilt", "walk", "jump" };
+        constexpr uint32_t MOTION_COUNT = 6;
+        /// --shot 에서 한 프레임이 보내는 시간.
+        constexpr float SHOT_TICK = 1.0f / 60.0f;
+
         struct Args {
             int width = 1280, height = 720;
             bool hidden = false;
@@ -55,6 +62,10 @@ namespace yr::hb {
             uint32_t view = 0;
             float yaw = START_YAW, pitch = START_PITCH, dist = START_DIST;
             String shot;
+            uint32_t motion = 0;
+            float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
+            float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
+            uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
             bool panel = false;    // --panel: --shot 그림에 판도
             String error;
         };
@@ -66,6 +77,9 @@ namespace yr::hb {
             HairGrowOptions grow;
             HairShape shape;
             HairView view;
+            HairMotion motion;
+            float motionSize = 1.0f, motionSpeed = 1.0f;
+            float windSpeed = 0.0f, windYaw = 90.0f, gravity = 60.0f;
             float strandDensity = float(HairScatterOptions().strandDensity);
             float clumpDensity = float(HairScatterOptions().clumpDensity);
             float seed = float(HairScatterOptions().seed);
@@ -108,6 +122,18 @@ namespace yr::hb {
             { "lift", "머리 모양/뿌리 섬", 0.0f, 3.0f, 0.0f, &gSettings.grow.lift, Redo::GROW },
             { "volume", "머리 모양/부피", 0.0f, 0.5f, 0.0f, &gSettings.grow.volume, Redo::GROW },
 
+            { "motionSize", "머리 움직임/크기", 0.0f, 3.0f, 0.0f, &gSettings.motionSize, Redo::NONE },
+            { "motionSpeed", "머리 움직임/빠르기", 0.1f, 4.0f, 0.0f, &gSettings.motionSpeed, Redo::NONE },
+            { "wind", "바람/빠르기", 0.0f, 80.0f, 0.0f, &gSettings.windSpeed, Redo::NONE },
+            { "windYaw", "바람/방향(0 = 뒤에서 앞)", -180.0f, 180.0f, 0.0f, &gSettings.windYaw, Redo::NONE },
+            { "gust", "바람/흔들림", 0.0f, 2.0f, 0.0f, &gSettings.motion.gust, Redo::NONE },
+            { "simGravity", "시뮬/중력", -100.0f, 200.0f, 0.0f, &gSettings.gravity, Redo::NONE },
+            { "hold", "시뮬/정지 자세로 당김", 0.0f, 1500.0f, 0.0f, &gSettings.motion.hold, Redo::NONE },
+            { "bend", "시뮬/뻣뻣함", 0.0f, 600.0f, 0.0f, &gSettings.motion.bend, Redo::NONE },
+            { "drag", "시뮬/공기 끌림", 0.0f, 20.0f, 0.0f, &gSettings.motion.drag, Redo::NONE },
+            { "follow", "시뮬/앞 점 되돌림", 0.0f, 1.0f, 0.0f, &gSettings.motion.follow, Redo::NONE },
+            { "inertia", "시뮬/머리 관성", 0.0f, 1.0f, 0.0f, &gSettings.motion.inertia, Redo::NONE },
+
             { "clumpTone", "색/다발 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.clumpTone, Redo::NONE },
             { "strandTone", "색/가닥 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.strandTone, Redo::NONE },
             { "gloss", "색/반사", 0.0f, 1.0f, 0.0f, &gSettings.view.gloss, Redo::NONE },
@@ -118,6 +144,9 @@ namespace yr::hb {
         const char* const P_HEAD = "보기/머리 바탕";
         const char* const P_STRANDS = "보기/가닥";
         const char* const P_RESET = "보기/처음 보기";
+        const char* const P_SIM = "시뮬/움직임";
+        const char* const P_SIM_RESET = "시뮬/정지 자세로";
+        const char* const P_MOTION = "머리 움직임/꼴";
         const char* const P_INFO_COUNTS = "진단/기준·다발·가닥";
         const char* const P_INFO_FRAME = "진단/프레임";
         const char* const VALUE_LOCK = "측정 값(보기만)";
@@ -165,9 +194,19 @@ namespace yr::hb {
 
             float yaw = START_YAW, pitch = START_PITCH, dist = START_DIST;
             vec3 target = vec3(0.0f, START_TARGET_Y, 0.0f);
-            enum class Drag { NONE, ORBIT, PAN };
+            enum class Drag { NONE, ORBIT, PAN, HEAD };
             Drag drag = Drag::NONE;
             vec2 lastCursor;
+
+            HeadMotion headMotion = HeadMotion::STILL;
+            float moved = 0.0f;                     // 지금까지 보낸 시간(초)
+            float motionPhase = 0.0f;               // 움직임의 때(바퀴)
+            float dragYaw = 0.0f, dragPitch = 0.0f; // 가운데 끌기로 돌린 머리
+            bool simulate = true;
+            TimePoint lastTime;
+            enum class ShotState { WARM, COPY, READ, WAIT };
+            ShotState shotState = ShotState::WARM;
+            uint32_t shotIndex = 0;
 
             bool ready = false, failed = false;
             uint32_t frame = 0;
@@ -256,6 +295,10 @@ namespace yr::hb {
                 gSettings.view.mode = HairViewMode(DebugParam::get<HairViewMode, UiDropdown>(P_VIEW, HairViewMode(gArgs.view), 1));
                 gSettings.view.drawHead = DebugParam::get<bool, UiCheck>(P_HEAD, true, 2);
                 gSettings.view.drawStrands = DebugParam::get<bool, UiCheck>(P_STRANDS, true, 3);
+                const bool wasSimulating = simulate;
+                simulate = DebugParam::get<bool, UiCheck>(P_SIM, true, 5);
+                if (hair && (DebugParam::popTrigger(P_SIM_RESET, 6) || wasSimulating != simulate)) { hair->resetMotion(); }
+                headMotion = DebugParam::get<HeadMotion, UiDropdown>(P_MOTION, HeadMotion(gArgs.motion), 7);
                 int order = 10;
                 for (const Knob& k : KNOBS) {
                     const float v = DebugParam::get<Ranged<float>, UiSlider>(k.path, { k.low, k.high, *k.value, k.step }, order++).val;
@@ -293,6 +336,43 @@ namespace yr::hb {
                 hair->setView(v);
             }
 
+            /// 머리를 움직이고 헤어의 시간을 seconds 만큼 보냄.
+            void moveHead(float seconds) {
+                if (!hair) { return; }
+                moved += seconds;
+                if (gArgs.move > 0.0f && moved > gArgs.move) { headMotion = HeadMotion::STILL; }
+                const float phase = motionPhase + seconds * gSettings.motionSpeed;
+                motionPhase = phase - std::floor(phase);
+                const float turn = 2.0f * 180.0f * DEG, size = gSettings.motionSize, wave = std::sin(turn * motionPhase);
+                vec3 position(0.0f, 0.0f, 0.0f);
+                float headYaw = dragYaw, headPitch = dragPitch, headRoll = 0.0f;
+                switch (headMotion) {
+                case HeadMotion::STILL: motionPhase = 0.0f; break;
+                case HeadMotion::TURN: headYaw += 45.0f * DEG * size * wave; break;
+                case HeadMotion::NOD: headPitch += 25.0f * DEG * size * wave; break;
+                case HeadMotion::TILT: headRoll += 30.0f * DEG * size * wave; break;
+                case HeadMotion::WALK:
+                    // 한 바퀴 = 두 걸음.
+                    position = vec3(0.12f * wave, 0.12f * std::cos(2.0f * turn * motionPhase), 0.0f) * size;
+                    headYaw += 4.0f * DEG * size * wave;
+                    break;
+                case HeadMotion::JUMP: {
+                    // 앞 반 바퀴는 뛰어오르고 뒤 반은 서 있음.
+                    const float t = motionPhase * 2.0f;
+                    if (t < 1.0f) { position.y = 1.5f * size * 4.0f * t * (1.0f - t); }
+                    break;
+                }
+                default: YR_DEBUG_ALERT("hairboard: 모르는 머리 움직임", unsigned(headMotion)); return;
+                }
+                hair->setHeadPose(position, quat::rotationByUnit(vec3(0, 1, 0), headYaw) * quat::rotationByUnit(vec3(1, 0, 0), headPitch) *
+                                                quat::rotationByUnit(vec3(0, 0, 1), headRoll));
+                HairMotion m = gSettings.motion;
+                m.gravity = vec3(0.0f, -gSettings.gravity, 0.0f);
+                m.wind = vec3(std::sin(gSettings.windYaw * DEG), 0.0f, std::cos(gSettings.windYaw * DEG)) * gSettings.windSpeed;
+                hair->setMotion(m);
+                if (simulate) { hair->advance(seconds); }
+            }
+
             void showValue(const char* path, const char* text, int order) {
                 const Path key(path);
                 const String now = DebugParam::get<String, UiText>(key, String(text), order);
@@ -312,13 +392,21 @@ namespace yr::hb {
                 if (drag == Drag::NONE && !overPanel) {
                     if (w.isKeyDownNow(MouseButton::LEFT)) { drag = Drag::ORBIT; }
                     else if (w.isKeyDownNow(MouseButton::RIGHT)) { drag = Drag::PAN; }
+                    else if (w.isKeyDownNow(MouseButton::MIDDLE)) { drag = Drag::HEAD; }
                 }
-                if ((drag == Drag::ORBIT && !w.isKeyDown(MouseButton::LEFT)) || (drag == Drag::PAN && !w.isKeyDown(MouseButton::RIGHT))) { drag = Drag::NONE; }
+                if ((drag == Drag::ORBIT && !w.isKeyDown(MouseButton::LEFT)) || (drag == Drag::PAN && !w.isKeyDown(MouseButton::RIGHT)) ||
+                    (drag == Drag::HEAD && !w.isKeyDown(MouseButton::MIDDLE))) { drag = Drag::NONE; }
                 if (drag == Drag::ORBIT) {
                     yaw += move.x * 0.01f;
                     pitch += move.y * 0.01f;
                     if (pitch < -1.45f) { pitch = -1.45f; }
                     if (pitch > 1.45f) { pitch = 1.45f; }
+                }
+                if (drag == Drag::HEAD) {
+                    dragYaw += move.x * 0.01f;
+                    dragPitch += move.y * 0.01f;
+                    if (dragPitch < -1.2f) { dragPitch = -1.2f; }
+                    if (dragPitch > 1.2f) { dragPitch = 1.2f; }
                 }
                 if (drag == Drag::PAN) {
                     const HairView& v = gSettings.view;
@@ -332,6 +420,7 @@ namespace yr::hb {
                 }
                 if (w.isKeyDownNow(Key::F) || DebugParam::popTrigger(P_RESET, 4)) {
                     yaw = START_YAW; pitch = START_PITCH; dist = START_DIST; target = vec3(0.0f, START_TARGET_Y, 0.0f);
+                    dragYaw = 0.0f; dragPitch = 0.0f;
                 }
                 if (w.isKeyDownNow(Key::TAB) && panel) {
                     panelVisible = !panelVisible;
@@ -341,9 +430,19 @@ namespace yr::hb {
 
             static void onShot(const ReadbackResult& r, void* user) {
                 BoardApp* app = static_cast<BoardApp*>(user);
+                String path(gArgs.shot.view());
+                if (gArgs.clip > 1) {
+                    // 이어 찍기: 이름 끝(.png 앞)에 차례를 붙임.
+                    char tail[16];
+                    std::snprintf(tail, sizeof(tail), "_%03u.png", unsigned(app->shotIndex));
+                    const size_t length = std::strlen(gArgs.shot.cStr());
+                    const bool dotted = length > 4 && std::strcmp(gArgs.shot.cStr() + length - 4, ".png") == 0;
+                    path = String(StringView(gArgs.shot.cStr(), dotted ? length - 4 : length)) + tail;
+                }
+                if (r.result != GfxResult::OK || !stbi_write_png(path.cStr(), int(r.width), int(r.height), 4, r.data, int(r.rowBytes))) { app->shotDone = true; app->fail("shot"); return; }
+                if (++app->shotIndex < gArgs.clip) { app->shotState = ShotState::COPY; return; }
                 app->shotDone = true;
-                if (r.result != GfxResult::OK || !stbi_write_png(gArgs.shot.cStr(), int(r.width), int(r.height), 4, r.data, int(r.rowBytes))) { app->fail("shot"); return; }
-                LOGWITH("[hairboard] shot", gArgs.shot, r.width, r.height);
+                LOGWITH("[hairboard] shot", gArgs.shot, r.width, r.height, "count", gArgs.clip);
                 Window::getMainWindow().close();
             }
 
@@ -370,6 +469,30 @@ namespace yr::hb {
                 if (pw == 0 || ph == 0) { return; }
                 readPanel();
                 handleInput(w);
+                ++frame;
+                // --shot 은 시간을 프레임마다 똑같이 보내고, 찍어 읽는 동안은 멈춤 — 같은 인자면 같은 그림.
+                bool copyShot = false;
+                float seconds = 0.0f;
+                if (shotNode) {
+                    switch (shotState) {
+                    case ShotState::WARM: {
+                        const uint32_t ticks = uint32_t(gArgs.at / SHOT_TICK + 0.5f);
+                        if (frame <= ticks) { seconds = SHOT_TICK; }
+                        if (frame >= 3 && frame >= ticks) { copyShot = true; shotState = ShotState::READ; }
+                        break;
+                    }
+                    case ShotState::COPY: seconds = 2.0f * SHOT_TICK; copyShot = true; shotState = ShotState::READ; break;
+                    case ShotState::READ: Graphics::readback(shotCopy, &BoardApp::onShot, this); shotState = ShotState::WAIT; break;
+                    case ShotState::WAIT: break;
+                    default: YR_DEBUG_ALERT("hairboard: 모르는 찍기 상태", unsigned(shotState)); return;
+                    }
+                }
+                else {
+                    const TimePoint now = TimePoint::now();
+                    if (frame > 1) { seconds = float(double((now - lastTime).nanoseconds()) / 1e9); }
+                    lastTime = now;
+                }
+                moveHead(seconds);
                 refresh();
                 if (failed) { return; }
                 {
@@ -386,9 +509,7 @@ namespace yr::hb {
                 input.feed(w);
                 root.update();
                 root.buildDrawList(&list);
-                ++frame;
-                if (shotNode && frame == 3) { shotNode->copyColorAfter(0, shotCopy); }
-                if (shotNode && frame == 4) { Graphics::readback(shotCopy, &BoardApp::onShot, this); }
+                if (copyShot) { shotNode->copyColorAfter(0, shotCopy); }
                 if (gArgs.frames > 0 && frame >= gArgs.frames && (!shotNode || shotDone)) {
                     const FrameStats fs = Context::frameStats();
                     LOGWITH("[hairboard] frames", frame, "backend", backendName(), "alerts", debugAlertCount(), "fps", fs.fps);
@@ -434,6 +555,23 @@ namespace yr::hb {
                 a.view = 0;
                 while (a.view < 4 && std::strcmp(v, names[a.view]) != 0) { ++a.view; }
                 if (a.view == 4) { a.view = 0; a.error = String("bad --view ") + v; }
+            }
+            else if (s == "--motion") {
+                a.motion = 0;
+                while (a.motion < MOTION_COUNT && std::strcmp(v, MOTION_NAMES[a.motion]) != 0) { ++a.motion; }
+                if (a.motion == MOTION_COUNT) { a.motion = 0; a.error = String("bad --motion ") + v; }
+            }
+            else if (s == "--at") {
+                a.at = std::strtof(v, &end);
+                if (*end || !(a.at >= 0.0f && a.at <= 60.0f)) { a.at = 0.0f; a.error = String("bad --at ") + v; }
+            }
+            else if (s == "--move") {
+                a.move = std::strtof(v, &end);
+                if (*end || !(a.move > 0.0f)) { a.move = 0.0f; a.error = String("bad --move ") + v; }
+            }
+            else if (s == "--clip") {
+                a.clip = uint32_t(std::strtoul(v, &end, 10));
+                if (*end || a.clip == 0 || a.clip > 999) { a.clip = 1; a.error = String("bad --clip ") + v; }
             }
             else if (s == "--yaw") { a.yaw = std::strtof(v, &end) * DEG; }
             else if (s == "--pitch") { a.pitch = std::strtof(v, &end) * DEG; }

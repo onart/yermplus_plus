@@ -1,8 +1,9 @@
-// 헤어 가닥 그리기(yr_hair_strand_renderer.h, spec-33 H1).
+// 헤어 가닥 시뮬과 그리기(yr_hair_strand_renderer.h, spec-33 H1·H2).
 #include "yr_hair_strand_renderer.h"
 #include "yr_hair_groom.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
+#include "physvis/hair_sim_comp_yrsh.h"
 #include "physvis/hair_center_comp_yrsh.h"
 #include "physvis/hair_strand_comp_yrsh.h"
 #include "physvis/hair_clump_comp_yrsh.h"
@@ -11,6 +12,7 @@
 #include "physvis/hair_head_vert_yrsh.h"
 #include "physvis/hair_head_frag_yrsh.h"
 
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -21,6 +23,18 @@ namespace yr {
         constexpr uint32_t HEAD_VERTICES = 64 * 32 * 6;
         /// 한 축에 낼 수 있는 작업 묶음(hair_strand.comp 가 y 로 넘긴 것을 이 수로 되돌림).
         constexpr uint32_t GROUPS_X = 32768;
+        constexpr float SIM_STEP = 1.0f / 120.0f;
+        constexpr uint32_t MAX_SIM_STEPS = 8;
+        /// 바람의 진동수가 모두 0.1 의 배수라 이만큼 지나면 처음과 같음(hair_sim.comp).
+        constexpr float WIND_PERIOD = 62.83185307f;
+
+        /// hair_sim.comp 의 push.
+        struct SimPush {
+            vec4 move[3];
+            vec4 gravity, wind, head, hold;
+            uint32_t counts[4];
+        };
+        static_assert(sizeof(SimPush) == 128);
         static_assert(HairGroom::HAIRLINE_KNOTS == 8, "hair_head.frag");
         static_assert(POINTS <= 64, "hair_strand.comp 의 묶음 크기");
     }
@@ -36,6 +50,7 @@ namespace yr {
 
     bool HairStrandRenderer::create() {
         if (!supported()) { YR_DEBUG_ALERT("HairStrandRenderer::create: 컴퓨트나 저장 버퍼가 없는 백엔드"); return false; }
+        ShaderModule sim = Graphics::createShaderModule({ hair_sim_comp_yrsh, hair_sim_comp_yrsh_size });
         ShaderModule center = Graphics::createShaderModule({ hair_center_comp_yrsh, hair_center_comp_yrsh_size });
         ShaderModule strand = Graphics::createShaderModule({ hair_strand_comp_yrsh, hair_strand_comp_yrsh_size });
         ShaderModule clump = Graphics::createShaderModule({ hair_clump_comp_yrsh, hair_clump_comp_yrsh_size });
@@ -43,11 +58,13 @@ namespace yr {
         ShaderModule sf = Graphics::createShaderModule({ hair_strand_frag_yrsh, hair_strand_frag_yrsh_size });
         ShaderModule hv = Graphics::createShaderModule({ hair_head_vert_yrsh, hair_head_vert_yrsh_size });
         ShaderModule hf = Graphics::createShaderModule({ hair_head_frag_yrsh, hair_head_frag_yrsh_size });
-        if (!center || !strand || !clump || !sv || !sf || !hv || !hf) {
+        if (!sim || !center || !strand || !clump || !sv || !sf || !hv || !hf) {
             YR_DEBUG_ALERT("HairStrandRenderer::create: 셰이더", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
         }
         ComputePipelineCreationOptions co;
+        co.computeShader = &sim;
+        ComputePipeline simPipe = Graphics::createComputePipeline(co);
         co.computeShader = &center;
         ComputePipeline centerPipe = Graphics::createComputePipeline(co);
         co.computeShader = &strand;
@@ -57,7 +74,7 @@ namespace yr {
         UniformBufferCreationOptions uo;
         uo.size = sizeof(ViewData);
         UniformBuffer uniforms = Graphics::createUniformBuffer(uo);
-        if (!centerPipe || !strandPipe || !clumpPipe || !uniforms) {
+        if (!simPipe || !centerPipe || !strandPipe || !clumpPipe || !uniforms) {
             YR_DEBUG_ALERT("HairStrandRenderer::create: 파이프라인·보기 버퍼", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
         }
@@ -69,6 +86,8 @@ namespace yr {
         so.uniformBufferCount = 1;
         ShaderResourceSet set = Graphics::createShaderResourceSet(so);
         if (!set) { YR_DEBUG_ALERT("HairStrandRenderer::create: 보기 세트", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+        simShader = std::move(sim);
+        simPipeline = std::move(simPipe);
         centerShader = std::move(center);
         strandShader = std::move(strand);
         clumpShader = std::move(clump);
@@ -99,13 +118,13 @@ namespace yr {
         std::memcpy(packed.data() + clumpBytes / sizeof(vec4), groom.strands().data(), strandBytes);
         vec4* guidePoint = packed.data() + (clumpBytes + strandBytes) / sizeof(vec4);
         for (const HairGuide& g : groom.guides()) {
-            for (const vec3& p : g.points) { *guidePoint++ = vec4(p, 0.0f); }
+            for (uint32_t k = 0; k < POINTS; ++k) { *guidePoint++ = vec4(g.points[k], g.shell[k]); }
         }
         StorageBufferCreationOptions bo;
         bo.size = uint32_t(packed.size() * sizeof(vec4));
         bo.initialData = packed.data();
         StorageBuffer source = Graphics::createStorageBuffer(bo);
-        bo.size = (clumpCount + strandCount) * POINTS * 32;
+        bo.size = (clumpCount + strandCount + guideCount) * POINTS * 32;
         bo.initialData = nullptr;
         bo.writable = true;
         StorageBuffer result = Graphics::createStorageBuffer(bo);
@@ -136,11 +155,30 @@ namespace yr {
         drawResultSet = std::move(madeDrawResult);
         strands = strandCount;
         clumps = clumpCount;
+        guides = guideCount;
         headRadii = groom.headRadii;
         for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { hairline[i] = groom.hairline[i]; }
-        dirty = true;
         computed = false;
+        resetMotion();
         return true;
+    }
+
+    void HairStrandRenderer::setHeadPose(const vec3& position, const quat& rotation) {
+        headPosition = position;
+        headRotation = rotation;
+    }
+
+    void HairStrandRenderer::advance(float seconds) {
+        if (!(seconds > 0.0f)) { return; }
+        const float longest = SIM_STEP * float(MAX_SIM_STEPS);
+        pending = pending + seconds < longest ? pending + seconds : longest;
+        dirty = true;
+    }
+
+    void HairStrandRenderer::resetMotion() {
+        pending = 0.0f;
+        resetPending = true;
+        dirty = true;
     }
 
     void HairStrandRenderer::setShape(const HairShape& next) {
@@ -153,12 +191,16 @@ namespace yr {
         if (!viewBuffer) { YR_DEBUG_ALERT("HairStrandRenderer::setView: create 전"); return; }
         drawHead = v.drawHead;
         drawStrands = v.drawStrands;
+        // 헤어는 머리 좌표에 있으므로 보기를 머리 좌표로 옮겨 넘깁니다(그림은 같음).
+        const quat toHead = headRotation.conjugate();
+        const vec3 eye = toHead.rotate(v.eye - headPosition), forward = toHead.rotate(v.forward), right = toHead.rotate(v.right), up = toHead.rotate(v.up);
+        const vec3 light = toHead.rotate(v.light);
         const ViewData d = { {
-            { v.eye.x, v.eye.y, v.eye.z, v.shiftX },
-            { v.forward.x, v.forward.y, v.forward.z, v.tanY },
-            { v.right.x, v.right.y, v.right.z, v.tanX },
-            { v.up.x, v.up.y, v.up.z, v.nearPlane },
-            { v.light.x, v.light.y, v.light.z, v.ambient },
+            { eye.x, eye.y, eye.z, v.shiftX },
+            { forward.x, forward.y, forward.z, v.tanY },
+            { right.x, right.y, right.z, v.tanX },
+            { up.x, up.y, up.z, v.nearPlane },
+            { light.x, light.y, light.z, v.ambient },
             { headRadii.x, headRadii.y, headRadii.z, shape.strandWidth },
             { hairline[0], hairline[1], hairline[2], hairline[3] },
             { hairline[4], hairline[5], hairline[6], hairline[7] },
@@ -186,6 +228,53 @@ namespace yr {
         };
         pass.bindSet(0, sourceSet);
         pass.bindSet(1, resultSet);
+
+        if (resetPending || pending > 0.0f) {
+            SimPush sim;
+            sim.head = vec4(headRadii, 0.0f);
+            sim.hold = vec4(motion.hold, motion.gust, motion.bend, motion.follow);
+            sim.counts[0] = clumps; sim.counts[1] = strands; sim.counts[2] = guides; sim.counts[3] = 0;
+            pass.bindPipeline(simPipeline);
+            if (resetPending) {
+                resetPending = false;
+                pass.push(&sim, sizeof(sim));   // 단계 시간 0 = 정지 자세로
+                pass.dispatch((guides + 15) / 16);
+                pass.memoryBarrier();
+                simPosition = headPosition;
+                simRotation = headRotation;
+            }
+            if (pending > 0.0f) {
+                uint32_t steps = uint32_t(std::ceil(pending / SIM_STEP - 0.01f));
+                if (steps < 1) { steps = 1; }
+                const float dt = pending / float(steps);
+                pending = 0.0f;
+                vec3 fromPosition = simPosition;
+                quat fromRotation = simRotation;
+                for (uint32_t i = 1; i <= steps; ++i) {
+                    const float t = float(i) / float(steps);
+                    const vec3 position = simPosition + (headPosition - simPosition) * t;
+                    const quat rotation = slerp(simRotation, headRotation, t), toHead = rotation.conjugate();
+                    // 앞 단계의 머리 좌표 → 이번 머리 좌표.
+                    const quat turn = slerp(quat(), toHead * fromRotation, motion.inertia);
+                    const vec3 shift = toHead.rotate(fromPosition - position) * motion.inertia;
+                    const vec3 x = turn.rotate(vec3(1.0f, 0.0f, 0.0f)), y = turn.rotate(vec3(0.0f, 1.0f, 0.0f)), z = turn.rotate(vec3(0.0f, 0.0f, 1.0f));
+                    sim.move[0] = vec4(x.x, y.x, z.x, shift.x);
+                    sim.move[1] = vec4(x.y, y.y, z.y, shift.y);
+                    sim.move[2] = vec4(x.z, y.z, z.z, shift.z);
+                    sim.gravity = vec4(toHead.rotate(motion.gravity), dt);
+                    sim.wind = vec4(toHead.rotate(motion.wind), 1.0f - std::exp(-motion.drag * dt));
+                    windTime = std::fmod(windTime + dt, WIND_PERIOD);
+                    sim.head = vec4(headRadii, windTime);
+                    pass.push(&sim, sizeof(sim));
+                    pass.dispatch((guides + 15) / 16);
+                    pass.memoryBarrier();
+                    fromPosition = position;
+                    fromRotation = rotation;
+                }
+                simPosition = headPosition;
+                simRotation = headRotation;
+            }
+        }
         pass.bindPipeline(centerPipeline);
         pass.push(&push, sizeof(push));
         pass.dispatch((clumps * POINTS + 63) / 64);

@@ -107,6 +107,7 @@ namespace yr {
             vec3 p(d.x * R.x, d.y * R.y, d.z * R.z);
             const float h = g.length / float(HairGuide::SEGMENTS);
             g.points[0] = p;
+            g.shell[0] = 1.0f;
             for (uint32_t k = 1; k <= HairGuide::SEGMENTS; ++k) {
                 v.y -= o.gravity * h;
                 vec3 q = p + v.normal() * h;
@@ -117,6 +118,7 @@ namespace yr {
                 v = (q - p).normal();
                 p = p + v * h;
                 g.points[k] = p;
+                g.shell[k] = shell;
             }
             made.pushBack(g);
         }

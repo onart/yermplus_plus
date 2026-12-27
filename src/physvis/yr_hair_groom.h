@@ -27,6 +27,8 @@ namespace yr {
         vec3 direction;
         float length = 0.0f;
         vec3 points[SEGMENTS + 1];
+        /// 점마다 들어가지 못하는 타원체의 비율(머리 타원체 = 1) — 멀리 온 점일수록 큼. 시뮬도 이 층을 지킴.
+        float shell[SEGMENTS + 1] = {};
     };
 
     /// 가닥 또는 다발의 뿌리(48 바이트, 셰이더 hair_data.glsl 의 HairRoot 와 같은 배치).
