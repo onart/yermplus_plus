@@ -1,18 +1,19 @@
-// 헤어 컴퓨트 셋의 공용 자리(hair_sim 뒤에 hair_center → hair_strand → hair_clump 차례, 사이마다 memoryBarrier).
+// 가닥을 펴는 컴퓨트 셋의 공용 자리(hair_sim 뒤에 hair_center → hair_strand → hair_clump 차례, 사이마다 memoryBarrier).
+// 이번 프레임에 그릴 머리 전부를 디스패치 하나로: 작업 묶음의 y = 머리.
 #include "hair_data.glsl"
 
 layout(local_size_x = 64) in;
 
 layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
-layout(set = 1, binding = 0, std430) buffer Result { vec4 result[]; };
+layout(set = 1, binding = 0, std430) readonly buffer Heads { HairHead heads[]; };
+layout(set = 2, binding = 0, std430) readonly buffer Sim { vec4 state[]; };
+layout(set = 3, binding = 0, std430) buffer Points { vec4 result[]; };
 
-layout(push_constant) uniform Push {
-    vec4 head;      // 머리 타원체 반지름 xyz, 가닥이 들어가지 못하는 비율 w
-    vec4 shape;     // 모음, 모음 지수, 끝 벌어짐, 가닥 반폭
-    vec4 merge;     // 합침 세기, 촘촘함 문턱 아래·위, 합친 띠 굵기 배율
-    vec4 vary;      // 다발 길이 차, 가닥 길이 차
-    uvec4 counts;   // 다발 수, 가닥 수
-} pc;
+uvec4 counts, cells;
+void loadHead() {
+    counts = heads[gl_WorkGroupID.y].counts;
+    cells = heads[gl_WorkGroupID.y].cells;
+}
 
 HairRoot loadRoot(uint cell) { return HairRoot(uintBitsToFloat(source[cell]), source[cell + 1u], source[cell + 2u]); }
 
@@ -30,8 +31,8 @@ vec3 blendGuides(HairRoot r, uint k, bool rest) {
     float total = 0.0;
     for (int i = 0; i < 6; ++i) {
         float w = float(weight[i]);
-        uint at = guideCell(pc.counts, index[i], 0u);
-        sum += w * (rest ? uintBitsToFloat(source[at + k].xyz) : result[simPointCell(pc.counts, index[i], k)].xyz);
+        uint at = guideCell(counts, cells, index[i], 0u);
+        sum += w * (rest ? uintBitsToFloat(source[at + k].xyz) : state[simPointCell(cells, index[i], k)].xyz);
         base += w * uintBitsToFloat(source[at].xyz);
         total += w;
     }

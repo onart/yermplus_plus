@@ -7,6 +7,7 @@
 #include "../../src/core/yr_debug_param_enum.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_gfx_pass.h"
+#include "../../src/core/yr_gpu_profile.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_string.h"
 #include "../../src/core/yr_time.h"
@@ -15,7 +16,7 @@
 #include "../../src/core/yr_update_priority.h"
 #include "../../src/font/yr_font_asset.h"
 #include "../../src/physvis/yr_hair_groom.h"
-#include "../../src/physvis/yr_hair_strand_renderer.h"
+#include "../../src/physvis/yr_hair_batch.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
 #include "../../src/ui/yr_ui_asset.h"
@@ -78,6 +79,11 @@ namespace yr::hb {
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
+            uint32_t crowd = 0;        // --crowd: 재기용 — 가운데 머리 대신 이만큼의 머리를 창 밖 타깃에
+            uint32_t tile = 175;       // --tile: 머리 하나의 한 변(px)
+            uint32_t drawEvery = 1;    // --draw-every: 머리마다 몇 프레임에 한 번 그리는가(머리끼리 고르게 나눔)
+            uint32_t simEvery = 1;     // --sim-every: 머리마다 몇 프레임에 한 번 시간을 보내는가(모인 만큼 한꺼번에)
+            bool together = false;     // --together: 한 타깃에 모두(콜 하나씩). 없으면 머리마다 타깃 하나
             bool panel = false;    // --panel: --shot 그림에 판도
             String error;
         };
@@ -91,6 +97,7 @@ namespace yr::hb {
             HairView view;
             HairMotion motion;
             float motionSize = 1.0f, motionSpeed = 1.0f;
+            float simRate = 120.0f;
             float windSpeed = 0.0f, windYaw = 90.0f, gravity = 60.0f;
             float tieUp = 0.0f, tieBack = 0.0f, tieRadius = 1.0f, tieSpread = HairTie().spread;
             float bangsLength = HairBangs().length, bangsClumps = HairBangs().clumpDetail, part = 0.0f;
@@ -151,6 +158,7 @@ namespace yr::hb {
             { "windYaw", "바람/방향(0 = 뒤에서 앞)", -180.0f, 180.0f, 0.0f, &gSettings.windYaw, Redo::NONE },
             { "gust", "바람/흔들림", 0.0f, 2.0f, 0.0f, &gSettings.motion.gust, Redo::NONE },
             { "simGravity", "시뮬/중력", -100.0f, 200.0f, 0.0f, &gSettings.gravity, Redo::NONE },
+            { "simRate", "시뮬/1 초의 단계 수", 15.0f, 240.0f, 5.0f, &gSettings.simRate, Redo::NONE },
             { "hold", "시뮬/정지 자세로 당김", 0.0f, 1500.0f, 0.0f, &gSettings.motion.hold, Redo::NONE },
             { "bend", "시뮬/뻣뻣함", 0.0f, 600.0f, 0.0f, &gSettings.motion.bend, Redo::NONE },
             { "drag", "시뮬/공기 끌림", 0.0f, 20.0f, 0.0f, &gSettings.motion.drag, Redo::NONE },
@@ -193,8 +201,20 @@ namespace yr::hb {
                 BoardApp* app = nullptr;
                 void record(RenderPass& pass) override {
                     if (gArgs.panel) { app->recordAll(pass); }
-                    else { app->hair->draw(pass); }
+                    else { app->hair->draw(pass, gArgs.together ? 1 : 0); }
                 }
+            };
+
+            /// --crowd 의 타깃 하나.
+            class CrowdRecorder final : public PassRecorder {
+            public:
+                HairBatch* hair = nullptr;
+                uint32_t group = 0;
+                void record(RenderPass& pass) override { hair->draw(pass, group); }
+            };
+            struct CrowdTarget {
+                CrowdRecorder recorder;
+                UniquePtr<PassGraph> node;
             };
 
             UniquePtr<AssetManager> assets;
@@ -209,9 +229,14 @@ namespace yr::hb {
             bool panelVisible = true;
 
             HairGroom groom;
-            UniquePtr<HairStrandRenderer> hair;
+            UniquePtr<HairBatch> hair;
             UniquePtr<PresentGraph> present;
             Redo redo = Redo::GROW;
+
+            uint32_t groomStyle = HairBatch::NONE, head = HairBatch::NONE;   // hair 안의 번호
+            Array<uint32_t> crowd;
+            Array<UniquePtr<CrowdTarget>> crowdTargets;
+            uint32_t crowdColumns = 1;
 
             ShotRecorder shotRecorder;
             UniquePtr<PassGraph> shotNode;
@@ -252,6 +277,7 @@ namespace yr::hb {
                 if (present) { present->setRecorder(nullptr); }
                 present.reset();
                 shotNode.reset();
+                crowdTargets.clear();
                 hair.reset();
             }
 
@@ -292,12 +318,12 @@ namespace yr::hb {
                 present->setDebugName("present");
                 present->setPassOptions(po);
                 present->setRecorder(this);
-                if (!HairStrandRenderer::supported()) {
+                if (!HairBatch::supported()) {
                     LOGWITH("[hairboard] backend", backendName(), "has no compute or storage buffer - hair locked");
                     if (!gArgs.shot.empty()) { fail("shot without hair"); return false; }
                     return true;
                 }
-                hair = makeUnique<HairStrandRenderer>();
+                hair = makeUnique<HairBatch>();
                 if (!hair->create()) { fail("hair renderer"); return false; }
                 present->setPredecessor(0, hair.get());
                 if (!gArgs.shot.empty()) {
@@ -315,6 +341,26 @@ namespace yr::hb {
                     shotNode->setPredecessor(0, hair.get());
                     present->setPredecessor(1, shotNode.get());
                 }
+                if (gArgs.crowd > 0) {
+                    const uint32_t drawn = (gArgs.crowd + gArgs.drawEvery - 1) / gArgs.drawEvery;
+                    if (gArgs.together) { while (crowdColumns * crowdColumns < drawn) { ++crowdColumns; } }
+                    for (uint32_t i = 0; i < (gArgs.together ? 1 : drawn); ++i) {
+                        UniquePtr<CrowdTarget> t = makeUnique<CrowdTarget>();
+                        RenderPassCreationOptions co = po;
+                        co.width = co.height = gArgs.tile * crowdColumns;
+                        co.color[0].format = TextureFormat::RGBA8_UNORM;
+                        co.color[0].copySource = false;
+                        RenderPass pass = Graphics::createRenderPass(co);
+                        if (!pass) { fail("crowd pass"); return false; }
+                        t->recorder.hair = hair.get();
+                        t->recorder.group = i + 1;
+                        t->node = makeUnique<PassGraph>(pass, &t->recorder);
+                        t->node->setDebugName("crowd_draw");
+                        t->node->setPredecessor(0, hair.get());
+                        present->setPredecessor(int(2 + i), t->node.get());
+                        crowdTargets.pushBack(std::move(t));
+                    }
+                }
                 return true;
             }
 
@@ -330,7 +376,9 @@ namespace yr::hb {
                 if (nextBangs != bangs) { bangs = nextBangs; redo = Redo::GROW; }
                 const bool wasSimulating = simulate;
                 simulate = DebugParam::get<bool, UiCheck>(P_SIM, true, 5);
-                if (hair && (DebugParam::popTrigger(P_SIM_RESET, 6) || wasSimulating != simulate)) { hair->resetMotion(); }
+                if (DebugParam::popTrigger(P_SIM_RESET, 6) || wasSimulating != simulate) {
+                    if (head != HairBatch::NONE) { hair->resetMotion(head); }
+                }
                 headMotion = DebugParam::get<HeadMotion, UiDropdown>(P_MOTION, HeadMotion(gArgs.motion), 7);
                 int order = 10;
                 for (const Knob& k : KNOBS) {
@@ -408,13 +456,22 @@ namespace yr::hb {
                     so.clumpDensity = uint32_t(gSettings.clumpDensity + 0.5f);
                     so.seed = uint64_t(gSettings.seed + 0.5f);
                     setStyle();
-                    const bool ok = (redo != Redo::GROW || groom.grow(gSettings.grow)) && groom.scatter(so) && hair->setGroom(groom);
+                    const bool ok = (redo != Redo::GROW || groom.grow(gSettings.grow)) && groom.scatter(so);
                     redo = Redo::NONE;
                     if (!ok) { fail("groom"); return; }
+                    if (groomStyle != HairBatch::NONE) {
+                        if (!hair->setStyle(groomStyle, groom)) { fail("style"); return; }
+                    }
+                    else {
+                        groomStyle = hair->addStyle(groom);
+                        if (groomStyle == HairBatch::NONE) { fail("style"); return; }
+                        hair->reserveHeads(gArgs.crowd);
+                        if (gArgs.crowd == 0) { head = hair->addHead(groomStyle); }
+                        for (uint32_t i = 0; i < gArgs.crowd; ++i) { crowd.pushBack(hair->addHead(groomStyle)); }
+                    }
                     LOGWITH("[hairboard] groom guides", groom.guides().size(), "clumps", groom.clumps().size(), "strands", groom.strands().size(),
                             "ms", double((TimePoint::now() - t0).nanoseconds()) / 1e6);
                 }
-                hair->setShape(gSettings.shape);
                 const float W = float(recordWidth ? recordWidth : uint32_t(gArgs.width)), H = float(recordHeight ? recordHeight : uint32_t(gArgs.height));
                 HairView& v = gSettings.view;
                 v.forward = vec3(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
@@ -425,7 +482,23 @@ namespace yr::hb {
                 v.tanX = v.tanY * W / H;
                 v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / W : 0.0f;
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
-                hair->setView(v);
+                if (head != HairBatch::NONE) {
+                    hair->setShape(head, gSettings.shape);
+                    hair->show(head, v);
+                }
+                HairView tile = v;
+                tile.tanX = tile.tanY = v.tanY * float(crowdColumns);
+                uint32_t drawn = 0;
+                for (uint32_t i = 0; i < crowd.size(); ++i) {
+                    if ((frame + i) % gArgs.drawEvery != 0) { continue; }
+                    const uint32_t cell = gArgs.together ? drawn : 0;
+                    tile.shiftX = (float(cell % crowdColumns) * 2.0f + 1.0f) / float(crowdColumns) - 1.0f;
+                    tile.shiftY = 1.0f - (float(cell / crowdColumns) * 2.0f + 1.0f) / float(crowdColumns);
+                    hair->setShape(crowd[i], gSettings.shape);
+                    hair->show(crowd[i], tile, gArgs.together ? 1 : drawn + 1);
+                    ++drawn;
+                }
+                if (!hair->commit()) { fail("hair commit"); }
             }
 
             /// 머리를 움직이고 헤어의 시간을 seconds 만큼 보냄.
@@ -456,13 +529,24 @@ namespace yr::hb {
                 }
                 default: YR_DEBUG_ALERT("hairboard: 모르는 머리 움직임", unsigned(headMotion)); return;
                 }
-                hair->setHeadPose(position, quat::rotationByUnit(vec3(0, 1, 0), headYaw) * quat::rotationByUnit(vec3(1, 0, 0), headPitch) *
-                                                quat::rotationByUnit(vec3(0, 0, 1), headRoll));
+                const quat rotation = quat::rotationByUnit(vec3(0, 1, 0), headYaw) * quat::rotationByUnit(vec3(1, 0, 0), headPitch) *
+                                      quat::rotationByUnit(vec3(0, 0, 1), headRoll);
                 HairMotion m = gSettings.motion;
+                m.step = 1.0f / gSettings.simRate;
                 m.gravity = vec3(0.0f, -gSettings.gravity, 0.0f);
                 m.wind = vec3(std::sin(gSettings.windYaw * DEG), 0.0f, std::cos(gSettings.windYaw * DEG)) * gSettings.windSpeed;
-                hair->setMotion(m);
-                if (simulate) { hair->advance(seconds); }
+                if (head != HairBatch::NONE) {
+                    hair->setHeadPose(head, position, rotation);
+                    hair->setMotion(head, m);
+                    if (simulate) { hair->advance(head, seconds); }
+                }
+                for (uint32_t i = 0; i < crowd.size(); ++i) {
+                    if ((frame + i) % gArgs.simEvery != 0) { continue; }
+                    // 저마다 다른 쪽을 봄.
+                    hair->setHeadPose(crowd[i], position, quat::rotationByUnit(vec3(0, 1, 0), 0.7f * float(i)) * rotation);
+                    hair->setMotion(crowd[i], m);
+                    hair->advance(crowd[i], SHOT_TICK * float(gArgs.simEvery));
+                }
             }
 
             void showValue(const char* path, const char* text, int order) {
@@ -605,6 +689,15 @@ namespace yr::hb {
                 if (gArgs.frames > 0 && frame >= gArgs.frames && (!shotNode || shotDone)) {
                     const FrameStats fs = Context::frameStats();
                     LOGWITH("[hairboard] frames", frame, "backend", backendName(), "alerts", debugAlertCount(), "fps", fs.fps);
+                    // GPU 측정(환경 변수 YR_GPU_PROFILE=1)이 켜져 있으면 노드마다 한 번 도는 평균.
+                    const GpuProfile p = Context::gpuProfile();
+                    if (p.reason == GfxReason::NONE) {
+                        LOGWITH("[hairboard] gpu clock", p.gpuClockMHz, "memory", p.memoryClockMHz, "crowd", gArgs.crowd, "tile", gArgs.tile, "draw every", gArgs.drawEvery, "sim every", gArgs.simEvery,
+                                "strands", groom.strands().size(), "guides", groom.guides().size());
+                        for (const GpuProfileEntry& e : p.entries) {
+                            LOGWITH("[hairboard] gpu", static_cast<const char*>(e.name), "ms", e.averageMs, "vertex", e.vertexInvocations, "fragment", e.fragmentInvocations, "compute", e.computeInvocations);
+                        }
+                    }
                     w.close();
                 }
             }
@@ -629,6 +722,7 @@ namespace yr::hb {
             const String s = argv[i];
             if (s == "--hidden") { a.hidden = true; continue; }
             if (s == "--panel") { a.panel = true; continue; }
+            if (s == "--together") { a.together = true; continue; }
             if (i + 1 >= argc) { a.error = "unknown argument or missing value: " + s; break; }
             const char* v = argv[++i];
             char* end = nullptr;
@@ -641,6 +735,20 @@ namespace yr::hb {
             else if (s == "--frames") {
                 a.frames = uint32_t(std::strtoul(v, &end, 10));
                 if (*end || a.frames == 0) { a.error = String("bad --frames ") + v; }
+            }
+            else if (s == "--crowd") {
+                a.crowd = uint32_t(std::strtoul(v, &end, 10));
+                if (*end || a.crowd > 2000) { a.crowd = 0; a.error = String("bad --crowd ") + v; }
+            }
+            else if (s == "--tile") {
+                a.tile = uint32_t(std::strtoul(v, &end, 10));
+                if (*end || a.tile < 16 || a.tile > 4096) { a.tile = 175; a.error = String("bad --tile ") + v; }
+            }
+            else if (s == "--draw-every" || s == "--sim-every") {
+                const uint32_t n = uint32_t(std::strtoul(v, &end, 10));
+                if (*end || n == 0 || n > 60) { a.error = "bad " + s + " " + v; }
+                else if (s == "--draw-every") { a.drawEvery = n; }
+                else { a.simEvery = n; }
             }
             else if (s == "--view") {
                 const char* const names[4] = { "shaded", "merge", "clumps", "roots" };

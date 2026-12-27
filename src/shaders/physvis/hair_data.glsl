@@ -1,30 +1,52 @@
-// 헤어 셰이더 공용(HairStrandRenderer, spec-33 H1): 뿌리 배치(yr_hair_groom.h 의 HairRoot)와 push.
+// 헤어 셰이더 공용(HairBatch, spec-33 H1): 뿌리 배치(yr_hair_groom.h 의 HairRoot)와 push.
 #ifndef HAIR_DATA_GLSL_
 #define HAIR_DATA_GLSL_
 
 const uint SEGMENTS = 40u;            // HairGuide::SEGMENTS
 const uint POINTS = SEGMENTS + 1u;
 
-// 버퍼 둘(셰이더 규칙: 세트마다 저장 버퍼 하나). 자리는 다발 수·가닥 수(counts.x·y)에서 정해집니다.
-//   원본 uvec4   다발 뿌리(3 칸씩) | 가닥 뿌리(3 칸씩) | 기준 가닥의 정지 자세(float 비트, 기준 가닥마다 POINTS — 자리, 층)
+// 버퍼(셰이더 규칙: 세트마다 저장 버퍼 하나). 한 묶음(HairBatch)의 머리들이 함께 쓰고, 머리마다의 처음 칸은 cells, 수는 counts 에 있습니다.
+//   counts  다발 수, 가닥 수, 기준 가닥 수, 묶음 수
+//   cells   원본의 처음, 시뮬 상태의 처음, 가닥 점의 처음
+//   원본 uvec4   (스타일마다) 다발 뿌리(3 칸씩) | 가닥 뿌리(3 칸씩) | 기준 가닥의 정지 자세(float 비트, 기준 가닥마다 POINTS — 자리, 층)
 //              | 묶음(2 칸씩 — 정지 자세의 자리, 축 xyz 와 굵기 w)
 //              기준 가닥의 뿌리 점의 w 는 층 대신 (묶음 번호 + 1) << 8 | 묶인 마디, 안 묶이면 0.
-//   결과 vec4    다발 한가운데(다발마다 POINTS — 길이 줄이기 전)
+//   시뮬 vec4    (머리마다) 기준 가닥의 자리(기준 가닥마다 POINTS) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp 가 씀
+//   점 vec4      (이번 프레임에 그릴 머리마다) 다발 한가운데(다발마다 POINTS — 길이 줄이기 전)
 //              | 다발 상태(다발마다 POINTS — 굵기(반지름), 촘촘함, 합침 m, 합친 띠의 반폭)
-//              | 가닥 점(가닥마다 POINTS × 2 — 자리, 다발 한가운데에서 벗어난 만큼)
-//              | 시뮬한 기준 가닥의 자리(기준 가닥마다 POINTS) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp·hair_tie.comp 가 씀. 앞의 셋은 이 자리를 섞음
-uint clumpCell(uint clump) { return clump * 3u; }
-uint strandCell(uvec4 counts, uint strand) { return (counts.x + strand) * 3u; }
-uint guideCell(uvec4 counts, uint guide, uint k) { return (counts.x + counts.y) * 3u + guide * POINTS + k; }
-uint centerCell(uint clump, uint k) { return clump * POINTS + k; }
-uint stateCell(uvec4 counts, uint clump, uint k) { return (counts.x + clump) * POINTS + k; }
-uint pointCell(uvec4 counts, uint strand, uint k) { return (counts.x + strand) * POINTS * 2u + k * 2u; }
+//              | 가닥 점(가닥마다 POINTS × 2 — 자리, 다발 한가운데에서 벗어난 만큼) | 묶음 자리(그리기용 사본)
+uint clumpCell(uvec4 cells, uint clump) { return cells.x + clump * 3u; }
+uint strandCell(uvec4 counts, uvec4 cells, uint strand) { return cells.x + (counts.x + strand) * 3u; }
+uint guideCell(uvec4 counts, uvec4 cells, uint guide, uint k) { return cells.x + (counts.x + counts.y) * 3u + guide * POINTS + k; }
+uint tieCell(uvec4 counts, uvec4 cells, uint tie) { return guideCell(counts, cells, counts.z, 0u) + tie * 2u; }
 
-uint simPointCell(uvec4 counts, uint guide, uint k) { return ((counts.x + counts.y) * 2u + guide) * POINTS + k; }
-uint simSpeedCell(uvec4 counts, uint guides, uint guide, uint k) { return ((counts.x + counts.y) * 2u + guides + guide) * POINTS + k; }
+uint simPointCell(uvec4 cells, uint guide, uint k) { return cells.y + guide * POINTS + k; }
+uint simSpeedCell(uvec4 counts, uvec4 cells, uint guide, uint k) { return cells.y + (counts.z + guide) * POINTS + k; }
+uint simTieCell(uvec4 counts, uvec4 cells, uint tie) { return cells.y + counts.z * 2u * POINTS + tie; }
 
-uint tieCell(uvec4 counts, uint guides, uint tie) { return guideCell(counts, guides, 0u) + tie * 2u; }
-uint simTieCell(uvec4 counts, uint guides, uint tie) { return ((counts.x + counts.y) * 2u + guides * 2u) * POINTS + tie; }
+uint centerCell(uvec4 cells, uint clump, uint k) { return cells.z + clump * POINTS + k; }
+uint stateCell(uvec4 counts, uvec4 cells, uint clump, uint k) { return cells.z + (counts.x + clump) * POINTS + k; }
+uint pointCell(uvec4 counts, uvec4 cells, uint strand, uint k) { return cells.z + (counts.x + strand) * POINTS * 2u + k * 2u; }
+uint tiePointCell(uvec4 counts, uvec4 cells, uint tie) { return cells.z + (counts.x + counts.y) * POINTS * 2u + tie; }
+
+const uint MAX_STEPS = 8u;            // HairBatch 의 MAX_SIM_STEPS
+struct HairStep {
+    vec4 move0, move1, move2;   // 앞 단계의 머리 좌표 → 이번 머리 좌표(행)
+    vec4 gravity;               // 머리 좌표의 중력 xyz, 단계 시간 w
+    vec4 wind;                  // 머리 좌표의 바람 속도 xyz, 한 단계에 공기를 따라가는 비율 w
+    vec4 time;                  // 바람의 때 x(주기 20π)
+};
+// 이번 프레임에 계산할 머리 하나(HairBatch 의 HeadData).
+struct HairHead {
+    uvec4 counts, cells;
+    uvec4 run;                  // 단계 수, 먼저 정지 자세로 되돌리는가
+    vec4 radii;                 // 머리 타원체 반지름 xyz, 가닥이 들어가지 못하는 비율 w
+    vec4 hold;                  // 정지 자세의 방향으로 당김(1/s²), 바람의 흔들림, 굽힘(1/s²), DFTL
+    vec4 shape;                 // 모음, 모음 지수, 끝 벌어짐, 가닥 반폭
+    vec4 merge;                 // 합침 세기, 촘촘함 문턱 아래·위, 합친 띠 굵기 배율
+    vec4 vary;                  // 다발 길이 차, 가닥 길이 차
+    HairStep steps[MAX_STEPS];
+};
 
 struct HairRoot {
     vec4 root;          // 자리 xyz, 난수 w

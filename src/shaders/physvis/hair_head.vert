@@ -5,7 +5,12 @@
 
 layout(location = 0) out vec3 vDirection;
 
+layout(location = 1) flat out uint vHead;
+
 void main() {
+    viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
+    vHead = viewIndex;
+    if (view.flags.x == 0u) { gl_Position = nowhere(); return; }
     uint v = uint(gl_VertexIndex), corner = v % 6u, cell = v / 6u;
     uint x = cell % 64u + ((corner == 1u || corner == 2u || corner == 4u) ? 1u : 0u);
     uint y = cell / 64u + ((corner == 2u || corner == 4u || corner == 5u) ? 1u : 0u);

@@ -10,7 +10,10 @@ layout(location = 3) in vec4 vVary;
 layout(location = 4) in vec2 vCover;
 layout(location = 0) out vec4 outColor;
 
+layout(location = 5) flat in uint vHead;
+
 void main() {
+    viewIndex = vHead;
     float s = vVary.x, m = vVary.y;
     vec3 L = view.light.xyz, V = normalize(view.eye.xyz - vPosition), H = normalize(L + V), T = normalize(vTangent);
     vec3 outward = normalize(vPosition / (view.headRadii.xyz * view.headRadii.xyz));

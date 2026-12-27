@@ -5,19 +5,21 @@
 #include "hair_compute.glsl"
 
 void main() {
+    loadHead();
+    vec4 shape = heads[gl_WorkGroupID.y].shape, merge = heads[gl_WorkGroupID.y].merge;
     uint i = gl_GlobalInvocationID.x;
-    if (i >= pc.counts.x * POINTS) { return; }
+    if (i >= counts.x * POINTS) { return; }
     uint clump = i / POINTS, k = i % POINTS;
-    uvec4 rest = source[clumpCell(clump) + 2u];
+    uvec4 rest = source[clumpCell(cells, clump) + 2u];
     uint first = rest.z, count = rest.w & 0xFFFFFFu;
     float sum = 0.0;
     for (uint n = 0u; n < count; ++n) {
-        vec3 o = result[pointCell(pc.counts, first + n, k) + 1u].xyz;
+        vec3 o = result[pointCell(counts, cells, first + n, k) + 1u].xyz;
         sum += dot(o, o);
     }
     float members = max(float(count), 1.0);
     float radius = 1.5 * sqrt(sum / members) + 1e-4;
-    float cover = members * pc.shape.w / radius;
-    float m = pc.merge.x * smoothstep(pc.merge.y, max(pc.merge.z, pc.merge.y + 1e-3), cover);
-    result[stateCell(pc.counts, clump, k)] = vec4(radius, cover, m, max(pc.merge.w * radius / sqrt(members), pc.shape.w));
+    float cover = members * shape.w / radius;
+    float m = merge.x * smoothstep(merge.y, max(merge.z, merge.y + 1e-3), cover);
+    result[stateCell(counts, cells, clump, k)] = vec4(radius, cover, m, max(merge.w * radius / sqrt(members), shape.w));
 }

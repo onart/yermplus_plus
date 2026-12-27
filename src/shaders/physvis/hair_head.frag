@@ -6,7 +6,10 @@
 layout(location = 0) in vec3 vDirection;
 layout(location = 0) out vec4 outColor;
 
+layout(location = 1) flat in uint vHead;
+
 void main() {
+    viewIndex = vHead;
     vec3 d = normalize(vDirection);
     vec3 n = normalize(d / view.headRadii.xyz);
     float r = length(d.xz);

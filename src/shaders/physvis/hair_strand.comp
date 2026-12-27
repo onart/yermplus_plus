@@ -4,28 +4,30 @@
 #include "hair_compute.glsl"
 
 void main() {
-    uint strand = gl_WorkGroupID.x + gl_WorkGroupID.y * 32768u, k = gl_LocalInvocationID.x;
-    if (strand >= pc.counts.y || k >= POINTS) { return; }
-    HairRoot r = loadRoot(strandCell(pc.counts, strand));
+    loadHead();
+    vec4 radii = heads[gl_WorkGroupID.y].radii, shape = heads[gl_WorkGroupID.y].shape, vary = heads[gl_WorkGroupID.y].vary;
+    uint strand = gl_WorkGroupID.x, k = gl_LocalInvocationID.x;
+    if (strand >= counts.y || k >= POINTS) { return; }
+    HairRoot r = loadRoot(strandCell(counts, cells, strand));
     uint clump = r.rest.z;
     // 길이 차: 같은 곡선을 짧게 읽음.
-    float len = (1.0 - pc.vary.x * uintBitsToFloat(source[clumpCell(clump)].w)) * (1.0 - pc.vary.y * r.root.w);
+    float len = (1.0 - vary.x * uintBitsToFloat(source[clumpCell(cells, clump)].w)) * (1.0 - vary.y * r.root.w);
     float s = float(k) / float(SEGMENTS);
     float t = s * len * float(SEGMENTS);
     uint i = min(uint(t), SEGMENTS - 1u);
     float f = t - float(i);
     vec3 p = mix(blendGuides(r, i, false), blendGuides(r, i + 1u, false), f);
-    vec3 c = mix(result[centerCell(clump, i)].xyz, result[centerCell(clump, i + 1u)].xyz, f);
+    vec3 c = mix(result[centerCell(cells, clump, i)].xyz, result[centerCell(cells, clump, i + 1u)].xyz, f);
     // 다발 안에서는 정지 자세보다 크게 벌어지지 않게. 움직이다 기준 가닥끼리 갈라지면 그 사이의 가닥이 얇은 부채처럼 펴지는데, 다발은 뭉쳐
     // 다니므로 틈은 다발과 다발 사이에 나야 합니다.
-    HairRoot own = loadRoot(clumpCell(clump));
+    HairRoot own = loadRoot(clumpCell(cells, clump));
     vec3 apart = p - c, restApart = mix(blendGuides(r, i, true) - blendGuides(own, i, true), blendGuides(r, i + 1u, true) - blendGuides(own, i + 1u, true), f);
-    float widest = 1.2 * length(restApart) + pc.shape.w;
+    float widest = 1.2 * length(restApart) + shape.w;
     apart *= widest / max(length(apart), widest);
-    vec3 o = apart * (1.0 - pc.shape.x * pow(s, pc.shape.y)) * (1.0 + pc.shape.z * s * s);
+    vec3 o = apart * (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
     p = c + o;
-    float e = length(p / (pc.head.xyz * pc.head.w));
+    float e = length(p / (radii.xyz * radii.w));
     if (e < 1.0 && k > 0u) { p /= max(e, 1e-3); }
-    result[pointCell(pc.counts, strand, k)] = vec4(p, 0.0);
-    result[pointCell(pc.counts, strand, k) + 1u] = vec4(o, 0.0);
+    result[pointCell(counts, cells, strand, k)] = vec4(p, 0.0);
+    result[pointCell(counts, cells, strand, k) + 1u] = vec4(o, 0.0);
 }

@@ -1,11 +1,11 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 가닥 띠(HairStrandRenderer): 인스턴스 = 가닥, 정점 = 마디 40 × 사각형 6. 정점 버퍼 없이 컴퓨트가 쓴 점을 바로 읽습니다.
+// 가닥 띠(HairBatch): 인스턴스 = 가닥, 정점 = 마디 40 × 사각형 6. 정점 버퍼 없이 컴퓨트가 쓴 점을 바로 읽습니다.
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
-layout(set = 2, binding = 0, std430) readonly buffer Result { vec4 result[]; };
+layout(set = 2, binding = 0, std430) readonly buffer Points { vec4 result[]; };
 
 layout(location = 0) out vec3 vPosition;
 layout(location = 1) out vec3 vTangent;
@@ -13,18 +13,23 @@ layout(location = 2) out vec3 vOffset;      // 다발 한가운데에서 벗어�
 layout(location = 3) out vec4 vVary;        // 뿌리 0 ~ 끝 1, 합침 m, 다발 난수, 가닥 난수
 layout(location = 4) out vec2 vCover;       // 띠가 픽셀을 덮는 만큼, 뿌리 고도 0 ~ 1
 
+layout(location = 5) flat out uint vHead;
+
 void main() {
-    uint strand = uint(gl_InstanceIndex), v = uint(gl_VertexIndex);
+    viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
+    vHead = viewIndex;
+    uint strand = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex);
+    if (view.flags.y == 0u || strand >= view.counts.y) { gl_Position = nowhere(); return; }
     uint corner = v % 6u;
     uint k = v / 6u + ((corner == 1u || corner == 2u || corner == 4u) ? 1u : 0u);
     float u = (corner == 2u || corner == 4u || corner == 5u) ? 1.0 : -1.0;
-    uint at = pointCell(pc.counts, strand, 0u);
-    vec4 root = uintBitsToFloat(source[strandCell(pc.counts, strand)]);
+    uint at = pointCell(view.counts, view.cells, strand, 0u);
+    vec4 root = uintBitsToFloat(source[strandCell(view.counts, view.cells, strand)]);
     vec3 p = result[at + k * 2u].xyz, o = result[at + k * 2u + 1u].xyz;
     vec3 a = result[at + (k > 0u ? k - 1u : 0u) * 2u].xyz, b = result[at + min(k + 1u, SEGMENTS) * 2u].xyz;
     vec3 t = normalize(b - a + vec3(0.0, -1e-6, 0.0));
-    uint clump = source[strandCell(pc.counts, strand) + 2u].z;
-    vec4 state = result[stateCell(pc.counts, clump, k)];
+    uint clump = source[strandCell(view.counts, view.cells, strand) + 2u].z;
+    vec4 state = result[stateCell(view.counts, view.cells, clump, k)];
     float s = float(k) / float(SEGMENTS);
     float width = mix(view.headRadii.w, state.w, state.z) * clamp((1.0 - s) * 6.0, 0.12, 1.0);
     vec3 toEye = view.eye.xyz - p;
@@ -39,7 +44,7 @@ void main() {
     // 머리 바깥쪽(정면에서 앞), 위로 날리면 위 뿌리가 안쪽(뒤)입니다. 바깥쪽이 눈에서 먼 자리(머리 너머)는 부호가 저절로 뒤집히고, 앞면에서는
     // 늘 눈 쪽으로만 밀어 두피 뒤로 숨지 않습니다. 그려지는 자리는 그대로이고 깊이만 바뀝니다.
     // 합친 마디는 다발 뿌리의 고도를 씀(덩어리가 통째로 앞이나 뒤). 고도가 비슷한 가닥끼리는 가닥 난수가 정해, 마디마다 앞뒤가 바뀌지 않게.
-    float rootY = mix(root.y, uintBitsToFloat(source[clumpCell(clump)].y), state.z);
+    float rootY = mix(root.y, uintBitsToFloat(source[clumpCell(view.cells, clump)].y), state.z);
     float height = clamp(rootY / view.headRadii.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
     float lying = clamp(-t.y * 1.5, -1.0, 1.0);
@@ -49,6 +54,6 @@ void main() {
     vPosition = p;
     vTangent = t;
     vOffset = (o + side * (width * u)) / state.x;
-    vVary = vec4(s, state.z, uintBitsToFloat(source[clumpCell(clump)].w), root.w);
+    vVary = vec4(s, state.z, uintBitsToFloat(source[clumpCell(view.cells, clump)].w), root.w);
     vCover = vec2(width / drawn, height);
 }

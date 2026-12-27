@@ -1,0 +1,260 @@
+#ifndef YR_HAIR_BATCH_H_
+#define YR_HAIR_BATCH_H_
+
+// 헤어 묶음(spec-33, STRUCTURE 노드 HAIR_BATCH): 머리 여럿의 헤어를 함께 움직이고 그립니다. 머리가 몇이든 시뮬은 프레임에 디스패치 하나,
+// 가닥 펴기는 셋입니다 — 가닥 하나를 뿌리에서 끝까지 도는 일은 차례라서, 머리마다 따로 내면 GPU 가 거의 놀며 그 시간만 기다립니다(재 봄 2026-12-27).
+// 머리 하나만 있어도 이것을 씁니다.
+//
+//   HairBatch hair;                                // 컴퓨트 노드. 그리는 패스 노드들의 선행으로 겁니다(Skinning 과 같은 꼴)
+//   hair.create();
+//   style = hair.addStyle(groom);                  // 머리 모양(HairGroom). 같은 모양의 머리들이 함께 씀
+//   head = hair.addHead(style);
+//   present->setPredecessor(0, &hair);
+//   매 프레임   hair.setHeadPose(head, position, rotation);  hair.advance(head, seconds);   // 움직일 머리만. 안 부르면 멈춰 있음
+//              hair.show(head, view);                                                   // 이번 프레임에 그릴 머리만
+//              hair.commit();                                                           // 마지막에 한 번
+//   record 안   hair.draw(pass);                                                         // 머리 바탕 + 가닥 + 머리끈
+//
+// 시뮬과 그리기의 때는 머리마다 따로입니다: 시간을 몇 프레임씩 모아 advance 하고 그릴 프레임에만 show 하면 됩니다(가닥을 펴는 것은 그릴 머리만).
+//
+// 콜 수도 머리 수와 상관없습니다: 같은 타깃에 그릴 머리들(show 의 group)을 바탕·가닥·머리끈마다 인스턴싱 콜 하나로 그립니다. 머리들은 깊이
+// 타깃으로 서로 가립니다. 머리마다 타깃을 따로 쓸 때만 group 을 나누면 됩니다.
+// 한 group 에 가닥 수가 다른 머리 모양이 섞이면 가장 많은 것에 맞춰 돌고 모자란 만큼은 버립니다.
+//
+// 버퍼: 시뮬 상태는 머리마다 늘 있고(기준 가닥뿐이라 작음), 가닥 점은 한 프레임에 그리는 머리 수만큼만 있습니다(칸을 돌려 씀 — 큼). 그리기는 그
+// 버퍼를 바로 읽습니다(정점 버퍼·CPU 왕복 없음). 바뀐 것이 없는 머리는 다시 계산하지 않습니다.
+// 머리를 더하다 자리가 모자라거나 더 큰 머리 모양이 오면 상태 버퍼를 새로 만들어 모든 머리가 정지 자세로 돌아갑니다 — 수를 알면 reserveHeads 를 먼저.
+//
+// 시뮬: 움직이는 것은 기준 가닥뿐이고(백 개쯤) 가닥은 그것을 섞어 따라갑니다. 상태는 머리 좌표에 있고 머리가 움직인 만큼 거꾸로 옮겨 관성을
+// 줍니다 — 뿌리는 늘 두피에 붙습니다. 묶음은 기준 가닥의 마디들을 잇고 그 자리는 마디들에서 나옵니다. 식은 hair_sim.comp.
+// 한 단계는 HairMotion::step 초, 한 번에 여덟 단계까지(그보다 긴 시간은 버림 — 느린 프레임에서 터지지 않게).
+//
+// 합침(정책): 다발 마디에서 가닥 폭의 합이 다발 폭의 mergeLow 배보다 작으면 가닥으로, mergeHigh 배보다 크면 한 덩어리로 그립니다(사이는 이어짐).
+// 덩어리에서는 띠가 서로 덮을 만큼 넓어지고 음영·색이 다발 하나의 것이 됩니다. 세계 단위로 재므로 카메라가 움직여도 바뀌지 않습니다.
+//
+// 앞뒤: 머리카락끼리는 부딪치게 하지 않으므로 겹치는 자리는 깊이를 뿌리 고도로 보정해 순서를 정합니다(사용자 2026-12-27). 내려앉은 가닥은 위에서
+// 난 것이 앞(머리 바깥쪽), 위로 날리는 가닥은 위에서 난 것이 뒤. 자리마다 가닥의 방향으로 부호가 이어지며 바뀝니다.
+//
+// 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
+// 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
+// tick 스레드 전용.
+
+#include "../core/yr_array.h"
+#include "../core/yr_gfx_pass.h"
+#include "../core/yr_gfx_resource.h"
+#include "../math/yr_math.h"
+
+#include <cstdint>
+
+namespace yr {
+    class HairGroom;
+
+    /// 가닥의 모양과 합침. 길이 단위는 머리 모양과 같습니다.
+    struct HairShape {
+        /// 다발 한가운데로 모으는 정도 0 ~ 1(끝에서).
+        float clump = 0.86f;
+        /// 모음이 뿌리에서 얼마나 빨리 시작하는가(작을수록 빨리).
+        float clumpPower = 0.7f;
+        /// 끝이 벌어지는 정도(0 이면 안 벌어짐).
+        float splay = 0.0f;
+        /// 다발끼리·가닥끼리의 길이 차 비율.
+        float clumpLengthVary = 0.22f;
+        float strandLengthVary = 0.05f;
+        /// 가닥 반폭.
+        float strandWidth = 0.006f;
+
+        /// 합침 세기 0 ~ 1(0 이면 늘 가닥).
+        float merge = 1.0f;
+        /// 촘촘함(가닥 폭의 합 / 다발 폭)의 문턱.
+        float mergeLow = 2.2f;
+        float mergeHigh = 4.5f;
+        /// 합친 띠의 굵기 배율(1.7 이면 이웃 띠와 넉넉히 겹침).
+        float mergeWidth = 1.7f;
+
+        bool operator==(const HairShape& o) const {
+            return clump == o.clump && clumpPower == o.clumpPower && splay == o.splay && clumpLengthVary == o.clumpLengthVary &&
+                   strandLengthVary == o.strandLengthVary && strandWidth == o.strandWidth && merge == o.merge && mergeLow == o.mergeLow &&
+                   mergeHigh == o.mergeHigh && mergeWidth == o.mergeWidth;
+        }
+    };
+
+    /// 시뮬 매개. 길이 단위는 머리 모양과 같고 시간은 초, 방향은 세계.
+    struct HairMotion {
+        vec3 gravity = vec3(0.0f, -60.0f, 0.0f);
+        /// 바람의 속도와 그 흔들림(0 이면 고른 바람).
+        vec3 wind = vec3(0.0f, 0.0f, 0.0f);
+        float gust = 0.6f;
+        /// 공기를 따라가는 빠르기(1/초). 크면 빨리 가라앉고 바람을 많이 탐.
+        float drag = 3.0f;
+        /// 마디를 정지 자세의 방향으로 당기는 세기(1/초², 뿌리에서 가장 세고 끝에서 0). 1500 을 넘으면 중력을 거스를 때 뭉개질 수 있음.
+        float hold = 400.0f;
+        /// 앞 마디에서 본 정지 자세의 굽은 꼴을 지키는 세기(1/초²). 600 을 넘으면 빠른 움직임에서 구불거림.
+        float bend = 100.0f;
+        /// 뒤 점이 당긴 만큼을 앞 점의 속도에서 돌려받는 비율 0 ~ 1(DFTL).
+        float follow = 0.9f;
+        /// 머리의 움직임을 타는 비율 0 ~ 1(0 이면 머리와 한 덩어리로 옮겨짐).
+        float inertia = 1.0f;
+        /// 한 단계의 길이(초). 길면 싸고 움직임이 거칢.
+        float step = 1.0f / 120.0f;
+    };
+
+    enum class HairViewMode : uint32_t {
+        SHADED,
+        /// 합침 정도(파랑 = 가닥, 주황 = 덩어리).
+        MERGE,
+        /// 다발마다 다른 색.
+        CLUMPS,
+        /// 뿌리 고도(파랑 = 아래, 노랑 = 위).
+        ROOT_HEIGHT,
+    };
+
+    /// 보기와 머티리얼(자리·방향은 세계). 색은 화면(sRGB) 값.
+    struct HairView {
+        vec3 eye = vec3(0.0f, 0.0f, 5.0f);
+        vec3 forward = vec3(0.0f, 0.0f, -1.0f);
+        vec3 right = vec3(-1.0f, 0.0f, 0.0f);
+        vec3 up = vec3(0.0f, 1.0f, 0.0f);
+        float tanX = 0.3f, tanY = 0.3f;
+        /// 그림 가운데를 옮길 만큼(NDC, 오른쪽·위가 양수). tanX·tanY 를 키우면 작아지므로, 둘로 타깃 안 어디에나 놓을 수 있음(잘라 내지는 않음).
+        float shiftX = 0.0f, shiftY = 0.0f;
+        float nearPlane = 0.05f;
+        /// 빛 쪽 방향(단위).
+        vec3 light = vec3(0.0f, 1.0f, 0.0f);
+        float ambient = 0.28f;
+
+        vec3 hairColor = vec3(0.47f, 0.26f, 0.15f);
+        vec3 skinColor = vec3(0.90f, 0.74f, 0.65f);
+        vec3 bandColor = vec3(0.20f, 0.30f, 0.55f);
+        /// 다발끼리·가닥끼리의 밝기 차.
+        float clumpTone = 0.25f;
+        float strandTone = 0.30f;
+        float gloss = 0.25f;
+        float glossPower = 40.0f;
+        /// 덩어리의 둥근 입체감.
+        float clumpRound = 1.0f;
+        /// 뿌리 고도로 겹친 가닥의 앞뒤를 정하는 깊이 보정의 세기(길이 단위, 0 이면 끔) — 머리말 「앞뒤」.
+        float rootOrder = 0.15f;
+        HairViewMode mode = HairViewMode::SHADED;
+        bool drawHead = true;
+        bool drawStrands = true;
+        /// 묶음마다 머리끈.
+        bool drawBands = true;
+    };
+
+    class HairBatch final : public ComputeGraph, ComputeRecorder {
+    public:
+        static constexpr uint32_t NONE = 0xFFFFFFFFu;
+
+        HairBatch();
+        ~HairBatch() override;
+        HairBatch(const HairBatch&) = delete;
+        HairBatch& operator=(const HairBatch&) = delete;
+
+        /// 이 백엔드에서 되는가(COMPUTE·STORAGE_BUFFER).
+        static bool supported();
+
+        /// 셰이더·컴퓨트 파이프라인을 만듭니다. 실패는 알리고 false.
+        bool create();
+
+        /// 머리 모양을 더합니다(기른 뒤 뿌린 것). 쓸 수 없는 모양이면 알리고 NONE.
+        uint32_t addStyle(const HairGroom& groom);
+        /// 머리 모양을 바꿉니다. 그 모양의 머리들은 정지 자세로. 쓸 수 없는 모양이면 알리고 false(앞 모양 그대로).
+        bool setStyle(uint32_t style, const HairGroom& groom);
+
+        /// 머리를 더합니다. 잘못된 모양이면 알리고 NONE.
+        uint32_t addHead(uint32_t style);
+        /// 번호는 다음 addHead 가 다시 씁니다.
+        void removeHead(uint32_t head);
+        /// 머리 수를 미리 잡음(머리말 「버퍼」).
+        void reserveHeads(uint32_t count);
+
+        void setShape(uint32_t head, const HairShape& shape);
+        void setMotion(uint32_t head, const HairMotion& motion);
+        /// 머리의 자리와 회전(단위 사원수). 움직임은 시간을 보낼 때 관성이 됩니다. 순간 이동이면 뒤에 resetMotion 을 부릅니다.
+        void setHeadPose(uint32_t head, const vec3& position, const quat& rotation);
+        /// 시간을 보냅니다(초). 계산은 이 프레임의 컴퓨트 노드가 합니다.
+        void advance(uint32_t head, float seconds);
+        /// 정지 자세로 되돌리고 멈춥니다.
+        void resetMotion(uint32_t head);
+        /// 이번 프레임에 이 머리를 그립니다. 머리 하나에 보기는 하나. group = 함께 그릴 무리(타깃마다 하나).
+        void show(uint32_t head, const HairView& view, uint32_t group = 0);
+        /// 위의 것을 모아 GPU 로 올립니다. 프레임마다 다른 것을 다 부른 뒤 한 번. 실패하면 알리고 false(이 프레임은 그리지 않음).
+        bool commit();
+
+        /// 화면 패스·오프스크린 패스의 기록 콜백 안에서 부릅니다. 그리는 패스 노드는 이 노드를 선행으로 두어야 합니다. 이번 commit 전에 그
+        /// group 으로 show 한 머리가 없으면 아무것도 하지 않습니다.
+        void draw(RenderPass& pass, uint32_t group = 0);
+
+        /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들.
+        struct Pipelines {
+            TargetLayout layout;
+            Pipeline head, strand, band;
+        };
+
+    private:
+        void record(ComputePass& pass) override;
+
+        struct Style {
+            Array<vec4> packed;        // 원본(hair_data.glsl)
+            uint32_t counts[4] = {};   // 다발, 가닥, 기준 가닥, 묶음
+            uint32_t cell = 0;         // 원본 버퍼에서 처음 칸
+            vec3 radii;
+            float hairline[8] = {};
+        };
+        struct Head {
+            bool used = false;
+            bool shown = false;             // 이번 commit 에 그림
+            bool resetPending = false;
+            bool dirty = false;             // 가닥 점을 다시 펴야 함
+            uint32_t style = 0;
+            uint32_t slot = NONE;           // 가닥 점 칸
+            uint32_t group = 0;
+            HairShape shape;
+            HairMotion motion;
+            HairView view;
+            vec3 position, simPosition;     // 지금 머리와, 시뮬이 마지막으로 본 머리
+            quat rotation, simRotation;
+            float pending = 0.0f;           // 아직 계산하지 않은 시간
+            float windTime = 0.0f, nextWindTime = 0.0f;   // 지금까지, 올린 단계를 다 돌고 나서
+        };
+        /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간.
+        struct Group {
+            uint32_t id = 0, first = 0, count = 0;
+            uint32_t strands = 0, ties = 0;      // 머리 하나의 최댓값
+            bool head = false, strand = false, band = false;
+        };
+
+        /// 쓰고 있는 머리면 그것, 아니면 알리고 nullptr.
+        Head* at(uint32_t head, const char* what);
+        bool pack(const HairGroom& groom, Style* out);
+        void rest(Head* head);
+
+        ShaderModule simShader, centerShader, strandShader, clumpShader;
+        ComputePipeline simPipeline, centerPipeline, strandPipeline, clumpPipeline;
+        ShaderModule strandVertex, strandFragment, headVertex, headFragment, bandVertex, bandFragment;
+        Array<Pipelines> pipelines;
+
+        Array<Style> styles;
+        Array<Head> heads;
+        Array<uint32_t> slots;                        // 가닥 점 칸마다 쓰는 머리(NONE = 빔)
+        Array<Group> groups;
+        uint32_t reserved = 0;
+
+        // 버퍼는 세트가 쥠(머리 값만 매 프레임 갱신).
+        ShaderResourceSet sourceSet, headSet, simSet, simReadSet, pointSet;
+        ShaderResourceSet drawSourceSet, viewSet, drawPointSet;
+        StorageBuffer headBuffer, viewBuffer;
+        uint32_t headCapacity = 0;                    // headBuffer 의 머리 수
+        uint32_t simCapacity = 0, simCells = 0;       // 상태 버퍼의 머리 수, 머리 하나의 칸 수
+        uint32_t pointCapacity = 0, pointCells = 0;   // 가닥 점 버퍼의 칸
+        uint32_t viewCapacity = 0;                    // viewBuffer 의 머리 수
+        bool sourceDirty = false;
+
+        // commit 이 정하고 record 가 도는 것.
+        Array<uint32_t> running;                      // 머리 번호. 앞의 builds 개는 가닥도 폄
+        uint32_t builds = 0, buildStrands = 0, buildClumps = 0;
+        bool committed = false;
+    };
+}
+
+#endif

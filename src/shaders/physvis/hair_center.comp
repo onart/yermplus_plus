@@ -4,7 +4,9 @@
 #include "hair_compute.glsl"
 
 void main() {
+    loadHead();
     uint i = gl_GlobalInvocationID.x;
-    if (i >= pc.counts.x * POINTS) { return; }
-    result[i] = vec4(blendGuides(loadRoot(clumpCell(i / POINTS)), i % POINTS, false), 0.0);
+    if (i < counts.w) { result[tiePointCell(counts, cells, i)] = state[simTieCell(counts, cells, i)]; }
+    if (i >= counts.x * POINTS) { return; }
+    result[cells.z + i] = vec4(blendGuides(loadRoot(clumpCell(cells, i / POINTS)), i % POINTS, false), 0.0);
 }

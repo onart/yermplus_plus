@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------ 헤어 보드 (spec-33 H1, 장부 PV)
-# 헤어(HairGroom·HairStrandRenderer)를 돌려 보며 뭉침·합침 매개를 바꿔 보는 손 앱 yerm_hairboard_<b>. 엔진 소스 + samples/hairboard.
+# 헤어(HairGroom·HairBatch)를 돌려 보며 뭉침·합침 매개를 바꿔 보는 손 앱 yerm_hairboard_<b>. 엔진 소스 + samples/hairboard.
 # YR_HAIRBOARD 는 yr_app_main.cpp 의 진입 걸이만 켭니다. 조절 판이 Debug Parameter 라 YR_DEBUG_PARAM=1 로 짓습니다(YERM_DEBUG_PARAM=OFF 면 만들지 않음).
 # 컴퓨트·저장 버퍼를 써서 gles·webgl 은 창만 뜨고 그림이 없습니다. PC·웹만(android 는 H4). 동적 꼴(YERM_ENGINE_DLL)에서는 만들지 않습니다.
 if(YR_ENGINE_DYNAMIC OR YR_PLATFORM STREQUAL "android")
