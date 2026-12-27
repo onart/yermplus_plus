@@ -1,0 +1,60 @@
+# ------------------------------------------------------------------ 헤어 보드 (spec-33 H1, 장부 PV)
+# 헤어(HairGroom·HairStrandRenderer)를 돌려 보며 뭉침·합침 매개를 바꿔 보는 손 앱 yerm_hairboard_<b>. 엔진 소스 + samples/hairboard.
+# YR_HAIRBOARD 는 yr_app_main.cpp 의 진입 걸이만 켭니다. 조절 판이 Debug Parameter 라 YR_DEBUG_PARAM=1 로 짓습니다(YERM_DEBUG_PARAM=OFF 면 만들지 않음).
+# 컴퓨트·저장 버퍼를 써서 gles·webgl 은 창만 뜨고 그림이 없습니다. PC·웹만(android 는 H4). 동적 꼴(YERM_ENGINE_DLL)에서는 만들지 않습니다.
+if(YR_ENGINE_DYNAMIC OR YR_PLATFORM STREQUAL "android")
+    return()
+endif()
+if(YERM_DEBUG_PARAM STREQUAL "OFF")
+    message(STATUS "hairboard: YERM_DEBUG_PARAM=OFF 라 만들지 않습니다(조절 판이 Debug Parameter).")
+    return()
+endif()
+
+set(_hb_dir ${CMAKE_CURRENT_LIST_DIR})
+yr_read_sources(_hb_sources ../samples/hairboard)
+file(GLOB _hb_headers CONFIGURE_DEPENDS ${_hb_dir}/*.h)
+source_group(TREE ${_hb_dir} PREFIX hairboard FILES ${_hb_sources} ${_hb_headers})
+if(MSVC)
+    set_property(SOURCE ${_hb_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# UI 글꼴: ASCII·한글 비트맵 14.
+set(HAIRBOARD_UI_FONT "C:/Windows/Fonts/malgun.ttf" CACHE FILEPATH "헤어 보드 UI 글꼴(TTF·OTF·TTC, ASCII·한글 굽기). 빌드 때 tools/yr_fontbake 로 굽습니다.")
+set(_hb_font_cfg ${CMAKE_BINARY_DIR}/hairboard_fontcfg)
+configure_file(${_hb_dir}/fonts/ui.fontbake.in ${_hb_font_cfg}/hb_ui.fontbake @ONLY)
+yr_add_fonts(hairboard_fonts ROOT ${_hb_font_cfg} SOURCES hb_ui.fontbake)
+
+# 팩 하나(EMBED): 글꼴·UI 문서·UI 스타일.
+yr_add_pack(hairboard OUTPUT hairboard.yrpack EMBED
+    ROOT ${_hb_dir}
+    DEPENDS hairboard_fonts
+    ENTRIES
+        "hb none FONT hb/font ${hairboard_fonts_INCLUDE_DIR}/hb_ui.yrfont"
+        "hb none UI_DOCUMENT hb/ui/main ui/main.xml"
+        "hb none UI_STYLE hb/style ui/style.xml"
+)
+
+foreach(b ${YR_BACKENDS})
+    set(app yerm_hairboard_${b})
+    add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_hb_sources} ${_hb_headers})
+    get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
+    get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
+    target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
+    if(_app_link_options)
+        target_link_options(${app} PRIVATE ${_app_link_options})
+    endif()
+    target_compile_definitions(${app} PRIVATE YR_HAIRBOARD YR_DEBUG_PARAM=1)
+    target_include_directories(${app} PRIVATE ${_hb_dir}/../../externals/stb)
+    set_target_properties(${app} PROPERTIES FOLDER "samples")
+    # 엔진 소스 전체(YR_CORE_SOURCES)가 들어가므로 엔진 셰이더 묶음은 모두
+    yr_target_shaders(${app} yr_test_shaders ${b})
+    yr_target_shaders(${app} yr_scene_shaders ${b})
+    yr_target_shaders(${app} yr_sprite_shaders ${b})
+    yr_target_shaders(${app} yr_ui_shaders ${b})
+    yr_target_pack(${app} hairboard)
+    if(YR_PLATFORM STREQUAL "web")
+        yr_web_app(${app})
+    else()
+        yr_target_assets(${app})
+    endif()
+endforeach()

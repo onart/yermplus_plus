@@ -1,0 +1,10 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 헤어 1/3: 다발 한가운데의 곡선(다발 뿌리에서 난 가닥 하나와 같음).
+#include "hair_compute.glsl"
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.counts.x * POINTS) { return; }
+    result[i] = vec4(blendGuides(loadRoot(clumpCell(i / POINTS)), i % POINTS), 0.0);
+}

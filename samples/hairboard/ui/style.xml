@@ -1,0 +1,17 @@
+<style>
+  <rule select=".overlay" text-color="#f0f0f0" padding="8"/>
+  <rule select=".panel" background="#1b1d22e0" text-color="#d8dadf"/>
+  <rule select=".dp-group-header" background="#30343c" padding="2 4"/>
+  <rule select=".dp-row" height="20"/>
+  <rule select=".dp-label" width="150"/>
+  <rule select=".dp-check" background="#2a2d33" padding="3" mark-color="#3d7fd9"/>
+  <rule select=".dp-slider" background="#2a2d33" fill-color="#3d7fd9" thumb-color="#d8dadf" thumb-width="6" width="110"/>
+  <rule select=".dp-number" background="#2a2d33"/>
+  <rule select=".dp-input" background="#2a2d33"/>
+  <rule select=".dp-color-hex" background="#2a2d33" width="80"/>
+  <rule select=".dp-dropdown" background="#30384a" width="150"/>
+  <rule select=".dropdown-list" background="#16181c"/>
+  <rule select=".dropdown-item" padding="2 6"/>
+  <rule select=".dropdown-item.hover" background="#30343c"/>
+  <rule select=".dp-button" background="#4a4030" padding="0 8"/>
+</style>

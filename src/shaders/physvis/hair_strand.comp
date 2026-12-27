@@ -1,0 +1,25 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 헤어 2/3: 가닥 점. 기준 가닥을 섞은 곡선을 다발 한가운데로 모으고(끝으로 갈수록), 머리 밖으로 밉니다. 묶음 하나 = 가닥 하나.
+#include "hair_compute.glsl"
+
+void main() {
+    uint strand = gl_WorkGroupID.x + gl_WorkGroupID.y * 32768u, k = gl_LocalInvocationID.x;
+    if (strand >= pc.counts.y || k >= POINTS) { return; }
+    HairRoot r = loadRoot(strandCell(pc.counts, strand));
+    uint clump = r.rest.z;
+    // 길이 차: 같은 곡선을 짧게 읽음.
+    float len = (1.0 - pc.vary.x * uintBitsToFloat(source[clumpCell(clump)].w)) * (1.0 - pc.vary.y * r.root.w);
+    float s = float(k) / float(SEGMENTS);
+    float t = s * len * float(SEGMENTS);
+    uint i = min(uint(t), SEGMENTS - 1u);
+    float f = t - float(i);
+    vec3 p = mix(blendGuides(r, i), blendGuides(r, i + 1u), f);
+    vec3 c = mix(result[centerCell(clump, i)].xyz, result[centerCell(clump, i + 1u)].xyz, f);
+    vec3 o = (p - c) * (1.0 - pc.shape.x * pow(s, pc.shape.y)) * (1.0 + pc.shape.z * s * s);
+    p = c + o;
+    float e = length(p / (pc.head.xyz * pc.head.w));
+    if (e < 1.0 && k > 0u) { p /= max(e, 1e-3); }
+    result[pointCell(pc.counts, strand, k)] = vec4(p, 0.0);
+    result[pointCell(pc.counts, strand, k) + 1u] = vec4(o, 0.0);
+}

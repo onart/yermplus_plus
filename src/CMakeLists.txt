@@ -57,6 +57,10 @@ yr_glob_headers(_font_headers font)
 yr_read_sources(_ui_sources ui)
 yr_glob_headers(_ui_headers ui)
 
+# Physical Visuals(spec-33) — 헤어.
+yr_read_sources(_physvis_sources physvis)
+yr_glob_headers(_physvis_headers physvis)
+
 # 스크립트 해석 실행(spec-51). Yrs 프런트엔드(굽기 도구 tools/yr_scripting 와 같은 코드)·바이트코드 컴파일러·VM.
 # YERM_SCRIPT_RUNTIME(spec-61 Z)이 꺼지면 짓지 않습니다. 굽는 스크립트의 런타임 도움(core/yr_scripting.h)은 core 라 남습니다.
 set(_script_sources "")
@@ -89,7 +93,7 @@ endif()
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
     ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
     ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers} ${_script_sources} ${_script_headers}
-    ${_physics_sources} ${_physics_headers} ${_effect_sources} ${_effect_headers})
+    ${_physics_sources} ${_physics_headers} ${_effect_sources} ${_effect_headers} ${_physvis_sources} ${_physvis_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -288,6 +292,7 @@ yr_add_shaders(yr_scene_shaders
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/tonemap_input_ms.frag scene/tonemap_input_srgb_ms.frag scene/taa.frag
             scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
             scene/skin.comp
+            physvis/hair_center.comp physvis/hair_strand.comp physvis/hair_clump.comp physvis/hair_strand.vert physvis/hair_strand.frag physvis/hair_head.vert physvis/hair_head.frag
             scene/seed_fill_init.comp scene/seed_fill_init_mask.comp scene/seed_fill_jfa.comp scene/seed_fill_gather.comp scene/seed_fill_resolve.comp
             scene/seed_fill_conv_init.comp scene/seed_fill_conv_init_mask.comp scene/seed_fill_conv_values.comp scene/seed_fill_pull.comp scene/seed_fill_push.comp scene/seed_fill_gauss_h.comp scene/seed_fill_gauss_v.comp scene/seed_fill_conv_out.comp
             scene/line_fill_clear.comp scene/line_fill_cut.comp scene/line_fill_assemble.comp scene/line_fill_smooth.comp scene/line_fill_restrict.comp scene/line_fill_prolong.comp scene/line_fill_coarse.comp scene/line_fill_copy.comp scene/line_fill_weights.comp scene/line_fill_galerkin.comp scene/line_fill_small.comp scene/line_warp_blend.vert scene/line_warp_blend.frag scene/line_warp_cover_clear.comp scene/line_warp_cover_cross.comp scene/line_warp_cover_scan.comp scene/line_warp_cover_jacobian.comp scene/line_warp_cover_blur.comp
@@ -791,6 +796,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/platformer/platformer.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/min2d/min2d.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/effects/effects.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/hairboard/hairboard.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 # 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이, 해석 단위를 싣고 묶어 서명하므로 스크립트 해석 실행 모듈이 있어야 함(spec-61). 게임 내보내기(YERM_EXPORT_CODE)는 툴 대상 없이
