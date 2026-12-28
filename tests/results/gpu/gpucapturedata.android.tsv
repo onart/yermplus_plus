@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/gpucapturedata	platform=android	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=1e-06
+# allow=0	suite=b4997340ef72	own=40ecbb2153da	tree=1fbae83221dd0ec87cabfc9779205c68034f56c4
+# commit=80de8f2e04733a50fdf42e41cdfa3ae4aace2cf1	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-28T17:38:41	build_s=msvc_vulkan:4,apk:53	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	gpucapturedata_vulkan_f10	pass	0,0	208,229	0	same	bf423840053e4b51	vulkan:same	0	0	same	1fbae83221dd	80de8f2e0473+	2026-12-28
+gles3	gpucapturedata_opengles3_f10	pass	0,0	188,190	0	same	e8146eac3e0afb3e	skip:STORAGE_BUFFER	255	57600	same	1fbae83221dd	80de8f2e0473+	2026-12-28

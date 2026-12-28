@@ -28,7 +28,7 @@
 #   include <share.h>
 #   define YR_GPUCAPTURE_EXPORT extern "C" __declspec(dllexport)
 #else
-#   define YR_GPUCAPTURE_EXPORT extern "C"
+#   define YR_GPUCAPTURE_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
 namespace yr::gpucapture {

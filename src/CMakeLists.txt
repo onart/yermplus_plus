@@ -715,9 +715,9 @@ elseif(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
     endforeach()
 endif()
 
-# 프레임 캡처 모듈(spec-65 FC): win DLL 하나(실행 파일 옆 — 같은 출력 폴더), 웹은 백엔드마다 정적 연결. 백엔드를 모르므로 소스는 하나이고,
-# 엔진에 링크하지 않아 DLL 은 쓰는 엔진 소스(JSON·배열)를 함께 짓습니다. android 는 FC3.
-if(NOT YERM_GPU_CAPTURE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "windows")
+# 프레임 캡처 모듈(spec-65 FC): win DLL 하나(실행 파일 옆 — 같은 출력 폴더), android .so 하나(APK 에 앱 .so 와 함께 — gradle 이 대상에 넣음), 웹은 백엔드마다 정적 연결. 백엔드를 모르므로 소스는 하나이고,
+# 엔진에 링크하지 않아 DLL·.so 는 쓰는 엔진 소스(JSON·배열)를 함께 짓습니다. linux 는 아직.
+if(NOT YERM_GPU_CAPTURE STREQUAL "OFF" AND (YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "android"))
     add_library(yr_gpucapture SHARED
         ${CMAKE_CURRENT_LIST_DIR}/gpucapture/yr_gpucapture.cpp
         ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_capture_abi.h
@@ -728,6 +728,9 @@ if(NOT YERM_GPU_CAPTURE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "windows")
         ${CMAKE_CURRENT_LIST_DIR}/core/yr_log.cpp
         ${CMAKE_CURRENT_LIST_DIR}/core/yr_published.cpp)
     target_link_libraries(yr_gpucapture PRIVATE yr_common)
+    if(YR_PLATFORM STREQUAL "android")
+        target_link_libraries(yr_gpucapture PRIVATE ${YR_ANDROID_LOG})   # yr_log.cpp
+    endif()
     set_target_properties(yr_gpucapture PROPERTIES FOLDER "engine")
     foreach(b ${YR_BACKENDS})
         if(TARGET yr_gfx_${b})

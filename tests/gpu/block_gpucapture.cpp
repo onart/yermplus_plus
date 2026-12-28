@@ -7,7 +7,7 @@
 //   E     captureGraph: 걸어 둔 그래프의 실행만(앞뒤의 갱신은 안 들어감)
 //   거절  닫을 것 없는 end = NOT_OPEN, 걸기만 하고 end 로 거둠 = NOT_OPEN
 //   F     (디버그 판의 흉내가 되는 백엔드만) 열어 둔 채 디바이스를 잃으면 GPU_CAPTURE_DEVICE_LOST 이고 파일이 없음
-// 스위치를 끈 판은 모두 GPU_CAPTURE_BUILD_OFF 인지 보고 끝냅니다. 고리가 아직 없는 백엔드(FC3)는 notImplemented.
+// 스위치를 끈 판은 모두 GPU_CAPTURE_BUILD_OFF 인지 보고 끝냅니다. 답은 모든 백엔드에 하나입니다(목록의 꼴이 서로 같음).
 #include "yr_gputest.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
@@ -15,6 +15,7 @@
 #include "../../src/core/yr_json.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_string.h"
+#include "../../src/core/yr_time.h"
 #include "../../src/core/yr_unique_ptr.h"
 #include "drawindirect_null_vert_yrsh.h"
 #include "drawindirect_frag_yrsh.h"
@@ -32,9 +33,6 @@ namespace yr {
         class GpuCaptureBlock final : public GpuTestBlock {
         public:
             bool setup(PassGraph& target) override {
-                static const char* const HOOKED[] = { "vulkan", "webgl", "gles3" };
-                for (const char* b : HOOKED) { hooked = hooked || std::strcmp(backendName(), b) == 0; }
-                if (!hooked) { GpuTest::notImplemented("gpu_capture"); }
                 for (const char* name : { "a", "b", "c", "d", "e", "f" }) { paths.pushBack(tempPath(name)); }
 
                 ShaderModuleCreationOptions vo{ drawindirect_null_vert_yrsh, drawindirect_null_vert_yrsh_size };
@@ -153,7 +151,7 @@ namespace yr {
                         break;
                     }
                     case 9:
-                        if (hooked) { checkFiles(); }
+                        checkFiles();
                         break;
                     default:
                         break;
@@ -161,9 +159,10 @@ namespace yr {
                 if (!imageRead) { return; }   // 틀이 찍은 그림의 읽기까지 받은 뒤에 잃음(그 읽기가 DEVICE_LOST 로 끝나지 않게)
                 if (!loseFrame) {
                     loseFrame = frame;
+                    lostAt = TimePoint::now();
                     want(GpuCapture::begin(paths[5]) == GfxReason::NONE, "begin F");
 #ifndef NDEBUG
-                    const bool lost = hooked && detail::simulateDeviceLost();   // 흉내는 디버그 판에만 있음
+                    const bool lost = detail::simulateDeviceLost();   // 흉내는 디버그 판에만 있음
 #else
                     const bool lost = false;
 #endif
@@ -172,10 +171,14 @@ namespace yr {
                         GpuCapture::end();
                         finished = true;
                     }
+                    else {   // d3d12 는 낸 일의 펜스를 볼 때 잃음을 보고함(틀은 이제 그래프를 돌리지 않으므로 직접)
+                        side->run(0);
+                        Graphics::waitDeviceIdle();
+                    }
                     return;
                 }
                 if (!GpuCapture::isDone(&r)) {
-                    if (frame > loseFrame + 600) { want(false, "F never closed"); finished = true; }
+                    if (TimePoint::now() - lostAt > Duration::s(5)) { want(false, "F never closed"); finished = true; }
                     return;
                 }
                 want(r == GfxReason::GPU_CAPTURE_DEVICE_LOST, "F reason");
@@ -255,6 +258,7 @@ namespace yr {
 
             String tempPath(const char* name) const {
                 const char* base = std::getenv("TEMP");
+                if (!base) { base = std::getenv("TMPDIR"); }   // android: 앱의 캐시 폴더
                 return String(base ? base : "/tmp") + "/yr_gpucapture_" + backendName() + "_" + String::number(uint32_t(uintptr_t(this) >> 4)) + "_" + name + ".json";
             }
 
@@ -342,7 +346,8 @@ namespace yr {
                 want(e["nodes"].size() == 1 && nodeIs(e["nodes"].at(0), kind, name, ops), "E has the graph only");
             }
 
-            bool hooked = false, finished = false, imageRead = false;
+            bool finished = false, imageRead = false;
+            TimePoint lostAt{};
             uint32_t loseFrame = 0;
             uint32_t checks = 0, wrong = 0;
             Array<String> paths;

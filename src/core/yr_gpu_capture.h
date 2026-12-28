@@ -2,7 +2,7 @@
 #define YR_GPU_CAPTURE_H_
 
 // 프레임 캡처(spec-65 FC): 프로그램이 정한 순간에 나간 GPU 명령을 JSON 파일로 남깁니다. 엔진에는 고리(함수 표)만 있고 목록을 모아 쓰는 일은
-// 캡처 모듈 yr_gpucapture(win DLL — 실행 파일 옆, 웹은 앱에 정적 연결)가 합니다.
+// 캡처 모듈 yr_gpucapture(win DLL — 실행 파일 옆, android .so — APK 안, 웹은 앱에 정적 연결)가 합니다.
 //   빌드 스위치  CMake YERM_GPU_CAPTURE(AUTO = Debug 켬·Release 끔 | ON | OFF) → YR_GPU_CAPTURE(yr_gpu_capture_abi.h).
 //   한 캡처      연 때부터 닫은 때까지 나간 것. 여는 법 셋: 다음 프레임(captureFrame)·구간(begin/end)·그래프 하나의 다음 실행(captureGraph).
 //               자원 하나만 지금 상태로 남기는 것은 captureResource.
@@ -15,7 +15,7 @@
 //               사슬(RenderPassChain)은 서브패스 사이를 끊지 않고 끝에 남은 첨부만 마지막 서브패스 노드에 적습니다.
 //               내용을 담는 동안은 병렬 표시된 노드도 직렬로 기록합니다. 시간은 재지 마세요.
 //   보기         python scripts/gpucapture.py <캡처>.json → 브라우저로 여는 HTML 한 장(--extract 폴더 면 PNG·원시 파일).
-//   백엔드       Vulkan·WebGL/GLES. 나머지는 노드·명령이 비어 있습니다(FC3).
+//   백엔드       모두 같은 꼴의 목록을 냅니다. android 는 앱이 쓸 수 있는 폴더의 경로를 주고 adb 로 가져옵니다. linux 는 모듈이 아직 없습니다.
 // 모두 tick 스레드에서 부릅니다.
 
 #include "yr_array.h"

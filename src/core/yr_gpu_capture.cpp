@@ -14,6 +14,10 @@
 #   include <windows.h>
 #endif
 
+#if YR_GPU_CAPTURE && defined(__ANDROID__)
+#   include <dlfcn.h>
+#endif
+
 #if YR_GPU_CAPTURE && defined(__EMSCRIPTEN__)
 // 웹은 캡처 모듈을 앱에 정적 연결(백엔드 라이브러리가 yr_gpucapture_<백엔드> 를 함께 링크)
 extern "C" bool yrGpuCaptureEntry(uint32_t abi, const yr::GpuCaptureHost* host, yr::GpuCaptureHooks* hooks);
@@ -51,6 +55,8 @@ namespace yr {
             uint32_t runCount = 0;
 #   ifdef _WIN32
             HMODULE module = nullptr;
+#   elif defined(__ANDROID__)
+            void* module = nullptr;
 #   endif
         } gCapture;
 
@@ -233,8 +239,24 @@ namespace yr {
                 gCapture.hooks = GpuCaptureHooks{};
                 return;
             }
+#   elif defined(__ANDROID__)
+            // APK 의 네이티브 라이브러리 폴더의 libyr_gpucapture.so(앱 .so 와 함께 들어감 — 이름만 주면 링커가 그 폴더에서 찾음)
+            gCapture.module = dlopen("libyr_gpucapture.so", RTLD_NOW | RTLD_LOCAL);
+            if(!gCapture.module) {
+                const char* why = dlerror();
+                LOGWITH("GPU capture: libyr_gpucapture.so not loaded:", why ? why : "?");
+                return;
+            }
+            auto entry = reinterpret_cast<GpuCaptureEntryFn>(dlsym(gCapture.module, "yrGpuCaptureEntry"));
+            if(!entry || !entry(GPU_CAPTURE_ABI, &host, &gCapture.hooks)) {
+                LOGWITH("GPU capture: yrGpuCaptureEntry missing or ABI mismatch (engine ABI", GPU_CAPTURE_ABI, ")");
+                gCapture.hooks = GpuCaptureHooks{};
+                dlclose(gCapture.module);
+                gCapture.module = nullptr;
+                return;
+            }
 #   else
-            (void)host;   // android·linux 는 아직 모듈이 없음(FC3) — 부르면 GPU_CAPTURE_MODULE
+            (void)host;   // linux 는 아직 모듈이 없음 — 부르면 GPU_CAPTURE_MODULE
             return;
 #   endif
             gCapture.loaded = true;
@@ -251,6 +273,8 @@ namespace yr {
             execGraphWatch = nullptr;
 #   ifdef _WIN32
             if(gCapture.module) FreeLibrary(gCapture.module);
+#   elif defined(__ANDROID__)
+            if(gCapture.module) dlclose(gCapture.module);
 #   endif
             gCapture = CaptureState{};
         }

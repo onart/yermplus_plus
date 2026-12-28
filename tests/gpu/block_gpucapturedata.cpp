@@ -6,7 +6,7 @@
 //   B     captureResource 를 포맷·꼴마다(정수·실수·3D·큐브·압축·고정 메시·저장 버퍼·빈 핸들)
 //   C     노드를 고르고 상한을 좁게: 고른 노드만, 넘는 것은 까닭
 //   D     begin/end + attach, contents 거짓: 붙인 것만 담김
-// 스위치를 끈 판은 새 함수가 모두 GPU_CAPTURE_BUILD_OFF 인지 보고 끝냅니다. 고리가 아직 없는 백엔드(FC3)는 notImplemented.
+// 스위치를 끈 판은 새 함수가 모두 GPU_CAPTURE_BUILD_OFF 인지 보고 끝냅니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_algorithm.h"
 #include "../../src/core/yr_array.h"
@@ -15,6 +15,7 @@
 #include "../../src/core/yr_json.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_string.h"
+#include "../../src/core/yr_time.h"
 #include "../../src/core/yr_unique_ptr.h"
 #include "capturedata_frag_yrsh.h"
 #include "drawindirect_frag_yrsh.h"
@@ -39,14 +40,10 @@ namespace yr {
         class GpuCaptureDataBlock final : public GpuTestBlock {
         public:
             bool setup(PassGraph& target) override {
-                static const char* const HOOKED[] = { "vulkan", "webgl", "gles3" };
-                for (const char* b : HOOKED) { hooked = hooked || std::strcmp(backendName(), b) == 0; }
                 for (const char* name : { "a", "b", "c", "d" }) { paths.pushBack(tempPath(name)); }
 #if !YR_GPU_CAPTURE
                 (void)target;
-                hooked = false;
 #else
-                if (!hooked) { GpuTest::notImplemented("gpu_capture"); }
                 RenderPass early = colorPass();
                 want(GpuCapture::prepare() == GfxReason::NONE, "prepare");
                 return early && buildScene(target, early) && buildResources();
@@ -66,12 +63,11 @@ namespace yr {
                 want(GpuCapture::attach("x", &bytes, 4) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: attach");
                 finished = true;
 #else
-                if (!hooked) { finished = true; return; }
                 if (frame < 3) { return; }
                 GfxReason r = GfxReason::NONE;
                 if (waiting) {
                     if (!GpuCapture::isDone(&r)) {
-                        if (frame > openedAt + 600) { want(false, "never closed"); finished = true; }
+                        if (TimePoint::now() - openedAt > Duration::s(5)) { want(false, "never closed"); finished = true; }
                         return;
                     }
                     waiting = false;
@@ -79,7 +75,7 @@ namespace yr {
                     checkStep();
                     ++step;
                 }
-                openedAt = frame;
+                openedAt = TimePoint::now();
                 waiting = true;
                 if (step == 0) {
                     static const char* const NAMES[] = { "fd_layers", "fd_mesh", "fd_stamp" };
@@ -465,6 +461,7 @@ namespace yr {
 
             String tempPath(const char* name) const {
                 const char* base = std::getenv("TEMP");
+                if (!base) { base = std::getenv("TMPDIR"); }   // android: 앱의 캐시 폴더
                 return String(base ? base : "/tmp") + "/yr_gpucapturedata_" + backendName() + "_" + String::number(uint32_t(uintptr_t(this) >> 4)) + "_" + name + ".json";
             }
 
@@ -565,7 +562,7 @@ namespace yr {
                 else if (step == tail + 1) {
                     wantBytes(contentOf(nullptr, "vertices", 0, 0, 0), VERTICES, sizeof(VERTICES), "fixed mesh vertices");
                     const Json* c = contentOf(nullptr, "indices", 0, 0, 0);
-                    if (std::strcmp(backendName(), "vulkan") == 0) { wantBytes(c, INDICES, sizeof(INDICES), "fixed mesh indices"); }
+                    if (std::strcmp(backendName(), "webgl") && std::strcmp(backendName(), "opengles3")) { wantBytes(c, INDICES, sizeof(INDICES), "fixed mesh indices"); }
                     else { wantMissing(c, "an index buffer without a CPU copy cannot be read here", "fixed mesh indices"); }
                 }
                 else if (step == tail + 2) {
@@ -615,10 +612,10 @@ namespace yr {
             }
 
             void checkFrame() {
-                const bool vulkan = std::strcmp(backendName(), "vulkan") == 0;
+                const bool prepared = !std::strcmp(backendName(), "vulkan") || !std::strcmp(backendName(), "webgpu");   // 타깃을 만들 때 읽기 용도를 정하는 백엔드
                 wantFill(contentOf("fd_fill", "color", 0, 0, 0), 2, 0, "A fill");
                 want(nodeOf("fd_fill") && nodeOf("fd_fill")->find("unstable") && !nodeOf("fd_fill")->find("unstable")->value("parallel", true), "A recorded serially");
-                if (vulkan) { wantMissing(contentOf("fd_early", "color", 0, 0, 0), "created before GpuCapture::prepare, or its contents are discarded", "A early pass"); }
+                if (prepared) { wantMissing(contentOf("fd_early", "color", 0, 0, 0), "created before GpuCapture::prepare, or its contents are discarded", "A early pass"); }
                 else { wantFill(contentOf("fd_early", "color", 0, 0, 0), 0, 0, "A early pass"); }
 
                 if (const uint8_t* p = bytesOf(contentOf("fd_depth", "depth", 0, 0, 0), SIZE * SIZE * 4, "A depth")) {
@@ -707,8 +704,9 @@ namespace yr {
             static constexpr uint32_t ARGS[8] = { 0, 0, 0, 0, 6, 1, 0, 0 };
             static constexpr uint32_t STAMP[4] = { 77, 77 * 3 + 1, ~77u, 0x5EADBAC0u };
 
-            bool hooked = false, finished = false, waiting = false;
-            uint32_t step = 0, openedAt = 0;
+            bool finished = false, waiting = false;
+            uint32_t step = 0;
+            TimePoint openedAt{};
             uint32_t checks = 0, wrong = 0;
             Array<String> paths;
             Json file;

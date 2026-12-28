@@ -209,7 +209,7 @@ node GPU_CAPTURE
   work  FC
 
 node GPU_CAPTURE_MODULE
-  what  캡처 모듈 yr_gpucapture(spec-65 FC — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 노드별 명령 목록·자원 번호·JSON 쓰기
+  what  캡처 모듈 yr_gpucapture(spec-65 FC — win DLL·android .so, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 노드별 명령 목록·자원 번호·JSON 쓰기
   needs GPU_CAPTURE_ABI JSON CONTAINERS
   file  src/gpucapture/*
   test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
