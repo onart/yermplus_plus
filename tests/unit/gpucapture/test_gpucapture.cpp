@@ -2,7 +2,7 @@
 // 채운 함수 표로만 부릅니다.
 //   진입 거절(판 다름), 노드 차례(병렬 노드가 뒤섞여 끝나도 연 차례), 기록 스레드 넷이 저마다 적기, 직렬·병렬 결과가 같음("unstable" 만 다름),
 //   자원 번호(처음 나온 차례, 뒤에 붙은 이름, 빈 핸들), 실행 번호, 건너뜀·저수준 표시, 노드 밖 갈래(노드 사이·기록 도중), 인자 종류, 닫는 중 기다림,
-//   버리기, 쓰기 실패. 내용(.bin): 자리와 바이트, 늦게 온 읽기, 같은 바이트 합치기, 상한, 까닭, 버린 캡처의 번호, 파일 지우기·쓰기 실패.
+//   버리기, 쓰기 실패. 최근 목록: 남는 프레임 수, 빈 프레임, 기록 중에 밀려난 노드, 도중에 다른 캡처 열기, 이어지는 프레임의 번호. 내용(.bin): 자리와 바이트, 늦게 온 읽기, 같은 바이트 합치기, 상한, 까닭, 버린 캡처의 번호, 파일 지우기·쓰기 실패.
 
 #include "../../../src/core/yr_gpu_capture_abi.h"
 #include "../../../src/core/yr_array.h"
@@ -36,7 +36,7 @@ namespace {
     String pathOf(const char* name) { return folder + "/" + name; }
 
     void beginCapture(const String& path, uint64_t frame = 1, uint64_t maxBytes = 1u << 20) {
-        const GpuCaptureBegin info{ path.cStr(), GpuCaptureScope::RANGE, frame, maxBytes };
+        const GpuCaptureBegin info{ path.cStr(), GpuCaptureScope::RANGE, frame, maxBytes, 0 };
         hooks.begin(&info);
     }
 
@@ -395,6 +395,98 @@ namespace {
         CHECK(hooks.poll() == GpuCapturePoll::DONE && exists(pathOf("name.capture.bin")));
     }
 
+    void beginRecent(uint32_t frames, GpuCaptureScope scope = GpuCaptureScope::RECENT) {
+        const GpuCaptureBegin info{ "", scope, 1, 0, frames };
+        hooks.begin(&info);
+    }
+
+    void outsideCommand() { hooks.commandSent(hooks.commandBegin(GPU_CAPTURE_OUTSIDE, GpuCaptureOp::UPDATE)); }
+
+    void testRecent() {
+        static const char* const NAMES[7] = { "f0", "f1", "f2", "f3", "f4", "f5", "f6" };
+        const String path = pathOf("recent.json");
+        beginRecent(3);
+        for(uint32_t i = 0; i < 6; ++i) {
+            outsideCommand();
+            recordNode(openNode(NAMES[i], false, i), i);
+            hooks.frame(10 + i);
+            if(i == 4) hooks.frame(100);                  // 사이의 빈 프레임
+        }
+        for(uint32_t i = 0; i < 10; ++i) hooks.frame(20 + i);   // 빈 프레임은 앞 것을 밀어내지 않음
+        outsideCommand();                                 // 끝나지 않은 프레임
+        hooks.save(path.cStr());
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        Json j = readJson(path);
+        CHECK(j.isObject());
+        if(!j.isObject()) return;
+        CHECK(textIs(j["capture"], "recent") && j.value("frames", 0) == 4);
+        Json& nodes = j["nodes"];
+        CHECK(nodes.size() == 7);                         // (갱신 + 노드) 셋 + 끝나지 않은 갱신
+        if(nodes.size() != 7) return;
+        for(size_t i = 0; i < 7; ++i) {
+            CHECK(nodes.at(i).value("frame", -1) == int(i / 2) && nodes.at(i).value("index", -1) == int(i));
+            if(i % 2) CHECK(textIs(nodes.at(i)["name"], NAMES[3 + i / 2]) && nodes.at(i).value("run", -1) == int(i / 2));
+            else CHECK(textIs(nodes.at(i)["kind"], "outside") && nodes.at(i)["commands"].size() == 1);   // 프레임을 넘어 합쳐지지 않음
+        }
+
+        // 기록 중인 병렬 노드가 밀려남 → 닫힐 때까지 살아 있고 파일에는 없음. 그 사이 다른 캡처를 열어도 됨
+        beginRecent(1);
+        void* late[3];
+        for(void*& n : late) n = openNode("late", true);
+        hooks.frame(1);
+        hooks.nodeClose(openNode("a"));
+        hooks.frame(2);                                   // late 셋이 밀려남
+        std::thread first(recordNode, late[0], 0u);
+        first.join();
+        hooks.nodeClose(openNode("b"));
+        hooks.frame(3);
+        void* kept = openNode("kept", true);
+        hooks.save(path.cStr());
+        CHECK(hooks.poll() == GpuCapturePoll::CLOSING);
+        std::thread threads[3] = { std::thread(recordNode, late[1], 1u), std::thread(recordNode, kept, 2u), std::thread(recordNode, late[2], 0u) };
+        for(std::thread& t : threads) t.join();
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        j = readJson(path);
+        CHECK(j.isObject() && j["nodes"].size() == 2);
+        if(j.isObject() && j["nodes"].size() == 2) {
+            CHECK(textIs(j["nodes"].at(0)["name"], "b") && textIs(j["nodes"].at(1)["name"], "kept") && j["nodes"].at(1)["commands"].size() == 100);
+        }
+
+        beginRecent(2);
+        void* dropped = openNode("dropped", true);
+        void* serial = openNode("serial");                // 직렬 노드 도중에 다른 캡처를 엶
+        beginCapture(path);
+        void* fresh = openNode("fresh");
+        hooks.nodeClose(serial);
+        outsideCommand();                                 // 새 노드의 도중이어야 함
+        hooks.nodeClose(fresh);
+        std::thread t(recordNode, dropped, 1u);
+        t.join();
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        j = readJson(path);
+        CHECK(j.isObject() && j["nodes"].size() == 2 && !j.contains("frames"));
+        if(j.isObject() && j["nodes"].size() == 2) CHECK(textIs(j["nodes"].at(0)["name"], "fresh") && j["nodes"].at(1).value("during", -1) == 0);
+
+        const GpuCaptureBegin two{ path.cStr(), GpuCaptureScope::FRAME, 5, 0, 0 };   // 이어지는 프레임: 밀려나지 않고 번호만
+        hooks.begin(&two);
+        for(uint32_t i = 0; i < 3; ++i) {
+            hooks.nodeClose(openNode(NAMES[i]));
+            if(i < 2) hooks.frame(6 + i);
+        }
+        hooks.end();
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        j = readJson(path);
+        CHECK(j.isObject() && j.value("frames", 0) == 3 && j["nodes"].size() == 3);
+        if(j.isObject() && j["nodes"].size() == 3) for(int i = 0; i < 3; ++i) CHECK(j["nodes"].at(size_t(i)).value("frame", -1) == i);
+
+        beginRecent(2);                                   // 빈 채로 저장
+        hooks.save(path.cStr());
+        CHECK(hooks.poll() == GpuCapturePoll::DONE);
+        j = readJson(path);
+        CHECK(j.isObject() && j["nodes"].size() == 0);
+    }
+
     void testDropAndFail() {
         const String dropped = pathOf("dropped.json");
         beginCapture(dropped);
@@ -427,8 +519,9 @@ int main(int argc, char** argv) {
     testContentLimit();
     testContentDrop();
     testDropAndFail();
+    testRecent();
     static const char* const FILES[] = { "serial.json", "parallel.json", "arguments.json", "empty.json", "contents.json", "contents.bin",
-                                         "limit.json", "limit.bin", "gone.json", "gone.bin", "name.capture", "name.capture.bin" };
+                                         "limit.json", "limit.bin", "gone.json", "gone.bin", "name.capture", "name.capture.bin", "recent.json" };
     for(const char* f : FILES) std::remove(pathOf(f).cStr());
     std::printf("gpucapture: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

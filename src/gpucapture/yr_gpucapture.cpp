@@ -130,6 +130,7 @@ namespace yr::gpucapture {
                 case GpuCaptureScope::RANGE: return "range";
                 case GpuCaptureScope::GRAPH: return "graph";
                 case GpuCaptureScope::RESOURCE: return "resource";
+                case GpuCaptureScope::RECENT: return "recent";
             }
             return "unknown";
         }
@@ -180,6 +181,8 @@ namespace yr::gpucapture {
             uint32_t run = 0;
             bool inFrame = false, sink = false, parallel = false, lowLevel = false;
             uint32_t index = 0;              // 쓸 때 매긴 번호
+            uint32_t frame = 0;              // 이 캡처의 몇 번째 프레임
+            std::atomic<bool> recording{ false };
             Array<Command> commands;
             Array<Arg> args;
             Array<uint8_t> bytes;
@@ -210,6 +213,9 @@ namespace yr::gpucapture {
         Array<char> gFile;
         GpuCaptureScope gScope = GpuCaptureScope::FRAME;
         uint64_t gFrame = 0;
+        uint32_t gFrameIndex = 0;            // Node::frame 에 줄 값
+        uint32_t gRecentFrames = 0;          // RECENT: 돌려 둘 수
+        Array<Node*> gOrphans;               // 버렸으나 아직 기록 중이던 노드(닫히면 지움)
         // ---- 내용 ----
         std::FILE* gData = nullptr;          // .bin(첫 바이트에서 엶)
         Array<char> gDataFile;
@@ -279,6 +285,21 @@ namespace yr::gpucapture {
             return at;
         }
 
+        /// 기록이 끝난 노드는 지우고 아니면 gOrphans 로.
+        void release(Node* n) {
+            if(n->recording.load(std::memory_order_acquire)) gOrphans.pushBack(n);
+            else delete n;
+        }
+
+        void sweepOrphans() {
+            size_t kept = 0;
+            for(Node* n : gOrphans) {
+                if(n->recording.load(std::memory_order_acquire)) gOrphans[kept++] = n;
+                else delete n;
+            }
+            gOrphans.resize(kept);
+        }
+
         void dropAll() {
             if(gData) {   // 끝까지 쓰지 않은 것(다 썼으면 poll 이 먼저 닫음)
                 std::fclose(gData);
@@ -292,12 +313,13 @@ namespace yr::gpucapture {
             gWaiting = HashMap<uint32_t, Waiting>();
             gBlobs = Array<Blob>();
             gBlobAt = HashMap<uint64_t, uint32_t>();
-            for(Node* n : gNodes) delete n;
+            for(Node* n : gNodes) release(n);
             gNodes = Array<Node*>();
             gFile = Array<char>();
             gSerialNode = nullptr;
-            gRecording.store(0, std::memory_order_relaxed);
             gClosing = false;
+            gFrameIndex = gRecentFrames = 0;
+            sweepOrphans();
         }
 
         // ---- 고리 ----
@@ -315,9 +337,39 @@ namespace yr::gpucapture {
             gMaxBytes = info->maxBytes;
             gScope = info->scope;
             gFrame = info->frame;
+            gRecentFrames = info->recentFrames;
         }
 
         void end() { gClosing = true; }
+
+        void frame(uint64_t sn) {
+            if(!gRecentFrames) {
+                ++gFrameIndex;
+                return;
+            }
+            gFrame = sn;
+            // 빈 프레임은 세지 않음(디바이스를 잃은 뒤의 프레임이 그 앞 것을 밀어내지 않게)
+            if(gNodes.empty() || gNodes.back()->frame != gFrameIndex) return;
+            ++gFrameIndex;
+            size_t old = 0;
+            while(old < gNodes.size() && gNodes[old]->frame + gRecentFrames < gFrameIndex) release(gNodes[old++]);
+            if(old) gNodes.erase(gNodes.begin(), gNodes.begin() + static_cast<ptrdiff_t>(old));
+            sweepOrphans();
+        }
+
+        void save(const char* file) {
+            const size_t n = std::strlen(file) + 1;
+            gFile.resize(n);
+            std::memcpy(gFile.data(), file, n);
+            gClosing = true;
+        }
+
+        void abandon() {   // 기록 중인 노드가 없음
+            gRecording.store(0, std::memory_order_relaxed);
+            for(Node* n : gNodes) n->recording.store(false, std::memory_order_relaxed);
+            for(Node* n : gOrphans) n->recording.store(false, std::memory_order_relaxed);
+            dropAll();
+        }
 
         void* nodeOpen(const GpuCaptureNode* info) {
             Node* n = new Node;
@@ -327,6 +379,8 @@ namespace yr::gpucapture {
             n->inFrame = info->inFrame;
             n->sink = info->sink;
             n->parallel = info->parallel;
+            n->frame = gFrameIndex;
+            n->recording.store(true, std::memory_order_relaxed);
             gNodes.pushBack(n);
             if(!n->parallel) gSerialNode = n;
             gRecording.fetch_add(1, std::memory_order_relaxed);
@@ -335,18 +389,20 @@ namespace yr::gpucapture {
 
         void nodeClose(void* node) {
             auto n = static_cast<Node*>(node);
-            if(!n->parallel) gSerialNode = nullptr;   // 병렬 노드는 작업 스레드라 건드리지 않음
-            gRecording.fetch_sub(1, std::memory_order_release);   // 목록 내용을 poll 의 acquire 에 넘김
+            if(!n->parallel && gSerialNode == n) gSerialNode = nullptr;   // 병렬 노드는 작업 스레드라 건드리지 않음
+            n->recording.store(false, std::memory_order_release);   // 이 뒤로 n 은 tick 이 지울 수 있음. 목록 내용을 release·poll 의 acquire 에 넘김
+            gRecording.fetch_sub(1, std::memory_order_release);
         }
 
         GpuCaptureToken commandBegin(void* node, GpuCaptureOp op) {
             Node* n;
             if(node == GPU_CAPTURE_OUTSIDE) {
                 n = gNodes.empty() ? nullptr : gNodes.back();
-                if(!n || !n->outside || n->during != gSerialNode) {
+                if(!n || !n->outside || n->during != gSerialNode || n->frame != gFrameIndex) {
                     n = new Node;
                     n->outside = true;
                     n->during = gSerialNode;
+                    n->frame = gFrameIndex;
                     gNodes.pushBack(n);
                 }
             }
@@ -500,6 +556,9 @@ namespace yr::gpucapture {
                 head["format"] = FORMAT;
                 head["backend"] = gHost.backend;
                 head["capture"] = scopeName(gScope);
+                many = gFrameIndex > 0;
+                if(!gNodes.empty()) firstFrame = gNodes[0]->frame;
+                if(many) head["frames"] = gNodes.empty() ? 0u : gNodes.back()->frame - firstFrame + 1;
                 Json unstable = Json::object();
                 unstable["frame"] = static_cast<unsigned long long>(gFrame);
                 head["unstable"] = static_cast<Json&&>(unstable);
@@ -549,6 +608,7 @@ namespace yr::gpucapture {
             Json node(const Node& n) {
                 Json j = Json::object();
                 j["index"] = n.index;
+                if(many) j["frame"] = n.frame - firstFrame;
                 j["kind"] = n.outside ? "outside" : nodeKindName(n.kind);
                 if(n.outside) {
                     if(n.during) j["during"] = n.during->index;
@@ -696,6 +756,8 @@ namespace yr::gpucapture {
 
             std::FILE* file = nullptr;
             bool failed = false;
+            bool many = false;                  // 프레임이 여럿: 노드마다 몇 번째인지
+            uint32_t firstFrame = 0;
             HashMap<uint32_t, uint32_t> ids;    // serial → 파일의 자원 번호
             HashMap<uint32_t, uint32_t> runs;   // 엔진의 실행 번호 → 처음 나온 차례
             Array<Resource> resources;
@@ -730,7 +792,9 @@ YR_GPUCAPTURE_EXPORT bool yrGpuCaptureEntry(uint32_t abi, const yr::GpuCaptureHo
     hooks->begin = begin;
     hooks->end = end;
     hooks->poll = poll;
-    hooks->abort = dropAll;
+    hooks->frame = frame;
+    hooks->save = save;
+    hooks->abort = abandon;
     hooks->nodeOpen = nodeOpen;
     hooks->nodeClose = nodeClose;
     hooks->commandBegin = commandBegin;

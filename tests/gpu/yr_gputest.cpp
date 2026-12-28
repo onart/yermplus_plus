@@ -86,6 +86,7 @@ namespace yr {
                 String out = ".";
                 String stagePack;   // --stage-pack: 블록보다 먼저 붙이는 파일 팩(장·머티리얼을 다시 빌드 없이 — spec-23 TR)
                 uint32_t gpuCapture = 0;   // --gpu-capture: 명령 목록을 잡을 프레임(0 = 안 잡음, spec-65 FC)
+                uint32_t gpuCaptureRecent = 0;   // --gpu-capture-recent: 돌려 둘 프레임 수(0 = 안 함)
                 bool list = false;
                 String error;   // 비어 있지 않으면 인자 오류
             };
@@ -150,17 +151,12 @@ namespace yr {
                 else { captureArmed = true; }
             }
 
-            /// 잡던 것이 다 끝났는가(끝났으면 결과를 한 번 봄). 웹은 가상 파일을 시험 서버로 보냄.
-            bool captureSettled() {
-                if(!captureArmed) return true;
-                GfxReason r = GfxReason::NONE;
-                if(!GpuCapture::isDone(&r)) return false;
-                captureArmed = false;
-                if(r != GfxReason::NONE) { fail(("--gpu-capture result (reason " + String::number(uint32_t(r)) + ")").cStr()); return true; }
+            /// 웹: 가상 파일의 캡처를 시험 서버로 보냄. 다른 데서는 할 일이 없음.
+            bool emitCapture(const String& file, const String& fileName) {
 #ifdef __EMSCRIPTEN__
                 // 목록(.json)과 내용(.bin, 담은 것이 없으면 없음)
                 for(int k = 0; k < 2; ++k) {
-                    String path = capturePath(), name = captureName();
+                    String path(file.view()), name(fileName.view());
                     if(k) {
                         path = String(path.cStr(), path.size() - 5) + ".bin";
                         name = String(name.cStr(), name.size() - 5) + ".bin";
@@ -176,9 +172,23 @@ namespace yr {
                         ok = std::fread(bytes.data(), 1, bytes.size(), fp) == bytes.size();
                         std::fclose(fp);
                     }
-                    if(!ok || !emitFile(name, bytes)) { fail("--gpu-capture: cannot read the file back"); return true; }
+                    if(!ok || !emitFile(name, bytes)) { return false; }
                 }
+#else
+                (void)file;
+                (void)fileName;
 #endif
+                return true;
+            }
+
+            /// 잡던 것이 다 끝났는가(끝났으면 결과를 한 번 봄). 웹은 가상 파일을 시험 서버로 보냄.
+            bool captureSettled() {
+                if(!captureArmed) return true;
+                GfxReason r = GfxReason::NONE;
+                if(!GpuCapture::isDone(&r)) return false;
+                captureArmed = false;
+                if(r != GfxReason::NONE) { fail(("--gpu-capture result (reason " + String::number(uint32_t(r)) + ")").cStr()); return true; }
+                if(!emitCapture(capturePath(), captureName())) { fail("--gpu-capture: cannot read the file back"); }
                 return true;
             }
 
@@ -207,6 +217,11 @@ namespace yr {
             void finish() {
                 finished = true;
                 if(block && !block->passed()) { checkFailed = true; }
+                if(args.gpuCaptureRecent && (harnessFailed || checkFailed || gfxValidationErrorCount() != 0)) {   // 실패했으면 돌려 둔 목록을 남김
+                    const String name = args.block + "_" + backendName() + ".recent.gpucapture.json", path = args.out + "/" + name;
+                    const GfxReason r = GpuCapture::saveRecent(path);   // 병렬 기록이 남았으면 그래픽스를 내릴 때 마저 씀
+                    if(r != GfxReason::NONE || !emitCapture(path, name)) { std::printf("[gputest] recent commands not saved (reason %u)\n", unsigned(r)); }
+                }
                 printGpuProfile();   // 블록을 놓기 전(블록이 소멸자에서 측정을 끌 수 있음)
                 // GPU 자원은 창을 닫기 전(Graphics::free 전)에 놓습니다.
                 release();
@@ -391,6 +406,10 @@ namespace yr {
                     return false;
                 }
                 if(args.gpuCapture) { (void)GpuCapture::prepare(); }   // 블록과 틀의 패스보다 먼저(타깃 내용까지 담음). 안 되면 armCapture 가 알림
+                if(args.gpuCaptureRecent) {
+                    const GfxReason r = GpuCapture::keepRecent(args.gpuCaptureRecent);
+                    if(r != GfxReason::NONE) { fail(("--gpu-capture-recent (reason " + String::number(uint32_t(r)) + ")").cStr()); return false; }
+                }
                 block.reset(entry->create());
                 if(!block) { fail("block create"); return false; }
                 RenderPassCreationOptions o = block->passOptions();
@@ -522,6 +541,13 @@ namespace yr {
                     const unsigned long n = v ? std::strtoul(v, &end, 10) : 0;
                     if(v && (end == v || *end || n == 0 || n > 100000)) { a.error = String("bad --gpu-capture ") + v; }
                     else if(v) { a.gpuCapture = uint32_t(n); }
+                }
+                else if(s == "--gpu-capture-recent") {
+                    const char* v = need(i, "--gpu-capture-recent");
+                    char* end = nullptr;
+                    const unsigned long n = v ? std::strtoul(v, &end, 10) : 0;
+                    if(v && (end == v || *end || n == 0 || n > 1000)) { a.error = String("bad --gpu-capture-recent ") + v; }
+                    else if(v) { a.gpuCaptureRecent = uint32_t(n); }
                 }
                 else if(s == "--size") {
                     const char* v = need(i, "--size");

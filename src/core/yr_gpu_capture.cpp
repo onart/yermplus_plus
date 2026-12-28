@@ -40,6 +40,7 @@ namespace yr {
             uint32_t armedFrames = 0;       // 다음 tick 시작에 열 captureFrame(0 = 없음)
             const ExecGraph* armedGraph = nullptr;   // 다음에 돌 때 잡을 그래프
             String file;                    // 걸어 둔 것의 경로
+            uint32_t recentFrames = 0;      // keepRecent: 돌려 둘 프레임 수(0 = 안 함). 다른 캡처가 없을 때 scope RECENT 로 열려 있음
             // ---- 내용(FC2) ----
             bool prepared = false;
             bool contents = false;          // 아래 넷은 걸어 둔 것·열린 것의 GpuCaptureOptions
@@ -83,7 +84,8 @@ namespace yr {
         }
 
         void openCapture(GpuCaptureScope scope) {
-            GpuCaptureBegin info{ gCapture.file.cStr(), scope, uint64_t(Context::frameSN), gCapture.maxBytes };
+            GpuCaptureBegin info{ gCapture.file.cStr(), scope, uint64_t(Context::frameSN), gCapture.maxBytes,
+                                  scope == GpuCaptureScope::RECENT ? gCapture.recentFrames : 0 };
             gCapture.hooks.begin(&info);
             gCapture.scope = scope;
             gCapture.open = true;
@@ -100,10 +102,21 @@ namespace yr {
             pollCapture();
         }
 
+        /// 최근 목록만 돌고 있는가. 다른 캡처는 이것을 버리고 엽니다.
+        bool recentOpen() noexcept { return gCapture.open && gCapture.scope == GpuCaptureScope::RECENT; }
+        bool captureOpen() noexcept { return gCapture.open && gCapture.scope != GpuCaptureScope::RECENT; }
+
+        /// 다른 캡처가 없으면 최근 목록을 빈 채로 (다시) 시작.
+        void startRecent() {
+            if(!gCapture.recentFrames || gCapture.open || gCapture.closing || gCapture.armedFrames || gCapture.armedGraph) return;
+            gCapture.contents = false;
+            openCapture(GpuCaptureScope::RECENT);
+        }
+
         GfxReason readyToOpen() {
             if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
             pollCapture();
-            if(gCapture.open || gCapture.closing || gCapture.armedFrames || gCapture.armedGraph) return GfxReason::GPU_CAPTURE_BUSY;
+            if(captureOpen() || gCapture.closing || gCapture.armedFrames || gCapture.armedGraph) return GfxReason::GPU_CAPTURE_BUSY;
             return GfxReason::NONE;
         }
 
@@ -172,13 +185,13 @@ namespace yr {
                 gCapture.sinkInFrame = frame != 0 && frame == uint64_t(Context::frameSN);
                 ++gCapture.runCount;
             }
-            if(graph == gCapture.armedGraph && !gCapture.open) openCapture(GpuCaptureScope::GRAPH);
+            if(graph == gCapture.armedGraph && !captureOpen()) openCapture(GpuCaptureScope::GRAPH);
         }
 
         void runEnd(const ExecGraph* graph, bool sink) {
             if(graph == gCapture.armedGraph) {
                 gCapture.armedGraph = nullptr;
-                if(gCapture.open) closeCapture();
+                if(captureOpen()) closeCapture();
             }
             if(sink) gCapture.sink = nullptr;
         }
@@ -267,7 +280,7 @@ namespace yr {
             if(!gCapture.loaded) return;
             pollCapture();   // 닫는 중이던 것은 마저 씀(그래픽스를 내린 뒤라 병렬 기록이 없음)
             if(gCapture.open || gCapture.closing) {
-                LOGWITH("GPU capture: dropped, still open at shutdown");
+                if(!recentOpen()) LOGWITH("GPU capture: dropped, still open at shutdown");
                 gCapture.hooks.abort();
             }
             execGraphWatch = nullptr;
@@ -283,15 +296,20 @@ namespace yr {
             if(!gCapture.loaded) return;
             pollCapture();
             if(gCapture.open && gCapture.scope == GpuCaptureScope::FRAME && --gCapture.framesLeft == 0) closeCapture();
-            if(gCapture.armedFrames && !gCapture.open && !gCapture.closing) {
+            else if(gCapture.open && (gCapture.scope == GpuCaptureScope::FRAME || gCapture.scope == GpuCaptureScope::RECENT)) {
+                gCapture.hooks.frame(uint64_t(Context::frameSN));
+            }
+            if(gCapture.armedFrames && !captureOpen() && !gCapture.closing) {
                 gCapture.framesLeft = gCapture.armedFrames;
                 gCapture.armedFrames = 0;
                 openCapture(GpuCaptureScope::FRAME);
             }
+            startRecent();
         }
 
         void gpuCaptureDeviceLost() {
             if(!gCapture.loaded || (!gCapture.open && !gCapture.closing)) return;
+            if(gCapture.scope == GpuCaptureScope::RECENT) return;   // 목록뿐이라 디바이스와 무관 — 잃기 앞의 명령을 저장할 수 있게 남김
             gCapture.hooks.abort();
             if(gCapture.contents) gCapture.contentNode = nullptr;
             gCapture.touched.clear();
@@ -305,7 +323,7 @@ namespace yr {
             if(!gCapture.open) return nullptr;
             const GpuCaptureNode info{ kind, name, gCapture.runCount, gCapture.sinkInFrame, graph == gCapture.sink, parallel };
             void* const node = gCapture.hooks.nodeOpen(&info);
-            if(gCapture.contents) {
+            if(gpuCaptureContents()) {
                 bool wanted = gCapture.nodes.empty();
                 for(const String& n : gCapture.nodes) wanted = wanted || (name && std::strcmp(n.cStr(), name) == 0);
                 gCapture.contentNode = wanted ? node : nullptr;
@@ -318,7 +336,7 @@ namespace yr {
         }
 
         bool gpuCapturePrepared() noexcept { return gCapture.prepared; }
-        bool gpuCaptureContents() noexcept { return gCapture.open && gCapture.contents; }
+        bool gpuCaptureContents() noexcept { return captureOpen() && gCapture.contents; }
         bool gpuCaptureWants(void* node) noexcept { return node && node == gCapture.contentNode; }
         uint32_t gpuCaptureEpoch() noexcept { return gCapture.open ? gCapture.epoch : 0; }
         Array<GpuCaptureTouch>& gpuCaptureTouched() noexcept { return gCapture.touched; }
@@ -535,7 +553,7 @@ namespace yr {
 
     GfxReason GpuCapture::end() {
         if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
-        if(gCapture.open) {
+        if(captureOpen()) {
             if(gCapture.scope != GpuCaptureScope::RANGE) return GfxReason::GPU_CAPTURE_BUSY;   // 프레임·그래프 캡처는 저절로 닫힘
             closeCapture();
             return GfxReason::NONE;
@@ -557,13 +575,41 @@ namespace yr {
         return GfxReason::NONE;
     }
 
+    GfxReason GpuCapture::keepRecent(uint32_t frames) {
+        if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
+        gCapture.recentFrames = frames;
+        if(recentOpen()) {   // 모으던 것은 버림
+            if(frames) openCapture(GpuCaptureScope::RECENT);
+            else {
+                gCapture.open = false;
+                const GpuCaptureBegin none{ "", GpuCaptureScope::RANGE, 0, 0, 0 };   // 기록 중인 노드가 있을 수 있어 abort 대신
+                gCapture.hooks.begin(&none);
+            }
+        }
+        else startRecent();
+        return GfxReason::NONE;
+    }
+
+    GfxReason GpuCapture::saveRecent(StringView file) {
+        if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
+        pollCapture();
+        if(captureOpen() || gCapture.closing || gCapture.armedFrames || gCapture.armedGraph) return GfxReason::GPU_CAPTURE_BUSY;
+        if(!recentOpen()) return GfxReason::GPU_CAPTURE_NOT_OPEN;
+        const String path(file);
+        gCapture.open = false;
+        gCapture.closing = true;
+        gCapture.hooks.save(path.cStr());
+        pollCapture();
+        return GfxReason::NONE;
+    }
+
     GfxReason GpuCapture::captureResource(const Texture& h, StringView file) { return captureOne(h, file, &detail::GpuCaptureTouch::texture); }
     GfxReason GpuCapture::captureResource(const StorageBuffer& h, StringView file) { return captureOne(h, file, &detail::GpuCaptureTouch::buffer); }
     GfxReason GpuCapture::captureResource(const Mesh& h, StringView file) { return captureOne(h, file, &detail::GpuCaptureTouch::mesh); }
 
     GfxReason GpuCapture::attach(StringView name, const void* data, size_t size, TextureFormat format, uint32_t width, uint32_t height) {
         if(!gCapture.loaded) return GfxReason::GPU_CAPTURE_MODULE;
-        if(!gCapture.open) return GfxReason::GPU_CAPTURE_NOT_OPEN;
+        if(!captureOpen()) return GfxReason::GPU_CAPTURE_NOT_OPEN;
         const String text(name);
         detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::ATTACH);
         cap.textArg("name", text.cStr());
@@ -588,7 +634,7 @@ namespace yr {
     bool GpuCapture::isDone(GfxReason* reason) {
         if(gCapture.loaded) pollCapture();
         if(reason) *reason = gCapture.loaded ? gCapture.result : GfxReason::GPU_CAPTURE_MODULE;
-        return !gCapture.open && !gCapture.closing && !gCapture.armedFrames && !gCapture.armedGraph;
+        return !captureOpen() && !gCapture.closing && !gCapture.armedFrames && !gCapture.armedGraph;
     }
 #else
     GfxReason GpuCapture::prepare() { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
@@ -596,6 +642,8 @@ namespace yr {
     GfxReason GpuCapture::begin(StringView, const GpuCaptureOptions&) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     GfxReason GpuCapture::end() { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     GfxReason GpuCapture::captureGraph(const ExecGraph&, StringView, const GpuCaptureOptions&) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::keepRecent(uint32_t) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
+    GfxReason GpuCapture::saveRecent(StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     GfxReason GpuCapture::captureResource(const Texture&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     GfxReason GpuCapture::captureResource(const StorageBuffer&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }
     GfxReason GpuCapture::captureResource(const Mesh&, StringView) { return GfxReason::GPU_CAPTURE_BUILD_OFF; }

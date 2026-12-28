@@ -19,10 +19,13 @@
 namespace yr {
 
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_CAPTURE_ABI = 2;
+    inline constexpr uint32_t GPU_CAPTURE_ABI = 3;
 
     /// 캡처를 연 방법(JSON 의 "capture").
-    enum class GpuCaptureScope : uint32_t { FRAME, RANGE, GRAPH, RESOURCE };
+    enum class GpuCaptureScope : uint32_t {
+        FRAME, RANGE, GRAPH, RESOURCE,
+        RECENT              // 최근 몇 프레임을 돌려 두는 것(GpuCapture::keepRecent). save 로 끝냄
+    };
 
     enum class GpuCaptureNodeKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
 
@@ -95,6 +98,7 @@ namespace yr {
         GpuCaptureScope scope;
         uint64_t frame;         // Context::frameSN(비교에 안 드는 칸)
         uint64_t maxBytes;      // 담는 내용의 상한(넘는 것은 뺀 까닭을 적음)
+        uint32_t recentFrames;  // RECENT: 돌려 둘 프레임 수. 그 밖은 0
     };
 
     /// 엔진이 모듈에 넘기는 것.
@@ -149,10 +153,15 @@ namespace yr {
 
     /// 모듈이 채우는 함수 표. nodeClose·command* 는 병렬 노드면 그 기록 스레드에서 불립니다(자기 노드에만 씀 — 잠금 없음). 나머지는 tick.
     struct GpuCaptureHooks {
+        /// RECENT 가 열려 있으면 버리고 엶(기록 중인 노드는 닫힐 때까지 살려 둠).
         void (*begin)(const GpuCaptureBegin* info);
         /// 새 노드를 더 받지 않음. 이미 연 노드는 끝까지 적고, poll 이 마저 끝냄.
         void (*end)();
         GpuCapturePoll (*poll)();
+        /// FRAME(이어지는 프레임이 남았을 때)·RECENT: 프레임 하나가 끝남. RECENT 는 넘친 앞 프레임을 버림(빈 프레임은 세지 않음).
+        void (*frame)(uint64_t frame);
+        /// RECENT 를 이 파일로 닫음(end 대신). 경로는 begin 이 아니라 여기서.
+        void (*save)(const char* file);
         /// 파일 없이 버리고 쥔 것을 모두 놓음. 기록 중인 노드가 없을 때만.
         void (*abort)();
         /// 노드의 목록 자리를 잡음 — 도는 차례대로 tick 에서.

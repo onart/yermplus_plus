@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/gpucapturedata	platform=web	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=b4997340ef72	own=40ecbb2153da	tree=1fbae83221dd0ec87cabfc9779205c68034f56c4
-# commit=80de8f2e04733a50fdf42e41cdfa3ae4aace2cf1	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-28T17:43:07	build_s=msvc_vulkan:0,web_webgl:10,web_webgpu:7	mut=-
+# allow=0	suite=b4997340ef72	own=40ecbb2153da	tree=12245a06ae6b37e897c90fa211663c9dc1b3a671
+# commit=0830e99ff478feeaad4380a1c4d69f081fab835b	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-28T19:23:50	build_s=msvc_vulkan:0,web_webgl:1,web_webgpu:41	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	gpucapturedata_webgl_f10	pass	0,0	842,841	0	same	e8146eac3e0afb3e	skip:STORAGE_BUFFER	255	57600	same	1fbae83221dd	80de8f2e0473+	2026-12-28
-webgpu	gpucapturedata_webgpu_f10	pass	0,0	1703,1275	0	same	bf423840053e4b51	vulkan:same	0	0	new	1fbae83221dd	80de8f2e0473+	2026-12-28
+webgl	gpucapturedata_webgl_f10	pass	0,0	760,621	0	same	e8146eac3e0afb3e	skip:STORAGE_BUFFER	255	57600	same	12245a06ae6b	0830e99ff478+	2026-12-28
+webgpu	gpucapturedata_webgpu_f10	pass	0,0	1422,1307	0	same	bf423840053e4b51	vulkan:same	0	0	same	12245a06ae6b	0830e99ff478+	2026-12-28

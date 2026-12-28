@@ -84,7 +84,7 @@ $("title").textContent=D.title;
 $("sum").textContent=(CMP?`A ${D.backend} ↔ B ${CMP.backend} · 다른 곳 ${CMP.differences} · `:`${D.backend} · `)+` 노드 ${D.nodes.length} · 자원 ${D.resources.length}`+(D.data?` · 내용 ${bytes(D.data.bytes)}`:"")+(D.data&&D.data.dropped?` · 상한에 걸려 뺀 것 ${D.data.dropped}`:"");
 if(CMP)$("nodes").insertAdjacentHTML("beforebegin",`<p class="mute"><label><input type="checkbox" id="only"${only?" checked":""}> 다른 것만</label></p>`);
 function side(){
- $("nodes").innerHTML=D.nodes.map((n,i)=>only&&n["~"]==="same"?"":`<button class="item" data-node="${i}" aria-current="${i===node}"><span>${i} ${esc(n.name||KIND[n.kind]||n.kind)}</span>${mark(n)}<span class="mute">${esc(KIND[n.kind]||n.kind)} ${n["~n"]&&n["~"]==="changed"?`다름 ${n["~n"]}/`:""}${n.commands.length}${n.contents?"+"+n.contents.length:""}</span></button>`).join("")}
+ $("nodes").innerHTML=D.nodes.map((n,i)=>only&&n["~"]==="same"?"":`<button class="item" data-node="${i}" aria-current="${i===node}"><span>${i} ${esc(n.name||KIND[n.kind]||n.kind)}</span>${mark(n)}<span class="mute">${"frame" in n?`프레임 ${n.frame} · `:""}${esc(KIND[n.kind]||n.kind)} ${n["~n"]&&n["~"]==="changed"?`다름 ${n["~n"]}/`:""}${n.commands.length}${n.contents?"+"+n.contents.length:""}</span></button>`).join("")}
 function middle(){
  const n=D.nodes[node],list=n.contents||[],see=x=>!only||x["~"]!=="same";
  const at=new Map;list.forEach((c,i)=>{if("command" in c)at.set(c.command,[...(at.get(c.command)||[]),i])});

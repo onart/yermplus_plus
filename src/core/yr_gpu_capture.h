@@ -7,6 +7,7 @@
 //   한 캡처      연 때부터 닫은 때까지 나간 것. 여는 법 셋: 다음 프레임(captureFrame)·구간(begin/end)·그래프 하나의 다음 실행(captureGraph).
 //               자원 하나만 지금 상태로 남기는 것은 captureResource.
 //               한 번에 하나만 — 겹치면 GPU_CAPTURE_BUSY.
+//   최근 목록     keepRecent 로 켜 두면 최근 몇 프레임의 명령 목록을 메모리에 돌려 두고, 일이 난 뒤 saveRecent 로 남깁니다(내용은 없음).
 //   담는 것      노드마다 명령(순번·인자·자원 이름과 번호)과, 노드 밖의 생성·갱신·해제·읽기. 검사에 걸려 나가지 않은 명령은 "skipped".
 //               자원 번호는 처음 나온 차례라 같은 장면이면 같습니다. 실행마다 다를 수 있는 값은 "unstable" 칸에만 둡니다.
 //   내용         GpuCaptureOptions::contents 면 자원의 바이트도 담습니다(JSON 옆의 .bin 하나 — JSON 의 "contents" 가 자리·크기를 가리킴).
@@ -52,6 +53,13 @@ namespace yr {
         static GfxReason end();
         /// graph 가 다음에 돌 때 그 실행(끌려온 선행 포함)만 잡습니다. 프레임 트리에 걸리지 않은 그래프도 됩니다.
         static GfxReason captureGraph(const ExecGraph& graph, StringView file, const GpuCaptureOptions& options = {});
+        /// 최근 frames 프레임의 명령 목록을 메모리에 돌려 둡니다(0 이면 그만둠). 명령마다 CPU 시간과 메모리가 듭니다. 다른 캡처를 여는 동안은 쉬고, 그것과
+        /// saveRecent 가 끝나면 빈 채로 다시 모읍니다. 이미 켜져 있을 때 부르면 모은 것을 버리고 새로 시작합니다.
+        static GfxReason keepRecent(uint32_t frames);
+        /// 돌려 둔 목록(지금 프레임의 여기까지 포함)을 파일로. 디바이스를 잃은 뒤에도 됩니다 — 명령이 없는 프레임은 세지 않아 잃기 앞의 것이 남아 있습니다.
+        /// 디바이스를 다시 만들어 계속 그리면(DeviceLostPolicy::RECREATE) 곧 밀려나므로 잃은 알림(onDeviceLost)에서 부릅니다.
+        /// 끝났는지는 isDone. keepRecent 를 안 켰으면 GPU_CAPTURE_NOT_OPEN, 다른 캡처가 있으면 GPU_CAPTURE_BUSY.
+        static GfxReason saveRecent(StringView file);
         /// 자원 하나의 지금 내용만(텍스처는 모든 밉·층). 노드를 기록하는 중에는 부르지 않습니다.
         static GfxReason captureResource(const Texture& resource, StringView file);
         static GfxReason captureResource(const StorageBuffer& resource, StringView file);
@@ -60,7 +68,7 @@ namespace yr {
         /// GPU_CAPTURE_NOT_OPEN. contents 가 거짓이어도 담습니다.
         static GfxReason attach(StringView name, const void* data, size_t size, TextureFormat format = TextureFormat::NONE, uint32_t width = 0,
                                 uint32_t height = 0);
-        /// 열렸거나 걸어 둔 캡처가 없고 파일까지 다 썼는가. 병렬 기록이나 읽어 오는 내용이 남았으면 end 뒤에도 잠시 거짓입니다(tick 이 돌아야 참이 됨).
+        /// 열렸거나 걸어 둔 캡처가 없고 파일까지 다 썼는가(돌려 두는 최근 목록은 치지 않음). 병렬 기록이나 읽어 오는 내용이 남았으면 end 뒤에도 잠시 거짓입니다(tick 이 돌아야 참이 됨).
         /// reason 에는 마지막 캡처의 결과(NONE = 파일이 있음).
         static bool isDone(GfxReason* reason = nullptr);
     };

@@ -6,7 +6,9 @@
 //   D     begin/end 로 화면 밖 실행 하나와 업로드: inFrame 거짓·sink 참
 //   E     captureGraph: 걸어 둔 그래프의 실행만(앞뒤의 갱신은 안 들어감)
 //   거절  닫을 것 없는 end = NOT_OPEN, 걸기만 하고 end 로 거둠 = NOT_OPEN
-//   F     (디버그 판의 흉내가 되는 백엔드만) 열어 둔 채 디바이스를 잃으면 GPU_CAPTURE_DEVICE_LOST 이고 파일이 없음
+//   최근  keepRecent(1) 을 처음부터 켜 둠: A~E 가 열린 동안 쉬고(병렬 기록 중인 것을 버리며 B 를 엶), 다시 모은 한 프레임을 saveRecent 로 — A 와 같음
+//   F     (디버그 판의 흉내가 되는 백엔드만) 열어 둔 채 디바이스를 잃으면 GPU_CAPTURE_DEVICE_LOST 이고 파일이 없음.
+//         YR_FC_LOSS=recent 면 대신 최근 목록만 켜 둔 채 잃고, 빈 프레임이 지난 뒤의 saveRecent 에 잃기 앞의 명령이 있는지 봄
 // 스위치를 끈 판은 모두 GPU_CAPTURE_BUILD_OFF 인지 보고 끝냅니다. 답은 모든 백엔드에 하나입니다(목록의 꼴이 서로 같음).
 #include "yr_gputest.h"
 #include "../../src/core/yr_array.h"
@@ -33,7 +35,7 @@ namespace yr {
         class GpuCaptureBlock final : public GpuTestBlock {
         public:
             bool setup(PassGraph& target) override {
-                for (const char* name : { "a", "b", "c", "d", "e", "f" }) { paths.pushBack(tempPath(name)); }
+                for (const char* name : { "a", "b", "c", "d", "e", "f", "g" }) { paths.pushBack(tempPath(name)); }
 
                 ShaderModuleCreationOptions vo{ drawindirect_null_vert_yrsh, drawindirect_null_vert_yrsh_size };
                 vert = Graphics::createShaderModule(vo);
@@ -106,14 +108,19 @@ namespace yr {
                 want(GpuCapture::end() == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: end");
                 want(GpuCapture::captureGraph(*side, paths[0]) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: captureGraph");
                 want(GpuCapture::isDone(&done) && done == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: isDone");
+                want(GpuCapture::keepRecent(1) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: keepRecent");
+                want(GpuCapture::saveRecent(paths[0]) == GfxReason::GPU_CAPTURE_BUILD_OFF, "off: saveRecent");
                 finished = true;
 #else
                 const float value[4] = { float(frame), 0, 0, 0 };
-                if (frame < 9) { uniform.update(value); }
+                if (frame < 10) { uniform.update(value); }
                 GfxReason r = GfxReason::NONE;
                 switch (frame) {
                     case 2:
                         want(GpuCapture::end() == GfxReason::GPU_CAPTURE_NOT_OPEN, "end without a capture");
+                        want(GpuCapture::saveRecent(paths[6]) == GfxReason::GPU_CAPTURE_NOT_OPEN, "save without keepRecent");
+                        want(GpuCapture::keepRecent(1) == GfxReason::NONE && GpuCapture::isDone(), "keepRecent");
+                        want(GpuCapture::end() == GfxReason::GPU_CAPTURE_NOT_OPEN, "end does not close the recent list");
                         want(GpuCapture::captureFrame(paths[0], 1, LIST) == GfxReason::NONE, "arm A");   // 프레임 3
                         want(GpuCapture::captureFrame(paths[1], 1, LIST) == GfxReason::GPU_CAPTURE_BUSY, "arm twice");
                         want(!GpuCapture::isDone(), "armed is not done");
@@ -121,6 +128,7 @@ namespace yr {
                     case 3:
                         want(GpuCapture::begin(paths[1]) == GfxReason::GPU_CAPTURE_BUSY, "begin while open");
                         want(GpuCapture::captureGraph(*side, paths[1]) == GfxReason::GPU_CAPTURE_BUSY, "graph while open");
+                        want(GpuCapture::saveRecent(paths[6]) == GfxReason::GPU_CAPTURE_BUSY, "save while open");
                         break;
                     case 4:
                         want(GpuCapture::isDone(&r) && r == GfxReason::NONE, "A done");
@@ -153,6 +161,12 @@ namespace yr {
                     case 9:
                         checkFiles();
                         break;
+                    case 10:   // 프레임 8 끝에 다시 모으기 시작 → 프레임 9 하나
+                        want(GpuCapture::saveRecent(paths[6]) == GfxReason::NONE, "save");
+                        want(GpuCapture::isDone(&r) && r == GfxReason::NONE, "save done");
+                        checkRecent();
+                        want(GpuCapture::keepRecent(recentLoss ? 2 : 0) == GfxReason::NONE, "change keepRecent");
+                        break;
                     default:
                         break;
                 }
@@ -160,7 +174,8 @@ namespace yr {
                 if (!loseFrame) {
                     loseFrame = frame;
                     lostAt = TimePoint::now();
-                    want(GpuCapture::begin(paths[5]) == GfxReason::NONE, "begin F");
+                    if (recentLoss) { side->run(0); }
+                    else { want(GpuCapture::begin(paths[5]) == GfxReason::NONE, "begin F"); }
 #ifndef NDEBUG
                     const bool lost = detail::simulateDeviceLost();   // 흉내는 디버그 판에만 있음
 #else
@@ -168,13 +183,27 @@ namespace yr {
 #endif
                     if (!lost) {
                         YR_LOG("[gpucapture] no device loss simulation here\n");
-                        GpuCapture::end();
+                        if (!recentLoss) { GpuCapture::end(); }
                         finished = true;
                     }
                     else {   // d3d12 는 낸 일의 펜스를 볼 때 잃음을 보고함(틀은 이제 그래프를 돌리지 않으므로 직접)
                         side->run(0);
                         Graphics::waitDeviceIdle();
                     }
+                    return;
+                }
+                if (recentLoss) {
+                    if (frame < loseFrame + 6) { return; }   // 돌려 두는 수(2)보다 많은 빈 프레임
+                    want(!Graphics::isDeviceReady(), "the device is gone");
+                    want(GpuCapture::saveRecent(paths[6]) == GfxReason::NONE && GpuCapture::isDone(&r) && r == GfxReason::NONE, "save after the loss");
+                    Json j = read(paths[6]);
+                    bool found = false;
+                    for (size_t i = 0; j.isObject() && i < j["nodes"].size(); ++i) {
+                        const Json& n = j["nodes"].at(i);
+                        found = found || (textIs(n.find("name"), "fc_side") && !n.value("inFrame", true) && nodeIs(n, "pass", "fc_side", "targets bindPipeline push draw"));
+                    }
+                    want(found, "the commands before the loss are kept");
+                    finished = true;
                     return;
                 }
                 if (!GpuCapture::isDone(&r)) {
@@ -346,6 +375,21 @@ namespace yr {
                 want(e["nodes"].size() == 1 && nodeIs(e["nodes"].at(0), kind, name, ops), "E has the graph only");
             }
 
+            void checkRecent() {
+                Json a = read(paths[0]), g = read(paths[6]);
+                want(a.isObject() && g.isObject(), "recent parses");
+                if (!a.isObject() || !g.isObject()) { return; }
+                want(textIs(g.find("capture"), "recent") && g.value("frames", 0) == 1, "recent holds one frame");
+                g.erase("frames");
+                for (size_t i = 0; i < g["nodes"].size(); ++i) { g["nodes"].at(i).erase("frame"); }
+                a.erase("capture");
+                g.erase("capture");
+                dropUnstable(&a);
+                dropUnstable(&g);
+                want(a == g, "the recent frame is the same as a captured one");
+            }
+
+            const bool recentLoss = std::getenv("YR_FC_LOSS") && std::strcmp(std::getenv("YR_FC_LOSS"), "recent") == 0;
             bool finished = false, imageRead = false;
             TimePoint lostAt{};
             uint32_t loseFrame = 0;
