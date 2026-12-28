@@ -13,7 +13,8 @@
 namespace yr {
     constexpr float SKIN_MOVER_DISTANCE = 10.0f;
 
-    inline Array<uint8_t> skinMoverGlb() {
+    /// clipName 은 클립의 JSON 이름 칸(쉼표까지, 이름 없는 클립은 "").
+    inline Array<uint8_t> skinMoverGlb(const char* clipName = "\"name\":\"move\",") {
         struct Bin {
             float pos[4][3], nrm[4][3], uv[4][2];
             uint8_t jnt[4][4];
@@ -37,7 +38,7 @@ namespace yr {
             "\"meshes\":[{\"name\":\"quad\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2,\"JOINTS_0\":3,\"WEIGHTS_0\":4},"
             "\"indices\":8,\"material\":0}]}],"
             "\"skins\":[{\"joints\":[2],\"inverseBindMatrices\":5}],"
-            "\"animations\":[{\"name\":\"move\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":2,\"path\":\"translation\"}}],"
+            "\"animations\":[{%s\"channels\":[{\"sampler\":0,\"target\":{\"node\":2,\"path\":\"translation\"}}],"
             "\"samplers\":[{\"input\":6,\"output\":7}]}],"
             "\"buffers\":[{\"byteLength\":316}],\"bufferViews\":["
             "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
@@ -50,7 +51,7 @@ namespace yr {
             "{\"bufferView\":3,\"componentType\":5121,\"count\":4,\"type\":\"VEC4\"},{\"bufferView\":4,\"componentType\":5126,\"count\":4,\"type\":\"VEC4\"},"
             "{\"bufferView\":5,\"componentType\":5126,\"count\":1,\"type\":\"MAT4\"},"
             "{\"bufferView\":6,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[0.1]},"
-            "{\"bufferView\":7,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},{\"bufferView\":8,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]}");
+            "{\"bufferView\":7,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},{\"bufferView\":8,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]}", clipName);
         Array<uint8_t> out;
         if (n <= 0 || size_t(n) + 4 >= sizeof(json)) { return out; }
         while (n % 4) { json[n++] = ' '; }

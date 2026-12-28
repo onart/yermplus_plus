@@ -552,6 +552,36 @@ namespace {
         cgltf_free(data);
     }
 
+    /// 클립의 원래 이름(앱 요청 E40): 한글·이스케이프(\\u, 서로게이트 쌍)·이름 없음. 구운 이름은 그대로.
+    void testClipSourceName() {
+        struct Case { const char* json; const char* source; const char* baked; };
+        const Case cases[] = {
+            { "\"name\":\"Run Fast\",", "Run Fast", "0_run_fast" },
+            { "\"name\":\"\xEA\xB1\xB7\xEA\xB8\xB0\",", "\xEA\xB1\xB7\xEA\xB8\xB0", nullptr },                      // 걷기(UTF-8)
+            { "\"name\":\"\\uAC77\\uAE30 \\\"A\\\" \\uD83D\\uDE00\",", "\xEA\xB1\xB7\xEA\xB8\xB0 \"A\" \xF0\x9F\x98\x80", nullptr },
+            { "", "", "0" },
+        };
+        for (const Case& k : cases) {
+            const Array<uint8_t> bytes = skinMoverGlb(k.json);
+            GltfBakeProfile prof;
+            prof.vertex.pushBack(GltfVertexElement{ uint32_t(VertexSemantic::POSITION), 0, 3, false });
+            GltfBakeOptions o;
+            o.profile = &prof; o.path = "mover"; o.name = "mover";
+            GltfBakeResult res;
+            if (!bakeGltf(bytes.data(), bytes.size(), o, &res)) { std::printf("FAIL bake clip name: %s\n", res.error.cStr()); ++failures; continue; }
+            uint32_t clips = 0;
+            for (const GltfBakeFile& f : res.files) {
+                if (f.kind != GltfBakeKind::ANIM_CLIP) { expect(f.sourceName.empty(), "source name only on clips"); continue; }
+                ++clips;
+                expect(f.sourceName == k.source, k.source);
+                AnimClipAsset c;
+                expect(AnimClipAsset::open(f.bytes.data(), f.bytes.size(), &c) == AnimClipAsset::Result::OK, "clip name open");
+                if (k.baked) { expect(c.name() == k.baked, "baked clip name unchanged"); }
+            }
+            expect(clips == 1, "clip name: one clip");
+        }
+    }
+
     void testGltf(const char* root, const char* name) {
         char path[512]; std::snprintf(path, sizeof(path), "%s/tests/gpu/models/%s.glb", root, name);
         Array<uint8_t> bytes;
@@ -690,6 +720,7 @@ int main(int argc, char** argv) {
     testCrossFade();
     testRestBuild();
     testSkinMover();
+    testClipSourceName();
     testGltf(root, "RiggedSimple");
     testGltf(root, "CesiumMan");
     testGltf(root, "Fox");

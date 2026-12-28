@@ -97,6 +97,7 @@ namespace yr {
             Array<GltfBakeFile> baked;
             Array<AnimClipAsset> clips;
             Array<String> clipPaths;
+            Array<String> clipSourceNames;
         };
 
         class Pump final : public Updatee {
@@ -204,6 +205,7 @@ namespace yr {
                     }
                     job->clips.pushBack(std::move(clip));
                     job->clipPaths.pushBack(std::move(f.path));
+                    job->clipSourceNames.pushBack(std::move(f.sourceName));
                 }
                 // SLOTS 는 noModel 일 때만 나옴(런타임은 늘 모델)
             }
@@ -343,6 +345,7 @@ namespace yr {
                     for (size_t i = 0; i < job->clips.size(); ++i) {
                         GltfImportedClip c;
                         c.path = std::move(job->clipPaths[i]);
+                        c.sourceName = std::move(job->clipSourceNames[i]);
                         c.clip = makeShared<AnimClipAsset, true>();
                         *c.clip = std::move(job->clips[i]);
                         r.clips.pushBack(std::move(c));

@@ -24,7 +24,7 @@
 // 가져오기는 그 스레드 하나에서만 부릅니다(애셋 관리자와 같음).
 // 펼치기: 받은 결과를 r.spawn(장 씬 맥락, 옵션, &엔티티) 로 씬에 놓습니다(모델 노드마다 엔티티, yr_stage_scene.h 의 spawnModel).
 // 애니메이션(spec-58 AN5): glTF animations 는 굽기가 낸 클립(.yranim)을 연 clips 에 듭니다(이름은 구운 파일 이름과 같은 "<번호>_<이름>" — 번호는 glTF
-//   animations 차례, 이름은 소문자로 바꾸고 [a-z0-9_.-] 밖은 '_', 이름이 없으면 번호만. 예: Fox 의 Run → "2_run". findClip 은 이 이름으로).
+//   animations 차례, 이름은 소문자로 바꾸고 [a-z0-9_.-] 밖은 '_', 이름이 없으면 번호만. 예: Fox 의 Run → "2_run". findClip 은 이 이름으로, 원래 이름은 GltfImportedClip::sourceName).
 //   r.spawnAnimated(맥락, 옵션, &엔티티, skinning) 은 spawn 뒤 뿌리 엔티티((*out)[0])에 Animator3D 를 붙여 펼친 노드로 잇고(bindSpawned —
 //   골격이 있으면 스킨, Skinning 이 없거나 컴퓨트가 없으면 정점 길), 클립이 있으면 첫 클립을 기본 반복으로 걸어 재생합니다. 바꾸기·
 //   크로스페이드는 그 엔티티의 Animator3D 로(getComponent<Animator3D, 0, ANIMATOR3D_PRIORITY, Reap::MarkCompact>). skinning 은 엔티티보다
@@ -87,6 +87,8 @@ namespace yr {
     struct GltfImportedClip {
         /// 가상 경로(<path>/anims/<이름>).
         String path;
+        /// glTF 에 적힌 이름 그대로(UTF-8, 화면에 보이는 용도). 없으면 비어 있고, 겹칠 수 있습니다. 찾기는 findClip(구운 이름)으로.
+        String sourceName;
         AssetRef<AnimClipAsset> clip;
     };
     struct GltfImportedTexture {

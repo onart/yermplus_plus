@@ -1240,6 +1240,9 @@ namespace yr {
                     af.path = path + "/anims/" + anName;
                     af.file = "anims/" + anName + ".yranim";
                     af.bytes = std::move(aw.bytes);
+                    // cgltf 의 name 은 이스케이프를 풀지 않은 글이라 토큰에서 읽음
+                    const int nameTok = thisTok >= 0 ? walker.find(thisTok, "name") : -1;
+                    if (nameTok >= 0 && tokens[size_t(nameTok)].type == JSMN_STRING) { af.sourceName = walker.str(nameTok); }
                     out->files.pushBack(std::move(af));
                 }
             }

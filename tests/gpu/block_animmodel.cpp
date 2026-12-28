@@ -113,6 +113,8 @@ namespace yr {
                 const GltfImportedClip* walk = rt ? nullptr : fox.imported.findClip("1_walk");
                 run = rt ? nullptr : fox.imported.findClip("2_run");
                 if (!rt && (!fox.imported.findClip("0_survey") || !walk || !run || fox.imported.findClip("run"))) { YR_LOG("[animmodel] Fox clip names\n"); return false; }
+                if (!rt && (fox.imported.clips[0].sourceName != "Survey" || walk->sourceName != "Walk" || run->sourceName != "Run" ||
+                            !cesium.imported.clips[0].sourceName.empty())) { YR_LOG("[animmodel] clip source names\n"); return false; }
                 if (!rt && !checkSpawnAnimated()) { return false; }   // rt 판은 건너뜀(정점 스킨 판은 RAY_QUERY 머티리얼이 없음 — 컴퓨트 길만)
 
                 stageContext = makeUnique<StageSceneContext>(&scene);

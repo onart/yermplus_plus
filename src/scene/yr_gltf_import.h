@@ -83,6 +83,8 @@ namespace yr {
         /// 산출 폴더 기준 파일 이름.
         String file;
         Array<uint8_t> bytes;
+        /// ANIM_CLIP: glTF 에 적힌 이름 그대로(이스케이프 풀림, UTF-8). 없으면 비어 있습니다. 다른 종류는 늘 비어 있습니다.
+        String sourceName;
     };
     /// 머티리얼이 쓰는 (이미지, 색 공간) 하나. 원본은 bytes(glb 안·data URI) 또는 uri(바깥 파일, 퍼센트 풀림, glTF 파일 기준 상대) 둘 중 하나.
     struct GltfBakeTexture {
