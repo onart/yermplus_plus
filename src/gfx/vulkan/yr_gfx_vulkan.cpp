@@ -7456,9 +7456,9 @@ namespace yr {
             p->markUsed(inst->graphicsUse);
             p->markUsed(ic->graphicsUse);
         }
+        YR_CAPTURE(if(!cap.uintArg("count", count).uintArg("instanceCount", instanceCount).drawn()) return;)
         if(indexed) vkCmdDrawIndexed(p->cmd, count, instanceCount, first, 0, firstInstance);
         else vkCmdDraw(p->cmd, count, instanceCount, first, firstInstance);
-        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
     void RenderPass::drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, uint32_t drawCount, uint32_t stride, const Mesh* instances) {
@@ -7570,6 +7570,7 @@ namespace yr {
         BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
         p->markUsed(a->graphicsUse);
         p->markUsed(ac.graphicsUse);
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); if(!cap.drawn()) return;)
         // 다중이 없으면 하나씩(결과 같음)
         if(ctx->features.multiDrawIndirect) {
             if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
@@ -7582,7 +7583,6 @@ namespace yr {
                 else vkCmdDrawIndirect(p->cmd, ac.buffer, at, 1, stride);
             }
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.sent();)
     }
 
     // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + vkCmdDraw(Indexed)IndirectCount. 1.2 drawIndirectCount 가 없으면
@@ -7708,6 +7708,7 @@ namespace yr {
         BufferCopy& cc = cb->copies[cb->fixed ? 0 : cb->current];
         p->markUsed(cb->graphicsUse);
         p->markUsed(cc.graphicsUse);
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); if(!cap.drawn()) return;)
         if(ctx->features.drawIndirectCount) {
             if(indexed) ctx->cmdDrawIndexedIndirectCount(p->cmd, ac.buffer, offset, cc.buffer, countOffset, maxDrawCount, stride);
             else ctx->cmdDrawIndirectCount(p->cmd, ac.buffer, offset, cc.buffer, countOffset, maxDrawCount, stride);
@@ -7723,7 +7724,6 @@ namespace yr {
                 else vkCmdDrawIndirect(p->cmd, ac.buffer, at, 1, stride);
             }
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); cap.sent();)
     }
 
 #if YR_GPU_PROFILE

@@ -19,7 +19,7 @@
 namespace yr {
 
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_CAPTURE_ABI = 3;
+    inline constexpr uint32_t GPU_CAPTURE_ABI = 4;
 
     /// 캡처를 연 방법(JSON 의 "capture").
     enum class GpuCaptureScope : uint32_t {
@@ -80,6 +80,9 @@ namespace yr {
         };
     };
 
+    /// GpuCaptureNode::drawLimit: 제한 없음.
+    inline constexpr uint32_t GPU_CAPTURE_NO_DRAW_LIMIT = 0xFFFFFFFFu;
+
     struct GpuCaptureNode {
         GpuCaptureNodeKind kind;
         const char* name;
@@ -91,6 +94,8 @@ namespace yr {
         bool sink;
         /// 작업 스레드에서 기록하는가(비교에 안 드는 칸으로 감).
         bool parallel;
+        /// 이 노드에서 실제로 그릴 그리기 수(GpuCaptureOptions::drawNode). 넘는 것은 commandDraw 가 거짓.
+        uint32_t drawLimit;
     };
 
     struct GpuCaptureBegin {
@@ -171,6 +176,8 @@ namespace yr {
         GpuCaptureToken (*commandBegin)(void* node, GpuCaptureOp op);
         void (*commandArg)(GpuCaptureToken command, const GpuCaptureArg* arg);
         void (*commandSent)(GpuCaptureToken command);
+        /// 그리기 명령: commandSent 대신, 실제 호출 바로 앞에서. 거짓이면 노드의 그리기 제한을 넘은 것이라 내지 말아야 함(「제한됨」으로 남음).
+        bool (*commandDraw)(GpuCaptureToken command);
         /// 내용 하나의 자리를 잡음(tick). data 를 주면 그 자리에서 끝나고 0. 아니면 나중에 contentData 로 채울 번호 — 0 이면 채울 것이 없음
         /// (missing 이 있거나 상한을 넘음). 번호는 캡처를 넘어 다시 쓰이지 않습니다.
         uint32_t (*contentAdd)(GpuCaptureToken at, const GpuCaptureContent* info, const void* data);

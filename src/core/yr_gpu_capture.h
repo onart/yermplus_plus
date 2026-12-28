@@ -15,6 +15,9 @@
 //               "missing" 에 까닭. GPU 에서 읽어 오므로 닫은 뒤 몇 프레임 지나야 isDone 이 참입니다.
 //               사슬(RenderPassChain)은 서브패스 사이를 끊지 않고 끝에 남은 첨부만 마지막 서브패스 노드에 적습니다.
 //               내용을 담는 동안은 병렬 표시된 노드도 직렬로 기록합니다. 시간은 재지 마세요.
+//   그리기 제한   GpuCaptureOptions::drawNode 의 노드에서 처음 몇 번째 그리기까지만 실제로 그립니다 — 어느 그리기가 그림을 바꿨는지 보는 데 씁니다.
+//               잡는 동안 화면도 그만큼 덜 그려집니다. drawStep 으로 여러 프레임을 이어 잡아 견주려면 장면이 멈춰 있어야 합니다.
+//               사슬의 서브패스면 남는 그림은 사슬 끝의 것뿐이고, 화면에 바로 그리는 노드는 그림을 담지 못합니다.
 //   보기         python scripts/gpucapture.py <캡처>.json → 브라우저로 여는 HTML 한 장(--extract 폴더 면 PNG·원시 파일).
 //   백엔드       모두 같은 꼴의 목록을 냅니다. android 는 앱이 쓸 수 있는 폴더의 경로를 주고 adb 로 가져옵니다. linux 는 모듈이 아직 없습니다.
 // 모두 tick 스레드에서 부릅니다.
@@ -38,6 +41,13 @@ namespace yr {
         uint32_t nodeCount = 0;
         /// 담는 내용의 상한(바이트). 넘는 것은 빼고 그렇게 적습니다.
         uint64_t maxBytes = 256ull << 20;
+        /// 이 이름의 노드에서 앞에서부터 drawCount 번의 그리기만 냅니다(널이면 제한 없음). 나머지는 목록에 "limited" 로 남습니다. 같은 이름의 노드가
+        /// 여럿이면 저마다 셉니다. 간접 그리기는 호출 하나가 한 번이고, 디스패치·검사에 걸린 그리기·저수준 접근은 세지 않습니다.
+        /// nodes 가 비어 있으면 내용은 이 노드의 것만 담습니다.
+        const char* drawNode = nullptr;
+        uint32_t drawCount = 0;
+        /// captureFrame 으로 여러 프레임을 잡을 때 프레임마다 더 그릴 수(k 번째 프레임은 drawCount + k * drawStep 번까지).
+        uint32_t drawStep = 0;
     };
 
     class GpuCapture {
@@ -204,6 +214,8 @@ namespace yr {
             void options(const RenderPassCreationOptions& o);
             void options(const RenderPassChainCreationOptions& o);
             void sent() { if(token.node) markSent(); }
+            /// 그리기: sent 대신, 실제 호출 바로 앞에서. 거짓이면 그리지 말고 빠짐(그리기 제한).
+            bool drawn() { return !token.node || markDrawn(); }
             bool active() const noexcept { return token.node != nullptr; }
             /// 이 명령에 내용을 다는가.
             bool wantsContents() const noexcept { return token.node && gpuCaptureWants(token.node); }
@@ -217,6 +229,7 @@ namespace yr {
             void open(void* node, GpuCaptureOp op);
             void put(const GpuCaptureArg& arg);
             void markSent();
+            bool markDrawn();
             template<class H>
             void putResource(const char* key, GpuCaptureArgKind kind, const H& handle) {
                 GpuCaptureResource r;

@@ -6295,9 +6295,9 @@ namespace yr {
             p->markUsed(inst->graphicsUse);
             p->markUsed(ic->graphicsUse);
         }
+        YR_CAPTURE(if(!cap.uintArg("count", count).uintArg("instanceCount", instanceCount).drawn()) return;)
         if(indexed) p->list->DrawIndexedInstanced(count, instanceCount, first, 0, firstInstance);
         else p->list->DrawInstanced(count, instanceCount, first, firstInstance);
-        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
     // 간접 그리기(spec-34 IBa): ExecuteIndirect(명령 서명 = 인자 꼴, 최대 수 = drawCount). 인자 버퍼 상태는 패스 노드가 따로 옮기지 않습니다 —
@@ -6487,11 +6487,11 @@ namespace yr {
                 ctx->strideSignatures.pushBack({ kind, stride, signature });
             }
         }
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); if(!cap.drawn()) return;)
         if(!ctx->indirectFallback) p->list->ExecuteIndirect(signature, drawCount, ac.resource, offset, nullptr, 0);
         else {   // 하나씩(시험 폴백)
             for(uint32_t i = 0; i < drawCount; ++i) p->list->ExecuteIndirect(signature, 1, ac.resource, offset + uint64_t(stride) * i, nullptr, 0);
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.sent();)
     }
 
     // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + ExecuteIndirect 의 개수 버퍼(min(개수, maxDrawCount)). 개수 버퍼 상태도
@@ -6692,11 +6692,11 @@ namespace yr {
         BufferCopy& cc = cb->copies[cb->fixed ? 0 : cb->current];
         p->markUsed(cb->graphicsUse);
         p->markUsed(cc.graphicsUse);
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); if(!cap.drawn()) return;)
         if(!ctx->indirectFallback) p->list->ExecuteIndirect(signature, maxDrawCount, ac.resource, offset, cc.resource, countOffset);
         else {   // 하나씩(시험 폴백)
             for(uint32_t i = 0; i < drawCount; ++i) p->list->ExecuteIndirect(signature, 1, ac.resource, offset + uint64_t(stride) * i, nullptr, 0);
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); cap.sent();)
     }
 
 #if YR_GPU_PROFILE

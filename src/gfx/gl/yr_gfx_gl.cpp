@@ -3350,6 +3350,7 @@ namespace yr {
             glVertexArrayVertexBuffer(po->vao, 1, inst->buffer, 0, GLsizei(inst->vertexStride));
             po->boundInstance = inst->serial;
         }
+        YR_CAPTURE(if(!cap.uintArg("count", count).uintArg("instanceCount", instanceCount).drawn()) return;)
         if(indexed) {
             const GLenum type = m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
             const uintptr_t offset = m->indexOffset + uintptr_t(first) * m->indexSize;
@@ -3359,7 +3360,6 @@ namespace yr {
         else {
             glDrawArraysInstancedBaseInstance(po->topology, GLint(first), GLsizei(count), GLsizei(instanceCount), firstInstance);
         }
-        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
     // 간접 그리기(spec-34 IBa): draw 와 같은 기록 + glDraw*Indirect(인자 버퍼를 DRAW_INDIRECT 로 묶음). 인덱스는 버퍼 맨 앞이라 인자의
@@ -3504,6 +3504,7 @@ namespace yr {
             glVertexArrayVertexBuffer(po->vao, 1, inst->buffer, 0, GLsizei(inst->vertexStride));
             po->boundInstance = inst->serial;
         }
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); if(!cap.drawn()) return;)
         glBindBuffer(GL_DRAW_INDIRECT_BUFFER, a->buffer);
         const GLenum type = indexed && m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
         if(!ctx->indirectFallback) {
@@ -3517,7 +3518,6 @@ namespace yr {
                 else glDrawArraysIndirect(po->topology, at);
             }
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.sent();)
     }
 
     // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + glMultiDraw*IndirectCount(4.6 코어, 개수는 GL_PARAMETER_BUFFER).
@@ -3671,6 +3671,7 @@ namespace yr {
             glVertexArrayVertexBuffer(po->vao, 1, inst->buffer, 0, GLsizei(inst->vertexStride));
             po->boundInstance = inst->serial;
         }
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); if(!cap.drawn()) return;)
         glBindBuffer(GL_DRAW_INDIRECT_BUFFER, a->buffer);
         const GLenum type = indexed && m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
         if(!ctx->indirectFallback) {   // 개수는 PARAMETER_BUFFER 의 countOffset
@@ -3685,7 +3686,6 @@ namespace yr {
                 else glDrawArraysIndirect(po->topology, at);
             }
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); cap.sent();)
     }
 
 #if YR_GPU_PROFILE

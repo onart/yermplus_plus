@@ -2,7 +2,7 @@
 // 채운 함수 표로만 부릅니다.
 //   진입 거절(판 다름), 노드 차례(병렬 노드가 뒤섞여 끝나도 연 차례), 기록 스레드 넷이 저마다 적기, 직렬·병렬 결과가 같음("unstable" 만 다름),
 //   자원 번호(처음 나온 차례, 뒤에 붙은 이름, 빈 핸들), 실행 번호, 건너뜀·저수준 표시, 노드 밖 갈래(노드 사이·기록 도중), 인자 종류, 닫는 중 기다림,
-//   버리기, 쓰기 실패. 최근 목록: 남는 프레임 수, 빈 프레임, 기록 중에 밀려난 노드, 도중에 다른 캡처 열기, 이어지는 프레임의 번호. 내용(.bin): 자리와 바이트, 늦게 온 읽기, 같은 바이트 합치기, 상한, 까닭, 버린 캡처의 번호, 파일 지우기·쓰기 실패.
+//   버리기, 쓰기 실패. 최근 목록: 남는 프레임 수, 빈 프레임, 기록 중에 밀려난 노드, 도중에 다른 캡처 열기, 이어지는 프레임의 번호. 그리기 제한: 노드마다 따로 셈(기록 스레드 넷), 걸린 것은 세지 않음. 내용(.bin): 자리와 바이트, 늦게 온 읽기, 같은 바이트 합치기, 상한, 까닭, 버린 캡처의 번호, 파일 지우기·쓰기 실패.
 
 #include "../../../src/core/yr_gpu_capture_abi.h"
 #include "../../../src/core/yr_array.h"
@@ -41,7 +41,7 @@ namespace {
     }
 
     void* openNode(const char* name, bool parallel = false, uint32_t run = 7, GpuCaptureNodeKind kind = GpuCaptureNodeKind::PASS) {
-        const GpuCaptureNode info{ kind, name, run, true, false, parallel };
+        const GpuCaptureNode info{ kind, name, run, true, false, parallel, GPU_CAPTURE_NO_DRAW_LIMIT };
         return hooks.nodeOpen(&info);
     }
 
@@ -487,6 +487,63 @@ namespace {
         CHECK(j.isObject() && j["nodes"].size() == 0);
     }
 
+    void* openLimited(const char* name, uint32_t limit, bool parallel) {
+        const GpuCaptureNode info{ GpuCaptureNodeKind::PASS, name, 1, true, false, parallel, limit };
+        return hooks.nodeOpen(&info);
+    }
+
+    /// 그리기 draws 개(셋째마다 앞에 검사에 걸린 것 하나). 낸 수를 돌려줌.
+    void recordDraws(void* node, uint32_t draws, uint32_t* sent) {
+        *sent = 0;
+        for(uint32_t i = 0; i < draws; ++i) {
+            if(i % 3 == 0) hooks.commandBegin(node, GpuCaptureOp::DRAW);
+            const GpuCaptureToken t = hooks.commandBegin(node, i % 2 ? GpuCaptureOp::DRAW_INDIRECT : GpuCaptureOp::DRAW);
+            uintArg(t, "i", i);
+            *sent += hooks.commandDraw(t);
+        }
+        hooks.nodeClose(node);
+    }
+
+    void testDrawLimit() {
+        static constexpr uint32_t LIMITS[4] = { 0, 7, 1000, GPU_CAPTURE_NO_DRAW_LIMIT };
+        constexpr uint32_t DRAWS = 200;
+        const String path = pathOf("draws.json");
+        for(bool parallel : { false, true }) {
+            beginCapture(path);
+            uint32_t sent[4];
+            if(parallel) {
+                void* nodes[4];
+                for(uint32_t i = 0; i < 4; ++i) nodes[i] = openLimited("same", LIMITS[i], true);
+                std::thread threads[4];
+                for(uint32_t i = 0; i < 4; ++i) threads[i] = std::thread(recordDraws, nodes[i], DRAWS, &sent[i]);
+                for(std::thread& t : threads) t.join();
+            }
+            else for(uint32_t i = 0; i < 4; ++i) recordDraws(openLimited("same", LIMITS[i], false), DRAWS, &sent[i]);
+            hooks.end();
+            CHECK(hooks.poll() == GpuCapturePoll::DONE);
+            Json j = readJson(path);
+            CHECK(j.isObject() && j["nodes"].size() == 4);
+            if(!j.isObject() || j["nodes"].size() != 4) return;
+            for(uint32_t i = 0; i < 4; ++i) {
+                const uint32_t want = LIMITS[i] < DRAWS ? LIMITS[i] : DRAWS;
+                CHECK(sent[i] == want);
+                const Json& n = j["nodes"].at(i);
+                const bool marked = LIMITS[i] != GPU_CAPTURE_NO_DRAW_LIMIT;
+                CHECK(n.contains("drawLimit") == marked && n.contains("draws") == marked);
+                if(marked) CHECK(uint32_t(n.value("drawLimit", -1)) == LIMITS[i] && uint32_t(n.value("draws", 0)) == DRAWS);
+                const Json& list = *n.find("commands");
+                CHECK(list.size() == DRAWS + (DRAWS + 2) / 3);
+                uint32_t wrong = 0;
+                for(size_t k = 0; k < list.size(); ++k) {
+                    const Json& c = list.at(k);
+                    const bool refused = !c.contains("i");
+                    wrong += c.value("skipped", false) != refused || c.value("limited", false) != (!refused && uint32_t(c.value("i", 0)) >= want);
+                }
+                CHECK(wrong == 0);
+            }
+        }
+    }
+
     void testDropAndFail() {
         const String dropped = pathOf("dropped.json");
         beginCapture(dropped);
@@ -520,8 +577,9 @@ int main(int argc, char** argv) {
     testContentDrop();
     testDropAndFail();
     testRecent();
+    testDrawLimit();
     static const char* const FILES[] = { "serial.json", "parallel.json", "arguments.json", "empty.json", "contents.json", "contents.bin",
-                                         "limit.json", "limit.bin", "gone.json", "gone.bin", "name.capture", "name.capture.bin", "recent.json" };
+                                         "limit.json", "limit.bin", "gone.json", "gone.bin", "name.capture", "name.capture.bin", "recent.json", "draws.json" };
     for(const char* f : FILES) std::remove(pathOf(f).cStr());
     std::printf("gpucapture: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

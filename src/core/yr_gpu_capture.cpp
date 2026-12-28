@@ -46,6 +46,10 @@ namespace yr {
             bool contents = false;          // 아래 넷은 걸어 둔 것·열린 것의 GpuCaptureOptions
             uint64_t maxBytes = 0;
             Array<String> resources, nodes;
+            // ---- 그리기 제한(FC4c): 걸어 둔 것·열린 것의 GpuCaptureOptions ----
+            String drawNode;                // 비면 제한 없음
+            uint32_t drawCount = 0, drawStep = 0;   // drawCount 는 지금 프레임의 것(FRAME 이면 프레임마다 drawStep 씩 늚)
+            bool drawNodeSeen = false;
             void* contentNode = nullptr;    // 지금 기록 중이고 내용을 담는 노드
             uint32_t epoch = 0;             // 캡처를 열 때마다 1 씩
             Array<detail::GpuCaptureTouch> touched;
@@ -89,12 +93,14 @@ namespace yr {
             gCapture.hooks.begin(&info);
             gCapture.scope = scope;
             gCapture.open = true;
+            gCapture.drawNodeSeen = false;
             gCapture.touched.clear();
             ++gCapture.epoch;
         }
 
         void closeCapture() {
             gCapture.open = false;
+            if(!gCapture.drawNode.empty() && !gCapture.drawNodeSeen) LOGWITH("GPU capture: drawNode did not run:", gCapture.drawNode);
             if(gCapture.contents) gCapture.contentNode = nullptr;   // 목록만이면 늘 비어 있음(기록 스레드가 읽는 중일 수 있어 쓰지 않음)
             gCapture.touched.clear();   // 닫히지 않은 사슬에서 쓴 것(내용을 뜰 자리가 오지 않음)
             gCapture.closing = true;
@@ -128,6 +134,10 @@ namespace yr {
             for(uint32_t i = 0; o.resources && i < o.resourceCount; ++i) gCapture.resources.pushBack(String(o.resources[i]));
             gCapture.nodes.clear();
             for(uint32_t i = 0; o.nodes && i < o.nodeCount; ++i) gCapture.nodes.pushBack(String(o.nodes[i]));
+            gCapture.drawNode = o.drawNode ? String(o.drawNode) : String();
+            gCapture.drawCount = o.drawCount;
+            gCapture.drawStep = o.drawStep;
+            if(!gCapture.drawNode.empty() && gCapture.nodes.empty()) gCapture.nodes.pushBack(String(o.drawNode));
         }
 
         /// 고른 이름이고 이 노드에서 처음이면 목록에 칸을 만들어 돌려줌.
@@ -298,6 +308,8 @@ namespace yr {
             if(gCapture.open && gCapture.scope == GpuCaptureScope::FRAME && --gCapture.framesLeft == 0) closeCapture();
             else if(gCapture.open && (gCapture.scope == GpuCaptureScope::FRAME || gCapture.scope == GpuCaptureScope::RECENT)) {
                 gCapture.hooks.frame(uint64_t(Context::frameSN));
+                const uint64_t next = uint64_t(gCapture.drawCount) + gCapture.drawStep;
+                gCapture.drawCount = next < GPU_CAPTURE_NO_DRAW_LIMIT ? uint32_t(next) : GPU_CAPTURE_NO_DRAW_LIMIT;
             }
             if(gCapture.armedFrames && !captureOpen() && !gCapture.closing) {
                 gCapture.framesLeft = gCapture.armedFrames;
@@ -321,7 +333,10 @@ namespace yr {
 
         void* gpuCaptureNodeOpen(const ExecGraph* graph, GpuCaptureNodeKind kind, const char* name, bool parallel) {
             if(!gCapture.open) return nullptr;
-            const GpuCaptureNode info{ kind, name, gCapture.runCount, gCapture.sinkInFrame, graph == gCapture.sink, parallel };
+            const bool limited = captureOpen() && !gCapture.drawNode.empty() && name && std::strcmp(gCapture.drawNode.cStr(), name) == 0;
+            gCapture.drawNodeSeen = gCapture.drawNodeSeen || limited;
+            const GpuCaptureNode info{ kind, name, gCapture.runCount, gCapture.sinkInFrame, graph == gCapture.sink, parallel,
+                                       limited ? gCapture.drawCount : GPU_CAPTURE_NO_DRAW_LIMIT };
             void* const node = gCapture.hooks.nodeOpen(&info);
             if(gpuCaptureContents()) {
                 bool wanted = gCapture.nodes.empty();
@@ -408,6 +423,7 @@ namespace yr {
         void GpuCaptureCommand::open(void* node, GpuCaptureOp op) { token = gCapture.hooks.commandBegin(node, op); }
         void GpuCaptureCommand::put(const GpuCaptureArg& arg) { gCapture.hooks.commandArg(token, &arg); }
         void GpuCaptureCommand::markSent() { gCapture.hooks.commandSent(token); }
+        bool GpuCaptureCommand::markDrawn() { return gCapture.hooks.commandDraw(token); }
 
         void GpuCaptureCommand::options(const MeshCreationOptions& o) {
             textArg("type", "mesh").uintArg("vertexCount", o.vertexCount).uintArg("vertexStride", o.vertexStride).uintArg("indexCount", o.indexCount)

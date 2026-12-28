@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=12245a06ae6b37e897c90fa211663c9dc1b3a671	commit=0830e99ff478feeaad4380a1c4d69f081fab835b
-# dirty=1	date=2026-12-28T19:22:23
+# testrec_trust=1	platform=win	tree=bd15ae5e35a5db2872f4c52289bddc5f1d6b73e8	commit=cf79181d9486c0490458b5e7ace75790c00d53d8
+# dirty=1	date=2026-12-28T19:49:02
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
 gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
@@ -49,10 +49,11 @@ gpu/textareainput	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← s
 gpu/litreset	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 34
 unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 18
 gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 30
-unit/gpucapture	ran	12245a06ae6b	0830e99ff478+	2026-12-28	-	이 트리에서 돎
-gpu/gpucapture	ran	12245a06ae6b	0830e99ff478+	2026-12-28	-	이 트리에서 돎
-gpu/gpucapture_loss	ran	12245a06ae6b	0830e99ff478+	2026-12-28	-	이 트리에서 돎
-gpu/gpucapturedata	ran	12245a06ae6b	0830e99ff478+	2026-12-28	-	이 트리에서 돎
+unit/gpucapture	ran	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	이 트리에서 돎
+gpu/gpucapture	ran	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	이 트리에서 돎
+gpu/gpucapture_loss	ran	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	이 트리에서 돎
+gpu/gpucapturedata	ran	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	이 트리에서 돎
+gpu/gpucapturedraws	ran	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	이 트리에서 돎
 gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/rayquery	stale	9ec59bec2f27	a029996470ad+	2026-12-20	-	노드 APP ← src/core/yr_app.cpp 외 26
@@ -74,7 +75,7 @@ gpu/linewarp	stale	-	-	-	-	기록 없음(줄 넣은 커밋 3d7561ee)
 gpu/lineaffine	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cdfdd039)
 gpu/seedfillperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
-gpu/drawindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 32
+gpu/drawindirect	ran	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	이 트리에서 돎
 gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 32
 gpu/skin	stale	44a76f653bfb	8111688aef82+	2026-12-20	-	노드 APP ← src/core/yr_app.cpp 외 25
 gpu/skin_rt	stale	5df07e6aec0c	2d8c2dea0e01+	2026-12-20	-	노드 APP ← src/core/yr_app.cpp 외 26
@@ -100,9 +101,10 @@ gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core
 gpu/mipgen_draw	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
 gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 30
 gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
-gpu/readbackorder	stale	394e280b6c27	d19030f63968+	2026-12-28	-	노드 GPU_CAPTURE ← src/core/yr_gpu_capture.cpp 외 3
+gpu/readbackorder	stale	394e280b6c27	d19030f63968+	2026-12-28	-	노드 COPY ← src/gfx/d3d12/yr_gfx_d3d12.cpp 외 10
 gpu/devicelost	stale	-	-	-	-	기록 없음(줄 넣은 커밋 4b104e0b)
 gpu/devicerecreate	stale	-	-	-	-	기록 없음(줄 넣은 커밋 b18aedd4)
+gpu/devicerevive	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cf79181d)
 gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
 gpu/ssaolit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 40

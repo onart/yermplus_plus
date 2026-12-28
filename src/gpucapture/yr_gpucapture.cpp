@@ -150,7 +150,7 @@ namespace yr::gpucapture {
 
         struct Command {
             GpuCaptureOp op;
-            bool sent;
+            bool sent, limited;               // limited: 그리기 제한을 넘어 내지 않음
             uint32_t firstArg, lastArg;
         };
 
@@ -183,6 +183,7 @@ namespace yr::gpucapture {
             uint32_t index = 0;              // 쓸 때 매긴 번호
             uint32_t frame = 0;              // 이 캡처의 몇 번째 프레임
             std::atomic<bool> recording{ false };
+            uint32_t drawLimit = GPU_CAPTURE_NO_DRAW_LIMIT, draws = 0;
             Array<Command> commands;
             Array<Arg> args;
             Array<uint8_t> bytes;
@@ -379,6 +380,7 @@ namespace yr::gpucapture {
             n->inFrame = info->inFrame;
             n->sink = info->sink;
             n->parallel = info->parallel;
+            n->drawLimit = info->drawLimit;
             n->frame = gFrameIndex;
             n->recording.store(true, std::memory_order_relaxed);
             gNodes.pushBack(n);
@@ -407,7 +409,7 @@ namespace yr::gpucapture {
                 }
             }
             else n = static_cast<Node*>(node);
-            n->commands.pushBack(Command{ op, false, NO_INDEX, NO_INDEX });
+            n->commands.pushBack(Command{ op, false, false, NO_INDEX, NO_INDEX });
             GpuCaptureToken t;
             t.node = n;
             t.index = uint32_t(n->commands.size() - 1);
@@ -458,6 +460,15 @@ namespace yr::gpucapture {
             auto n = static_cast<Node*>(command.node);
             n->commands[command.index].sent = true;
             if(n->commands[command.index].op == GpuCaptureOp::LOW_LEVEL) n->lowLevel = true;
+        }
+
+        bool commandDraw(GpuCaptureToken command) {
+            auto n = static_cast<Node*>(command.node);
+            Command& c = n->commands[command.index];
+            const bool go = n->draws++ < n->drawLimit;
+            c.sent = go;
+            c.limited = !go;
+            return go;
         }
 
         void copyText(char* out, size_t capacity, const char* text) {
@@ -609,6 +620,10 @@ namespace yr::gpucapture {
                 Json j = Json::object();
                 j["index"] = n.index;
                 if(many) j["frame"] = n.frame - firstFrame;
+                if(n.drawLimit != GPU_CAPTURE_NO_DRAW_LIMIT) {
+                    j["drawLimit"] = n.drawLimit;
+                    j["draws"] = n.draws;
+                }
                 j["kind"] = n.outside ? "outside" : nodeKindName(n.kind);
                 if(n.outside) {
                     if(n.during) j["during"] = n.during->index;
@@ -680,7 +695,8 @@ namespace yr::gpucapture {
             Json command(const Node& n, const Command& c) {
                 Json j = Json::object();
                 j["op"] = opName(c.op);
-                if(!c.sent) j["skipped"] = true;
+                if(c.limited) j["limited"] = true;
+                else if(!c.sent) j["skipped"] = true;
                 for(uint32_t i = c.firstArg; i != NO_INDEX; i = n.args[i].next) {
                     const Arg& a = n.args[i];
                     const uint8_t* p = n.bytes.data() + (a.kind == GpuCaptureArgKind::UINT || a.kind == GpuCaptureArgKind::INT
@@ -800,6 +816,7 @@ YR_GPUCAPTURE_EXPORT bool yrGpuCaptureEntry(uint32_t abi, const yr::GpuCaptureHo
     hooks->commandBegin = commandBegin;
     hooks->commandArg = commandArg;
     hooks->commandSent = commandSent;
+    hooks->commandDraw = commandDraw;
     hooks->contentAdd = contentAdd;
     hooks->contentData = contentData;
     return true;

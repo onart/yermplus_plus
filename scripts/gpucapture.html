@@ -19,7 +19,7 @@ summary{cursor:pointer;margin:10px 6px 4px;font-size:13px}
 .item:hover{background:var(--sel)}.item[aria-current=true]{background:var(--sel)}
 ol{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:12.5px/1.5 var(--mono)}
 ol li{display:grid;grid-template-columns:3em minmax(0,1fr);padding:3px 8px;border-top:1px solid var(--line);overflow-wrap:anywhere}
-ol li:first-child{border-top:0}li.skipped{color:var(--muted)}li.skipped b{text-decoration:line-through}
+ol li:first-child{border-top:0}li.skipped{color:var(--muted)}li.skipped b{text-decoration:line-through}#step{flex:1 1 12em}
 li.on{background:var(--sel)}
 .chip{color:var(--hl);text-decoration:underline;text-underline-offset:3px;padding:0 4px 0 0;font:inherit}
 .bad{color:var(--bad)}
@@ -85,18 +85,24 @@ $("sum").textContent=(CMP?`A ${D.backend} ↔ B ${CMP.backend} · 다른 곳 ${C
 if(CMP)$("nodes").insertAdjacentHTML("beforebegin",`<p class="mute"><label><input type="checkbox" id="only"${only?" checked":""}> 다른 것만</label></p>`);
 function side(){
  $("nodes").innerHTML=D.nodes.map((n,i)=>only&&n["~"]==="same"?"":`<button class="item" data-node="${i}" aria-current="${i===node}"><span>${i} ${esc(n.name||KIND[n.kind]||n.kind)}</span>${mark(n)}<span class="mute">${"frame" in n?`프레임 ${n.frame} · `:""}${esc(KIND[n.kind]||n.kind)} ${n["~n"]&&n["~"]==="changed"?`다름 ${n["~n"]}/`:""}${n.commands.length}${n.contents?"+"+n.contents.length:""}</span></button>`).join("")}
+// 그리기 제한으로 이어 잡은 같은 노드들(프레임 차례)
+const stepsOf=n=>"drawLimit" in n?[...D.nodes.keys()].filter(i=>"drawLimit" in D.nodes[i]&&D.nodes[i].name===n.name&&D.nodes[i].kind===n.kind):[];
 function middle(){
  const n=D.nodes[node],list=n.contents||[],see=x=>!only||x["~"]!=="same";
+ const steps=stepsOf(n),last="drawLimit" in n?n.commands.map(c=>/^draw/.test(c.op)&&!c.skipped&&!c.limited).lastIndexOf(true):-1;
  const at=new Map;list.forEach((c,i)=>{if("command" in c)at.set(c.command,[...(at.get(c.command)||[]),i])});
  const row=i=>`<button class="item" data-content="${i}"><span>${esc(label(list[i]))}</span>${mark(list[i])}<span class="${list[i].missing?"bad":"mute"}">${esc(list[i]["~text"]||detail(list[i]))}</span></button>`;
  const own=[...list.keys()].filter(i=>!("command" in list[i])&&see(list[i])),bound=[...list.keys()].filter(i=>"command" in list[i]&&see(list[i]));   // 타깃·고른 자원이 유니폼에 묻히지 않게
- $("main").innerHTML=`<h2>${esc(n.name||KIND[n.kind]||n.kind)}</h2><p class="mute">${esc(KIND[n.kind]||n.kind)}${n.inFrame===false?" · 프레임 트리 밖":""}${n.sink?" · 실행을 부른 노드":""}</p>`+
+ $("main").innerHTML=`<h2>${esc(n.name||KIND[n.kind]||n.kind)}</h2><p class="mute">${esc(KIND[n.kind]||n.kind)}${n.inFrame===false?" · 프레임 트리 밖":""}${n.sink?" · 실행을 부른 노드":""}${"drawLimit" in n?` · 그리기 ${Math.min(n.drawLimit,n.draws)} / ${n.draws}`:""}</p>`+
+  (steps.length>1?`<div class="bar"><label for="step">그리기 넘기기</label><input type="range" id="step" min="0" max="${steps.length-1}" value="${steps.indexOf(node)}"></div>`:"")+
   (own.length?`<h3>내용</h3>`+own.map(row).join(""):"")+(bound.length?`<details><summary>명령에 묶인 내용 ${bound.length}</summary>`+bound.map(row).join("")+`</details>`:"")+
-  `<h3>명령</h3>`+(n.commands.some((c,i)=>see(c)||(at.get(i)||[]).some(k=>see(list[k])))?`<ol>`+n.commands.map((c,i)=>!see(c)&&!(at.get(i)||[]).some(k=>see(list[k]))?"":`<li id="c${i}" class="${c.skipped?"skipped":""}"><span class="mute">${i}</span><span><b>${esc(c.op)}</b>${c.skipped?" (건너뜀)":""} ${mark(c)} `+
-   Object.entries({...c["~b"],...c}).filter(([k])=>k!=="op"&&k!=="skipped"&&k[0]!=="~"||c["~b"]&&k in c["~b"]).map(([k])=>(k in c?argument(c.op,k,c[k]):esc(k)+"=없음")+(c["~b"]&&k in c["~b"]?` <span class="was">→ B ${c["~b"][k]===null?"없음":argument(c.op,k,c["~b"][k])}</span>`:"")).join(" ")+
+  `<h3>명령</h3>`+(n.commands.some((c,i)=>see(c)||(at.get(i)||[]).some(k=>see(list[k])))?`<ol>`+n.commands.map((c,i)=>!see(c)&&!(at.get(i)||[]).some(k=>see(list[k]))?"":`<li id="c${i}" class="${c.skipped||c.limited?"skipped":""}"><span class="mute">${i}</span><span><b>${esc(c.op)}</b>${c.skipped?" (건너뜀)":c.limited?" (제한으로 안 그림)":i===last?" (여기까지 그림)":""} ${mark(c)} `+
+   Object.entries({...c["~b"],...c}).filter(([k])=>k!=="op"&&k!=="skipped"&&k!=="limited"&&k[0]!=="~"||c["~b"]&&k in c["~b"]).map(([k])=>(k in c?argument(c.op,k,c[k]):esc(k)+"=없음")+(c["~b"]&&k in c["~b"]?` <span class="was">→ B ${c["~b"][k]===null?"없음":argument(c.op,k,c["~b"][k])}</span>`:"")).join(" ")+
    (at.has(i)?" "+at.get(i).map(k=>`<button class="chip" data-content="${k}">${esc(WHAT[list[k].kind])} 내용</button>`).join(""):"")+`</span></li>`).join("")+`</ol>`:`<p class="mute">${n.commands.length?"다른 명령 없음":"없음"}</p>`)}
+let opened=null;   // 연 내용(그리기를 넘길 때 같은 것을 다시 엶)
 async function open(i){
  const c=D.nodes[node].contents[i],turn=++shown;
+ opened=c;
  document.querySelectorAll("#main .item").forEach(b=>b.setAttribute("aria-current",b.dataset.content==i));
  document.querySelectorAll("#main li").forEach(l=>l.classList.toggle("on",l.id==="c"+c.command));
  const head=`<h2>${esc(label(c))}</h2><p class="mute">${esc(detail(c))}${c.offset?` · 자리 ${c.offset}`:""}</p>${c["~text"]?`<p class="bad">${esc(c["~text"])}</p>`:""}`;
@@ -161,8 +167,15 @@ function table(c,view,other){ // other 가 있으면 다른 칸만 "A → B"
  for(const id of["ty","row","from"])$(id).onchange=draw;
  draw()}
 function vertexStride(c){const r=D.resources[c.resource];return r&&r.stride||0}
-$("nodes").onclick=e=>{const b=e.target.closest("[data-node]");if(!b)return;node=+b.dataset.node;++shown;side();middle();$("main").scrollTop=0;$("view").innerHTML=`<p class="mute">가운데에서 내용을 고르세요.</p>`};
+$("nodes").onclick=e=>{const b=e.target.closest("[data-node]");if(!b)return;node=+b.dataset.node;++shown;opened=null;side();middle();$("main").scrollTop=0;$("view").innerHTML=`<p class="mute">가운데에서 내용을 고르세요.</p>`};
 if(CMP)$("only").onchange=()=>{only=$("only").checked;side();middle()};
+$("main").oninput=e=>{
+ if(e.target.id!=="step")return;
+ const top=$("main").scrollTop,same=opened&&!("command" in opened)?opened:null;
+ node=stepsOf(D.nodes[node])[+e.target.value];
+ side();middle();$("main").scrollTop=top;$("step").focus();
+ const next=(D.nodes[node].contents||[]).findIndex(c=>same?c.kind===same.kind&&c.slot===same.slot&&c.resource===same.resource&&!("command" in c):c.kind==="color");
+ if(next>=0)open(next)};
 $("main").onclick=e=>{const b=e.target.closest("[data-content]");if(b)open(+b.dataset.content)};
 </script>
 __BLOBS__<script>if(only)node=Math.max(0,D.nodes.findIndex(n=>n["~"]!=="same"));side();middle()</script>

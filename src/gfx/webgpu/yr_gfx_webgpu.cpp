@@ -3925,9 +3925,9 @@ namespace yr {
             ic->graphicsUse = use;
         }
         // 정점·인스턴스 번호(vertex_index·instance_index)는 Vulkan 처럼 시작 값을 포함합니다(사양 draw 의 instanceIndex = raw + firstInstance).
+        YR_CAPTURE(if(!cap.uintArg("count", count).uintArg("instanceCount", instanceCount).drawn()) return;)
         if(indexed) wgpuRenderPassEncoderDrawIndexed(p->encoder, count, instanceCount, first, 0, firstInstance);
         else wgpuRenderPassEncoderDraw(p->encoder, count, instanceCount, first, firstInstance);
-        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
     // 간접 그리기(spec-34 IBa): draw 와 같은 기록 + drawIndirect·drawIndexedIndirect(하나씩 — 다중은 선택 기능이라 IBb 가 하나씩 부름).
@@ -4082,6 +4082,7 @@ namespace yr {
         // 정점·인스턴스 번호(vertex_index·instance_index)는 Vulkan 처럼 시작 값을 포함합니다(사양 draw 의 instanceIndex = raw + firstInstance).
         BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
         ac.graphicsUse = use;
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); if(!cap.drawn()) return;)
         // multi-draw-indirect 는 간격이 구조체 크기 고정 — 다르거나 기능이 없으면 하나씩(결과 같음)
         if(ctx->multiDrawIndirect && stride == argSize) {
             if(indexed) wgpuRenderPassEncoderMultiDrawIndexedIndirect(p->encoder, ac.buffer, offset, drawCount, nullptr, 0);
@@ -4094,7 +4095,6 @@ namespace yr {
                 else wgpuRenderPassEncoderDrawIndirect(p->encoder, ac.buffer, at);
             }
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.sent();)
     }
 
     // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록 + multiDraw(Indexed)Indirect 의 개수 버퍼.
@@ -4259,6 +4259,7 @@ namespace yr {
         ac.graphicsUse = use;
         BufferCopy& cc = cb->copies[cb->fixed ? 0 : cb->current];
         cc.graphicsUse = use;
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); if(!cap.drawn()) return;)
         // 개수 버퍼는 multi-draw-indirect 에만(간격은 구조체 크기 고정). 아니면 count 를 보지 않고 maxDrawCount 개를 하나씩(안 쓴 칸 0 은 쓰는 쪽)
         if(ctx->multiDrawIndirect && stride == argSize) {
             if(indexed) wgpuRenderPassEncoderMultiDrawIndexedIndirect(p->encoder, ac.buffer, offset, maxDrawCount, cc.buffer, countOffset);
@@ -4271,7 +4272,6 @@ namespace yr {
                 else wgpuRenderPassEncoderDrawIndirect(p->encoder, ac.buffer, at);
             }
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); cap.sent();)
     }
 
 #if YR_GPU_PROFILE

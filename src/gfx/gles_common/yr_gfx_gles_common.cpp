@@ -3149,6 +3149,7 @@ namespace yr {
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->indexBuffer);   // VAO 상태
             po->boundIndex = m->serial;
         }
+        YR_CAPTURE(if(!cap.uintArg("count", count).uintArg("instanceCount", instanceCount).drawn()) return;)
         if(indexed) {
             const GLenum type = m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
             const uintptr_t offset = uintptr_t(first) * m->indexSize;
@@ -3157,7 +3158,6 @@ namespace yr {
         else {
             glDrawArraysInstanced(po->topology, GLint(first), GLsizei(count), GLsizei(instanceCount));
         }
-        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
 #if YR_GPU_PROFILE

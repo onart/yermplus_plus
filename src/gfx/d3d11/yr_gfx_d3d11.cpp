@@ -3644,9 +3644,9 @@ namespace yr {
             c->IASetVertexBuffers(1, 1, &inst->buffer, &stride, &offset);
             p->boundInstance = inst->buffer;
         }
+        YR_CAPTURE(if(!cap.uintArg("count", count).uintArg("instanceCount", instanceCount).drawn()) return;)
         if(indexed) c->DrawIndexedInstanced(count, instanceCount, first, 0, firstInstance);
         else c->DrawInstanced(count, instanceCount, first, firstInstance);
-        YR_CAPTURE(cap.uintArg("count", count).uintArg("instanceCount", instanceCount).sent();)
     }
 
     // 간접 그리기(spec-34 IBa): draw 와 같은 기록 + Draw(Indexed)InstancedIndirect. D3D11 은 한 번에 하나라 drawCount 가 넓어지면(IBb) 하나씩 부름.
@@ -3925,13 +3925,13 @@ namespace yr {
             c->IASetVertexBuffers(1, 1, &inst->buffer, &stride, &offset);
             p->boundInstance = inst->buffer;
         }
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); if(!cap.drawn()) return;)
         // 다중이 없어 하나씩(결과 같음)
         for(uint32_t i = 0; i < drawCount; ++i) {
             const UINT at = UINT(offset + uint64_t(stride) * i);
             if(indexed) c->DrawIndexedInstancedIndirect(a->buffer, at);
             else c->DrawInstancedIndirect(a->buffer, at);
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.sent();)
     }
 
     // 개수 버퍼 간접 그리기(spec-34 IBb): drawIndirect 와 같은 기록. D3D11 은 개수 버퍼가 없어 maxDrawCount 개를 하나씩 부릅니다.
@@ -4220,13 +4220,13 @@ namespace yr {
             c->IASetVertexBuffers(1, 1, &inst->buffer, &stride, &offset);
             p->boundInstance = inst->buffer;
         }
+        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); if(!cap.drawn()) return;)
         // 개수 버퍼가 없어 count 를 보지 않고 늘 maxDrawCount 개를 하나씩(안 쓴 칸 0 은 쓰는 쪽 규약, spec-34 축 3)
         for(uint32_t i = 0; i < drawCount; ++i) {
             const UINT at = UINT(offset + uint64_t(stride) * i);
             if(indexed) c->DrawIndexedInstancedIndirect(a->buffer, at);
             else c->DrawInstancedIndirect(a->buffer, at);
         }
-        YR_CAPTURE(cap.indirect(args, offset, uint64_t(stride) * (drawCount - 1) + argSize); cap.indirect(count, countOffset, 4); cap.sent();)
     }
 
 #if YR_GPU_PROFILE

@@ -107,6 +107,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_gpuprofile.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_gpucapture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_gpucapturedata.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_gpucapturedraws.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_viewray.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_texturetarget.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_mipgen.cpp

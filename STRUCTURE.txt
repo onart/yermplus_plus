@@ -198,21 +198,21 @@ node GPU_PROFILE_MODULE
 node GPU_CAPTURE_ABI
   what  캡처 모듈의 경계 꼴(spec-65 FC): 빌드 스위치 YR_GPU_CAPTURE 의 기본값, 엔진과 모듈이 주고받는 함수 표·명령 종류
   file  src/core/yr_gpu_capture_abi.h
-  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
+  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata gpu/gpucapture_loss gpu/gpucapturedraws
   work  FC
 
 node GPU_CAPTURE
   what  프레임 캡처 고리(spec-65 FC): 빌드 스위치·GpuCapture(프레임·구간·그래프 하나)·모듈 올리기·백엔드가 명령을 적는 GpuCaptureCommand, 모듈 경계 꼴
   needs GPU_CAPTURE_ABI GFX EXEC_GRAPH LOG CONTAINERS
   file  src/core/yr_gpu_capture.h src/core/yr_gpu_capture.cpp
-  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
+  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata gpu/gpucapture_loss gpu/gpucapturedraws
   work  FC
 
 node GPU_CAPTURE_MODULE
   what  캡처 모듈 yr_gpucapture(spec-65 FC — win DLL·android .so, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 노드별 명령 목록·자원 번호·JSON 쓰기
   needs GPU_CAPTURE_ABI JSON CONTAINERS
   file  src/gpucapture/*
-  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata
+  test  unit/gpucapture gpu/gpucapture gpu/gpucapturedata gpu/gpucapture_loss gpu/gpucapturedraws
   work  FC
 
 node GPU_CAPTURE_VIEW

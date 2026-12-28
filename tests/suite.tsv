@@ -70,6 +70,7 @@ unit	gpucapture	-	-	-	-	-	-	-	-	캡처 모듈(spec-65 FC1·FC2): 가짜 엔진�
 gpu	gpucapture	-	-	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2	프레임 캡처(spec-65 FC1·FC3) — 블록 자기 검사가 JSON 을 판정(답은 모든 백엔드에 하나), 그림은 왼쪽 절반 빨강
 gpu	gpucapture_loss	-	-	0	0	0	=gpucapture	-	block=gpucapture,env=YR_GFX_RECORD_THREADS=2+YR_FC_LOSS=recent	프레임 캡처의 최근 목록(spec-65 FC4b) — 디바이스를 잃고 빈 프레임이 지난 뒤에도 saveRecent 에 잃기 앞의 명령이 남음(디버그 판의 흉내가 되는 백엔드만, 나머지는 gpucapture 와 같음)
 gpu	gpucapturedata	-	-	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2	프레임 캡처의 내용(spec-65 FC2·FC3) — 블록 자기 검사가 담은 바이트를 답과 견줌(타깃·사슬·유니폼·고른 자원·간접 인자·captureResource 포맷마다·상한·붙인 자료)
+gpu	gpucapturedraws	-	-	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2	그리기 제한(spec-65 FC4c) — 블록 자기 검사가 프레임마다 한 번씩 더 그린 그림과 목록 표시를 답과 견줌(일반·간접·개수 간접, 같은 이름 둘, 병렬, 사슬), 그림은 제한 없는 다섯 띠
 gpu	viewray	-	-	0	0	0	-	-	noref	raster 절반이 백엔드의 오프스크린 규약을 따름(백엔드 사이 비교는 늘 다름, G9 메모)
 gpu	proxybox	-	-	0	0	0	-	-	android_tol:1	frames > 6
 gpu	rayquery	-	-	0	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상)
