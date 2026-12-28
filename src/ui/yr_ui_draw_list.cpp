@@ -62,7 +62,7 @@ namespace yr::ui {
         // 인스턴스: pos0 (원점, x 축) · pos1 (y 축, 클립 원점) · 클립 축 둘 · uv · 매개변수(종류, SDF 경계, 묶기 inset u·v) · 색.
         // 둥근 사각형은 uv 자리에 반경 넷, 매개변수에 (종류, 테두리 두께, 반너비, 반높이).
         float kind;
-        if (q.kind == ItemKind::COLOR) { kind = 0.0f; }
+        if (q.kind == ItemKind::COLOR) { kind = q.pma ? -1.0f : 0.0f; }
         else if (q.kind == ItemKind::BITMAP_GLYPH) { kind = 1.0f; }
         else if (q.kind == ItemKind::SDF_GLYPH) { kind = 2.0f; }
         else if (q.kind == ItemKind::ROUND_RECT) { kind = 3.0f; }
@@ -85,11 +85,12 @@ namespace yr::ui {
         std::memcpy(instances_.data() + at, f, sizeof(f));
         std::memcpy(instances_.data() + at + sizeof(f), rgba, 4);
 
-        // 줄: 앞 줄과 텍스처가 같으면 잇고, 아니면 새로.
+        // 줄: 앞 줄과 텍스처·블렌드가 같으면 잇고, 아니면 새로.
         const uint32_t index = uint32_t(at / INSTANCE_STRIDE);
         detail::GfxObject* const t = q.texture ? q.texture->get() : nullptr;
-        if (!runs_.empty() && runs_.back().texture.get() == t) { ++runs_.back().count; }
-        else { runs_.pushBack(Run{ q.texture ? *q.texture : Texture(), index, 1 }); }
+        const bool pma = q.pma && q.kind == ItemKind::COLOR;
+        if (!runs_.empty() && runs_.back().texture.get() == t && runs_.back().pma == pma) { ++runs_.back().count; }
+        else { runs_.pushBack(Run{ q.texture ? *q.texture : Texture(), index, 1, pma }); }
         version_ = ++nextVersion;
     }
 
@@ -106,7 +107,7 @@ namespace yr::ui {
         const float ax = q.rotated ? 0.0f : r.width, ay = q.rotated ? r.height : 0.0f;
         const float bx = q.rotated ? -r.width : 0.0f, by = q.rotated ? 0.0f : r.height;
         float kind;
-        if (q.kind == ItemKind::COLOR) { kind = 0.0f; }
+        if (q.kind == ItemKind::COLOR) { kind = q.pma ? -1.0f : 0.0f; }
         else if (q.kind == ItemKind::BITMAP_GLYPH) { kind = 1.0f; }
         else if (q.kind == ItemKind::SDF_GLYPH) { kind = 2.0f; }
         else if (q.kind == ItemKind::ROUND_RECT) { kind = 3.0f; }
@@ -129,8 +130,9 @@ namespace yr::ui {
         std::memcpy(instances_.data() + at + sizeof(f), rgba, 4);
         const uint32_t index = uint32_t(at / INSTANCE_STRIDE);
         detail::GfxObject* const t = q.texture ? q.texture->get() : nullptr;
-        if (!runs_.empty() && runs_.back().texture.get() == t) { ++runs_.back().count; }
-        else { runs_.pushBack(Run{ q.texture ? *q.texture : Texture(), index, 1 }); }
+        const bool pma = q.pma && q.kind == ItemKind::COLOR;
+        if (!runs_.empty() && runs_.back().texture.get() == t && runs_.back().pma == pma) { ++runs_.back().count; }
+        else { runs_.pushBack(Run{ q.texture ? *q.texture : Texture(), index, 1, pma }); }
         version_ = ++nextVersion;
     }
 
@@ -139,6 +141,7 @@ namespace yr::ui {
         Quad q;
         q.color = color;
         q.texture = atlas.texture();
+        q.pma = atlas.pma();
         q.insetU = (g.u1 - g.u0) / float(g.width) * 0.5f;
         q.insetV = (g.v1 - g.v0) / float(g.height) * 0.5f;
         if (!(g.sliceLeft | g.sliceTop | g.sliceRight | g.sliceBottom)) {

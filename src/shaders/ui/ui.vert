@@ -19,7 +19,7 @@ layout(location = 1) in vec4 inPos1;     // y 축 (x, y), 클립 원점 (x, y)
 layout(location = 2) in vec4 inClip;     // 클립 x 축 (x, y), 클립 y 축 (x, y)
 layout(location = 3) in vec4 inUV;       // (u0, v0, u1, v1): 왼쪽 위, 오른쪽 아래
 layout(location = 4) in vec4 inColor;
-layout(location = 5) in vec4 inParams;   // x: 종류(0 색 × 텍스처, 1 비트맵 덮임, 2 SDF, 3 둥근 사각형), y: SDF 경계 값, zw: 샘플링 묶기 inset(u, v)
+layout(location = 5) in vec4 inParams;   // x: 종류(−1 색 × 미리 곱한 알파 텍스처, 0 색 × 텍스처, 1 비트맵 덮임, 2 SDF, 3 둥근 사각형), y: SDF 경계 값, zw: 샘플링 묶기 inset(u, v)
 
 layout(location = 0) out vec2 outUV;
 layout(location = 1) out vec4 outColor;

@@ -15,7 +15,7 @@
 //   uv     uv 는 바깥 사각형, innerUv 는 안쪽(여백을 뺀) 사각형의 그린 왼쪽 위·오른쪽 아래 텍스처 좌표입니다. 거꾸로면 뒤집혀 그려집니다.
 //          시트 스프라이트에서는 SpriteSheet::nineSlice 가 채웁니다(시트 JSON 의 "slice" 칸, yr_sprite_sheet.h).
 //   샘플링 바깥 사각형 밖으로 묶지 않습니다(스프라이트와 같음). LINEAR 로 늘리면 가장자리가 이웃 텍셀을 섞으니 아틀라스에 틈을 두십시오.
-//   블렌드 SpriteMaterial 과 같습니다(SOLID·BLENDED, 곱하지 않은 알파).
+//   블렌드 SpriteMaterial 과 같습니다(SOLID·BLENDED 는 곱하지 않은 알파, PMA 는 미리 곱한 알파 텍스처).
 //   스레드 전부 tick 스레드에서.
 //
 //   SpritePipeline pipe;     pipe.create();

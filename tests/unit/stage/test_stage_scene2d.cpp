@@ -248,12 +248,12 @@ static void testMaterialAsset() {
 
     // 빌트인: 되는 짝 모두·안 되는 짝·틀린 꼴
     const char* const kinds[] = { "sprite", "nineslice", "shape", "polyline", "polygon", "tile", "text" };
-    const char* const modes[] = { "solid", "blended", "lit" };
+    const char* const modes[] = { "solid", "blended", "lit", "pma" };
     for (uint32_t k = 0; k < 7; ++k) {
         CHECK(std::strcmp(Material2DAsset::kindName(Material2DKind(k)), kinds[k]) == 0);
         const Material2DAsset* d = Material2DAsset::defaultFor(Material2DKind(k));
         CHECK(d && d->kind == Material2DKind(k) && d->mode == SpriteMode::BLENDED);
-        for (uint32_t m = 0; m < 3; ++m) {
+        for (uint32_t m = 0; m < 4; ++m) {
             char path[64];
             std::snprintf(path, sizeof(path), "yr:%s-%s", kinds[k], modes[m]);
             const Material2DAsset* b = Material2DAsset::builtin(path);
@@ -264,7 +264,11 @@ static void testMaterialAsset() {
     }
     CHECK(Material2DAsset::builtin("yr:sprite-blended") == Material2DAsset::defaultFor(Material2DKind::SPRITE));
     CHECK(!Material2DAsset::supports(Material2DKind::TEXT, SpriteMode::SOLID) && !Material2DAsset::supports(Material2DKind::SHAPE, SpriteMode::SOLID));
-    CHECK(!Material2DAsset::supports(Material2DKind(7), SpriteMode::BLENDED) && !Material2DAsset::supports(Material2DKind::SPRITE, SpriteMode(3)));
+    CHECK(!Material2DAsset::supports(Material2DKind(7), SpriteMode::BLENDED) && !Material2DAsset::supports(Material2DKind::SPRITE, SpriteMode(4)));
+    CHECK(Material2DAsset::supports(Material2DKind::SPRITE, SpriteMode::PMA) && Material2DAsset::supports(Material2DKind::NINE_SLICE, SpriteMode::PMA) &&
+          Material2DAsset::supports(Material2DKind::TILE, SpriteMode::PMA) && !Material2DAsset::supports(Material2DKind::SHAPE, SpriteMode::PMA) &&
+          !Material2DAsset::supports(Material2DKind::TEXT, SpriteMode::PMA));
+    CHECK(parseMat(R"({ "kind": "sprite", "mode": "PMA" })", &a) == R::OK && a.mode == SpriteMode::PMA && parseMat(R"({ "kind": "shape", "mode": "PMA" })") == R::BAD_MODE);
     CHECK(!Material2DAsset::defaultFor(Material2DKind(7)) && Material2DAsset::kindName(Material2DKind(7))[0] == 0);
     for (const char* bad : { "yr:sprite", "yr:sprite-", "yr:sprite-BLENDED", "yr:sprites-blended", "yr:-blended", "yr:", "sprite-blended",
                              "yr:sprite-blended ", "yr:sprite_blended", "yr:spriteblended" }) {

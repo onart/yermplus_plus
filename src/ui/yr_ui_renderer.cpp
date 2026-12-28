@@ -76,13 +76,17 @@ namespace yr::ui {
             list.uploadedVersion_ = list.version_;
         }
 
-        // 2. 이 타깃 배치의 파이프라인.
+        // 2. 이 타깃 배치의 파이프라인(곱하지 않은 알파 · 미리 곱한 알파 중 목록이 쓰는 것).
         const TargetLayout layout = pass.targetLayout();
-        const Pipeline* pipeline = nullptr;
-        for (const PipelineSlot& p : pipelines_) {
-            if (p.layout == layout) { pipeline = &p.pipeline; break; }
-        }
-        if (!pipeline) {
+        bool used[2] = { false, false };
+        for (const DrawList::Run& run : list.runs_) { used[run.pma ? 1 : 0] = true; }
+        size_t slots[2] = { 0, 0 };   // pipelines_ 의 번호(쓰는 것만 뜻이 있음)
+        for (uint32_t k = 0; k < 2; ++k) {
+            if (!used[k]) { continue; }
+            size_t at = 0;
+            while (at < pipelines_.size() && !(pipelines_[at].pma == (k == 1) && pipelines_[at].layout == layout)) { ++at; }
+            slots[k] = at;
+            if (at < pipelines_.size()) { continue; }
             // 인스턴스 꼴(DrawList::add): pos0·pos1·클립·uv·매개변수(vec4 다섯) + 색(RGBA8).
             const VertexAttribute attributes[6] = {
                 { 0, 0, 4, VertexType::F32, false },
@@ -102,7 +106,7 @@ namespace yr::ui {
             po.cullMode = Culling::NONE;
             po.depthStencil.depthTest = false;
             po.depthStencil.depthWrite = false;
-            for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.alphaBlend[i] = AlphaBlend::normal(); }
+            for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.alphaBlend[i] = k == 1 ? AlphaBlend::pma() : AlphaBlend::normal(); }
             po.targets = layout;
             const Pipeline p = Graphics::createPipeline(po);
             if (!p) {
@@ -111,8 +115,7 @@ namespace yr::ui {
                 }
                 return;
             }
-            pipelines_.pushBack(PipelineSlot{ layout, p });
-            pipeline = &pipelines_.back().pipeline;
+            pipelines_.pushBack(PipelineSlot{ layout, k == 1, p });
         }
 
         // 3. 픽셀 → 클립 공간: x = 2 px / W − 1, y = ±(2 py / H − 1)(y 위 규약은 뒤집음), 그다음 화면 회전
@@ -141,9 +144,14 @@ namespace yr::ui {
         }
 
         // 4. 줄마다(또는 항목마다) 그리기.
-        pass.bindPipeline(*pipeline);
-        pass.push(push, sizeof(push));
+        int bound = -1;   // 묶은 파이프라인(slots 의 칸)
         for (const DrawList::Run& run : list.runs_) {
+            const int want = run.pma ? 1 : 0;
+            if (bound != want) {
+                pass.bindPipeline(pipelines_[slots[want]].pipeline);
+                pass.push(push, sizeof(push));
+                bound = want;
+            }
             detail::GfxObject* const key = run.texture.get();
             SetSlot* slot = nullptr;
             for (SetSlot& s : sets_) {

@@ -78,6 +78,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_gradient2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_scissor2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_mask2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_pma2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_hl_lit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_hl_shadow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_hl_budget.cpp
@@ -95,6 +96,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_ui.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiradius.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_uipma.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_uiwindow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_debugparam.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_inputgen.cpp

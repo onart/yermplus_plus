@@ -45,6 +45,11 @@ namespace yr::ui {
             const StringView tex = t.attributeValue(0, "texture", &found);
             if (!found || tex.empty()) { result = Result::NO_TEXTURE; }
             a.texturePath_ = String(tex);
+            const StringView pma = t.attributeValue(0, "pma", &found);
+            if (result == Result::OK && found) {
+                if (pma == "true") { a.pma_ = true; }
+                else if (pma != "false") { result = Result::BAD_PMA; }
+            }
         }
         for (uint32_t c = t.node(0).firstChild; result == Result::OK && c != XmlTree::NONE; c = t.node(c).nextSibling) {
             failLine = t.node(c).line;

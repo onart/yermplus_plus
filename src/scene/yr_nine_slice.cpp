@@ -9,7 +9,7 @@
 namespace yr {
     bool NineSliceMaterial::create(const SpritePipeline& pipeline, SpriteMode mode_) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("NineSliceMaterial::create: 만들지 않은 SpritePipeline"); return false; }
-        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED && mode_ != SpriteMode::LIT) {
+        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED && mode_ != SpriteMode::LIT && mode_ != SpriteMode::PMA) {
             YR_DEBUG_ALERT("NineSliceMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
@@ -55,7 +55,7 @@ namespace yr {
     bool NineSliceMaterial::makeSet(ShaderResourceSet* out) const {
         const UniformBuffer* ubs[1] = { &colorBuffer };
         const Texture* base = texture ? &texture : &white;
-        const bool lit = mode == SpriteMode::LIT;
+        const bool lit = mode == SpriteMode::LIT, pma = mode == SpriteMode::PMA;
         const Texture* ts[4] = { base, &maskTexture, &white, &white };
         if (lit) {   // 색, 법선, 높이, 스페큘러(없는 칸은 흰 텍스처 — 블록의 있음 표시로 거름)
             for (uint32_t i = 0; i < 3; ++i) { ts[1 + i] = litTextures[i] ? &litTextures[i] : &white; }
@@ -63,7 +63,7 @@ namespace yr {
         // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
         const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
         ShaderResourceSetCreationOptions o;
-        o.shader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
+        o.shader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : pma ? (maskOn ? detail::SpriteShader::SPRITE_PMA_MASK_FRAG : detail::SpriteShader::SPRITE_PMA_FRAG) : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
@@ -98,13 +98,13 @@ namespace yr {
         po.instanceAttributeCount = 8;
         po.instanceStride = NineSliceBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_LIST;
-        const bool lit = mode == SpriteMode::LIT;
+        const bool lit = mode == SpriteMode::LIT, pma = mode == SpriteMode::PMA;
         po.vertexShader = &shaders->get(lit ? detail::SpriteShader::NINE_SLICE_LIT_VERT : maskOn ? detail::SpriteShader::NINE_SLICE_MASK_VERT : detail::SpriteShader::NINE_SLICE_VERT);
-        po.fragmentShader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
+        po.fragmentShader = &shaders->get(lit ? detail::SpriteShader::SPRITE_LIT_FRAG : pma ? (maskOn ? detail::SpriteShader::SPRITE_PMA_MASK_FRAG : detail::SpriteShader::SPRITE_PMA_FRAG) : maskOn ? detail::SpriteShader::SPRITE_MASK_FRAG : detail::SpriteShader::SPRITE_FRAG);
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : pma ? AlphaBlend::pma() : AlphaBlend::overwrite();
         po.alphaBlend[1] = AlphaBlend::overwrite();   // LIT 의 G 버퍼 칸 1·2
         po.alphaBlend[2] = AlphaBlend::overwrite();
         return setPass(kind, po);

@@ -8,6 +8,7 @@
 //     <region name="icon.ok" rect="64 0 24 24"/>
 //   </atlas>
 //
+// 텍스처가 미리 곱한 알파면 <atlas texture="…" pma="true"> 로 적습니다(없으면 false — 곱하지 않은 알파). 그 아틀라스의 구획을 모두 그렇게 그립니다.
 // 마크업·스타일에서는 image="ui/atlas.uiatlas#button" 처럼 이 애셋의 경로와 구획 이름을 # 로 이어 씁니다.
 // 텍스처(TEXTURE)는 이 애셋의 의존입니다. uv 는 의존이 묶일 때(애셋 관리자의 create) 텍스처 크기로 셉니다.
 
@@ -43,6 +44,8 @@ namespace yr::ui {
             DUPLICATE_REGION,
             /// 묶을 때: 텍스처가 없거나, 구획이 텍스처 밖으로 나감.
             TEXTURE,
+            /// atlas 의 pma 가 true·false 가 아님.
+            BAD_PMA,
         };
 
         struct Region {
@@ -63,6 +66,8 @@ namespace yr::ui {
         Result attachTexture();
 
         const String& texturePath() const noexcept { return texturePath_; }
+        /// 텍스처가 미리 곱한 알파인지(pma 속성).
+        bool pma() const noexcept { return pma_; }
         /// 묶인 텍스처. 묶기 전에는 nullptr.
         const Texture* texture() const noexcept { return texture_; }
         /// 이름으로 구획. 없으면 nullptr.
@@ -75,6 +80,7 @@ namespace yr::ui {
         Array<Region> regions_;
         HashMap<String, uint32_t> names_;
         const Texture* texture_ = nullptr;
+        bool pma_ = false;
         AssetBinding binding_;
     };
 }

@@ -38,7 +38,7 @@
 //          빈칸 없음). 층마다 타일셋이 의존이고, 묶을 때 칸 번호가 그 타일셋 안인지 봅니다. 애셋은 읽기만 하므로 TileMapRenderer::setMap 이
 //          편집용으로 복사하고 애셋 참조를 들어 타일셋·텍스처를 살려 둡니다.
 //   샘플링 타일 사각형 밖으로 묶지 않습니다. LINEAR 로 늘리면 가장자리가 이웃 타일을 섞으니 픽셀 아트는 NEAREST 샘플러를 주십시오.
-//   블렌드 SpriteMaterial 과 같습니다(SOLID·BLENDED, 곱하지 않은 알파).
+//   블렌드 SpriteMaterial 과 같습니다(SOLID·BLENDED 는 곱하지 않은 알파, PMA 는 미리 곱한 알파 텍스처).
 //   스레드 전부 tick 스레드에서.
 //
 //   TileSet set;           set.setGrid(256, 256, 16, 16, 0, 0, 16);

@@ -53,6 +53,7 @@ namespace yr {
             POLYLINE_MASK_FRAG, POLYLINE_GRADIENT_MASK_VERT, POLYLINE_GRADIENT_MASK_FRAG, POLYGON_MASK_VERT, POLYGON_MASK_FRAG,
             POLYGON_GRADIENT_MASK_VERT, POLYGON_GRADIENT_MASK_FRAG, SPRITE_MASK_VERT, SPRITE_MASK_FRAG, NINE_SLICE_MASK_VERT, TILE_MASK_VERT,
             TILE_MASK_FRAG, GLYPH_MASK_VERT, GLYPH_SNAP_MASK_VERT, GLYPH_BITMAP_MASK_FRAG, GLYPH_SDF_MASK_FRAG,
+            SPRITE_PMA_FRAG, SPRITE_PMA_MASK_FRAG, TILE_PMA_FRAG, TILE_PMA_MASK_FRAG,
             SPRITE_LIT_VERT, SPRITE_LIT_FRAG, NINE_SLICE_LIT_VERT, TILE_LIT_VERT, TILE_LIT_FRAG, SDF_SHAPE_LIT_FRAG, POLYLINE_LIT_FRAG,
             POLYGON_LIT_FRAG,
             COUNT,
@@ -113,6 +114,9 @@ namespace yr {
         /// 빛 받음(spec-32 HLa, scene/yr_light2d.h): pass() 대신 gbuffer() 종류에 G 버퍼 칸 셋을 씁니다(알파 0.5 미만은 버림, 블렌드 없음).
         /// 마스크와 함께 쓰지 않습니다(setMask 가 거절). 빌드 옵션 YERM_LIGHT2D(코드 정의 YR_LIGHT2D, 기본 ON)를 끄면 create 가 false.
         LIT,
+        /// 텍스처가 미리 곱한 알파(AlphaBlend::pma): 결과 = 텍스처 + 바탕 × (1 − 텍스처 알파). 색보다 알파가 작은 텍셀은 그만큼 더하기가 됩니다.
+        /// 머티리얼 색·스프라이트 색은 BLENDED 처럼 곱하지 않은 알파로 받고, 셰이더가 그 알파와 마스크를 텍스처의 색에도 곱합니다.
+        PMA,
     };
 
     /// 스프라이트 머티리얼: 텍스처 × 색(세트 2 의 정적 UBO) × 스프라이트마다의 색. 항목에 Material 로 그대로 줍니다.

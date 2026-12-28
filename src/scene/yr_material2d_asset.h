@@ -8,7 +8,7 @@
 //
 //   {
 //     "kind": "sprite",            // sprite · nineslice · shape · polyline · polygon · tile · text
-//     "mode": "BLENDED",           // SOLID · BLENDED · LIT (없으면 BLENDED)
+//     "mode": "BLENDED",           // SOLID · BLENDED · LIT · PMA (없으면 BLENDED)
 //     "color": [1, 1, 1, 1],       // 선형 RGBA, 대상 색에 곱함(없으면 1 1 1 1)
 //     "height": 0,                 // LIT: 바닥 높이(월드 단위, 없으면 0)
 //     "heightScale": 1,            // LIT: 높이 텍스처 배율(sprite·nineslice·tile 만, 없으면 1)
@@ -24,7 +24,7 @@
 //              DataMaterial)의 머티리얼 애셋을 씁니다(J2D-4). kind 와 custom 밖의 칸은 함께 적지 못합니다(BAD_VALUE). 텍스처는 그 형식의
 //              것이고(부품의 그리는 대상을 넣지 않음) 짝 캐시를 쓰지 않습니다. 이 애셋은 경로만 들고, 받기는 장의 머티리얼 칸이 합니다.
 //
-//   종류·모드  sprite·nineslice·tile 은 SOLID·BLENDED·LIT, shape·polyline·polygon 은 BLENDED·LIT(미리 곱한 블렌드 하나 + setLit),
+//   종류·모드  sprite·nineslice·tile 은 SOLID·BLENDED·LIT·PMA(미리 곱한 알파 텍스처), shape·polyline·polygon 은 BLENDED·LIT(미리 곱한 블렌드 하나 + setLit),
 //              text 는 BLENDED 만입니다. 맞지 않는 짝은 BAD_MODE 입니다.
 //   칸         모르는 칸은 NOT_OBJECT, LIT 칸(height·heightScale·specular)을 LIT 아닌 모드에·heightScale 을 도형 종류에·snap 을 text 아닌
 //              종류에·filter 와 *Texture 를 텍스처 없는 종류에 적으면 BAD_VALUE 입니다(쓰이지 않는 값을 조용히 버리지 않음).

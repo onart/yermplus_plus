@@ -53,6 +53,7 @@ namespace yr::ui {
     private:
         struct PipelineSlot {
             TargetLayout layout;
+            bool pma;
             Pipeline pipeline;
         };
         struct SetSlot {

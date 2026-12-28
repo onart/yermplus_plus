@@ -24,6 +24,7 @@ namespace yr {
     GpuTestBlock* createGradient2DBlock();
     GpuTestBlock* createScissor2DBlock();
     GpuTestBlock* createMask2DBlock();
+    GpuTestBlock* createPma2DBlock();
 #if defined(YR_LIGHT2D)
     GpuTestBlock* createHlLitBlock();
     GpuTestBlock* createHlShadowBlock();
@@ -60,6 +61,7 @@ namespace yr {
     GpuTestBlock* createUiBlock();
     GpuTestBlock* createUiPerfBlock();
     GpuTestBlock* createUiRadiusBlock();
+    GpuTestBlock* createUiPmaBlock();
     GpuTestBlock* createUiWindowBlock();
     GpuTestBlock* createDebugParamBlock();
     GpuTestBlock* createInputGenBlock();
@@ -164,6 +166,7 @@ namespace yr {
         { "gradient2d", "OS3a gradient fill variants of the shape materials (ShapeMaterial/PolygonMaterial/PolylineMaterial::setGradient): linear pad with three stops, radial ellipse reflect with untouched stroke, angular with a hard stop and a transparent stop, polyline linear repeat, gradient set before create then turned off; checks every pixel against Gradient2D::colorAt", createGradient2DBlock },
         { "scissor2d", "OS3b per-item scissor rectangles (RenderItem2DBase::setScissorRect, TileMapRenderer::setScissorRect): screen-fixed rectangles under a moving camera, off-screen clipping, zero-area and non-overlapping items skipped (View2D::scissorCulledCount); checks every pixel", createScissor2DBlock },
         { "mask2d", "OS3c alpha mask variants of all 2D built-in materials (setMask on sprite, 9-slice, tile map, SDF shape, SDF shape with gradient, polygon, polyline, glyph): red/alpha channel, invert, mask set before create then cleared, outside the mask rectangle; checks every pixel", createMask2DBlock },
+        { "pma2d", "E43 SpriteMode::PMA (premultiplied textures) on sprite, 9-slice and tile map, with and without a mask: left half straight alpha + BLENDED vs right half premultiplied + PMA, plus additive texels vs CPU", createPma2DBlock },
 #if defined(YR_LIGHT2D)
         { "hl_lit", "HLa 2D height lighting without shadows: LIT variants of sprite (tilted normal map plain/rotated/flipped, height map with derived normals), 9-slice, tile map (flips rotate the normal atlas), SDF shape, polygon, polyline write a G-buffer with a 12.5% height margin; Lighting2D shades directional, point and spot lights with Lambert, GGX and ambient; checks every pixel against a CPU reference with the same quantization", createHlLitBlock },
         { "hl_shadow", "HLb height-field shadow reference (Lighting2D Shadow2DMode::REFERENCE: Vogel disk samples marched through the G-buffer heights): pillars, wall, slope and an off-screen pillar in the margin under point, spot and directional lights with source sizes; checks every 4th pixel against the same CPU reference and logs the R16F simulation of the main path (polar cumulative minimum, rotated sweep) in fp32 and fp16", createHlShadowBlock },
@@ -185,6 +188,7 @@ namespace yr {
         { "deferredperf", "S7e frame times: forward / forward+ / deferred chain / deferred + clusters x light count x HDR/TONEMAPPED (measurement; --frames 1000, YR_CHAIN_UNMERGED=1 for Vulkan unmerged)", createDeferredPerfBlock },
         { "ui", "P3 UI root -> draw list -> UI renderer: 9-slice, clip (axis-aligned and rotated), rotation, scale, opacity, bitmap/SDF glyphs, checks hand-placed pixels (640x360; YR_UI_NOBATCH=1: one draw per item, same image)", createUiBlock },
         { "uiradius", "E28 UI radius/border-width/border-color: uniform and per-corner radii, pill, proportional shrink, translucent, rotated, clipped, scaled, thick and fractional borders, gauge fill and thumb radii (E29), checks every pixel against supersampled CPU coverage (640x360)", createUiRadiusBlock },
+        { "uipma", "E43 UI premultiplied images (<atlas pma=\"true\">, Quad::pma): left half straight vs right half premultiplied (opacity, tint, rotated clip), additive texels vs CPU, run split, atlas pma parsing", createUiPmaBlock },
         { "uiwindow", "spec-63 DW in-app UI windows: scroll bar (thumb drag, track press, over a slider, in padding, none when it fits or scrollbar=false, color/width, rotated 180) and drag-pointer=touch, min/max sizes, floating windows (title bar drag, raise on press, clamped to the parent; resize, collapse, close, state) with fake pointers, checks hand-placed pixels (640x360)", createUiWindowBlock },
         { "debugparam", "spec-11 M3 Debug Parameter table -> DebugParamView UI tree -> UI renderer: tree order, fake pointer edits applied through the request queue, code requests followed by the UI, drop/order rebuild only the changed group, checks hand-placed pixels (640x360)", createDebugParamBlock },
         { "inputgen", "spec-42 IG-0 synthetic input through the real pollEvents -> ui::Input -> TextField with real input blocked: click focus, text, composition and commit, backspace, Ctrl+V answered by injected clipboard, blur commits composition and cancels the window one (CPU self check, clear only)", createInputGenBlock },

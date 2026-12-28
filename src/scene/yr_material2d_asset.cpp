@@ -15,9 +15,9 @@ namespace yr {
         }
 
         const char* const KIND_NAMES[MATERIAL2D_KIND_COUNT] = { "sprite", "nineslice", "shape", "polyline", "polygon", "tile", "text" };
-        constexpr uint32_t MODE_COUNT = 3;
-        const char* const MODE_NAMES[MODE_COUNT] = { "SOLID", "BLENDED", "LIT" };
-        const char* const MODE_PATH_NAMES[MODE_COUNT] = { "solid", "blended", "lit" };
+        constexpr uint32_t MODE_COUNT = 4;
+        const char* const MODE_NAMES[MODE_COUNT] = { "SOLID", "BLENDED", "LIT", "PMA" };
+        const char* const MODE_PATH_NAMES[MODE_COUNT] = { "solid", "blended", "lit", "pma" };
 
         bool textureKind(Material2DKind k) { return k == Material2DKind::SPRITE || k == Material2DKind::NINE_SLICE || k == Material2DKind::TILE; }
 
@@ -43,7 +43,7 @@ namespace yr {
         if (uint32_t(kind) >= MATERIAL2D_KIND_COUNT || uint32_t(mode) >= MODE_COUNT) { return false; }
         if (textureKind(kind)) { return true; }
         if (kind == Material2DKind::TEXT) { return mode == SpriteMode::BLENDED; }
-        return mode != SpriteMode::SOLID;   // 도형 셋: 미리 곱한 블렌드 + setLit
+        return mode == SpriteMode::BLENDED || mode == SpriteMode::LIT;   // 도형 셋: 미리 곱한 블렌드 + setLit
     }
 
     const char* Material2DAsset::kindName(Material2DKind kind) {
