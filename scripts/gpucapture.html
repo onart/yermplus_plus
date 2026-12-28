@@ -23,6 +23,8 @@ ol li:first-child{border-top:0}li.skipped{color:var(--muted)}li.skipped b{text-d
 li.on{background:var(--sel)}
 .chip{color:var(--hl);text-decoration:underline;text-underline-offset:3px;padding:0 4px 0 0;font:inherit}
 .bad{color:var(--bad)}
+.mark{font:600 11px/1.6 var(--sans);padding:0 5px;border-radius:4px;white-space:nowrap;border:1px solid currentColor;align-self:flex-start}.changed.mark,.was{color:var(--bad)}.added.mark{color:var(--hl)}.removed.mark{color:var(--muted)}
+td.diff{color:var(--bad);font-weight:600}
 .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:10px 0;font-size:13px}
 .bar input[type=number]{width:7.5em}.bar input,.bar select,.bar .do{font:12.5px var(--mono);background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:3px 6px}
 #stage{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#8885 0 25%,#8882 0 50%) 0 0/16px 16px}
@@ -55,9 +57,13 @@ async function load(c){
  const raw=Uint8Array.from(atob($("b"+c.blob).textContent),x=>x.charCodeAt(0));
  const out=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
  return new DataView(out)}
-const resource=i=>{const r=D.resources[i];return r?(r.name||r.type)+" #"+i:"#"+i};
+const resource=i=>{const r=D.resources[i];return r?(r.name||r.type)+" #"+(CMP&&i>=CMP.split?"B"+(i-CMP.split):i):"#"+i};
 // 값이 자원 번호인 인자(백엔드의 resourceArg·resourcesArg 이름)
-const REF=new Set(["accelerationStructures","args","buffer","colors","computeShader","count","depth","dynamicStorageBuffers","dynamicUniformBuffers","fragmentShader","inputChain","instances","mesh","pass","pipeline","resource","samplers","set","shader","source","storageBuffers","storageTextures","structure","table","target","texture","textures","uniformBuffers","vertexShader"]);
+const REF=new Set(D.refs);
+// 견주기(--compare): 노드·명령·내용의 "~" 가 같음·다름·A 에만·B 에만, "~b" 가 B 의 값. 자원 표는 A 뒤에 B(split 부터)
+const CMP=D.compare||null,MARK={changed:"≠",added:"B 에만",removed:"A 에만"};
+let only=!!(CMP&&CMP.differences);
+const mark=x=>MARK[x["~"]]?`<span class="mark ${x["~"]}">${MARK[x["~"]]}</span>`:"";
 // 같은 이름이 수로도 쓰이는 것: 세트 만들기의 set(번호), 그리기의 count, 텍스처 만들기의 depth
 const isResource=(op,k)=>k==="set"?op!=="create":k==="count"?/indirect/i.test(op):k==="depth"?op==="targets":REF.has(k);
 function argument(op,k,v){
@@ -75,43 +81,49 @@ function label(c){
 const detail=c=>c.missing?c.missing:(c.width?`${c.format} ${c.width}×${c.height}`:(c.format?c.format+" ":"")+bytes(c.size));
 document.title=D.title;
 $("title").textContent=D.title;
-$("sum").textContent=`${D.backend} · 노드 ${D.nodes.length} · 자원 ${D.resources.length}`+(D.data?` · 내용 ${bytes(D.data.bytes)}`:"")+(D.data&&D.data.dropped?` · 상한에 걸려 뺀 것 ${D.data.dropped}`:"");
+$("sum").textContent=(CMP?`A ${D.backend} ↔ B ${CMP.backend} · 다른 곳 ${CMP.differences} · `:`${D.backend} · `)+` 노드 ${D.nodes.length} · 자원 ${D.resources.length}`+(D.data?` · 내용 ${bytes(D.data.bytes)}`:"")+(D.data&&D.data.dropped?` · 상한에 걸려 뺀 것 ${D.data.dropped}`:"");
+if(CMP)$("nodes").insertAdjacentHTML("beforebegin",`<p class="mute"><label><input type="checkbox" id="only"${only?" checked":""}> 다른 것만</label></p>`);
 function side(){
- $("nodes").innerHTML=D.nodes.map((n,i)=>`<button class="item" data-node="${i}" aria-current="${i===node}"><span>${i} ${esc(n.name||KIND[n.kind]||n.kind)}</span><span class="mute">${esc(KIND[n.kind]||n.kind)} ${n.commands.length}${n.contents?"+"+n.contents.length:""}</span></button>`).join("")}
+ $("nodes").innerHTML=D.nodes.map((n,i)=>only&&n["~"]==="same"?"":`<button class="item" data-node="${i}" aria-current="${i===node}"><span>${i} ${esc(n.name||KIND[n.kind]||n.kind)}</span>${mark(n)}<span class="mute">${esc(KIND[n.kind]||n.kind)} ${n["~n"]&&n["~"]==="changed"?`다름 ${n["~n"]}/`:""}${n.commands.length}${n.contents?"+"+n.contents.length:""}</span></button>`).join("")}
 function middle(){
- const n=D.nodes[node],list=n.contents||[];
+ const n=D.nodes[node],list=n.contents||[],see=x=>!only||x["~"]!=="same";
  const at=new Map;list.forEach((c,i)=>{if("command" in c)at.set(c.command,[...(at.get(c.command)||[]),i])});
- const row=i=>`<button class="item" data-content="${i}"><span>${esc(label(list[i]))}</span><span class="${list[i].missing?"bad":"mute"}">${esc(detail(list[i]))}</span></button>`;
- const own=[...list.keys()].filter(i=>!("command" in list[i])),bound=[...list.keys()].filter(i=>"command" in list[i]);   // 타깃·고른 자원이 유니폼에 묻히지 않게
+ const row=i=>`<button class="item" data-content="${i}"><span>${esc(label(list[i]))}</span>${mark(list[i])}<span class="${list[i].missing?"bad":"mute"}">${esc(list[i]["~text"]||detail(list[i]))}</span></button>`;
+ const own=[...list.keys()].filter(i=>!("command" in list[i])&&see(list[i])),bound=[...list.keys()].filter(i=>"command" in list[i]&&see(list[i]));   // 타깃·고른 자원이 유니폼에 묻히지 않게
  $("main").innerHTML=`<h2>${esc(n.name||KIND[n.kind]||n.kind)}</h2><p class="mute">${esc(KIND[n.kind]||n.kind)}${n.inFrame===false?" · 프레임 트리 밖":""}${n.sink?" · 실행을 부른 노드":""}</p>`+
   (own.length?`<h3>내용</h3>`+own.map(row).join(""):"")+(bound.length?`<details><summary>명령에 묶인 내용 ${bound.length}</summary>`+bound.map(row).join("")+`</details>`:"")+
-  `<h3>명령</h3>`+(n.commands.length?`<ol>`+n.commands.map((c,i)=>`<li id="c${i}" class="${c.skipped?"skipped":""}"><span class="mute">${i}</span><span><b>${esc(c.op)}</b>${c.skipped?" (건너뜀)":""} `+
-   Object.entries(c).filter(([k])=>k!=="op"&&k!=="skipped").map(([k,v])=>argument(c.op,k,v)).join(" ")+
-   (at.has(i)?" "+at.get(i).map(k=>`<button class="chip" data-content="${k}">${esc(WHAT[list[k].kind])} 내용</button>`).join(""):"")+`</span></li>`).join("")+`</ol>`:`<p class="mute">없음</p>`)}
+  `<h3>명령</h3>`+(n.commands.some((c,i)=>see(c)||(at.get(i)||[]).some(k=>see(list[k])))?`<ol>`+n.commands.map((c,i)=>!see(c)&&!(at.get(i)||[]).some(k=>see(list[k]))?"":`<li id="c${i}" class="${c.skipped?"skipped":""}"><span class="mute">${i}</span><span><b>${esc(c.op)}</b>${c.skipped?" (건너뜀)":""} ${mark(c)} `+
+   Object.entries({...c["~b"],...c}).filter(([k])=>k!=="op"&&k!=="skipped"&&k[0]!=="~"||c["~b"]&&k in c["~b"]).map(([k])=>(k in c?argument(c.op,k,c[k]):esc(k)+"=없음")+(c["~b"]&&k in c["~b"]?` <span class="was">→ B ${c["~b"][k]===null?"없음":argument(c.op,k,c["~b"][k])}</span>`:"")).join(" ")+
+   (at.has(i)?" "+at.get(i).map(k=>`<button class="chip" data-content="${k}">${esc(WHAT[list[k].kind])} 내용</button>`).join(""):"")+`</span></li>`).join("")+`</ol>`:`<p class="mute">${n.commands.length?"다른 명령 없음":"없음"}</p>`)}
 async function open(i){
  const c=D.nodes[node].contents[i],turn=++shown;
  document.querySelectorAll("#main .item").forEach(b=>b.setAttribute("aria-current",b.dataset.content==i));
  document.querySelectorAll("#main li").forEach(l=>l.classList.toggle("on",l.id==="c"+c.command));
- const head=`<h2>${esc(label(c))}</h2><p class="mute">${esc(detail(c))}${c.offset?` · 자리 ${c.offset}`:""}</p>`;
- if(c.missing){$("view").innerHTML=head+`<p>담지 못했습니다: ${esc(c.missing)}</p>`;return}
- const view=await load(c);
+ const head=`<h2>${esc(label(c))}</h2><p class="mute">${esc(detail(c))}${c.offset?` · 자리 ${c.offset}`:""}</p>${c["~text"]?`<p class="bad">${esc(c["~text"])}</p>`:""}`;
+ if(c.missing&&!c["~b"]){$("view").innerHTML=head+`<p>담지 못했습니다: ${esc(c.missing)}</p>`;return}
+ const b=c["~b"],one=c.missing?null:await load(c),two=b?await load(b):null;
  if(turn!==shown)return;
- $("view").innerHTML=head+`<div id="body"></div>`;
- c.width&&FORMAT[c.format]?image(c,view):table(c,view)}
-function image(c,view){
+ // 둘이 다르면 골라 봄. 크기·포맷이 다르면 차이는 없음
+ const alike=one&&two&&one.byteLength===two.byteLength&&b.format===c.format&&b.width===c.width;
+ $("view").innerHTML=head+(b?`<div class="bar"><label>보기 <select id="which">${alike?`<option value="d">차이</option>`:""}${one?`<option value="a">A</option>`:""}<option value="b">B</option></select></label></div>`:"")+`<div id="body"></div>`;
+ const put=()=>{const w=b?$("which").value:"a",at=w==="b"?{...c,...b}:c,v=w==="b"?two:one;at.width&&FORMAT[at.format]?image(at,v,w==="d"?two:null):table(at,v,w==="d"?two:null)};
+ if(b)$("which").onchange=put;
+ put()}
+function image(c,view,other){ // other 가 있으면 |A − B| 를 그림
  const [channels,type,bgr]=FORMAT[c.format],read=reader(view,type),W=c.width,H=c.height,integer=type==="u32"||type==="i32";
- const value=(x,y,k)=>read((y*W+x)*channels+(bgr&&k<3?2-k:k));
+ const second=other?reader(other,type):null,at=i=>{if(!second)return read(i);const p=read(i),q=second(i);return p===q||p!==p&&q!==q?0:Math.abs(p-q)};
+ const place=(x,y,k)=>(y*W+x)*channels+(bgr&&k<3?2-k:k),value=(x,y,k)=>at(place(x,y,k));
  let low=Infinity,high=-Infinity;   // 유한한 값의 범위(알파 뺌)
- for(let i=0,n=W*H*channels;i<n;++i){if(channels===4&&i%4===3)continue;const v=read(i);if(Number.isFinite(v)){if(v<low)low=v;if(v>high)high=v}}
+ for(let i=0,n=W*H*channels;i<n;++i){if(channels===4&&i%4===3&&!second)continue;const v=at(i);if(Number.isFinite(v)){if(v<low)low=v;if(v>high)high=v}}
  if(low>high){low=0;high=1}
- const fit=c.format==="D32_FLOAT"||integer;
+ const fit=c.format==="D32_FLOAT"||integer||!!second;
  const names=["R","G","B","A"].slice(0,channels);
  $("body").innerHTML=`<div class="bar"><label>채널 <select id="ch">${channels>1?`<option value="-1">${names.slice(0,3).join("")}</option>`:""}${names.map((n,k)=>`<option value="${k}">${n}</option>`).join("")}</select></label>`+
   `<label>범위 <input type="number" step="any" id="lo" value="${fit?low:0}"></label><label>~ <input type="number" step="any" id="hi" value="${fit?high:1}"></label>`+
   `<button class="do" id="auto">값에 맞춤</button><button class="do" id="unit">0 ~ 1</button>`+
   `<label>배율 <select id="zoom">${[.25,.5,1,2,4,8,16].map(z=>`<option value="${z}">${z}×</option>`).join("")}</select></label>`+
-  (type[0]==="f"&&c.format!=="D32_FLOAT"?`<label><input type="checkbox" id="gamma"> 감마 2.2</label>`:"")+`</div>`+
-  `<p class="mute">값 범위 ${show(low,type)} ~ ${show(high,type)}${channels===4?" (A 뺌)":""}</p><div id="stage"><canvas id="cv" width="${W}" height="${H}"></canvas></div><p id="value" class="mute">그림 위에 마우스를 올리면 픽셀 값이 나옵니다.</p>`;
+  (type[0]==="f"&&c.format!=="D32_FLOAT"&&!second?`<label><input type="checkbox" id="gamma"> 감마 2.2</label>`:"")+`</div>`+
+  `<p class="mute">${second?"차이 |A − B|":"값 범위"} ${show(low,type)} ~ ${show(high,type)}${channels===4&&!second?" (알파 뺌)":""}</p><div id="stage"><canvas id="cv" width="${W}" height="${H}"></canvas></div><p id="value" class="mute">그림 위에 마우스를 올리면 픽셀 값이 나옵니다.</p>`;
  const cv=$("cv"),g=cv.getContext("2d");
  function draw(){
   const px=g.createImageData(W,H),o=px.data,one=+$("ch").value,lo=+$("lo").value,span=(+$("hi").value-lo)||1,gamma=$("gamma")&&$("gamma").checked;
@@ -132,24 +144,26 @@ function image(c,view){
  $("unit").onclick=()=>{$("lo").value=0;$("hi").value=1;draw()};
  cv.onmousemove=e=>{
   const r=cv.getBoundingClientRect(),x=Math.min(W-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*W))),y=Math.min(H-1,Math.max(0,Math.floor((e.clientY-r.top)/r.height*H)));
-  $("value").textContent=`(${x}, ${y})\n`+names.map((n,k)=>n+" "+show(value(x,y,k),type)+(type==="n8"?` (${Math.round(value(x,y,k)*255)})`:"")).join("   ")}}
-function table(c,view){
+  $("value").textContent=`(${x}, ${y})\n`+names.map((n,k)=>{const one=v=>show(v,type)+(type==="n8"?` (${Math.round(v*255)})`:"");
+   return n+" "+(second?`${one(read(place(x,y,k)))} → ${one(second(place(x,y,k)))}`:one(value(x,y,k)))}).join("   ")}}
+function table(c,view,other){ // other 가 있으면 다른 칸만 "A → B"
  const stride=c.kind==="vertices"&&"resource" in c?vertexStride(c):0;
  const start=c.format==="R16_UINT"?"u16":c.kind==="indices"||c.kind==="indirect"?"u32":"f32";
  $("body").innerHTML=`<div class="bar"><label>형 <select id="ty">${["f32","u32","i32","f16","u16","u8"].map(t=>`<option${t===start?" selected":""}>${t}</option>`).join("")}</select></label>`+
   `<label>줄 바이트 <input type="number" id="row" min="1" value="${stride||(c.kind==="indices"?3*(start==="u16"?2:4):16)}"></label><label>첫 줄 <input type="number" id="from" min="0" value="0"></label></div><p class="mute" id="range"></p><div class="scroll"><table id="tb"></table></div>`;
  const LINES=512;
  function draw(){
-  const type=$("ty").value,b=BYTES[type],row=Math.max(b,Math.floor((+$("row").value||16)/b)*b),read=reader(view,type),lines=Math.ceil(view.byteLength/row),from=Math.min(Math.max(0,+$("from").value||0),Math.max(0,lines-1)),to=Math.min(lines,from+LINES);
+  const type=$("ty").value,b=BYTES[type],row=Math.max(b,Math.floor((+$("row").value||16)/b)*b),read=reader(view,type),second=other?reader(other,type):null,cell=p=>{const u=show(read(p),type),v=second?show(second(p),type):u;return u===v?`<td>${u}</td>`:`<td class="diff">${u} → ${v}</td>`},lines=Math.ceil(view.byteLength/row),from=Math.min(Math.max(0,+$("from").value||0),Math.max(0,lines-1)),to=Math.min(lines,from+LINES);
   $("range").textContent=`줄 ${from} ~ ${to-1} / ${lines}`;
   let h=`<tr><th>줄</th>${Array.from({length:row/b},(_,k)=>`<th>+${k*b}</th>`).join("")}</tr>`;
-  for(let y=from;y<to;++y){h+=`<tr><th>${y}</th>`;for(let k=0;k<row/b;++k){const p=y*row+k*b;h+=`<td>${p+b<=view.byteLength?show(read(p/b),type):""}</td>`}h+="</tr>"}
+  for(let y=from;y<to;++y){h+=`<tr><th>${y}</th>`;for(let k=0;k<row/b;++k){const p=y*row+k*b;h+=p+b<=view.byteLength?cell(p/b):"<td></td>"}h+="</tr>"}
   $("tb").innerHTML=h}
  for(const id of["ty","row","from"])$(id).onchange=draw;
  draw()}
 function vertexStride(c){const r=D.resources[c.resource];return r&&r.stride||0}
 $("nodes").onclick=e=>{const b=e.target.closest("[data-node]");if(!b)return;node=+b.dataset.node;++shown;side();middle();$("main").scrollTop=0;$("view").innerHTML=`<p class="mute">가운데에서 내용을 고르세요.</p>`};
+if(CMP)$("only").onchange=()=>{only=$("only").checked;side();middle()};
 $("main").onclick=e=>{const b=e.target.closest("[data-content]");if(b)open(+b.dataset.content)};
 </script>
-__BLOBS__<script>side();middle()</script>
+__BLOBS__<script>if(only)node=Math.max(0,D.nodes.findIndex(n=>n["~"]!=="same"));side();middle()</script>
 </body></html>
