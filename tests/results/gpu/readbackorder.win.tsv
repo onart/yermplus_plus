@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/readbackorder	platform=win	config=Debug
 # size=64x64	frames=3	tol=0	depth_tol=0
-# allow=0	suite=f2cb4d952606	own=da19cb57c089	tree=787127c24bd27ddd48f6d39584c9e2fe28ed3156
-# commit=1a1305c86fcd7216ceaee887b0242525529ac4ac	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-10T20:21:27	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=1/1
+# allow=0	suite=aa8414843264	own=44419c532118	tree=394e280b6c2740c8488f53caa1765b3c1942cedd
+# commit=d19030f63968b945a80fd3560aeeaee79fdf386c	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-28T17:53:05	build_s=msvc_vulkan:3,msvc_d3d11:0	mut=1/1,stale 1
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	readbackorder_vulkan_f3	pass	0,0	47,21	0	same	866ea32e7bef8130	ref	-	-	same	787127c24bd2	1a1305c86fcd+	2026-12-10
-d3d11	readbackorder_d3d11_f3	pass	0,0	7,9	0	same	866ea32e7bef8130	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
+vulkan	readbackorder_vulkan_f3	pass	0,0	21,14	0	same	866ea32e7bef8130	ref	-	-	same	394e280b6c27	d19030f63968+	2026-12-28
+d3d11	readbackorder_d3d11_f3	pass	0,0	10,8	0	same	866ea32e7bef8130	same	0	0	same	394e280b6c27	d19030f63968+	2026-12-28
 d3d12	readbackorder_d3d12_f3	pass	0,0	11,12	0	same	866ea32e7bef8130	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10
 gl3	readbackorder_opengl3_f3	pass	0,0	5,5	0	same	866ea32e7bef8130	same	0	0	same	787127c24bd2	1a1305c86fcd+	2026-12-10

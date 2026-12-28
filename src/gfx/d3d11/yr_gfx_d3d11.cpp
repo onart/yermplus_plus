@@ -4588,8 +4588,8 @@ namespace yr {
             q.submit(detail::gpuCaptureArrived, reinterpret_cast<void*>(uintptr_t(id)), meta, t->engineFormat == TextureFormat::D24_UNORM_S8_UINT);
         }
 
-        /// 버퍼의 from 부터 c.size 바이트. 처음부터 옮긴 뒤 건너뜁니다 — IMMUTABLE → STAGING 부분 복사에서 원본의 시작 자리를 무시하는 드라이버가
-        /// 있음(NVIDIA RTX 4070 SUPER, 2026-12-28 확인. WARP·DEFAULT 로의 복사는 맞음).
+        /// 버퍼의 from 부터 c.size 바이트. 처음부터 옮긴 뒤 건너뜁니다 — 작은 IMMUTABLE → STAGING 부분 복사에서 원본의 시작 자리를 무시하는
+        /// 드라이버가 있음(Graphics::readback(StorageBuffer) 의 주석. WARP·DEFAULT 로의 복사는 맞음).
         void captureBuffer(GpuCaptureToken at, const GpuCaptureContent& c, const BufferObject* b, uint64_t from) {
             ReadbackRequest q;
             const uint32_t id = c.size || c.missing ? captureOpen(at, c, q, false, DXGI_FORMAT_UNKNOWN, from + c.size) : 0;
@@ -5024,16 +5024,19 @@ namespace yr {
         ReadbackResult meta;
         meta.size = static_cast<size_t>(size);
 
+        // 작은 버퍼는 처음부터 옮긴 뒤 건너뜀 — 정점 용도의 작은 IMMUTABLE 버퍼를 STAGING 으로 부분 복사할 때 원본의 시작 자리를 무시하는
+        // 드라이버가 있음(NVIDIA RTX 4070 SUPER, 2026-12-28: 64 바이트 이하는 틀리고 128 바이트부터 맞음. 4096 은 넉넉한 여유).
+        const uint64_t skip = total <= 4096 ? offset : 0;
         ReadbackRequest q;
-        const HRESULT hr = q.open(false, DXGI_FORMAT_UNKNOWN, 0, 0, size);
+        const HRESULT hr = q.open(false, DXGI_FORMAT_UNKNOWN, 0, 0, skip + size);
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
             return detail::failReadback(callback, user, toResult(hr));
         }
-        const D3D11_BOX box{ static_cast<UINT>(offset), 0, 0, static_cast<UINT>(offset + size), 1, 1 };
+        const D3D11_BOX box{ static_cast<UINT>(offset - skip), 0, 0, static_cast<UINT>(offset + size), 1, 1 };
         ctx->context->CopySubresourceRegion(q.staging.resource, 0, 0, 0, 0, b->buffer, 0, &box);
         YR_CAPTURE(cap.sent();)
-        return q.submit(callback, user, meta, false);
+        return q.submit(callback, user, meta, false, skip);
     }
 
     void detail::pollReadbacks() {
