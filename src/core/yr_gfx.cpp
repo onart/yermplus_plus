@@ -343,6 +343,13 @@ namespace yr {
         return fresh && detail::refillLost(get(), fresh.get());
     }
 
+    bool StorageBuffer::recreate(const StorageBufferCreationOptions& opts) {
+        YR_GFX_TICK_ONLY(false);
+        if(!detail::isLostObject(get())) return false;
+        const StorageBuffer fresh = Graphics::createStorageBuffer(opts);
+        return fresh && detail::refillLost(get(), fresh.get());
+    }
+
     void detail::logStaleHandle(const GfxObject* o, const char* kind) noexcept {
         if(!o) return;
         std::lock_guard<std::mutex> lock(gStaleMutex);

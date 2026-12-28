@@ -956,6 +956,10 @@ namespace yr {
         bool updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride = 0);
         /// Mesh::isUploaded 와 같습니다.
         bool isUploaded() const;
+        /// 디바이스를 잃어 비워진 버퍼를 제자리에 다시 만듭니다(Mesh::recreate 와 같음). 처음 내용(initialData)을 준 고정 버퍼에 씁니다 —
+        /// 갱신 가능 버퍼와 처음 내용 없이 만든 고정 버퍼는 엔진이 되살립니다(DeviceLostPolicy::RECREATE). dynamic·fixed 가 다르거나 있던
+        /// writable·indirect 가 빠졌으면 이미 만든 세트·쓰는 쪽과 맞지 않아 false.
+        bool recreate(const StorageBufferCreationOptions& opts);
     };
 
     // =====================================================================

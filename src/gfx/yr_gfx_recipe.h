@@ -8,7 +8,7 @@
 
 namespace yr::detail {
 
-    /// 잃은 디바이스의 자원을 제자리에 다시 만들 재료(spec-62 3단계). DeviceLostPolicy::RECREATE 일 때 백엔드의 생성 함수가 객체에
+    /// 잃은 디바이스의 자원을 제자리에 다시 만들 재료(spec-62 3·4단계). DeviceLostPolicy::RECREATE 일 때 백엔드의 생성 함수가 객체에
     /// 매달아 두고(detail::keepsForRestore), reviveGraphicsObjects 가 order 가 작은 것부터 remake 를 부릅니다. tick 스레드 전용입니다.
     class GfxRecipe {
     public:
@@ -58,6 +58,18 @@ namespace yr::detail {
         Array<uint8_t> pixels;
     };
 
+    /// 처음 데이터 없이 만든 텍스처(저장 텍스처·패스가 쓰는 렌더 타깃 텍스처). 내용은 GPU 가 쓴 것이라 돌아오지 않습니다(저장 텍스처는 0).
+    class BlankTextureRecipe final : public GfxRecipe {
+    public:
+        explicit BlankTextureRecipe(const TextureCreationOptions& o) : GfxRecipe(0), options(o) {}
+        bool remake(GfxObject* lost) const override {
+            const Texture fresh = Graphics::createTexture(options);
+            return fresh && moveIntoLost(lost, fresh.get());
+        }
+    private:
+        TextureCreationOptions options;
+    };
+
     /// 셰이더 모듈의 참조를 쥐므로, 앱이 모듈 핸들을 놓아도 다시 만들 수 있습니다.
     class PipelineRecipe final : public GfxRecipe {
     public:
@@ -83,6 +95,19 @@ namespace yr::detail {
         PipelineCreationOptions options;
         Array<VertexAttribute> vertexAttributes, instanceAttributes;
         ShaderModule vertexShader, fragmentShader;
+    };
+
+    class ComputePipelineRecipe final : public GfxRecipe {
+    public:
+        explicit ComputePipelineRecipe(const ComputePipelineCreationOptions& o) : GfxRecipe(1), shader(*o.computeShader) {}
+        bool remake(GfxObject* lost) const override {
+            ComputePipelineCreationOptions o;
+            o.computeShader = &shader;
+            const ComputePipeline fresh = Graphics::createComputePipeline(o);
+            return fresh && moveIntoLost(lost, fresh.get());
+        }
+    private:
+        ShaderModule shader;
     };
 }
 

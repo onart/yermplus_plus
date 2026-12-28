@@ -83,15 +83,16 @@ namespace yr {
         bool keepsForRestore() noexcept;
         /// 잃은 디바이스의 객체인가(빈 핸들은 false). 링크된 백엔드가 정의합니다.
         bool isLostObject(const GfxObject* o) noexcept;
-        /// recreateGraphicsDevice 뒤, 알리기 앞에: 재료가 남은 잃은 객체의 GPU 쪽을 제자리에 다시 만듭니다(버퍼 → 샘플러 → 셰이더·작은 텍스처 →
-        /// 파이프라인). 핸들은 객체를 가리키므로 복사된 것까지 모두 되살아납니다. 못 만든 것은 잃은 채로 둡니다.
+        /// recreateGraphicsDevice 뒤, 알리기 앞에: 재료가 남은 잃은 객체의 GPU 쪽을 제자리에 다시 만듭니다(버퍼 → 샘플러 → 패스의 타깃 → 셰이더·
+        /// 작은 텍스처·데이터 없는 텍스처 → 파이프라인). 핸들은 객체를 가리키므로 복사된 것까지 모두 되살아납니다. 못 만든 것은 잃은 채로 둡니다.
         void reviveGraphicsObjects();
-        /// 잃은 세트 중 묶은 자원이 모두 살아난 것을 되살립니다(객체가 늘 자원보다 나중이라 따로 부름).
+        /// 다른 자원을 든 것 중 그 자원이 모두 살아난 것을 되살립니다: 렌더 패스·사슬 → 복사 받는 쪽 → 가속 구조 → 자원 표 → 세트
+        /// (주인이 자원을 다시 채운 뒤에도 불러야 해 따로 둠).
         void reviveResourceSets();
         /// fresh(지금 디바이스의 것, 참조 하나)의 내용을 같은 종류의 잃은 객체 lost 안으로 옮깁니다. fresh 는 빈 껍데기가 되어 곧 놓으면 됩니다.
         /// 맞지 않으면(종류·읽는 꼴이 다름, lost 가 잃은 것이 아님) 아무것도 안 하고 false.
         bool moveIntoLost(GfxObject* lost, GfxObject* fresh);
-        /// moveIntoLost 뒤, 되살리는 중이 아니면 reviveResourceSets 까지. 주인이 텍스처·메시를 다시 채울 때 씁니다(Texture·Mesh::recreate, 애셋 로더).
+        /// moveIntoLost 뒤, 되살리는 중이 아니면 reviveResourceSets 까지. 주인이 텍스처·메시를 다시 채울 때 씁니다(Texture·Mesh·StorageBuffer::recreate, 애셋 로더).
         bool refillLost(GfxObject* lost, GfxObject* fresh);
 #ifndef NDEBUG
         /// 시험용: 디바이스를 잃게(또는 잃은 것처럼) 합니다. 못 하는 백엔드는 false.
@@ -117,10 +118,14 @@ namespace yr {
     enum class DeviceLostPolicy : uint8_t {
         NOTIFY,     // 알리기만 함(기본). 디바이스 없이 남으므로 앱이 저장하고 닫거나 안내를 냄
         /// 이어서 디바이스를 다시 만들고 onDeviceRestored 를 알림. 만들지 못하면 NOTIFY 처럼 남음.
-        /// 알리기 전에 엔진이 옛 핸들을 제자리에서 되살림(복사된 핸들까지): 갱신 가능 버퍼·유니폼 버퍼(마지막 내용), 샘플러, 셰이더 모듈,
-        /// 그리기 파이프라인, 256 바이트 이하 텍스처, 이것들로 만든 세트. 그러려면 CPU 사본이 필요해 이 정책인 동안 만든 것만 되살아나므로
-        /// 자원을 만들기 전에 켭니다. 큰 텍스처·고정 메시는 주인이 Texture::recreate·Mesh::recreate 로 다시 채웁니다(애셋은 관리자가 함).
-        /// 렌더 패스·컴퓨트·쓰는 저장 버퍼·저장 텍스처·가속 구조·자원 표와 그것을 든 세트는 앱이 다시 만듭니다.
+        /// 알리기 전에 엔진이 옛 핸들을 제자리에서 되살림(복사된 핸들까지). 그러려면 CPU 사본·재료가 필요해 이 정책인 동안 만든 것만
+        /// 되살아나므로 자원을 만들기 전에 켭니다.
+        ///   내용까지: 갱신 가능 버퍼·유니폼 버퍼(마지막 내용), 샘플러, 셰이더 모듈, 파이프라인(그리기·컴퓨트), 256 바이트 이하 텍스처, 자원 표,
+        ///     TLAS 의 인스턴스.
+        ///   내용 없이: GPU 가 쓴 것은 돌아오지 않습니다. 처음 내용 없이 만든 고정 저장 버퍼·저장 텍스처는 0 에서, 렌더 패스·사슬·렌더 타깃 텍스처는
+        ///     처음 쓰는 패스가 LoadOp::LOAD 여도 지움 값에서 시작합니다. 쌓아 온 내용이 필요하면 onDeviceRestored 에서 다시 그리십시오.
+        ///   주인이 다시 채움: 큰 텍스처·고정 메시·처음 내용을 준 고정 저장 버퍼는 Texture·Mesh·StorageBuffer::recreate 로(애셋은 관리자가 함).
+        ///     이것을 든 세트는 그때 함께 살아나고, 고정 메시의 BLAS 는 그것을 든 TLAS 를 다음에 build 할 때 다시 빌드됩니다.
         RECREATE,
     };
 

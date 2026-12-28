@@ -2565,6 +2565,7 @@ namespace yr {
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음
             bool indirect = false;          // 저장 버퍼: 간접 인자로 읽을 수 있음(INDIRECT_BUFFER 용도, spec-34 IBa)
+            bool zeroed = false;            // 고정인데 처음 내용 없이 0 으로 만듦(GPU 가 채움) — 잃은 뒤 다시 0 으로 되살림(spec-62)
             /// 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다. 고정 유니폼 버퍼도 detail::keepsForRestore 면 있습니다.
             /// 있으면 디바이스를 잃은 뒤 되살아납니다(spec-62).
             Array<uint8_t> shadow;
@@ -3061,6 +3062,7 @@ namespace yr {
         if(o.fixed) {
             // gpuWritable 이고 vertices 가 없으면 정점 자리는 0(컴퓨트가 채우기 전에 그려도 정해진 값)
             // (인덱스도 없으면 버퍼 전체를 0 — 인덱스 자리도 정해진 값)
+            b->zeroed = !o.vertices && !o.indices;
             Array<uint8_t> zeros;
             if(!o.vertices) zeros.assign(size_t(o.indices ? vertexBytes : b->size), 0);
             UploadRegion regions[2] = { { o.vertices ? o.vertices : zeros.data(), 0, o.vertices || o.indices ? vertexBytes : b->size },
@@ -3342,6 +3344,7 @@ namespace yr {
             | (o.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0);
 
         // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트. 없으면 0(고정이면 0 을 올림).
+        b->zeroed = !o.initialData && o.fixed;
         Array<uint8_t> zeros;
         if(!o.initialData && o.fixed) zeros.assign(size_t(o.size) * o.count, 0);
         const uint8_t* init = o.initialData ? static_cast<const uint8_t*>(o.initialData) : zeros.empty() ? nullptr : zeros.data();
@@ -3531,6 +3534,12 @@ namespace yr {
             bool storage = false;
             bool target = false;      // 패스 타깃(레이아웃은 아래 layout 이 따라감 — 타깃 공유로 패스 여럿이 같은 이미지를 쓸 수 있음)
             VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // 패스 타깃: 기록 순서대로 따라가는 지금 레이아웃
+            // 패스 타깃을 잃은 뒤 제자리에 다시 만들 재료(spec-62): 이미지의 용도 그대로(지연 할당·캡처 용도 포함)와 표본 수. 0 이면 되살리지 않음
+            VkImageUsageFlags imageUsage = 0;
+            VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+            /// 되살린 렌더 타깃: 아직 아무것도 그리지 않은 하위 자원(층 × 밉 수 + 밉)이 1. 처음 쓰는 패스가 LOAD 면 지움 값으로 시작합니다.
+            /// 되살린 적이 없으면 비어 있음.
+            Array<uint8_t> noContent;
             VkImageUsageFlags usage = 0;   // 패스 타깃: 만든 용도(공유하는 패스의 sampledAfter·copySource 검사)
             bool copyable = false;    // 패스 타깃: 복사 원본 용도가 있음 — copySource 이거나 캡처 준비(usage 에는 옵션이 청한 것만 적음, spec-65 FC2)
             bool keptSamples = false; // MSAA 본체를 keepSamples 로 만듦(지연 할당 아님 — LOAD·공유 가능)
@@ -4018,6 +4027,7 @@ namespace yr {
                 failVk(r);
                 return {};
             }
+            if(detail::keepsForRestore()) t->recipe = makeUnique<detail::BlankTextureRecipe>(o);
             t->releaseGpu = releaseTextureGpu;
             t->generation = ctx->generation;
             ctx->live.link(t.get());
@@ -4114,7 +4124,10 @@ namespace yr {
             failVk(r);
             return {};
         }
-        if(detail::keepsForRestore() && detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
+        if(detail::keepsForRestore()) {
+            if(!o.data) t->recipe = makeUnique<detail::BlankTextureRecipe>(o);
+            else if(detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
+        }
         t->releaseGpu = releaseTextureGpu;
         t->generation = ctx->generation;
         ctx->live.link(t.get());
@@ -4202,6 +4215,7 @@ namespace yr {
             return false;
         }
         waitRecording();   // 진행 중인 병렬 기록은 이 갱신 전의 내용을 봄(그 노드들이 먼저 나감)
+        if(!t->noContent.empty() && !t->volume) t->noContent[size_t(layer) * t->mipLevels + mip] = 0;
         // 묶음으로 열린 생성 업로드가 있으면 먼저 냄(이 텍스처를 만든 업로드가 그 안이면 갱신이 그 뒤여야 함)
         VkResult r = ctx->upload.cmd ? submitUploads() : VK_SUCCESS;
         auto staging = makeUnique<StagingObject>();
@@ -5076,6 +5090,7 @@ namespace yr {
             return {};
         }
         p->layout = layout;
+        if(detail::keepsForRestore()) p->recipe = makeUnique<detail::ComputePipelineRecipe>(o);
         p->destroy = destroyComputePipeline;
         p->releaseGpu = releaseComputePipelineGpu;
         p->generation = ctx->generation;
@@ -5121,7 +5136,10 @@ namespace yr {
             bool allowUpdate = false;
             bool updateMode = false;
             VkDeviceSize updateScratch = 0;
+            bool rebuild = false;               // 되살린 BLAS(spec-62): 잃기 전에 빌드했으므로, 이것을 든 TLAS 의 빌드가 먼저 다시 빌드함
+            bool relink = false;                // 되살린 TLAS: 인스턴스가 가리키는 BLAS 의 주소를 다시 읽어야 함
             // BLAS
+            BottomLevelCreationOptions options;
             Mesh mesh;
             VkDeviceAddress vertexAddress = 0;  // 범위의 첫 정점 위치
             VkDeviceAddress indexAddress = 0;   // 범위의 첫 인덱스(인덱스 없는 메시는 0)
@@ -5250,6 +5268,7 @@ namespace yr {
         a->indexType = indexed ? (m->indexSize == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32) : VK_INDEX_TYPE_NONE_KHR;
         a->maxVertex = indexed ? m->copies[0].vertexCount - 1 : count - 1;
         a->primitiveCount = count / 3;
+        a->options = o;
         a->mesh = mesh;
 
         VkAccelerationStructureGeometryKHR g{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
@@ -5499,6 +5518,8 @@ namespace yr {
             VkImageView depthAttachmentView{};        // D24S8 첨부용 두 면 뷰(텍스처의 뷰는 깊이만)
             VkRenderPass pass{};
             VkFramebuffer framebuffer{};
+            VkRenderPass restartPass{};               // 되살린 사슬(spec-62)의 첫 실행용: LOAD 를 지우기로 바꾼 pass(LOAD 첨부가 없으면 비어 있음)
+            bool restart = false;
             // 엮지 않는 판(ctx->chainUnmerged)이면 pass·framebuffer 대신 서브패스마다 패스·프레임버퍼와 그 지우기 값(설명의 att 순서)
             VkRenderPass subPasses[MAX_SUB]{};
             VkFramebuffer subFramebuffers[MAX_SUB]{};
@@ -5841,7 +5862,11 @@ namespace yr {
             YR_GFX_TICK_ONLY(nullptr);
             auto s = static_cast<SetObject*>(o);
             if(!s || !isCurrent(s) || !s->table) {
-                YR_DEBUG_ALERT(what, ": empty or stale TextureTable handle");
+                if(s && !isCurrent(s)) {
+                    detail::logStaleHandle(s, "TextureTable");
+                    detail::setGfxResult(GfxResult::DEVICE_LOST);
+                }
+                else YR_DEBUG_ALERT(what, ": empty TextureTable handle");
                 return nullptr;
             }
             waitRecording();
@@ -6093,125 +6118,6 @@ namespace yr {
     void ShaderResourceSet::disposeValue() {
         YR_CAPTURE(detail::GpuCaptureCommand(detail::gpuCaptureOutside(), GpuCaptureOp::RELEASE).resourceArg("resource", *this).sent();)
         disposeObject(static_cast<VulkanObject*>(get()));
-    }
-
-    // ---- 되살리기 (spec-62 3단계) ----
-
-    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !isCurrent(static_cast<const VulkanObject*>(o)); }
-
-    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
-        auto l = static_cast<VulkanObject*>(lostObject), f = static_cast<VulkanObject*>(freshObject);
-        if(!l || !f || !ctx || !ctx->device || isCurrent(l) || !isCurrent(f) || l->destroy != f->destroy || f->refs != 1) return false;
-        if(l->destroy == destroyBuffer) {
-            auto a = static_cast<BufferObject*>(l), b = static_cast<BufferObject*>(f);
-            *a = std::move(*b);
-            *b = BufferObject{};
-        }
-        else if(l->destroy == destroySampler) {
-            auto a = static_cast<SamplerObject*>(l), b = static_cast<SamplerObject*>(f);
-            *a = std::move(*b);
-            *b = SamplerObject{};
-        }
-        else if(l->destroy == destroyTexture) {
-            auto a = static_cast<TextureObject*>(l), b = static_cast<TextureObject*>(f);
-            // 패스 타깃은 패스와 함께, 데이터 텍스처는 세트가 읽는 꼴이 같아야 합니다(큐브는 배열이 아닌 층 6).
-            if(a->target || b->target || a->arrayType != b->arrayType || a->volume != b->volume || a->storage != b->storage
-                || (!a->arrayType && a->layers != b->layers) || formatBaseType(a->engineFormat) != formatBaseType(b->engineFormat)) return false;
-            *a = std::move(*b);
-            *b = TextureObject{};
-        }
-        else if(l->destroy == destroyShaderModule) {
-            auto a = static_cast<ShaderModuleObject*>(l), b = static_cast<ShaderModuleObject*>(f);
-            *a = std::move(*b);
-            *b = ShaderModuleObject{};
-        }
-        else if(l->destroy == destroyPipeline) {
-            auto a = static_cast<PipelineObject*>(l), b = static_cast<PipelineObject*>(f);
-            *a = std::move(*b);
-            *b = PipelineObject{};
-        }
-        else return false;
-        for(VulkanObject*& o : ctx->upload.stamps) if(o == f) o = l;   // 묶음 안에서 만든 것: 제출 번호를 받을 객체도 바꿈
-        l->uploadSerial = f->uploadSerial;
-        l->graphicsUse = f->graphicsUse;
-        f->uploadSerial = f->graphicsUse = 0;
-        ctx->live.revive(l, lost, ctx->generation);
-        return true;
-    }
-
-    void detail::reviveGraphicsObjects() {
-        if(!ctx || !ctx->device || !lost.head) return;
-        const UploadBatch batch;   // 올리기를 한 번에 제출
-        Array<VulkanObject*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
-        // 1. CPU 사본이 있는 버퍼. 옛 디바이스의 번호가 남지 않게 사본 칸을 새로 씁니다.
-        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
-            if(o->destroy == destroyBuffer && !static_cast<BufferObject*>(o)->shadow.empty()) todo.pushBack(o);
-        }
-        for(VulkanObject* o : todo) {
-            auto b = static_cast<BufferObject*>(o);
-            BufferCopy c{};
-            c.vertexCount = b->copies[b->current].vertexCount;
-            c.indexCount = b->copies[b->current].indexCount;
-            o->uploadSerial = o->graphicsUse = 0;
-            VkResult r = createVkBuffer(b->size, b->usage, !b->fixed, &c.buffer, &c.alloc, &c.mapped);
-            if(r == VK_SUCCESS && b->fixed) {
-                const UploadRegion region{ b->shadow.data(), 0, b->size };
-                r = recordUpload(b, c.buffer, &region, 1);
-                if(r != VK_SUCCESS) vmaDestroyBuffer(ctx->vma, c.buffer, c.alloc);
-            }
-            if(r != VK_SUCCESS) {
-                failVk(r);
-                continue;
-            }
-            if(!b->fixed) writeCopy(c, 0, b->shadow.data(), b->size);
-            for(BufferCopy& old : b->copies) old = BufferCopy{};
-            b->copies[0] = c;
-            b->copyCount = 1;
-            b->current = 0;
-            ctx->live.revive(o, lost, ctx->generation);
-        }
-        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
-        todo.clear();
-        for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->destroy == destroySampler) todo.pushBack(o);
-        Array<VulkanObject*> table;
-        table.swap(ctx->samplers);
-        for(VulkanObject* o : todo) {
-            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
-            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
-        }   // fresh 는 놓이며 표에서 스스로 빠짐
-        table.swap(ctx->samplers);
-        // 3. 재료가 있는 것.
-        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
-            todo.clear();
-            for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
-            for(VulkanObject* o : todo) o->recipe->remake(o);
-        }
-    }
-
-    void detail::reviveResourceSets() {
-        if(!ctx || !ctx->device) return;
-        for(VulkanObject* o = lost.head; o;) {
-            VulkanObject* next = o->liveNext;
-            if(o->destroy == destroySet) {
-                auto s = static_cast<SetObject*>(o);
-                // 쓰는 저장 자리·입력 첨부·가속 구조·자원 표는 아직 다루지 않음(4단계)
-                bool ok = !s->table && !s->writesStorage && s->storageTextures.empty() && s->inputAttachments.empty() && s->accels.empty();
-                for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
-                    for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
-                }
-                for(const Array<StorageBuffer>* list : { &s->storageBuffers, &s->dynamicStorageBuffers }) {
-                    for(const StorageBuffer& h : *list) ok = ok && !isLostObject(h.get());
-                }
-                for(const Texture& h : s->textures) ok = ok && !isLostObject(h.get());
-                for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
-                // 변형은 처음 묶을 때 만듦(SetObject::current)
-                if(ok && ctx->layouts.acquireSet(ctx->device, s->desc, s->stages, &s->layout) == VK_SUCCESS) {
-                    s->graphicsUse = 0;
-                    ctx->live.revive(s, lost, ctx->generation);
-                }
-            }
-            o = next;
-        }
     }
 
     // ---- 자원 표(spec-34 IBc) ------------------------------------------------------------------
@@ -6521,6 +6427,11 @@ namespace yr {
 #endif
         };
 
+        /// 되살리는 중인 패스·사슬(spec-62, reviveResourceSets). 있으면 createRenderPass·createRenderPassChain 이 타깃 이미지를 새로 만들지 않고
+        /// 그것의 텍스처(이미 제자리에서 살아났음)를 씁니다. tick 스레드 전용.
+        const RenderPassObject* revivingPass = nullptr;
+        const ChainObject* revivingChain = nullptr;
+
         void destroyRenderPassObject(VulkanObject* o, VmaAllocator vma) {
             auto p = static_cast<RenderPassObject*>(o);
             if(vma) {
@@ -6769,6 +6680,12 @@ namespace yr {
             }
             borrowed[t] = *image;
         }
+        const RenderPassObject* const revived = revivingPass;
+        for(uint32_t t = 0; revived && t <= DEPTH_T; ++t) {   // 되살리는 패스: 그리는 면은 모두 있던 것(공유한 원본이 이미 놓였어도 됨)
+            const bool isDepth = t == DEPTH_T;
+            if((isDepth ? !hasDepth : t >= colorCount) || texTarget[t]) continue;
+            borrowed[t] = isDepth ? revived->depthAttachment() : msaa ? revived->msaaColors[t] : revived->colors[t];
+        }
 
         // ---- MSAA 의 LOAD·resolve 모드(spec-04q G9b) ----
         //   LOAD 는 본체가 남아 있을 때만: 자기 본체는 keepSamples, 빌린 본체는 위에서 본 원본의 keepSamples.
@@ -6844,6 +6761,10 @@ namespace yr {
                     p->textureTarget[t] = true;
                     continue;
                 }
+                if(revived) {   // MSAA 결과
+                    slot = isDepth ? revived->depth : revived->colors[t];
+                    continue;
+                }
                 const TextureFormat format = isDepth ? dt.format : o.color[t].format;
                 const bool sampled = !body && (isDepth ? dt.sampledAfter : o.color[t].sampledAfter);
                 const bool stencilRead = !body && isDepth && dt.stencilSampledAfter;   // 스텐실 보기(spec-38 GB④)가 읽음
@@ -6892,6 +6813,8 @@ namespace yr {
                     r = vmaCreateImage(ctx->vma, &ii, &ai, &tex->image, &tex->alloc, nullptr);
                 }
                 tex->usage = ii.usage & ~captureUsage;
+                tex->imageUsage = ii.usage;
+                tex->samples = ii.samples;
                 // 텍스처의 뷰: 색은 그대로, 깊이는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부용 두 면 뷰는 아래에서 따로.
                 VkImageViewCreateInfo vi{};
                 vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -6944,7 +6867,8 @@ namespace yr {
 
         // 스텐실 보기(spec-38 GB④): 텍스처 타깃이면 그 텍스처의 것(층·밉 통째), 아니면 깊이 이미지(빌린 것 포함)의 것
         if(r == VK_SUCCESS && dt.stencilSampledAfter) {
-            if(texTarget[DEPTH_T]) p->stencil = dt.texture.stencil();
+            if(revived) p->stencil = revived->stencil;
+            else if(texTarget[DEPTH_T]) p->stencil = dt.texture.stencil();
             else if(TextureObject* sv = createStencilView(p->depth)) p->stencil = Texture(sv);
             if(!p->stencil) r = VK_ERROR_OUT_OF_HOST_MEMORY;
         }
@@ -7138,8 +7062,9 @@ namespace yr {
         }
         // ---- sampledAfter 타깃(자기 이미지·결과)은 처음부터 셰이더 읽기 레이아웃으로(내용은 정해지지 않음). 노드가 아직 돌지 않았거나 선행
         //      연결이 빠져도 읽는 쪽의 레이아웃이 맞습니다. 빌린 이미지는 원본이 이미 했습니다. 업로드 명령 버퍼(묶음 안이면 묶음 끝)로 그래픽스
-        //      큐에서 넘깁니다 — TQ 가 있으면 그 짝 획득 제출에 싣습니다(아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음) ----
-        if(r == VK_SUCCESS) {
+        //      큐에서 넘깁니다 — TQ 가 있으면 그 짝 획득 제출에 싣습니다(아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음).
+        //      되살린 텍스처는 reviveGraphicsObjects 가 이미 넘겼습니다 ----
+        if(r == VK_SUCCESS && !revived) {
             VkImageMemoryBarrier inits[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             TextureObject* targets[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             uint32_t count = 0;
@@ -7168,7 +7093,7 @@ namespace yr {
                 r = finishCreationUpload();
             }
         }
-        if(r == VK_SUCCESS) {
+        if(r == VK_SUCCESS && !revived) {   // 되살린 텍스처는 표시가 그대로 남아 있음
             for(const Texture& b : borrowed) if(b) static_cast<TextureObject*>(const_cast<Texture&>(b).get())->shared = true;
         }
         if(r != VK_SUCCESS) {
@@ -9176,6 +9101,26 @@ namespace yr {
             const VkViewport vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
             vkCmdSetViewport(cmd, 0, 1, &vp);
             vkCmdSetScissor(cmd, 0, 1, &rbi.renderArea);
+            // 디바이스를 되살린 뒤(spec-62) 아직 그리지 않은 타깃을 이어 그리면(LOAD) 내용이 없으므로 지움 값으로 시작
+            VkClearAttachment restarts[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            uint32_t restartCount = 0;
+            for(uint32_t t = 0; t <= RenderPassObject::DEPTH_TARGET; ++t) {
+                const bool isDepth = t == RenderPassObject::DEPTH_TARGET;
+                if(isDepth ? !hasDepth : t >= rp->colorCount) continue;
+                auto ti = static_cast<TextureObject*>((isDepth ? rp->depthAttachment() : msaa ? rp->msaaColors[t] : rp->colors[t]).get());
+                if(ti->noContent.empty()) continue;
+                const size_t at = !rp->textureTarget[t] ? 0 : isDepth ? size_t(o.depth.layer) * ti->mipLevels + o.depth.mip
+                    : size_t(o.color[t].layer) * ti->mipLevels + o.color[t].mip;
+                if(!ti->noContent[at]) continue;
+                ti->noContent[at] = 0;
+                if((isDepth ? o.depth.load : o.color[t].load) != LoadOp::LOAD) continue;
+                restarts[restartCount++] = { isDepth ? rp->depthAspects : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), t,
+                    clears[isDepth ? rp->depthAttachmentIndex : t] };
+            }
+            if(restartCount) {
+                const VkClearRect all{ rbi.renderArea, 0, 1 };
+                vkCmdClearAttachments(cmd, restartCount, restarts, 1, &all);
+            }
 
             // 기록 콜백. 패스와 타깃(본체·결과)에 이 제출의 번호를 찍음
             rp->beginRecording(cmd, serial);
@@ -9333,6 +9278,7 @@ namespace yr {
             if(vma) {
                 vkDestroyFramebuffer(ctx->device, c->framebuffer, nullptr);
                 vkDestroyRenderPass(ctx->device, c->pass, nullptr);
+                vkDestroyRenderPass(ctx->device, c->restartPass, nullptr);
                 for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) {
                     vkDestroyFramebuffer(ctx->device, c->subFramebuffers[k], nullptr);
                     vkDestroyRenderPass(ctx->device, c->subPasses[k], nullptr);
@@ -9347,6 +9293,7 @@ namespace yr {
             auto c = static_cast<ChainObject*>(o);
             vkDestroyFramebuffer(ctx->device, c->framebuffer, nullptr);
             vkDestroyRenderPass(ctx->device, c->pass, nullptr);
+            vkDestroyRenderPass(ctx->device, c->restartPass, nullptr);
             for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) {
                 vkDestroyFramebuffer(ctx->device, c->subFramebuffers[k], nullptr);
                 vkDestroyRenderPass(ctx->device, c->subPasses[k], nullptr);
@@ -9357,6 +9304,8 @@ namespace yr {
             vkDestroyCommandPool(ctx->device, c->pool, nullptr);
             c->framebuffer = VK_NULL_HANDLE;
             c->pass = VK_NULL_HANDLE;
+            c->restartPass = VK_NULL_HANDLE;
+            c->restart = false;
             c->depthAttachmentView = VK_NULL_HANDLE;
             c->pool = VK_NULL_HANDLE;
             for(ChainObject::ChainSlot& sl : c->slots) sl = ChainObject::ChainSlot{};
@@ -9469,6 +9418,8 @@ namespace yr {
                 }
             }
             else {
+                if(restart) rbi.renderPass = restartPass;
+                restart = false;
                 vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
                 for(uint32_t k = 0; k < layout.subpassCount; ++k) {
                     if(k) vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
@@ -9654,6 +9605,7 @@ namespace yr {
         const ChainPassDescription desc(layout);
         VkImageView attachments[ChainPassDescription::MAX_ATT]{};
         VkResult r = VK_SUCCESS;
+        const ChainObject* const revived = revivingChain;   // 되살리는 사슬(spec-62): 첨부 텍스처는 이미 제자리에서 살아났음
         for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS && r == VK_SUCCESS; ++a) {
             const bool isDepth = a == TargetLayout::MAX_COLOR_TARGETS;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
@@ -9662,6 +9614,25 @@ namespace yr {
             const bool sampled = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);
             const LoadOp load = isDepth ? dt.load : o.color[a].load;
             const StoreOp store = samples > 1 ? StoreOp::DISCARD : isDepth ? dt.store : o.color[a].store;
+            if(revived) {
+                const Texture& tx = isDepth ? revived->depth : revived->colors[a];
+                auto old = static_cast<const TextureObject*>(tx.get());
+                VkImageView view = old->view;
+                if(isDepth && c->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
+                    VkImageViewCreateInfo vi{};
+                    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                    vi.image = old->image;
+                    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                    vi.format = old->format;
+                    vi.subresourceRange = { c->depthAspects, 0, 1, 0, 1 };
+                    r = vkCreateImageView(ctx->device, &vi, nullptr, &c->depthAttachmentView);
+                    view = c->depthAttachmentView;
+                }
+                attachments[isDepth ? desc.depthIndex : desc.attIndex[a]] = view;
+                (isDepth ? c->depth : c->colors[a]) = tx;
+                (isDepth ? c->depthLayout : c->colorLayout[a]) = old->layout;
+                continue;
+            }
             const bool input = ((inputs >> a) & 1u) != 0;   // 깊이(a = MAX_COLOR_TARGETS)는 CHAIN_INPUT_DEPTH_BIT 와 같은 자리
             auto t = makeUnique<TextureObject>();
             t->format = toVkFormat(format);
@@ -9705,6 +9676,8 @@ namespace yr {
             vi.format = t->format;
             vi.subresourceRange = { isDepth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
             if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            t->imageUsage = ii.usage;
+            t->samples = ii.samples;
             const uint32_t at = isDepth ? desc.depthIndex : desc.attIndex[a];
             attachments[at] = t->view;
             if(r == VK_SUCCESS && isDepth && c->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
@@ -9729,6 +9702,13 @@ namespace yr {
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS && r == VK_SUCCESS; ++a) {
             if(!((layout.resolveMask >> a) & 1u)) continue;
             const bool sampled = o.color[a].sampledAfter;
+            if(revived) {
+                auto old = static_cast<const TextureObject*>(revived->results[a].get());
+                if(desc.resolveIndex[a] != VK_ATTACHMENT_UNUSED) attachments[desc.resolveIndex[a]] = old->view;
+                c->results[a] = revived->results[a];
+                c->resultLayout[a] = old->layout;
+                continue;
+            }
             auto t = makeUnique<TextureObject>();
             t->format = toVkFormat(o.color[a].format);
             t->engineFormat = o.color[a].format;
@@ -9760,6 +9740,7 @@ namespace yr {
             vi.format = t->format;
             vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
             if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            t->imageUsage = ii.usage;
             if(desc.resolveIndex[a] != VK_ATTACHMENT_UNUSED) attachments[desc.resolveIndex[a]] = t->view;
             if(r == VK_SUCCESS && sampled) {
                 t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
@@ -9800,6 +9781,13 @@ namespace yr {
             VkRenderPassCreateInfo info = desc.info;
             info.pAttachments = att;
             r = vkCreateRenderPass(ctx->device, &info, nullptr, &c->pass);
+            for(uint32_t i = 0; revived && i < desc.attCount; ++i) {   // 되살린 사슬의 첫 실행: 이어 그릴 내용이 없으므로 지움 값으로
+                if(att[i].loadOp != VK_ATTACHMENT_LOAD_OP_LOAD) continue;
+                att[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                if(att[i].stencilLoadOp == VK_ATTACHMENT_LOAD_OP_LOAD) att[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                c->restart = true;
+            }
+            if(r == VK_SUCCESS && c->restart) r = vkCreateRenderPass(ctx->device, &info, nullptr, &c->restartPass);
         }
         if(r == VK_SUCCESS && !ctx->chainUnmerged) {
             VkFramebufferCreateInfo fi{};
@@ -9894,7 +9882,7 @@ namespace yr {
             for(uint32_t i = 0; r == VK_SUCCESS && i < SLOTS; ++i) c->slots[i].cmd = cmds[i];
         }
         // ---- sampledAfter 첨부는 처음부터 셰이더 읽기 레이아웃으로(createRenderPass 와 같음) ----
-        if(r == VK_SUCCESS) {
+        if(r == VK_SUCCESS && !revived) {
             VkImageMemoryBarrier inits[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             TextureObject* targets[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             uint32_t n = 0;
@@ -10606,6 +10594,27 @@ namespace yr {
             if(a->built) return;   // 모양이 바뀌지 않음(고정 메시)
         }
         else {
+            if(a->relink) {   // 되살린 뒤(spec-62): 주소를 다시 읽고, 다시 채워지지 않은 메시의 인스턴스는 빼 둠(주소 0 = 쉬는 인스턴스)
+                bool waiting = false, queued = false;
+                for(size_t i = 0; i < a->refs.size(); ++i) {
+                    auto b = static_cast<AccelObject*>(const_cast<detail::GfxObject*>(a->refs[i].get()));
+                    const bool live = isCurrent(b);
+                    const VkDeviceAddress address = live ? b->address : 0;
+                    waiting = waiting || !live;
+                    if(a->shadow[i].accelerationStructureReference != address) {
+                        a->shadow[i].accelerationStructureReference = address;
+                        a->dirty = true;
+                    }
+                    if(live && b->rebuild && !b->built) {
+                        b->built = true;
+                        b->builtBatch = ctx->rq.batch;
+                        d->builds.pushBack(b);
+                        queued = true;
+                    }
+                }
+                a->relink = waiting;
+                if(queued) memoryBarrier();
+            }
             // 가리키는 BLAS 를 이 TLAS 빌드 뒤에 고쳤으면(refit, spec-58 AN4) 인스턴스가 그대로여도 다시 빌드(경계가 BLAS 에서 옴)
             bool refitted = false;
             for(const AccelerationStructure& r : a->refs) {
@@ -10615,6 +10624,7 @@ namespace yr {
             if(a->built && !a->dirty && !refitted) return;
             for(const AccelerationStructure& r : a->refs) {
                 auto b = static_cast<const AccelObject*>(r.get());
+                if(!isCurrent(b)) continue;   // 위에서 빼 둔 인스턴스
                 if(!b->built) { YR_DEBUG_ALERT("ComputePass::build: a top level instance's bottom level is not built yet; skipped"); return; }
                 if(b->builtBatch == ctx->rq.batch) {   // 아직 내지 않은 묶음(이 노드의 앞쪽 build, 배리어 없음)
                     YR_DEBUG_ALERT("ComputePass::build: a bottom level built in the same batch; call memoryBarrier between them. skipped");
@@ -10854,7 +10864,11 @@ namespace yr {
         if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
         if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
         if(t->mipLevels > 1) {
-            mipChainOf(t, firstLayer, yr::min(layerCount, t->layers - firstLayer)).record(d->rec.cmd);
+            const uint32_t count = yr::min(layerCount, t->layers - firstLayer);
+            mipChainOf(t, firstLayer, count).record(d->rec.cmd);
+            for(uint32_t i = firstLayer; !t->noContent.empty() && i < firstLayer + count; ++i) {
+                for(uint32_t mip = 1; mip < t->mipLevels; ++mip) t->noContent[size_t(i) * t->mipLevels + mip] = 0;
+            }
         }
         d->rec.markUsed(t->graphicsUse);
         YR_CAPTURE(cap.sent();)
@@ -11553,6 +11567,356 @@ namespace yr {
     uint32_t PresentGraph::passRotationQuarters() const {
         auto p = data ? static_cast<const PresentData*>(static_cast<const NodeData*>(data)) : nullptr;
         return p && p->screen ? p->screen.rotationQuarters() : 0;
+    }
+
+    // =====================================================================
+    // 되살리기 (spec-62 3·4단계)
+    // =====================================================================
+    //
+    // 잃은 객체(lost 목록)의 GPU 쪽을 제자리에 다시 만듭니다. 다른 자원 없이 만들 수 있는 것은 reviveGraphicsObjects 가, 다른 자원을 든 것은
+    // 그 자원이 모두 살아난 뒤 reviveResourceSets 가 합니다. GPU 가 쓴 내용은 돌아오지 않습니다: 저장 버퍼·저장 텍스처는 0, 렌더 타깃은
+    // 처음 쓰는 패스가 이어 그리기(LOAD)여도 지움 값으로 시작합니다(TextureObject::noContent, ChainObject::restart).
+
+    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !isCurrent(static_cast<const VulkanObject*>(o)); }
+
+    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
+        auto l = static_cast<VulkanObject*>(lostObject), f = static_cast<VulkanObject*>(freshObject);
+        if(!l || !f || !ctx || !ctx->device || isCurrent(l) || !isCurrent(f) || l->destroy != f->destroy || f->refs != 1) return false;
+        if(l->destroy == destroyBuffer) {
+            auto a = static_cast<BufferObject*>(l), b = static_cast<BufferObject*>(f);
+            // 이미 만든 세트·쓰는 쪽이 기대하는 꼴(메시인가, 동적 자리, 갱신 가능, 쓰기, 간접 인자)
+            if((a->vertexStride != 0) != (b->vertexStride != 0) || a->dynamic != b->dynamic || (a->vertexStride == 0 && a->fixed != b->fixed) || (a->writable && !b->writable)
+                || (a->indirect && !b->indirect)) return false;
+            *a = std::move(*b);
+            *b = BufferObject{};
+        }
+        else if(l->destroy == destroySampler) {
+            auto a = static_cast<SamplerObject*>(l), b = static_cast<SamplerObject*>(f);
+            *a = std::move(*b);
+            *b = SamplerObject{};
+        }
+        else if(l->destroy == destroyTexture) {
+            auto a = static_cast<TextureObject*>(l), b = static_cast<TextureObject*>(f);
+            // 패스 타깃은 reviveGraphicsObjects 가 하고, 데이터 텍스처는 세트가 읽는 꼴이 같아야 합니다(큐브는 배열이 아닌 층 6).
+            if(a->target || b->target || a->arrayType != b->arrayType || a->volume != b->volume || a->storage != b->storage
+                || (!a->arrayType && a->layers != b->layers) || formatBaseType(a->engineFormat) != formatBaseType(b->engineFormat)) return false;
+            TextureObject* const stencilView = a->stencilView;   // 스텐실 보기는 a 를 가리킨 채 따로 되살아남
+            *a = std::move(*b);
+            a->stencilView = stencilView;
+            *b = TextureObject{};
+        }
+        else if(l->destroy == destroyShaderModule) {
+            auto a = static_cast<ShaderModuleObject*>(l), b = static_cast<ShaderModuleObject*>(f);
+            *a = std::move(*b);
+            *b = ShaderModuleObject{};
+        }
+        else if(l->destroy == destroyPipeline) {
+            auto a = static_cast<PipelineObject*>(l), b = static_cast<PipelineObject*>(f);
+            *a = std::move(*b);
+            *b = PipelineObject{};
+        }
+        else if(l->destroy == destroyComputePipeline) {
+            auto a = static_cast<ComputePipelineObject*>(l), b = static_cast<ComputePipelineObject*>(f);
+            *a = std::move(*b);
+            *b = ComputePipelineObject{};
+        }
+        else if(l->destroy == destroyRenderPassObject) {
+            auto a = static_cast<RenderPassObject*>(l), b = static_cast<RenderPassObject*>(f);
+            *a = std::move(*b);
+            *b = RenderPassObject{};
+        }
+        else if(l->destroy == destroyChainObject) {
+            auto a = static_cast<ChainObject*>(l), b = static_cast<ChainObject*>(f);
+            RenderPass passes[ChainObject::MAX_SUB];   // 앱이 쥔 서브패스 패스도 제자리에서
+            for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) passes[k] = std::move(a->passes[k]);
+            *a = std::move(*b);
+            *b = ChainObject{};
+            for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) {
+                if(!passes[k]) continue;
+                moveIntoLost(passes[k].get(), a->passes[k].get());
+                static_cast<RenderPassObject*>(passes[k].get())->chain = a;
+                a->passes[k] = std::move(passes[k]);
+            }
+        }
+        else if(l->destroy == destroyAccel) {
+            auto a = static_cast<AccelObject*>(l), b = static_cast<AccelObject*>(f);
+            // 빌드는 다시 해야 합니다. TLAS 의 인스턴스는 CPU 에 있으므로 남기고, 다음 ComputePass::build 가 BLAS 의 새 주소로 잇습니다.
+            const bool rebuild = a->built || a->rebuild;
+            Array<VkAccelerationStructureInstanceKHR> shadow = std::move(a->shadow);
+            CowArray<AccelerationStructure> refs;
+            refs.swap(a->refs);
+            *a = std::move(*b);
+            *b = AccelObject{};
+            if(a->kind == AccelerationStructureKind::BOTTOM_LEVEL) a->rebuild = rebuild;
+            else {
+                a->shadow = std::move(shadow);
+                a->refs.swap(refs);
+                a->relink = !a->refs.empty();
+            }
+        }
+        else return false;
+        for(VulkanObject*& o : ctx->upload.stamps) if(o == f) o = l;   // 묶음 안에서 만든 것: 제출 번호를 받을 객체도 바꿈
+        l->uploadSerial = f->uploadSerial;
+        l->graphicsUse = f->graphicsUse;
+        f->uploadSerial = f->graphicsUse = 0;
+        ctx->live.revive(l, lost, ctx->generation);
+        return true;
+    }
+
+    void detail::reviveGraphicsObjects() {
+        if(!ctx || !ctx->device || !lost.head) return;
+        const UploadBatch batch;   // 올리기를 한 번에 제출
+        Array<VulkanObject*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
+        // 1. CPU 사본이 있는 버퍼와 0 으로 시작한 고정 버퍼. 옛 디바이스의 번호가 남지 않게 사본 칸을 새로 씁니다.
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy != destroyBuffer) continue;
+            auto b = static_cast<BufferObject*>(o);
+            if(!b->shadow.empty() || b->zeroed) todo.pushBack(o);
+        }
+        for(VulkanObject* o : todo) {
+            auto b = static_cast<BufferObject*>(o);
+            BufferCopy c{};
+            c.vertexCount = b->copies[b->current].vertexCount;
+            c.indexCount = b->copies[b->current].indexCount;
+            o->uploadSerial = o->graphicsUse = 0;
+            VkResult r = createVkBuffer(b->size, b->usage, !b->fixed, &c.buffer, &c.alloc, &c.mapped);
+            if(r == VK_SUCCESS && b->fixed) {
+                Array<uint8_t> zeros;
+                if(b->zeroed) zeros.assign(static_cast<size_t>(b->size), 0);
+                const UploadRegion region{ b->zeroed ? zeros.data() : b->shadow.data(), 0, b->size };
+                r = recordUpload(b, c.buffer, &region, 1);
+                if(r != VK_SUCCESS) vmaDestroyBuffer(ctx->vma, c.buffer, c.alloc);
+            }
+            if(r != VK_SUCCESS) {
+                failVk(r);
+                continue;
+            }
+            if(!b->fixed) writeCopy(c, 0, b->shadow.data(), b->size);
+            for(BufferCopy& old : b->copies) old = BufferCopy{};
+            b->copies[0] = c;
+            b->copyCount = 1;
+            b->current = 0;
+            ctx->live.revive(o, lost, ctx->generation);
+        }
+        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->destroy == destroySampler) todo.pushBack(o);
+        Array<VulkanObject*> table;
+        table.swap(ctx->samplers);
+        for(VulkanObject* o : todo) {
+            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
+            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
+        }   // fresh 는 놓이며 표에서 스스로 빠짐
+        table.swap(ctx->samplers);
+        // 3. 패스·사슬이 만든 타깃 텍스처. 텍스처마다 하나씩이라, 여러 패스가 함께 쓰는(shareFrom) 것도 앱이 따로 쥔 것도 한 번에 됩니다.
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy == destroyTexture && static_cast<TextureObject*>(o)->imageUsage) todo.pushBack(o);
+        }
+        for(VulkanObject* o : todo) {
+            auto t = static_cast<TextureObject*>(o);
+            const bool isDepth = isDepthFormat(t->engineFormat);
+            VkImageCreateInfo ii{};
+            ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            ii.imageType = VK_IMAGE_TYPE_2D;
+            ii.format = t->format;
+            ii.extent = { t->width, t->height, 1 };
+            ii.mipLevels = 1;
+            ii.arrayLayers = 1;
+            ii.samples = t->samples;
+            ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ii.usage = t->imageUsage;
+            ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VmaAllocationCreateInfo ai{};
+            ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            VkResult r = VK_ERROR_FEATURE_NOT_PRESENT;
+            if(ii.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) {   // 지연 할당이던 것(createRenderPass 와 같음)
+                ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                if(r != VK_SUCCESS) ii.usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+            }
+            if(r != VK_SUCCESS) {
+                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+            }
+            if(r == VK_SUCCESS) {
+                VkImageViewCreateInfo vi{};
+                vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                vi.image = t->image;
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                vi.format = t->format;
+                vi.subresourceRange = { isDepth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
+                r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            }
+            // 셰이더가 읽는 단일 표본 타깃은 처음부터 셰이더 읽기 레이아웃으로(createRenderPass 의 sampledAfter 와 같음)
+            const bool sampled = t->samples == VK_SAMPLE_COUNT_1_BIT && (t->imageUsage & VK_IMAGE_USAGE_SAMPLED_BIT);
+            if(r == VK_SUCCESS && sampled) r = openUploadCmd();
+            if(r != VK_SUCCESS) {
+                releaseTextureGpu(t, ctx->vma);
+                failVk(r);
+                continue;
+            }
+            t->imageUsage = ii.usage;
+            t->uploadSerial = t->graphicsUse = 0;
+            t->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            if(sampled) {
+                VkImageMemoryBarrier init = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                if(isDepth) init.subresourceRange.aspectMask = hasStencil(t->engineFormat) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+                UploadRecorder& u = ctx->upload;
+                if(ctx->hasTransferQueue) u.acquireImages.pushBack(init);
+                else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, 1, &init);
+                t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                t->uploadSerial = UNSUBMITTED;
+                u.stamps.pushBack(t);
+            }
+            t->noContent.assign(1, 1);
+            ctx->live.revive(t, lost, ctx->generation);
+        }
+        // 4. 재료가 있는 것.
+        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
+            todo.clear();
+            for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
+            for(VulkanObject* o : todo) {
+                if(!o->recipe->remake(o) || o->destroy != destroyTexture) continue;
+                auto t = static_cast<TextureObject*>(o);
+                if(t->renderTarget) t->noContent.assign(size_t(t->layers) * t->mipLevels, 1);
+            }
+        }
+    }
+
+    void detail::reviveResourceSets() {
+        if(!ctx || !ctx->device || !lost.head) return;
+        const UploadBatch batch;
+        Array<VulkanObject*> todo;
+        // 1. 스텐실 보기(뷰 하나) — 원래 텍스처가 살아난 뒤
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy == destroyStencilView && !isLostObject(static_cast<TextureObject*>(o)->owner.get())) todo.pushBack(o);
+        }
+        for(VulkanObject* o : todo) {
+            auto t = static_cast<TextureObject*>(o);
+            auto owner = static_cast<const TextureObject*>(t->owner.get());
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = owner->image;
+            vi.viewType = t->arrayType ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = owner->format;
+            vi.subresourceRange = { VK_IMAGE_ASPECT_STENCIL_BIT, 0, owner->mipLevels, 0, owner->layers };
+            const VkResult r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            if(r != VK_SUCCESS) {
+                failVk(r);
+                continue;
+            }
+            t->image = owner->image;
+            t->mipLevels = owner->mipLevels;
+            t->layers = owner->layers;
+            t->uploadSerial = owner->uploadSerial;
+            t->graphicsUse = 0;
+            if(t->uploadSerial == UNSUBMITTED) ctx->upload.stamps.pushBack(t);
+            ctx->live.revive(t, lost, ctx->generation);
+        }
+        // 2. 렌더 패스(텍스처 타깃은 주인이 다시 채울 수 있음)·사슬. 화면 패스는 화면 노드가 스스로, 사슬의 서브패스는 사슬과 함께.
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy == destroyRenderPassObject) {
+                auto p = static_cast<RenderPassObject*>(o);
+                bool ok = !p->screen && !p->chain && !isLostObject(p->depth.get()) && !isLostObject(p->msaaDepth.get());
+                for(uint32_t i = 0; i < p->colorCount; ++i) ok = ok && !isLostObject(p->colors[i].get()) && !isLostObject(p->msaaColors[i].get());
+                if(ok) todo.pushBack(o);
+            }
+            else if(o->destroy == destroyChainObject) {
+                auto c = static_cast<ChainObject*>(o);
+                bool ok = !isLostObject(c->depth.get());
+                for(uint32_t i = 0; i < ChainObject::MAX_COLOR; ++i) ok = ok && !isLostObject(c->colors[i].get()) && !isLostObject(c->results[i].get());
+                if(ok) todo.pushBack(o);
+            }
+        }
+        for(VulkanObject* o : todo) {
+            if(o->destroy == destroyChainObject) {
+                revivingChain = static_cast<ChainObject*>(o);
+                const RenderPassChain fresh = Graphics::createRenderPassChain(revivingChain->options);
+                revivingChain = nullptr;
+                if(fresh) moveIntoLost(o, fresh.get());
+                continue;
+            }
+            revivingPass = static_cast<RenderPassObject*>(o);
+            const RenderPass fresh = Graphics::createRenderPass(revivingPass->options);
+            revivingPass = nullptr;
+            if(fresh) moveIntoLost(o, fresh.get());
+        }
+        // 3. 복사 받는 쪽(내용 없음). 원본과 무관하게 크기·포맷만으로.
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) if(o->destroy == destroyCopyTarget) todo.pushBack(o);
+        for(VulkanObject* o : todo) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            TextureObject* made = nullptr;
+            const VkResult r = c->allocate(&made);
+            if(r != VK_SUCCESS) {
+                failVk(r);
+                continue;
+            }
+            const bool ok = !made || moveIntoLost(c->texture.get(), made);
+            if(made) disposeObject(made);   // 옮겼으면 빈 껍데기
+            if(!ok) continue;
+            c->uploadSerial = c->graphicsUse = 0;
+            ctx->live.revive(c, lost, ctx->generation);
+        }
+        // 4. 가속 구조. BLAS 는 메시가 다시 채워진 뒤, TLAS 는 바로(잇는 것은 다음 빌드 — ComputePass::build).
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy == destroyAccel && !isLostObject(static_cast<AccelObject*>(o)->mesh.get())) todo.pushBack(o);
+        }
+        for(VulkanObject* o : todo) {
+            auto a = static_cast<AccelObject*>(o);
+            const AccelerationStructure fresh = a->kind == AccelerationStructureKind::BOTTOM_LEVEL ? Graphics::createBottomLevel(a->mesh, a->options)
+                : Graphics::createTopLevel(a->capacity, TopLevelCreationOptions{ a->fastTrace });
+            if(fresh) moveIntoLost(o, fresh.get());
+        }
+        // 5. 자원 표와 세트.
+        todo.clear();
+        for(VulkanObject* o = lost.head; o; o = o->liveNext) {
+            if(o->destroy != destroySet) continue;
+            auto s = static_cast<SetObject*>(o);
+            bool ok = true;
+            for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
+                for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Array<StorageBuffer>* list : { &s->storageBuffers, &s->dynamicStorageBuffers }) {
+                for(const StorageBuffer& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Array<Texture>* list : { &s->textures, &s->storageTextures, &s->inputAttachments }) {
+                for(const Texture& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
+            for(const AccelerationStructure& h : s->accels) ok = ok && !isLostObject(h.get());
+            if(ok) todo.pushBack(o);
+        }
+        for(VulkanObject* o : todo) {
+            auto s = static_cast<SetObject*>(o);
+            if(s->table) {   // 빈 표를 새로 만들어 풀·사본만 가져오고 칸을 모두 다시 씀
+                TextureTableCreationOptions to;
+                to.slotCount = static_cast<uint32_t>(s->textures.size());
+                const TextureTable fresh = Graphics::createTextureTable(to);
+                if(!fresh) continue;
+                TableState& t = *s->table;
+                auto f = static_cast<SetObject*>(const_cast<GfxObject*>(fresh.get()));
+                s->layout = f->layout;
+                t.pool = f->table->pool;
+                f->table->pool = VK_NULL_HANDLE;
+                t.copies[0] = f->table->copies[0];
+                t.copies[0].version = 0;
+                t.copyCount = 1;
+                t.current = 0;
+                t.slots.reclaim(UINT64_MAX);   // 옛 디바이스의 번호로 기다리던 비운 칸
+                writeTableCopy(s, t.copies[0]);
+            }
+            // 변형은 처음 묶을 때 만듦(SetObject::current)
+            else if(ctx->layouts.acquireSet(ctx->device, s->desc, s->stages, &s->layout) != VK_SUCCESS) continue;
+            s->graphicsUse = 0;
+            ctx->live.revive(s, lost, ctx->generation);
+        }
     }
 
     // =====================================================================

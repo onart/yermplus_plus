@@ -690,17 +690,17 @@ node DEVICE_LISTENER
   what  디바이스 잃음·되살림 알림(DeviceListener, 우선순위 순)과 그래픽스 생성 호출 수. 백엔드에 기대지 않아 애셋 관리자가 그래픽스 없이도 링크됨(spec-62)
   needs ALGORITHM CONTAINERS
   file  src/core/yr_device_lost.h src/core/yr_device_lost.cpp
-  test  gpu/devicelost gpu/devicerecreate
+  test  gpu/devicelost gpu/devicerecreate gpu/devicerevive
   work  AR
 
 node DEVICE_LOST
-  what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기(옛 핸들을 제자리에 — 버퍼·샘플러·셰이더·파이프라인·세트는 엔진이, 텍스처·고정 메시는 주인이 recreate 로), 정책(DeviceLostPolicy), 낡은 핸들 거르기. vulkan·d3d12·gles3, 나머지 백엔드는 빈 구현
+  what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기(옛 핸들을 제자리에 — 엔진이 되살리고, 처음 내용이 있던 텍스처·고정 메시·고정 저장 버퍼만 주인이 recreate 로), 정책(DeviceLostPolicy), 낡은 핸들 거르기. vulkan·d3d12·gles3, 나머지 백엔드는 빈 구현
   needs GFX CONTEXT GPU_PROFILE DEVICE_LISTENER
   file  src/gfx/yr_gfx_node_data.h src/gfx/yr_gfx_recipe.h
   sym   src/core/yr_gfx.h DeviceLostPolicy reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost keepsForRestore isLostObject reviveGraphicsObjects reviveResourceSets moveIntoLost refillLost
-  sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle detail::keepsForRestore detail::refillLost Texture::recreate Mesh::recreate
+  sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle detail::keepsForRestore detail::refillLost Texture::recreate Mesh::recreate StorageBuffer::recreate
   sym   src/gfx/*/yr_gfx_*.cpp detail::*GraphicsDevice detail::simulateDeviceLost detail::isLostObject detail::revive* detail::moveIntoLost
-  test  gpu/devicelost gpu/devicerecreate
+  test  gpu/devicelost gpu/devicerecreate gpu/devicerevive
   work  AR
 
 node LIMITS

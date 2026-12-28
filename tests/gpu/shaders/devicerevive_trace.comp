@@ -1,0 +1,21 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+#pragma yr_backends(vulkan, d3d12)
+// devicerevive 블록(spec-62 4단계): x = 4 i, z = 5 에서 −z 로 쏜 광선 넷이 맞힌 인스턴스의 customIndex(빗나가면 0).
+layout(local_size_x = 4) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Hits { uint v[]; } hits;
+layout(set = 0, binding = 1) uniform accelerationStructureEXT yr_tlas;
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsOpaqueEXT, 0xFF, vec3(4.0 * float(i), 0.0, 5.0), 0.0, vec3(0.0, 0.0, -1.0), 10.0);
+    while (rayQueryProceedEXT(q)) {}
+    uint hit = 0u;
+    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        hit = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true));
+    }
+    hits.v[i] = hit;
+}

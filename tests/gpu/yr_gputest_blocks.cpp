@@ -123,6 +123,7 @@ namespace yr {
     GpuTestBlock* createGpuCaptureDataBlock();
     GpuTestBlock* createDeviceLostBlock();
     GpuTestBlock* createDeviceRecreateBlock();
+    GpuTestBlock* createDeviceReviveBlock();
 #if defined(YR_LIGHT3D_ADVANCED)
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
@@ -295,6 +296,7 @@ namespace yr {
         { "readbackorder", "readback order: a parallel compute node stamps the frame number into a storage buffer, the serial capture pass reads it back inside its record callback (Graphics::readback) - every read must hold that frame's stamp (every frame the node runs, at least 2); parallel recording with YR_GFX_RECORD_THREADS (Vulkan/D3D12), others run serially; GLES/WebGL2 check the UNSUPPORTED path", createReadbackOrderBlock },
         { "devicelost", "device loss (spec-62, debug builds): after a simulated loss the engine notifies DeviceListener in priority order, ends the pending readback with DEVICE_LOST and reclaims the device; after the restore new handles draw, stale pipelines and sets are skipped with one log line each, and the screen is ready again", createDeviceLostBlock },
         { "devicerecreate", "device recreate (spec-62, debug builds): DeviceLostPolicy::RECREATE rebuilds the device in the same tick, AssetManager RELOAD refills the texture asset behind the same handle before the app is notified, and the redrawn image matches the one from before the loss; three quick losses in a row stop the recreation", createDeviceRecreateBlock },
+        { "devicerevive", "device recreate (spec-62, debug builds): render passes, a pass chain, compute pipelines, GPU-written buffers and textures, copy targets, a stencil view, a texture table and acceleration structures come back in place; the app only refills a storage buffer and a mesh. GPU-written contents restart from zero or the clear color", createDeviceReviveBlock },
         { nullptr, nullptr, nullptr },
     };
 #endif

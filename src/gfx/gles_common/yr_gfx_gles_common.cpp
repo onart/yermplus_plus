@@ -611,6 +611,7 @@ namespace yr {
             BufferObject& operator=(BufferObject&&) = default;
             bool takeBody(GLObject* o) override {
                 auto f = static_cast<BufferObject*>(o);
+                if((vertexStride != 0) != (f->vertexStride != 0) || dynamic != f->dynamic || (vertexStride == 0 && fixed != f->fixed)) return false;
                 *this = std::move(*f);
                 *f = BufferObject{};
                 return true;
@@ -971,6 +972,8 @@ namespace yr {
             bool updatable = false;      // TextureCreationOptions::updatable(spec-38 GB③) — Texture::updateRegion 을 받음
             uint32_t depth = 1;          // TEXTURE_3D 의 z 칸 수(그 밖 1) — 갱신 범위 검사
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
+            /// 되살린 렌더 타깃: 아직 아무것도 그리지 않은 하위 자원(층 × 밉 수 + 밉)이 1. 처음 쓰는 패스가 LOAD 면 지움 값으로 시작합니다.
+            Array<uint8_t> noContent;
 
             TextureObject& operator=(TextureObject&&) = default;
             /// 세트가 읽는 꼴이 같아야 합니다.
@@ -987,6 +990,47 @@ namespace yr {
                 if(renderbuffer) glDeleteRenderbuffers(1, &renderbuffer);
                 texture = renderbuffer = 0;
             }
+        };
+
+        /// 패스·사슬이 만든 타깃(spec-62): 크기·포맷이 객체에 남아 있어 GL 쪽만 제자리에 다시 만듭니다. 그린 내용은 돌아오지 않습니다
+        /// (TextureObject::noContent). FBO 는 패스가 다시 짓습니다.
+        class TargetRecipe final : public detail::GfxRecipe {
+        public:
+            /// samples 0 이면 텍스처, 아니면 다중 표본 렌더버퍼(본체).
+            explicit TargetRecipe(uint32_t samples) : GfxRecipe(0), samples(samples) {}
+            bool remake(detail::GfxObject* o) const override {
+                auto t = static_cast<TextureObject*>(static_cast<GLObject*>(o));
+                const GLenum internal = toGLFormat(t->engineFormat).internal;
+                while(glGetError() != GL_NO_ERROR) {}
+                if(samples) {
+                    glGenRenderbuffers(1, &t->renderbuffer);
+                    glBindRenderbuffer(GL_RENDERBUFFER, t->renderbuffer);
+                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, GLsizei(samples), internal, GLsizei(t->width), GLsizei(t->height));
+                    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+                }
+                else {   // 유닛 0 에 묶어 만들고 그 유닛의 기억을 지움(createTexture 와 같음)
+                    if(ctx->activeUnit != 0) {
+                        glActiveTexture(GL_TEXTURE0);
+                        ctx->activeUnit = 0;
+                    }
+                    glGenTextures(1, &t->texture);
+                    glBindTexture(GL_TEXTURE_2D, t->texture);
+                    ctx->bound.textures[0] = 0;
+                    glTexStorage2D(GL_TEXTURE_2D, 1, internal, GLsizei(t->width), GLsizei(t->height));
+                    glBindTexture(GL_TEXTURE_2D, 0);
+                }
+                const GLenum err = glGetError();
+                if(err != GL_NO_ERROR) {
+                    t->releaseGpu();
+                    detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+                    return false;
+                }
+                t->noContent.assign(1, 1);
+                ctx->live.revive(t, lost, ctx->generation);
+                return true;
+            }
+        private:
+            const uint32_t samples;
         };
     }
 
@@ -1254,7 +1298,10 @@ namespace yr {
             detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
             return {};
         }
-        if(detail::keepsForRestore() && detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
+        if(detail::keepsForRestore()) {
+            if(!o.data) t->recipe = makeUnique<detail::BlankTextureRecipe>(o);
+            else if(detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
+        }
         t->generation = ctx->generation;
         ctx->live.link(t.get());
         detail::setGfxResult(GfxResult::OK);
@@ -1300,7 +1347,7 @@ namespace yr {
     // createTexture 와 같음) 빈틈 없는 사본을 올립니다. 유닛 0 에 묶어 고치고 그 유닛의 기억을 지웁니다(createTexture 와 같음).
     bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_REGION); cap.resourceArg("resource", *this).uintArg("layer", layer).uintArg("mip", mip).uintArg("x", x).uintArg("y", y).uintArg("width", width).uintArg("height", height);)
-        auto t = static_cast<const TextureObject*>(get());
+        auto t = static_cast<TextureObject*>(get());
         if(!t || !t->isCurrent()) {
             if(t) {
                 detail::logStaleHandle(t, "Texture");
@@ -1316,6 +1363,7 @@ namespace yr {
                 layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
             return false;
         }
+        if(!t->noContent.empty() && !volume) t->noContent[size_t(layer) * t->mipLevels + mip] = 0;
         const uint8_t* src = static_cast<const uint8_t*>(data);
         const bool bgra = t->engineFormat == TextureFormat::BGRA8_UNORM || t->engineFormat == TextureFormat::BGRA8_SRGB;
         Array<uint8_t> packed;
@@ -2153,6 +2201,8 @@ namespace yr {
             void runSubpass(uint32_t k, PassRecorder* r);
             /// 남은 서브패스를 빈 채로 돌려 닫습니다. 열려 있지 않으면 아무것도 안 함.
             void close();
+            ChainObject& operator=(ChainObject&&) = default;
+            bool takeBody(GLObject* o) override;   // 사슬 절
             ~ChainObject() override { releaseGpu(); }
             void releaseGpu() override {   // 그 밖에 쥔 것은 각 리소스의 핸들(각자 놓임)
                 if(fbo) {
@@ -2303,85 +2353,6 @@ namespace yr {
         static_cast<GLObject*>(get())->dispose();
     }
 
-    // ---- 되살리기 (spec-62 3단계) ----
-
-    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !static_cast<const GLObject*>(o)->isCurrent(); }
-
-    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
-        auto l = static_cast<GLObject*>(lostObject), f = static_cast<GLObject*>(freshObject);
-        if(!l || !f || !ctx || l->isCurrent() || !f->isCurrent() || f->refs != 1 || !l->takeBody(f)) return false;
-        ctx->live.revive(l, lost, ctx->generation);
-        return true;
-    }
-
-    void detail::reviveGraphicsObjects() {
-        if(!ctx || !lost.head) return;
-        Array<GLObject*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
-        // 1. CPU 사본이 있는 버퍼.
-        for(GLObject* o = lost.head; o; o = o->liveNext) {
-            auto b = dynamic_cast<BufferObject*>(o);
-            if(b && !b->shadow.empty()) todo.pushBack(o);
-        }
-        for(GLObject* o : todo) {
-            auto b = static_cast<BufferObject*>(o);
-            const GLenum usage = b->fixed ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW;
-            const size_t indexBytes = size_t(b->indexSize) * b->indexCapacity, bytes = b->shadow.size() - indexBytes;
-            while(glGetError() != GL_NO_ERROR) {}
-            glGenBuffers(1, &b->buffer);
-            glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
-            glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(bytes), b->shadow.data(), usage);
-            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-            if(indexBytes) {   // 인덱스 버퍼는 인덱스 자리에만 묶을 수 있음(createMesh 주석)
-                glGenBuffers(1, &b->indexBuffer);
-                if(ctx->vao != 0) glBindVertexArray(0);
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->indexBuffer);
-                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), b->shadow.data() + bytes, usage);
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-                if(ctx->vao != 0) glBindVertexArray(ctx->vao);
-            }
-            const GLenum err = glGetError();
-            if(err != GL_NO_ERROR) {
-                b->releaseGpu();
-                setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
-                continue;
-            }
-            ctx->live.revive(o, lost, ctx->generation);
-        }
-        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
-        todo.clear();
-        for(GLObject* o = lost.head; o; o = o->liveNext) if(dynamic_cast<SamplerObject*>(o)) todo.pushBack(o);
-        Array<GLObject*> table;
-        table.swap(ctx->samplers);
-        for(GLObject* o : todo) {
-            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
-            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
-        }   // fresh 는 놓이며 표에서 스스로 빠짐
-        table.swap(ctx->samplers);
-        // 3. 재료가 있는 것.
-        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
-            todo.clear();
-            for(GLObject* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
-            for(GLObject* o : todo) o->recipe->remake(o);
-        }
-    }
-
-    void detail::reviveResourceSets() {
-        if(!ctx) return;
-        for(GLObject* o = lost.head; o;) {
-            GLObject* next = o->liveNext;
-            if(auto s = dynamic_cast<SetObject*>(o)) {
-                bool ok = s->inputAttachments.empty();   // 사슬은 아직 다루지 않음(4단계)
-                for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
-                    for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
-                }
-                for(const Texture& h : s->textures) ok = ok && !isLostObject(h.get());
-                for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
-                if(ok) ctx->live.revive(s, lost, ctx->generation);
-            }
-            o = next;
-        }
-    }
-
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
     bool Graphics::isDeviceReady() { return ctx != nullptr && !detail::deviceLostPending(); }
 
@@ -2476,6 +2447,13 @@ namespace yr {
                 YR_CAPTURE(captureNode = nullptr;)
             }
 
+            RenderPassObject& operator=(RenderPassObject&&) = default;
+            bool takeBody(GLObject* o) override {
+                auto f = static_cast<RenderPassObject*>(o);
+                *this = std::move(*f);
+                *f = RenderPassObject{};
+                return true;
+            }
             ~RenderPassObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(fbo && !chainSharedFbo) {
@@ -2489,6 +2467,10 @@ namespace yr {
                 fbo = resolveFbo = 0;   // 본체 렌더버퍼는 핸들이 놓음
             }
         };
+
+        /// 되살리는 중인 패스·사슬(reviveResourceSets 가 넣음). 생성 함수가 타깃을 새로 만들지 않고 이것의(이미 살아난) 텍스처를 씁니다.
+        const RenderPassObject* revivingPass = nullptr;
+        const ChainObject* revivingChain = nullptr;
     }
 
     RenderPass Graphics::createRenderPass(const RenderPassCreationOptions& o) {
@@ -2604,9 +2586,14 @@ namespace yr {
 
         // ---- 타깃 공유(spec-04q G9b): 원본 패스의 그리는 면(표본 1 이면 텍스처, MSAA 면 keepSamples 로 만든 본체 렌더버퍼)을 빌림 ----
         Texture borrowed[TargetLayout::MAX_COLOR_TARGETS + 1];
+        const RenderPassObject* const revived = revivingPass;
         for(uint32_t t = 0; t <= DEPTH_T; ++t) {
             const bool isDepth = t == DEPTH_T;
             if(isDepth ? !hasDepth : t >= colorCount) continue;
+            if(revived) {   // 되살리는 패스(spec-62): 그리는 면이 이미 제자리에서 살아났음(빌린 것도 그 안에 있음)
+                borrowed[t] = msaa ? (isDepth ? revived->msaaDepth : revived->msaaColors[t]) : (isDepth ? revived->depth : revived->colors[t]);
+                continue;
+            }
             const RenderPass& from = isDepth ? dt.shareFrom : o.color[t].shareFrom;
             if(!from) continue;
             auto src = static_cast<const RenderPassObject*>(from.get());
@@ -2692,6 +2679,7 @@ namespace yr {
                     continue;
                 }
                 if(role == 0 && borrowed[t]) slot = borrowed[t];
+                else if(revived) slot = isDepth ? revived->depth : revived->colors[t];   // MSAA 의 결과
                 else {
                     const bool sampled = !body && (isDepth ? dt.sampledAfter : o.color[t].sampledAfter);
                     auto tex = makeUnique<TextureObject>();
@@ -2720,6 +2708,7 @@ namespace yr {
                         glTexStorage2D(GL_TEXTURE_2D, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
                         glBindTexture(GL_TEXTURE_2D, 0);
                     }
+                    if(detail::keepsForRestore()) tex->recipe = makeUnique<TargetRecipe>(body ? samples : 0);
                     tex->generation = ctx->generation;
                     ctx->live.link(tex.get());
                     slot = Texture(tex.release());
@@ -4126,8 +4115,19 @@ namespace yr {
                 for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
             }
         }
+        // 되살린 뒤(spec-62) 아직 그리지 않은 타깃을 이어 그리면(LOAD) 내용이 없으므로 지움 값으로 시작. 사슬의 첨부는 되살릴 때 지웠음
+        uint32_t restart = 0;   // 비트 = 타깃 칸(깊이는 MAX_COLOR_TARGETS)
+        for(uint32_t t = 0; t <= TargetLayout::MAX_COLOR_TARGETS; ++t) {
+            const bool isDepth = t == TargetLayout::MAX_COLOR_TARGETS;
+            const Texture& body = isDepth ? (rp->msaaDepth ? rp->msaaDepth : rp->depth) : (rp->msaaColors[t] ? rp->msaaColors[t] : rp->colors[t]);
+            auto ti = static_cast<TextureObject*>(const_cast<Texture&>(body).get());
+            if(!ti || ti->noContent.empty()) continue;
+            const size_t at = size_t(isDepth ? o.depth.layer : o.color[t].layer) * ti->mipLevels + (isDepth ? o.depth.mip : o.color[t].mip);
+            if(ti->noContent[at] && (isDepth ? o.depth.load : o.color[t].load) == LoadOp::LOAD) restart |= 1u << t;
+            ti->noContent[at] = 0;
+        }
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
-            if(o.color[i].load == LoadOp::CLEAR) {   // 정수 타깃은 정수 그대로(spec-04r G10c, R32_SINT 는 비트 그대로)
+            if(o.color[i].load == LoadOp::CLEAR || ((restart >> i) & 1u)) {   // 정수 타깃은 정수 그대로(spec-04r G10c, R32_SINT 는 비트 그대로)
                 const ShaderBaseType bt = formatBaseType(o.color[i].format);
                 if(bt == ShaderBaseType::UINT) glClearBufferuiv(GL_COLOR, GLint(i), o.color[i].clearUint);
                 else if(bt == ShaderBaseType::INT) {
@@ -4140,7 +4140,7 @@ namespace yr {
             else if(o.color[i].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR_ATTACHMENT0 + i;
         }
         const bool hasDepthTarget = rp->depth || rp->msaaDepth;   // MSAA 깊이는 텍스처 핸들 없이 그리는 FBO 에만 있음
-        if(hasDepthTarget && o.depth.load == LoadOp::CLEAR) {
+        if(hasDepthTarget && (o.depth.load == LoadOp::CLEAR || ((restart >> TargetLayout::MAX_COLOR_TARGETS) & 1u))) {
             if(!ctx->state.depthWrite || !ctx->stateKnown) {
                 glDepthMask(GL_TRUE);
                 ctx->state.depthWrite = true;
@@ -4311,6 +4311,7 @@ namespace yr {
         glGenerateMipmap(t->target);
         glBindTexture(t->target, 0);
         ctx->bound.textures[0] = 0;
+        for(size_t i = 0; i < t->noContent.size(); ++i) if(i % t->mipLevels != 0) t->noContent[i] = 0;
     }
 
     // 저장 텍스처·저장 버퍼가 없는 백엔드라(복사·읽기 절) 받는 쪽을 만들 수 없어 닿지 않습니다.
@@ -4808,6 +4809,28 @@ namespace yr {
             rp->chainRun = false;
         }
 
+        /// 앱이 쥔 서브패스 패스와 그것을 도는 내부 노드도 제자리에 둡니다.
+        bool ChainObject::takeBody(GLObject* o) {
+            auto f = static_cast<ChainObject*>(o);
+            RenderPass keptPasses[MAX_SUB];
+            UniquePtr<ChainPassGraph> keptNodes[MAX_SUB];
+            for(uint32_t k = 0; k < MAX_SUB; ++k) {
+                keptPasses[k] = std::move(passes[k]);
+                keptNodes[k] = std::move(nodes[k]);
+            }
+            *this = std::move(*f);
+            *f = ChainObject{};
+            for(uint32_t k = 0; k < MAX_SUB; ++k) {
+                if(!keptPasses[k]) continue;
+                nodes[k].reset();   // 새 패스의 참조를 하나로
+                detail::moveIntoLost(keptPasses[k].get(), passes[k].get());
+                static_cast<RenderPassObject*>(keptPasses[k].get())->chain = this;
+                passes[k] = std::move(keptPasses[k]);
+                nodes[k] = std::move(keptNodes[k]);
+            }
+            return true;
+        }
+
         void ChainObject::close() {
             if(next == 0) return;
             RenderPassChain keep;   // 닫는 동안 살려 둠(마지막 참조가 열린 사슬 표시였을 수 있음)
@@ -4922,10 +4945,15 @@ namespace yr {
             ctx->activeUnit = 0;
         }
         ctx->bound.textures[0] = 0;
+        const ChainObject* const revived = revivingChain;   // 되살리는 사슬(spec-62): 첨부 텍스처는 이미 제자리에서 살아났음
         for(uint32_t a = 0; a <= MAX_COLOR; ++a) {
             const bool isDepth = a == MAX_COLOR;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
+            if(revived) {
+                (isDepth ? c->depth : c->colors[a]) = isDepth ? revived->depth : revived->colors[a];
+                continue;
+            }
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
             auto t = makeUnique<TextureObject>();
             t->width = o.width;
@@ -4950,11 +4978,52 @@ namespace yr {
             glGenTextures(1, &t->texture);
             glBindTexture(GL_TEXTURE_2D, t->texture);
             glTexStorage2D(GL_TEXTURE_2D, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
+            if(detail::keepsForRestore()) t->recipe = makeUnique<TargetRecipe>(0);
             t->generation = ctx->generation;
             ctx->live.link(t.get());
             (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
         }
         glBindTexture(GL_TEXTURE_2D, 0);
+
+        // ---- 되살린 첨부는 내용이 없음: 이어 그리는(LOAD) 사슬도, 입력으로 먼저 읽는 서브패스도 지움 값에서 시작하게 지금 모두 지움.
+        //      첨부마다 잠시 붙인 FBO 로. 지우기는 가위·쓰기 마스크를 따르므로 엶(PassGraph::execute 와 같음) ----
+        if(revived) {
+            GLuint fbo = 0;
+            glGenFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+            glScissor(0, 0, GLsizei(o.width), GLsizei(o.height));
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            for(uint32_t i = 0; i < MAX_COLOR; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
+            glDepthMask(GL_TRUE);
+            ctx->state.depthWrite = true;
+            glStencilMaskSeparate(GL_FRONT, 0xffffffffu);
+            ctx->state.stencil[0].writeMask = 0xffffffffu;
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                if(!c->colors[a]) continue;
+                auto t = static_cast<TextureObject*>(c->colors[a].get());
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->texture, 0);
+                const ShaderBaseType bt = formatBaseType(t->engineFormat);
+                if(bt == ShaderBaseType::UINT) glClearBufferuiv(GL_COLOR, 0, o.color[a].clearUint);
+                else if(bt == ShaderBaseType::INT) {
+                    GLint v[4];
+                    std::memcpy(v, o.color[a].clearUint, sizeof(v));
+                    glClearBufferiv(GL_COLOR, 0, v);
+                }
+                else glClearBufferfv(GL_COLOR, 0, o.color[a].clear);
+                t->noContent.clear();
+            }
+            if(hasDepth) {
+                auto t = static_cast<TextureObject*>(c->depth.get());
+                const bool stencil = hasStencil(dt.format);
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t->texture, 0);
+                if(stencil) glClearBufferfi(GL_DEPTH_STENCIL, 0, dt.clearDepth, GLint(dt.clearStencil));
+                else glClearBufferfv(GL_DEPTH, 0, &dt.clearDepth);
+                t->noContent.clear();
+            }
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
+            glDeleteFramebuffers(1, &fbo);
+        }
 
         // ---- 엮음(절 머리 "엮인 판"): 사슬 첨부를 전부 붙인 FBO 하나 ----
         c->merged = chainMerges(layout);
@@ -5218,6 +5287,137 @@ namespace yr {
 #if YR_GPU_PROFILE
         ctx->profileSubpassName = nullptr;
 #endif
+    }
+
+    // ---- 되살리기 (spec-62 3·4단계) ----
+    // Vulkan 과 같은 꼴입니다(그쪽 머리말). 다른 자원 없이 만들 수 있는 것은 reviveGraphicsObjects 가, 다른 자원을 든 것은 그 자원이 모두
+    // 살아난 뒤 reviveResourceSets 가 제자리에 다시 만듭니다. GPU 가 쓴 내용은 돌아오지 않습니다(TextureObject::noContent).
+
+    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !static_cast<const GLObject*>(o)->isCurrent(); }
+
+    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
+        auto l = static_cast<GLObject*>(lostObject), f = static_cast<GLObject*>(freshObject);
+        if(!l || !f || !ctx || l->isCurrent() || !f->isCurrent() || f->refs != 1 || !l->takeBody(f)) return false;
+        ctx->live.revive(l, lost, ctx->generation);
+        return true;
+    }
+
+    void detail::reviveGraphicsObjects() {
+        if(!ctx || !lost.head) return;
+        Array<GLObject*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
+        // 1. CPU 사본이 있는 버퍼.
+        for(GLObject* o = lost.head; o; o = o->liveNext) {
+            auto b = dynamic_cast<BufferObject*>(o);
+            if(b && !b->shadow.empty()) todo.pushBack(o);
+        }
+        for(GLObject* o : todo) {
+            auto b = static_cast<BufferObject*>(o);
+            const GLenum usage = b->fixed ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW;
+            const size_t indexBytes = size_t(b->indexSize) * b->indexCapacity, bytes = b->shadow.size() - indexBytes;
+            while(glGetError() != GL_NO_ERROR) {}
+            glGenBuffers(1, &b->buffer);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+            glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(bytes), b->shadow.data(), usage);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+            if(indexBytes) {   // 인덱스 버퍼는 인덱스 자리에만 묶을 수 있음(createMesh 주석)
+                glGenBuffers(1, &b->indexBuffer);
+                if(ctx->vao != 0) glBindVertexArray(0);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->indexBuffer);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), b->shadow.data() + bytes, usage);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+                if(ctx->vao != 0) glBindVertexArray(ctx->vao);
+            }
+            const GLenum err = glGetError();
+            if(err != GL_NO_ERROR) {
+                b->releaseGpu();
+                setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+                continue;
+            }
+            ctx->live.revive(o, lost, ctx->generation);
+        }
+        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
+        todo.clear();
+        for(GLObject* o = lost.head; o; o = o->liveNext) if(dynamic_cast<SamplerObject*>(o)) todo.pushBack(o);
+        Array<GLObject*> table;
+        table.swap(ctx->samplers);
+        for(GLObject* o : todo) {
+            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
+            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
+        }   // fresh 는 놓이며 표에서 스스로 빠짐
+        table.swap(ctx->samplers);
+        // 3. 재료가 있는 것.
+        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
+            todo.clear();
+            for(GLObject* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
+            for(GLObject* o : todo) {
+                if(!o->recipe->remake(o)) continue;
+                auto t = dynamic_cast<TextureObject*>(o);
+                if(t && t->renderTarget) t->noContent.assign(size_t(t->layers) * t->mipLevels, 1);
+            }
+        }
+    }
+
+    void detail::reviveResourceSets() {
+        if(!ctx || !lost.head) return;
+        Array<GLObject*> todo;
+        // 1. 렌더 패스(텍스처 타깃은 주인이 다시 채울 수 있음)·사슬. 화면 패스는 화면 노드가 스스로, 사슬의 서브패스는 사슬과 함께.
+        for(GLObject* o = lost.head; o; o = o->liveNext) {
+            if(auto p = dynamic_cast<RenderPassObject*>(o)) {
+                bool ok = !p->screen && !p->chain && !isLostObject(p->depth.get()) && !isLostObject(p->msaaDepth.get());
+                for(uint32_t i = 0; i < p->colorCount; ++i) ok = ok && !isLostObject(p->colors[i].get()) && !isLostObject(p->msaaColors[i].get());
+                if(ok) todo.pushBack(o);
+            }
+            else if(auto c = dynamic_cast<ChainObject*>(o)) {
+                bool ok = !isLostObject(c->depth.get());
+                for(const Texture& h : c->colors) ok = ok && !isLostObject(h.get());
+                if(ok) todo.pushBack(o);
+            }
+        }
+        for(GLObject* o : todo) {
+            if(auto c = dynamic_cast<ChainObject*>(o)) {
+                revivingChain = c;
+                const RenderPassChain fresh = Graphics::createRenderPassChain(c->options);
+                revivingChain = nullptr;
+                if(fresh) moveIntoLost(o, fresh.get());
+                continue;
+            }
+            revivingPass = static_cast<RenderPassObject*>(o);
+            const RenderPass fresh = Graphics::createRenderPass(revivingPass->options);
+            revivingPass = nullptr;
+            if(fresh) moveIntoLost(o, fresh.get());
+        }
+        // 2. 복사 받는 쪽(내용 없음). 원본과 무관하게 크기·포맷만으로.
+        todo.clear();
+        for(GLObject* o = lost.head; o; o = o->liveNext) if(dynamic_cast<CopyTargetObject*>(o)) todo.pushBack(o);
+        for(GLObject* o : todo) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            TextureObject* made = nullptr;
+            const GLenum err = c->allocate(&made);
+            if(err != GL_NO_ERROR) {
+                c->releaseGpu();
+                setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+                continue;
+            }
+            const bool ok = !made || moveIntoLost(c->texture.get(), made);
+            if(made) made->dispose();   // 옮겼으면 빈 껍데기
+            if(ok) ctx->live.revive(c, lost, ctx->generation);
+        }
+        // 3. 세트.
+        todo.clear();
+        for(GLObject* o = lost.head; o; o = o->liveNext) {
+            auto s = dynamic_cast<SetObject*>(o);
+            if(!s) continue;
+            bool ok = true;
+            for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
+                for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Array<Texture>* list : { &s->textures, &s->inputAttachments }) {
+                for(const Texture& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
+            if(ok) todo.pushBack(o);
+        }
+        for(GLObject* o : todo) ctx->live.revive(o, lost, ctx->generation);
     }
 
 
