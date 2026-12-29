@@ -19,10 +19,12 @@
 #include "../../src/font/yr_font_asset.h"
 #include "../../src/physvis/yr_hair_groom.h"
 #include "../../src/physvis/yr_hair_batch.h"
+#include "../../src/physvis/yr_hair_lines.h"
 #include "../../src/physvis/yr_hair_style_asset.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
 #include "../../src/platform/yr_storage.h"
+#include "../../src/scene/yr_pixel_art.h"
 #include "../../src/ui/yr_ui_asset.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_debug_param.h"
@@ -74,6 +76,9 @@ namespace yr::hb {
         const char* const COVER_NAMES[] = { "none", "picture", "mask" };
         constexpr uint32_t COVER_COUNT = 3;
 
+        const char* const OUTLINE_NAMES[] = { "none", "shell", "screen" };
+        constexpr uint32_t OUTLINE_COUNT = 3;
+
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
         const char* const MOTION_NAMES[] = { "still", "turn", "nod", "tilt", "walk", "jump" };
@@ -94,6 +99,8 @@ namespace yr::hb {
             uint32_t bangs = uint32_t(BangsStyle::CURTAIN);
             uint32_t limits = LIMITS_COUNT;   // LIMITS_COUNT = 안 고름(사람 모델이 있으면 몸, 없으면 없음)
             uint32_t cover = 0;
+            bool toon = false;
+            uint32_t outline = 0;
             bool model = true;     // --head model|plain: 사람 모델 · 타원체
             float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
@@ -126,6 +133,7 @@ namespace yr::hb {
             float clumpDensity = float(HairScatterOptions().clumpDensity);
             float hatSize = 1.12f, hatUp = 0.03f, hatBrim = 0.15f, hatTilt = 12.0f, showBody = 0.0f;
             float seed = float(HairScatterOptions().seed);
+            float pixel = 0.0f, pixelSamples = 4.0f, pixelLevels = 0.0f, pixelPalette = 0.0f, pixelStability = 0.5f;
         };
         Settings gSettings;
 
@@ -153,6 +161,9 @@ namespace yr::hb {
             s.view.clumpTone = a.view.clumpTone; s.view.strandTone = a.view.strandTone;
             s.view.gloss = a.view.gloss; s.view.glossPower = a.view.glossPower;
             s.view.clumpRound = a.view.clumpRound; s.view.rootOrder = a.view.rootOrder;
+            s.view.toon = a.view.toon; s.view.outlineColor = a.view.outlineColor;
+            s.view.outlineWidth = a.view.outlineWidth; s.view.outlineDepth = a.view.outlineDepth;
+            gArgs.toon = a.view.toon.enabled;
             // 묶음 손잡이는 파일의 묶음에 더하는 값이라 처음으로.
             const Settings fresh;
             s.tieUp = fresh.tieUp; s.tieBack = fresh.tieBack; s.tieRadius = fresh.tieRadius; s.tieSpread = fresh.tieSpread;
@@ -244,6 +255,18 @@ namespace yr::hb {
 
             { "showBody", "제한/몸 도형도(0·1)", 0.0f, 1.0f, 1.0f, &gSettings.showBody, Redo::NONE },
 
+            { "shadowEdge", "카툰/그늘 끝", 0.0f, 1.0f, 0.0f, &gSettings.view.toon.shadowEdge, Redo::NONE },
+            { "lightEdge", "카툰/밝음 시작", 0.0f, 1.1f, 0.0f, &gSettings.view.toon.lightEdge, Redo::NONE },
+            { "glossEdge", "카툰/반사 시작", 0.8f, 1.1f, 0.0f, &gSettings.view.toon.glossEdge, Redo::NONE },
+            { "softness", "카툰/경계 부드러움", 0.0f, 0.3f, 0.0f, &gSettings.view.toon.softness, Redo::NONE },
+            { "lineWidth", "카툰/선 굵기(픽셀)", 0.0f, 12.0f, 0.0f, &gSettings.view.outlineWidth, Redo::NONE },
+            { "lineDepth", "카툰/선이 생기는 깊이 차", 0.0f, 0.5f, 0.0f, &gSettings.view.outlineDepth, Redo::NONE },
+            { "pixel", "픽셀아트/픽셀 크기(0 = 끔)", 0.0f, 16.0f, 1.0f, &gSettings.pixel, Redo::NONE },
+            { "pixelSamples", "픽셀아트/표본(한 변)", 1.0f, 4.0f, 1.0f, &gSettings.pixelSamples, Redo::NONE },
+            { "pixelLevels", "픽셀아트/성분마다 단계(0 = 없음)", 0.0f, 32.0f, 1.0f, &gSettings.pixelLevels, Redo::NONE },
+            { "pixelStability", "픽셀아트/깜빡임 줄이기", 0.0f, 1.0f, 0.0f, &gSettings.pixelStability, Redo::NONE },
+            { "pixelPalette", "픽셀아트/팔레트(0·1)", 0.0f, 1.0f, 1.0f, &gSettings.pixelPalette, Redo::NONE },
+
             { "clumpTone", "색/다발 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.clumpTone, Redo::NONE },
             { "strandTone", "색/가닥 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.strandTone, Redo::NONE },
             { "gloss", "색/반사", 0.0f, 1.0f, 0.0f, &gSettings.view.gloss, Redo::NONE },
@@ -261,6 +284,9 @@ namespace yr::hb {
         const char* const P_DRAW_LIMITS = "제한/도형 보기";
         const char* const P_HAIR_COLOR = "색/머리색";
         const char* const P_BAND_COLOR = "색/머리끈 색";
+        const char* const P_TOON = "카툰/음영";
+        const char* const P_OUTLINE = "카툰/외곽선";
+        const char* const P_TOON_COLORS[4] = { "카툰/그늘 색", "카툰/밝음 색", "카툰/반사 색", "카툰/선 색" };
         const char* const P_FILE = "파일/경로";
         const char* const P_SAVE = "파일/저장";
         const char* const P_LOAD = "파일/불러오기";
@@ -289,18 +315,30 @@ namespace yr::hb {
                 BoardApp* app = nullptr;
                 void record(RenderPass& pass) override {
                     if (gArgs.panel) { app->recordAll(pass); }
-                    else { app->drawHead(pass, gArgs.together ? 1 : 0); }
+                    else { app->drawScene(pass, gArgs.together ? 1 : 0); }
                 }
+            };
+
+            /// 픽셀아트로 정리할 장면.
+            class SceneRecorder final : public PassRecorder {
+            public:
+                BoardApp* app = nullptr;
+                void record(RenderPass& pass) override { app->drawHead(pass, 0); }
             };
 
             /// --crowd 의 타깃 하나.
             class CrowdRecorder final : public PassRecorder {
             public:
                 HairBatch* hair = nullptr;
+                HairLines* lines = nullptr;
                 uint32_t group = 0;
                 void record(RenderPass& pass) override {
                     // 재기용이라 그림은 끼우지 않고 나눠 그리기만.
-                    if (gArgs.cover == 0) { hair->draw(pass, group); return; }
+                    if (gArgs.cover == 0) {
+                        hair->draw(pass, group);
+                        if (lines && gSettings.view.outline == HairOutline::SCREEN) { lines->draw(pass, gSettings.view); }
+                        return;
+                    }
                     hair->draw(pass, group, HairSide::BEHIND);
                     hair->draw(pass, group, HairSide::FRONT);
                 }
@@ -323,6 +361,10 @@ namespace yr::hb {
 
             HeadModel model;
             PictureHat hat;
+            HairLines lines;
+            PixelArt art;
+            SceneRecorder sceneRecorder;
+            uint32_t sceneWidth = 0, sceneHeight = 0;   // 머리를 그리는 타깃(픽셀아트면 그 원본)
             uint32_t hatCovers[2][PictureHat::SIDES] = {};   // 화면 그림의 알파, 마스크 전용
             Cover cover = Cover::NONE;
             bool modelReady = false;                  // 사람 모델을 읽었고 쓰기로 함
@@ -352,6 +394,7 @@ namespace yr::hb {
 
             HairStyle style = HairStyle::DOWN;
             BangsStyle bangs = BangsStyle::CURTAIN;
+            vec4 toonPicks[4];
             vec4 hairPick, bandPick;                // 판의 색 칸에서 마지막으로 본 값
             String fileResult;
             HeadMotion headMotion = HeadMotion::STILL;
@@ -384,6 +427,8 @@ namespace yr::hb {
                 present.reset();
                 shotNode.reset();
                 crowdTargets.clear();
+                if (art.source()) { art.source()->setPredecessor(0, nullptr); art.source()->setPredecessor(1, nullptr); }
+                if (lines.node()) { lines.node()->setPredecessor(0, nullptr); }
                 hair.reset();
             }
 
@@ -442,6 +487,8 @@ namespace yr::hb {
                 hair = makeUnique<HairBatch>();
                 if (!hair->create()) { fail("hair renderer"); return false; }
                 if (!hat.create()) { fail("hat"); return false; }
+                if (!lines.create() || !art.create()) { fail("lines or pixel art"); return false; }
+                sceneRecorder.app = this;
                 for (uint32_t i = 0; i < 2; ++i) {
                     for (uint32_t side = 0; side < PictureHat::SIDES; ++side) { hatCovers[i][side] = hair->addCover(hat.cover(side, i == 1)); }
                 }
@@ -473,6 +520,7 @@ namespace yr::hb {
                         RenderPass pass = Graphics::createRenderPass(co);
                         if (!pass) { fail("crowd pass"); return false; }
                         t->recorder.hair = hair.get();
+                        if (gArgs.together) { t->recorder.lines = &lines; }
                         t->recorder.group = i + 1;
                         t->node = makeUnique<PassGraph>(pass, &t->recorder);
                         t->node->setDebugName("crowd_draw");
@@ -504,6 +552,18 @@ namespace yr::hb {
                 if (!(hairNow == hairPick)) { hairPick = hairNow; gSettings.view.hairColor = toScreen(hairNow); }
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
+                gSettings.view.toon.enabled = DebugParam::get<bool, UiCheck>(P_TOON, gArgs.toon, 60);
+                gSettings.view.outline = DebugParam::get<HairOutline, UiDropdown>(P_OUTLINE, HairOutline(gArgs.outline), 61);
+                {
+                    // 자동인 색은 보기 좋은 어림으로 띄워 두고, 손대면 그때부터 준 색.
+                    HairView& v = gSettings.view;
+                    vec3* const colors[4] = { &v.toon.shadow, &v.toon.light, &v.toon.gloss, &v.outlineColor };
+                    for (uint32_t i = 0; i < 4; ++i) {
+                        if (frame == 0) { toonPicks[i] = toLinear(colors[i]->x < 0.0f ? v.hairColor : *colors[i]); }
+                        const vec4 now = DebugParam::get<vec4, UiColor>(P_TOON_COLORS[i], toonPicks[i], 62 + int(i));
+                        if (!(now == toonPicks[i])) { toonPicks[i] = now; *colors[i] = toScreen(now); }
+                    }
+                }
                 limits = DebugParam::get<Limits, UiDropdown>(P_LIMITS, Limits(gArgs.limits), 70);
                 cover = DebugParam::get<Cover, UiDropdown>(P_COVER, Cover(gArgs.cover), 72);
                 // 몸은 사람 모델이 있으면 그 모델이 보임. showBody 가 1 이면 맞춰 보려고 도형도.
@@ -549,6 +609,7 @@ namespace yr::hb {
                     LOGWITH("[hairboard] load", path.cStr(), error.empty() ? "ok" : error.cStr());
                     if (error.empty()) {
                         // 판의 손잡이도 읽은 값으로(다음 프레임에 반영).
+                        DebugParam::request<bool>(P_TOON, gSettings.view.toon.enabled);
                         for (const Knob& k : KNOBS) { DebugParam::request<Ranged<float>>(k.path, { k.low, k.high, *k.value, k.step }); }
                         DebugParam::request<HairStyle>(P_STYLE, HairStyle::LOADED);
                         DebugParam::request<BangsStyle>(P_BANGS, BangsStyle::LOADED);
@@ -660,7 +721,35 @@ namespace yr::hb {
                     LOGWITH("[hairboard] groom guides", groom.guides().size(), "clumps", groom.clumps().size(), "strands", groom.strands().size(),
                             "ms", double((TimePoint::now() - t0).nanoseconds()) / 1e6);
                 }
-                const float W = float(recordWidth ? recordWidth : uint32_t(gArgs.width)), H = float(recordHeight ? recordHeight : uint32_t(gArgs.height));
+                sceneWidth = recordWidth && !shotNode ? recordWidth : uint32_t(gArgs.width);
+                sceneHeight = recordHeight && !shotNode ? recordHeight : uint32_t(gArgs.height);
+                const bool pixels = gSettings.pixel >= 1.0f && crowd.empty();
+                if (pixels) {
+                    const uint32_t size = uint32_t(gSettings.pixel), samples = uint32_t(gSettings.pixelSamples);
+                    const uint32_t w = sceneWidth / size, h = sceneHeight / size;
+                    if (!art.resize(w ? w : 1, h ? h : 1, samples, &sceneRecorder, vec4(0.20f, 0.21f, 0.25f, 1.0f))) { fail("pixel art"); return; }
+                    sceneWidth = (w ? w : 1) * samples;
+                    sceneHeight = (h ? h : 1) * samples;
+                    art.setLevels(gSettings.pixelLevels < 2.0f ? 0 : uint32_t(gSettings.pixelLevels));
+                    setPalette();
+                    art.setStability(gSettings.pixelStability);
+                    art.advance();
+                    art.source()->setPredecessor(0, hair.get());
+                }
+                const bool screenLines = gSettings.view.outline == HairOutline::SCREEN;
+                if (screenLines) {
+                    const uint32_t side = gArgs.tile * crowdColumns;
+                    if (!lines.resize(hair.get(), crowd.empty() ? sceneWidth : side, crowd.empty() ? sceneHeight : side, crowd.empty() ? 0 : 1)) { fail("lines"); return; }
+                }
+                // 선은 장면을 그리는 노드 앞에, 픽셀아트는 화면 앞에.
+                PassGraph* const lineNode = screenLines ? lines.node() : nullptr;
+                PassGraph* const shown = shotNode ? shotNode.get() : nullptr;
+                if (art.source()) { art.source()->setPredecessor(1, lineNode); }
+                present->setPredecessor(5001, lineNode);
+                present->setPredecessor(5002, pixels ? art.node() : nullptr);
+                if (shown) { shown->setPredecessor(1, lineNode); shown->setPredecessor(2, pixels ? art.node() : nullptr); }
+                if (crowdTargets.size() == 1) { crowdTargets[0]->node->setPredecessor(1, lineNode); }
+                const float W = float(sceneWidth), H = float(sceneHeight);
                 HairView& v = gSettings.view;
                 v.forward = vec3(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
                 v.eye = target - v.forward * dist;
@@ -669,7 +758,7 @@ namespace yr::hb {
                 v.tanY = std::tan(0.3f);
                 v.tanX = v.tanY * W / H;
                 v.targetHeight = H;
-                v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / W : 0.0f;
+                v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / float(recordWidth ? recordWidth : uint32_t(gArgs.width)) : 0.0f;
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
                 v.covers = cover == Cover::NONE ? ~0u : 1u << hat.sideOf(v, headRotation);
                 if (head != HairBatch::NONE) {
@@ -961,14 +1050,44 @@ namespace yr::hb {
             void drawHead(RenderPass& pass, uint32_t group) {
                 drawModel(pass);
                 if (!hair) { return; }
-                if (cover == Cover::NONE) { hair->draw(pass, group); return; }
-                hair->draw(pass, group, HairSide::BEHIND);
-                hat.draw(pass, gSettings.view, headPosition, headRotation);
-                hair->draw(pass, group, HairSide::FRONT);
+                // 찍을 때 창 쪽은 크기가 다를 수 있음.
+                const bool linesFit = gSettings.view.outline == HairOutline::SCREEN && crowd.empty() && pass.width() == sceneWidth && pass.height() == sceneHeight;
+                if (cover == Cover::NONE) {
+                    hair->draw(pass, group);
+                    if (linesFit) { lines.draw(pass, gSettings.view); }
+                    return;
+                }
+                const HairSide sides[2] = { HairSide::BEHIND, HairSide::FRONT };
+                for (HairSide side : sides) {
+                    hair->draw(pass, group, side);
+                    if (linesFit) { lines.draw(pass, gSettings.view, side); }
+                    if (side == HairSide::BEHIND) { hat.draw(pass, gSettings.view, headPosition, headRotation); }
+                }
+            }
+
+            /// 머리, 또는 그것을 픽셀아트로 정리한 것.
+            void drawScene(RenderPass& pass, uint32_t group) {
+                if (!hair || gSettings.pixel < 1.0f || !art.source()) { drawHead(pass, group); return; }
+                const float size = std::floor(gSettings.pixel);
+                art.draw(pass, 0.0f, 0.0f, float(art.output().width()) * size, float(art.output().height()) * size);
+            }
+
+            /// 보드의 팔레트: 헤어의 단계 색들과 선, 살·옷·모자·눈의 색 몇.
+            void setPalette() {
+                if (gSettings.pixelPalette < 0.5f) { art.setPalette(nullptr, 0); return; }
+                const vec3 base = gSettings.view.hairColor;
+                const vec3 list[] = {
+                    base, base * 0.75f, base * 0.52f, base * 0.28f, base * 1.22f, base * 1.55f + vec3(0.10f, 0.10f, 0.10f),
+                    vec3(0.96f, 0.86f, 0.83f), vec3(0.93f, 0.74f, 0.72f), vec3(0.80f, 0.62f, 0.62f), vec3(0.92f, 0.55f, 0.55f),
+                    vec3(0.97f, 0.97f, 0.97f), vec3(0.82f, 0.80f, 0.84f), vec3(0.62f, 0.60f, 0.68f), vec3(0.12f, 0.10f, 0.13f),
+                    vec3(0.10f, 0.42f, 0.62f), vec3(0.05f, 0.24f, 0.40f), vec3(0.22f, 0.29f, 0.47f), vec3(0.25f, 0.33f, 0.52f), vec3(0.14f, 0.17f, 0.28f),
+                    vec3(0.75f, 0.22f, 0.20f), vec3(0.88f, 0.34f, 0.24f), vec3(0.20f, 0.21f, 0.25f),
+                };
+                art.setPalette(list, uint32_t(sizeof(list) / sizeof(list[0])));
             }
 
             void recordAll(RenderPass& pass) {
-                drawHead(pass, 0);
+                drawScene(pass, 0);
                 renderer.record(pass, list);
             }
 
@@ -987,6 +1106,7 @@ namespace yr::hb {
             const String s = argv[i];
             if (s == "--hidden") { a.hidden = true; continue; }
             if (s == "--panel") { a.panel = true; continue; }
+            if (s == "--toon") { a.toon = true; continue; }
             if (s == "--gpu") { a.gpu = true; continue; }
             if (s == "--together") { a.together = true; continue; }
             if (i + 1 >= argc) { a.error = "unknown argument or missing value: " + s; break; }
@@ -1036,6 +1156,11 @@ namespace yr::hb {
                 a.cover = 0;
                 while (a.cover < COVER_COUNT && std::strcmp(v, COVER_NAMES[a.cover]) != 0) { ++a.cover; }
                 if (a.cover == COVER_COUNT) { a.cover = 0; a.error = String("bad --cover ") + v; }
+            }
+            else if (s == "--outline") {
+                a.outline = 0;
+                while (a.outline < OUTLINE_COUNT && std::strcmp(v, OUTLINE_NAMES[a.outline]) != 0) { ++a.outline; }
+                if (a.outline == OUTLINE_COUNT) { a.outline = 0; a.error = String("bad --outline ") + v; }
             }
             else if (s == "--head") {
                 a.model = std::strcmp(v, "model") == 0;

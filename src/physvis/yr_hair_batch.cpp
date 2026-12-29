@@ -14,6 +14,13 @@
 #include "physvis/hair_strand_vert_yrsh.h"
 #include "physvis/hair_strand_frag_yrsh.h"
 #include "physvis/hair_strand_side_frag_yrsh.h"
+#include "physvis/hair_strand_shell_vert_yrsh.h"
+#include "physvis/hair_band_shell_vert_yrsh.h"
+#include "physvis/hair_shell_frag_yrsh.h"
+#include "physvis/hair_shell_side_frag_yrsh.h"
+#include "physvis/hair_strand_id_vert_yrsh.h"
+#include "physvis/hair_band_id_vert_yrsh.h"
+#include "physvis/hair_id_frag_yrsh.h"
 #include "physvis/hair_band_vert_yrsh.h"
 #include "physvis/hair_band_frag_yrsh.h"
 #include "physvis/hair_head_vert_yrsh.h"
@@ -55,11 +62,11 @@ namespace yr {
         /// hair_view.glsl 의 HairView.
         struct ViewData {
             uint32_t counts[4], cells[4], flags[4];
-            float v[13][4];
+            float v[19][4];
             uint32_t limitBits[4];
             vec4 limits[HairBatch::MAX_LIMITS][4];
         };
-        static_assert(sizeof(ViewData) == 272 + 64 * HairBatch::MAX_LIMITS);
+        static_assert(sizeof(ViewData) == 368 + 64 * HairBatch::MAX_LIMITS);
         static_assert(HairGroom::MAX_TIES == 8 && MAX_SIM_STEPS == 8, "hair_sim.glsl");
         static_assert(HairGroom::TIE_NODE > 1 && HairGroom::TIE_NODE < HairGuide::SEGMENTS, "hair_sim.glsl");
         static_assert(HairBatch::MAX_COVERS * HairGroom::MAX_TIES <= 32, "HairView 의 cells.w");
@@ -101,6 +108,22 @@ namespace yr {
         if (!sim || !simHat || !simLimit || !strandLimit || !strandCover || !ss || !lv || !lf || !bv || !bf || !center || !strand || !clump || !sv || !sf || !hv || !hf || !cf) {
             YR_DEBUG_ALERT("HairBatch::create: 셰이더", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
+        }
+        const struct {
+            ShaderModule* to;
+            ShaderModuleCreationOptions from;
+        } others[] = {
+            { &strandShellVertex, { hair_strand_shell_vert_yrsh, hair_strand_shell_vert_yrsh_size } },
+            { &bandShellVertex, { hair_band_shell_vert_yrsh, hair_band_shell_vert_yrsh_size } },
+            { &shellFragment, { hair_shell_frag_yrsh, hair_shell_frag_yrsh_size } },
+            { &shellSideFragment, { hair_shell_side_frag_yrsh, hair_shell_side_frag_yrsh_size } },
+            { &strandIdVertex, { hair_strand_id_vert_yrsh, hair_strand_id_vert_yrsh_size } },
+            { &bandIdVertex, { hair_band_id_vert_yrsh, hair_band_id_vert_yrsh_size } },
+            { &idFragment, { hair_id_frag_yrsh, hair_id_frag_yrsh_size } },
+        };
+        for (const auto& o : others) {
+            *o.to = Graphics::createShaderModule(o.from);
+            if (!*o.to) { YR_DEBUG_ALERT("HairBatch::create: 외곽선 셰이더", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
         }
         ComputePipelineCreationOptions co;
         co.computeShader = &sim;
@@ -150,6 +173,7 @@ namespace yr {
         limitVertex = std::move(lv);
         limitFragment = std::move(lf);
         pipelines.clear();
+        idPipelines.clear();
         return true;
     }
 
@@ -671,6 +695,14 @@ namespace yr {
             g.head = g.head || (v.drawHead && !v.scalpOnly);
             g.scalp = g.scalp || (v.drawHead && v.scalpOnly);
             g.strand = g.strand || v.drawStrands;
+            const bool shell = v.outline == HairOutline::SHELL && v.outlineWidth > 0.0f;
+            g.shell = g.shell || (shell && v.drawStrands);
+            const auto pick = [](const vec3& given, const vec3& automatic) { return given.x < 0.0f ? automatic : given; };
+            const vec3 white(1.0f, 1.0f, 1.0f);
+            const vec3 toonShadow = pick(v.toon.shadow, vec3(v.hairColor.x * 0.52f, v.hairColor.y * 0.46f, v.hairColor.z * 0.62f));
+            const vec3 toonLight = pick(v.toon.light, v.hairColor * 1.22f + white * 0.02f);
+            const vec3 toonGloss = pick(v.toon.gloss, v.hairColor * 1.55f + white * 0.10f);
+            const vec3 line = outlineColor(v);
             g.limit = g.limit || (v.drawLimits != 0 && h.limitCount > 0);
             g.limits = h.limitCount > g.limits ? h.limitCount : g.limits;
             g.band = g.band || (v.drawStrands && v.drawBands && s.counts[3] > 0);
@@ -694,6 +726,12 @@ namespace yr {
                 { v.gloss, v.glossPower, v.clumpRound, float(uint32_t(v.mode)) },
                 { v.bandColor.x, v.bandColor.y, v.bandColor.z, 0.0f },
                 { v.rootOrder, v.shiftY, 0.0f, 0.0f },
+                { toonShadow.x, toonShadow.y, toonShadow.z, v.toon.shadowEdge },
+                { toonLight.x, toonLight.y, toonLight.z, v.toon.lightEdge },
+                { toonGloss.x, toonGloss.y, toonGloss.z, v.toon.glossEdge },
+                { v.toon.enabled ? 1.0f : 0.0f, v.toon.softness, 0.0f, 0.0f },
+                { line.x, line.y, line.z, shell ? v.outlineWidth : 0.0f },
+                { v.outlineDepth, 0.0f, 0.0f, 0.0f },
             }, { h.limitCount | (h.limitCount > 0 && h.limits[0].kind == HairLimit::Kind::KEEP_IN ? 0x100u : 0u), v.drawLimits, v.covers, 0 }, {} };
             for (uint32_t i = 0; i < h.limitCount; ++i) {
                 const LimitData now = place(h, h.limits[i]);
@@ -751,6 +789,70 @@ namespace yr {
         running.clear();   // 다음 commit 없이 다시 돌면 할 일 없음
     }
 
+    vec3 HairBatch::outlineColor(const HairView& v) {
+        return v.outlineColor.x < 0.0f ? vec3(v.hairColor.x * 0.28f, v.hairColor.y * 0.22f, v.hairColor.z * 0.30f) : v.outlineColor;
+    }
+
+    uint32_t HairBatch::segmentStep(const Group& g, uint32_t height) {
+        uint32_t step = 1;
+        while (step < 8 && g.detail * float(height) * float(step * 2) <= 1.0f) { step *= 2; }
+        return step;
+    }
+
+    void HairBatch::drawIds(RenderPass& pass, uint32_t group) {
+        if (!committed) { return; }
+        size_t which = 0;
+        while (which < groups.size() && groups[which].id != group) { ++which; }
+        if (which == groups.size()) { return; }
+        const Group& g = groups[which];
+        const TargetLayout layout = pass.targetLayout();
+        if (layout.color[0] != TextureFormat::RGBA8_UNORM || layout.samples > 1 || layout.depthStencil == TextureFormat::NONE) {
+            YR_DEBUG_ALERT("HairBatch::drawIds: 패스의 꼴", unsigned(layout.color[0]), layout.samples);
+            return;
+        }
+        size_t at = 0;
+        while (at < idPipelines.size() && !(idPipelines[at].layout == layout)) { ++at; }
+        if (at == idPipelines.size()) {
+            IdPipelines made;
+            made.layout = layout;
+            PipelineCreationOptions po;
+            po.targets = layout;
+            po.topology = Topology::TRIANGLE_STRIP;
+            po.cullMode = Culling::NONE;
+            po.depthStencil.depthTest = true;
+            po.depthStencil.depthWrite = true;
+            po.fragmentShader = &idFragment;
+            po.vertexShader = &strandIdVertex;
+            made.strand = Graphics::createPipeline(po);
+            po.vertexShader = &bandIdVertex;
+            made.band = Graphics::createPipeline(po);
+            if (!made.strand || !made.band) { YR_DEBUG_ALERT("HairBatch::drawIds: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+            idPipelines.pushBack(std::move(made));   // 실패해도 넣어 매 프레임 다시 만들지 않음
+        }
+        const ClipConvention clip = pass.clipConvention();
+        const bool flipped = clip == ClipConvention::Y_FLIPPED || clip == ClipConvention::Z_MINUS1_Y_FLIPPED;
+        const uint32_t step = segmentStep(g, pass.height());
+        for (uint32_t i = 0; i < 2; ++i) {
+            const Pipeline& pipeline = i == 0 ? idPipelines[at].strand : idPipelines[at].band;
+            if (!pipeline || !(i == 0 ? g.strand : g.band)) { continue; }
+            const uint32_t perHead = i == 0 ? g.strands : g.ties;
+            const struct {
+                float target[4];
+                uint32_t draw[4];
+            } push = { { flipped ? -1.0f : 1.0f, 0.0f, float(pass.height()), 0.0f }, { g.first, perHead, step, 3 } };
+            DrawItem item;
+            item.pipeline = &pipeline;
+            item.sets[0] = &drawSourceSet;
+            item.sets[1] = &viewSet;
+            item.sets[2] = &drawPointSet;
+            item.push = &push;
+            item.pushSize = sizeof(push);
+            item.count = i == 0 ? (HairGuide::SEGMENTS / step + 1) * 2 : BAND_VERTICES;
+            item.instanceCount = perHead * g.count;
+            pass.record(item);
+        }
+    }
+
     void HairBatch::draw(RenderPass& pass, uint32_t group, HairSide side) {
         if (!committed) { return; }
         size_t which = 0;
@@ -790,6 +892,25 @@ namespace yr {
             if (!made.head || !made.scalp || !made.band || !made.strand || !made.strandSide || !made.limit) { YR_DEBUG_ALERT("HairBatch::draw: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             pipelines.pushBack(std::move(made));   // 실패해도 넣어 매 프레임 다시 만들지 않음
         }
+        if (g.shell && !pipelines[at].shellMade) {
+            Pipelines& made = pipelines[at];
+            made.shellMade = true;
+            PipelineCreationOptions po;
+            po.targets = layout;
+            po.topology = Topology::TRIANGLE_STRIP;
+            po.cullMode = Culling::NONE;
+            po.depthStencil.depthTest = true;
+            po.depthStencil.depthWrite = true;
+            po.vertexShader = &strandShellVertex;
+            po.fragmentShader = &shellFragment;
+            made.shell = Graphics::createPipeline(po);
+            po.fragmentShader = &shellSideFragment;
+            made.shellSide = Graphics::createPipeline(po);
+            po.vertexShader = &bandShellVertex;
+            po.fragmentShader = &shellFragment;
+            made.bandShell = Graphics::createPipeline(po);
+            if (!made.shell || !made.shellSide || !made.bandShell) { YR_DEBUG_ALERT("HairBatch::draw: 외곽선 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+        }
         const Pipelines& pipe = pipelines[at];
         const ClipConvention clip = pass.clipConvention();
         const bool flipped = clip == ClipConvention::Y_FLIPPED || clip == ClipConvention::Z_MINUS1_Y_FLIPPED;
@@ -798,19 +919,21 @@ namespace yr {
             float target[4];
             uint32_t draw[4];
         };
-        uint32_t step = 1;   // 몇 마디마다 하나를 그리는가
-        while (step < 8 && g.detail * float(pass.height()) * float(step * 2) <= 1.0f) { step *= 2; }
+        const uint32_t step = segmentStep(g, pass.height());
         const bool behind = side != HairSide::FRONT;   // 바탕은 뒤와 함께
         const uint32_t half = uint32_t(side);           // hair_view.glsl 의 pc.draw.w
         const struct {
             bool on, sourceSet, pointSet;
             const Pipeline* pipeline;
             uint32_t vertices, perHead, form;   // form = hair_view.glsl 의 pc.draw.w
-        } calls[5] = {
+        } calls[7] = {
             { behind && g.head, true, false, &pipe.head, HEAD_VERTICES, 1, 1 },
             { behind && g.scalp, true, false, &pipe.scalp, HEAD_VERTICES, 1, 2 },
             { g.strand, true, true, half ? &pipe.strandSide : &pipe.strand, (HairGuide::SEGMENTS / step + 1) * 2, g.strands, half },
             { g.band, true, true, &pipe.band, BAND_VERTICES, g.ties, half },
+            // 외곽선은 뒤로 밀린 것이라 가닥 다음에 — 대부분 깊이에서 걸러짐.
+            { g.shell, true, true, half ? &pipe.shellSide : &pipe.shell, (HairGuide::SEGMENTS / step + 1) * 2, g.strands, half },
+            { g.shell && g.band, true, true, &pipe.bandShell, BAND_VERTICES, g.ties, half },
             { behind && g.limit, false, false, &pipe.limit, HEAD_VERTICES, g.limits, 0 },
         };
         for (const auto& c : calls) {

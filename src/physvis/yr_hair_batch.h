@@ -47,6 +47,10 @@
 // 그림이 여럿이면(앞모습·뒷모습) 판정도 저마다이고, HairView::covers 로 이번 보기에서 앞뒤에 칠 것을 고릅니다. 굳는 것은 어느 하나에라도 덮이면입니다.
 // 비추는 것은 직교라, 원근이 센 보기에서는 그림 가장자리에서 조금 어긋납니다. 3D 모자는 움직임 제한만으로 됩니다(KEEP_IN 과 함께는 못 씀).
 //
+// 카툰(HairView::toon): 부드러운 음영 대신 그늘·기본·밝음·반사의 단계 색. 외곽선(HairView::outline)은 음영과 따로 켜고 두 방식 가운데 고릅니다.
+//   SHELL   draw 가 가닥을 굵혀 뒤에 한 번 더 그림. 따로 할 일이 없고 덮개 사이에도 그대로 되지만 가닥 그리기가 두 번.
+//   SCREEN  HairLines(yr_hair_lines.h)가 다발 번호를 따로 그린 뒤 화면에서 경계를 찾음. 굵기가 고르지만 화면 크기의 타깃과 패스가 하나씩 더 듦.
+//
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
 // 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
 // tick 스레드 전용.
@@ -156,6 +160,22 @@ namespace yr {
         FRONT,
     };
 
+    /// 카툰 음영의 단계 색. 기본 단계의 색은 HairView::hairColor.
+    struct HairToon {
+        /// 이 색을 준 칸은 머리색에서 만듦.
+        static vec3 automatic() { return vec3(-1.0f, -1.0f, -1.0f); }
+        bool enabled = false;
+        vec3 shadow = automatic(), light = automatic(), gloss = automatic();
+        /// 밝기 0 ~ 1 가운데 그늘이 끝나는 자리, 밝음이 시작하는 자리.
+        float shadowEdge = 0.42f, lightEdge = 0.80f;
+        /// 반사 띠가 시작하는 자리(1 에 가까울수록 좁고, 1.1 이면 없음).
+        float glossEdge = 0.99f;
+        /// 단계 사이의 부드러움(0 이면 딱 끊김).
+        float softness = 0.015f;
+    };
+
+    enum class HairOutline : uint32_t { NONE, SHELL, SCREEN };
+
     enum class HairViewMode : uint32_t {
         SHADED,
         /// 합침 정도(파랑 = 가닥, 주황 = 덩어리).
@@ -190,6 +210,13 @@ namespace yr {
         float glossPower = 40.0f;
         /// 덩어리의 둥근 입체감.
         float clumpRound = 1.0f;
+        HairToon toon;
+        HairOutline outline = HairOutline::NONE;
+        /// 외곽선의 색(HairToon::automatic() 이면 머리색을 아주 어둡게), 굵기(픽셀 — targetHeight 와 상관없이 그리는 타깃의 것),
+        /// 겹친 다발 사이에도 선이 생기는 깊이 차(길이 단위, 클수록 바깥 윤곽만).
+        vec3 outlineColor = HairToon::automatic();
+        float outlineWidth = 1.5f;
+        float outlineDepth = 0.06f;
         /// 뿌리 고도로 겹친 가닥의 앞뒤를 정하는 깊이 보정의 세기(길이 단위, 0 이면 끔) — 머리말 「앞뒤」.
         float rootOrder = 0.15f;
         /// 가닥을 그리는 마디 사이의 최대 길이(픽셀). 이보다 촘촘하면 마디를 건너뜀 — 작게 그리는 머리의 정점이 줄어듦. 0 이면 모두 그림.
@@ -268,10 +295,17 @@ namespace yr {
         /// side 를 나누어 두 번 부르면 그 사이에 2D 그림을 끼울 수 있습니다(머리말 「깊이 제한」).
         void draw(RenderPass& pass, uint32_t group = 0, HairSide side = HairSide::BOTH);
 
+        /// 다발 번호와 깊이만(HairLines 가 씀). 색 타깃은 RGBA8_UNORM, 표본 1, 깊이 타깃이 있어야 함.
+        void drawIds(RenderPass& pass, uint32_t group = 0);
+        /// 자동 색을 채운 외곽선 색.
+        static vec3 outlineColor(const HairView& view);
+
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들.
         struct Pipelines {
             TargetLayout layout;
             Pipeline head, scalp, strand, strandSide, band, limit;
+            Pipeline shell, shellSide, bandShell;   // 처음 쓸 때 만듦
+            bool shellMade = false;
         };
 
     private:
@@ -321,7 +355,7 @@ namespace yr {
         struct Group {
             uint32_t id = 0, first = 0, count = 0;
             uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값
-            bool head = false, scalp = false, strand = false, band = false, limit = false;
+            bool head = false, scalp = false, shell = false, strand = false, band = false, limit = false;
             float detail = 0.0f;                 // 마디 사이 길이 / 허용 길이, 타깃 높이 1 픽셀마다(가장 큰 머리의 것)
         };
 
@@ -338,7 +372,15 @@ namespace yr {
         // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈). Hat 은 그 제한이 모두 모자 하나일 때.
         ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, strandCoverPipeline, clumpPipeline;
         ShaderModule strandVertex, strandFragment, strandSideFragment, headVertex, headFragment, scalpFragment, bandVertex, bandFragment, limitVertex, limitFragment;
+        ShaderModule strandShellVertex, bandShellVertex, shellFragment, shellSideFragment, strandIdVertex, bandIdVertex, idFragment;
         Array<Pipelines> pipelines;
+        struct IdPipelines {
+            TargetLayout layout;
+            Pipeline strand, band;
+        };
+        Array<IdPipelines> idPipelines;
+        /// 가닥을 몇 마디마다 하나 그리는가.
+        static uint32_t segmentStep(const Group& group, uint32_t height);
 
         Array<Style> styles;
         Array<Cover> covers;

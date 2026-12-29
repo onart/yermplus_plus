@@ -42,6 +42,9 @@ static HairStyleAsset changed() {
     a.motion.drag = 5.0f; a.motion.hold = 300.0f; a.motion.bend = 50.0f; a.motion.follow = 0.8f; a.motion.inertia = 0.7f;
     a.view.hairColor = vec3(0.1f, third, 0.9f); a.view.bandColor = vec3(0.8f, 0.1f, 0.2f); a.view.clumpTone = 0.1f; a.view.strandTone = 0.2f;
     a.view.gloss = 0.6f; a.view.glossPower = 20.0f; a.view.clumpRound = 0.5f; a.view.rootOrder = 0.05f;
+    a.view.toon.enabled = true; a.view.toon.shadow = vec3(0.2f, third, 0.1f); a.view.toon.gloss = vec3(1.0f, 0.9f, 0.8f);
+    a.view.toon.shadowEdge = 0.3f; a.view.toon.lightEdge = 0.7f; a.view.toon.glossEdge = 0.95f; a.view.toon.softness = 0.05f;
+    a.view.outlineColor = vec3(0.1f, 0.0f, third); a.view.outlineWidth = 2.5f; a.view.outlineDepth = 0.1f;
     return a;
 }
 
@@ -63,6 +66,9 @@ static void testRoundTrip() {
     CHECK(b.motion.drag == 5.0f && b.motion.hold == 300.0f && b.motion.bend == 50.0f && b.motion.follow == 0.8f && b.motion.inertia == 0.7f);
     CHECK(b.view.hairColor.y == a.view.hairColor.y && b.view.bandColor.x == 0.8f && b.view.glossPower == 20.0f && b.view.rootOrder == 0.05f);
     CHECK(b.view.clumpTone == 0.1f && b.view.strandTone == 0.2f && b.view.gloss == 0.6f && b.view.clumpRound == 0.5f);
+    CHECK(b.view.toon.enabled && b.view.toon.shadow.y == a.view.toon.shadow.y && b.view.toon.gloss.x == 1.0f && b.view.toon.light.x == -1.0f);
+    CHECK(b.view.toon.shadowEdge == 0.3f && b.view.toon.lightEdge == 0.7f && b.view.toon.glossEdge == 0.95f && b.view.toon.softness == 0.05f);
+    CHECK(b.view.outlineColor.z == a.view.outlineColor.z && b.view.outlineWidth == 2.5f && b.view.outlineDepth == 0.1f);
     CHECK(a.build() && b.build());
     CHECK(a.groom.strands().size() > 500);
     CHECK(sameBytes(a.groom.guides(), b.groom.guides()));

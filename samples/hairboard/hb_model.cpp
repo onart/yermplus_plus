@@ -177,7 +177,7 @@ namespace yr::hb {
         const vec4 push[8] = {
             vec4(x, -x.dot(v.eye)), vec4(y, -y.dot(v.eye)), vec4(0.0f, 0.0f, 0.0f, v.nearPlane), vec4(v.forward, -v.forward.dot(v.eye)),
             vec4(r0.x, r1.x, r2.x, position.x), vec4(r0.y, r1.y, r2.y, position.y), vec4(r0.z, r1.z, r2.z, position.z),
-            vec4(v.light, srgb ? 1.0f : 0.0f),
+            vec4(v.light, (srgb ? 1.0f : 0.0f) + (v.toon.enabled ? 2.0f : 0.0f)),
         };
         DrawItem item;
         item.pipeline = &pipelines[at].pipeline;

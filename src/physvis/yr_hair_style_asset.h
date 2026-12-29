@@ -12,12 +12,13 @@
 //     "scatter": { "strands": 9000, "clumps": 190, "seed": 3 },
 //     "shape": { "clump": 0.86, ... },                                                      // HairShape 의 칸 그대로
 //     "motion": { "drag": 3, "hold": 400, "bend": 100, "follow": 0.9, "inertia": 1 },       // HairMotion 가운데 머리카락의 성질
-//     "look": { "hairColor": [0.47, 0.26, 0.15], "bandColor": [...], "clumpTone": 0.25, ... }   // HairView 가운데 머리카락의 겉보기(색은 sRGB)
+//     "look": { "hairColor": [0.47, 0.26, 0.15], "bandColor": [...], "clumpTone": 0.25, ... },  // HairView 가운데 머리카락의 겉보기(색은 sRGB)
+//     "toon": { "enabled": true, "shadow": [-1, -1, -1], ..., "outlineColor": [...], "outlineWidth": 1.5, "outlineDepth": 0.06 }   // HairToon 과 외곽선의 겉보기(-1 = 자동)
 //   }
 //
 //   없는 칸은 그 구조체의 기본값입니다(write 는 모든 칸을 적으므로 나중에 기본값이 바뀌어도 그대로). 모르는 칸은 NOT_OBJECT,
 //   꼴·범위가 틀린 값은 BAD_VALUE 입니다. 주석을 쓸 수 있습니다.
-//   장면의 것(바람·중력·시뮬 한 단계의 길이·카메라·빛·피부색)은 담지 않습니다: motion·view 의 그 칸들은 기본값이니 복사해서 채워 씁니다.
+//   장면의 것(바람·중력·시뮬 한 단계의 길이·카메라·빛·피부색·외곽선을 그리는 방식)은 담지 않습니다: motion·view 의 그 칸들은 기본값이니 복사해서 채워 씁니다.
 //
 //   쓰기   style = batch.addStyle(asset->groom);  batch.setShape(head, asset->shape);
 //          HairMotion m = asset->motion;  m.wind = ...;  batch.setMotion(head, m);

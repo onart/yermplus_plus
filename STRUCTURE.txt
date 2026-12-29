@@ -830,9 +830,9 @@ node HAIR_STYLE_ASSET
   test  unit/hairstyle
   work  PV
 node HAIR_BATCH
-  what  헤어 묶음(spec-33 H1~H3): 머리 여럿의 헤어를 머리 수와 상관없는 디스패치·콜 수로 움직이고 그림. 컴퓨트로 기준 가닥을 움직이고(FTL·DFTL, 머리 좌표 상태, 바람, 묶음 자리는 이어진 마디들에서 — 단계 전부가 디스패치 하나) 섞고 다발로 모아 촘촘함을 재고, 띠로 그림 — 촘촘한 다발은 한 덩어리로(합침), 겹친 가닥의 앞뒤는 뿌리 고도 깊이 보정. 움직임 제한 HairLimit(잘린 타원체 — 모자는 가둠, 목·어깨·손은 밂), 깊이 제한 HairCover(2D 그림의 마스크로 마디마다 앞뒤를 정해 뒤 → 그림 → 앞으로 나눠 그림)
-  needs HAIR_GROOM COMPUTE GFX LOG CONTAINERS MATH
-  file  src/physvis/yr_hair_batch.h src/physvis/yr_hair_batch.cpp src/shaders/physvis/hair_*
+  what  헤어 묶음(spec-33 H1~H3): 머리 여럿의 헤어를 머리 수와 상관없는 디스패치·콜 수로 움직이고 그림. 컴퓨트로 기준 가닥을 움직이고(FTL·DFTL, 머리 좌표 상태, 바람, 묶음 자리는 이어진 마디들에서 — 단계 전부가 디스패치 하나) 섞고 다발로 모아 촘촘함을 재고, 띠로 그림 — 촘촘한 다발은 한 덩어리로(합침), 겹친 가닥의 앞뒤는 뿌리 고도 깊이 보정. 움직임 제한 HairLimit(잘린 타원체 — 모자는 가둠, 목·어깨·손은 밂), 깊이 제한 HairCover(2D 그림의 마스크로 마디마다 앞뒤를 정해 뒤 → 그림 → 앞으로 나눠 그림). 카툰 HairToon(단계 색)과 외곽선 HairOutline(SHELL 굵힌 띠, SCREEN 화면에서 경계 찾기 — HairLines)
+  needs HAIR_GROOM COMPUTE GFX LOG CONTAINERS MATH OWNERSHIP
+  file  src/physvis/yr_hair_batch.h src/physvis/yr_hair_batch.cpp src/physvis/yr_hair_lines.h src/physvis/yr_hair_lines.cpp src/shaders/physvis/hair_*
   test  # 없음(빈틈) — H1·H2 는 헤어 보드 눈 확인
   work  PV
 node TIMELINE_BEHAVIOR
@@ -981,6 +981,13 @@ node TONEMAP
   sym   src/scene/yr_lit.h ToneMapper
   file  src/scene/yr_tonemap.cpp src/shaders/scene/tonemap*
   work  S
+
+node PIXEL_ART
+  what  픽셀아트로 정리(PixelArt, spec-33 H5): 타깃 하나에 크게 그린 장면을 픽셀마다 팔레트·단계로 맞춘 표본 가운데 가장 많은 색으로 줄이고, 가장 가까운 픽셀로 키워 그림
+  needs GFX LOG CONTAINERS MATH OWNERSHIP
+  file  src/scene/yr_pixel_art.h src/scene/yr_pixel_art.cpp src/shaders/scene/pixel_art*
+  test  # 없음(빈틈) — 헤어 보드 눈 확인
+  work  PV
 
 node SHADOW_MAP
   what  그림자 맵(ShadowAtlas·CSM)
@@ -1523,8 +1530,8 @@ node ROOM3D_APP
   work  PJ
 
 node HAIRBOARD_APP
-  what  헤어 보드(spec-33 H1~H3 — samples/hairboard): 헤어를 돌려 보며 뭉침·합침·가닥·머리 모양·묶음·시뮬·바람·머리 움직임·제한(3D 도형·2D 모자)을 조절 판(Debug Parameter)으로 바꿈. --shot 으로 PNG(--clip 이면 이어서 여러 장). PC·웹
-  needs APP CONTEXT WINDOW GFX UPDATE HAIR_GROOM HAIR_BATCH HAIR_STYLE_ASSET STORAGE DEBUG_PARAM UI_DEBUG_PARAM ASSET_MANAGER FONT_ASSET FILE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC STB CGLTF
+  what  헤어 보드(spec-33 H1~H3 — samples/hairboard): 헤어를 돌려 보며 뭉침·합침·가닥·머리 모양·묶음·시뮬·바람·머리 움직임·제한(3D 도형·2D 모자)·카툰·외곽선·픽셀아트를 조절 판(Debug Parameter)으로 바꿈. --shot 으로 PNG(--clip 이면 이어서 여러 장). PC·웹
+  needs APP CONTEXT WINDOW GFX UPDATE HAIR_GROOM HAIR_BATCH HAIR_STYLE_ASSET PIXEL_ART STORAGE DEBUG_PARAM UI_DEBUG_PARAM ASSET_MANAGER FONT_ASSET FILE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC STB CGLTF
   file  samples/hairboard/*.h samples/hairboard/*.cpp samples/hairboard/ui/* samples/hairboard/shaders/* samples/hairboard/models/*
   work  PV
 

@@ -9,7 +9,7 @@ layout(location = 1) out vec2 vUv;
 layout(push_constant) uniform Push {
     vec4 clip0, clip1, clip2, clip3;   // 세계 → 클립(행)
     vec4 head0, head1, head2;          // 머리 → 세계(행)
-    vec4 light;                        // 빛 쪽 방향(세계), w = sRGB 로 쓰는 타깃이면 1
+    vec4 light;                        // 빛 쪽 방향(세계), w = sRGB 로 쓰는 타깃이면 1, 카툰이면 + 2
 } pc;
 
 void main() {

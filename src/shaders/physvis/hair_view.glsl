@@ -16,6 +16,10 @@ struct HairView {
     vec4 shade;         // 반사 세기, 반사 날카로움, 다발 입체감, 보기 꼴(0 = 그림, 1 = 합침 m, 2 = 다발, 3 = 뿌리 고도)
     vec4 bandColor;     // 머리끈 색
     vec4 order;         // x = 뿌리 고도로 앞뒤를 정하는 깊이 보정의 세기(세계 단위), y = 화면 가운데를 옮길 만큼(NDC y, 위가 양수)
+    vec4 toonShadow, toonLight, toonGloss;   // 카툰 단계 색(머리색 = 기본), w = 경계(HairToon)
+    vec4 toon;          // x = 1 이면 카툰 음영, y = 경계의 부드러움
+    vec4 line;          // 외곽선 색, w = 굵기(픽셀 — 굵힌 띠로 그리지 않는 머리는 0)
+    vec4 lineDepth;     // x = 겹친 다발 사이에 선이 생기는 깊이 차
     uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 그릴 제한의 도형(차례로 비트 하나씩), z = 앞뒤에 치는 덮개(비트들)
     HairLimit limits[MAX_LIMITS];
 };
@@ -25,7 +29,7 @@ uint viewIndex;
 
 layout(push_constant) uniform Push {
     vec4 target;        // x = 세로 부호, y = sRGB 로 쓰는 타깃이면 1, z = 화면 높이(픽셀), w = 덮인 만큼을 알파로(MSAA)
-    uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수, 가닥을 몇 마디마다 하나로 그리는가, 머리 바탕: 꼴(flags.x 가 이 값인 머리만) · 가닥과 머리끈: 0 = 모두, 1 = 덮개의 뒤, 2 = 앞
+    uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수, 가닥을 몇 마디마다 하나로 그리는가, 머리 바탕: 꼴(flags.x 가 이 값인 머리만) · 가닥과 머리끈: 0 = 모두, 1 = 덮개의 뒤, 2 = 앞, 3 = 모두 그리되 앞뒤를 가림(hair_id.frag)
 } pc;
 
 vec4 project(vec3 world) {
@@ -62,6 +66,13 @@ float scalpHeight(vec3 d) {
     int i = min(int(t), 6);
     float line[8] = float[8](view.hairline0.x, view.hairline0.y, view.hairline0.z, view.hairline0.w, view.hairline1.x, view.hairline1.y, view.hairline1.z, view.hairline1.w);
     return d.y - mix(line[i], line[i + 1], t - float(i));
+}
+
+// 카툰 단계 색: 밝기 v 0 ~ 1 에서 그늘 → 기본 → 밝음.
+vec3 toonTone(float v, vec3 base) {
+    float soft = max(view.toon.y, 1e-4);
+    vec3 c = mix(view.toonShadow.xyz, base, smoothstep(view.toonShadow.w - soft, view.toonShadow.w + soft, v));
+    return mix(c, view.toonLight.xyz, smoothstep(view.toonLight.w - soft, view.toonLight.w + soft, v));
 }
 
 // 그리지 않을 인스턴스: 넓이 없는 삼각형.

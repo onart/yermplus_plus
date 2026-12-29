@@ -13,5 +13,5 @@ void main() {
     viewIndex = vHead;
     if (scalpHeight(normalize(vDirection)) < 0.0) { discard; }
     float light = view.light.w + (1.0 - view.light.w) * max(dot(normalize(vNormal), view.light.xyz) * 0.75 + 0.25, 0.0);
-    outColor = vec4(encode(view.hairColor.xyz * 0.55 * light), 1.0);
+    outColor = vec4(encode(view.toon.x > 0.5 ? view.toonShadow.xyz : view.hairColor.xyz * 0.55 * light), 1.0);
 }

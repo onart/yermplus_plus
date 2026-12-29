@@ -73,6 +73,20 @@ namespace yr {
                 v.numbers("clumpRound", &a.view.clumpRound, 1, 0.0f, BIG);
                 v.numbers("rootOrder", &a.view.rootOrder, 1, 0.0f, BIG);
                 v.end();
+                // 색의 -1 은 머리색에서 자동(HairToon::automatic).
+                v.begin("toon");
+                v.flag("enabled", &a.view.toon.enabled);
+                v.numbers("shadow", &a.view.toon.shadow.x, 3, -1.0f, 1.0f);
+                v.numbers("light", &a.view.toon.light.x, 3, -1.0f, 1.0f);
+                v.numbers("gloss", &a.view.toon.gloss.x, 3, -1.0f, 1.0f);
+                v.numbers("shadowEdge", &a.view.toon.shadowEdge, 1, -1.0f, 2.0f);
+                v.numbers("lightEdge", &a.view.toon.lightEdge, 1, -1.0f, 2.0f);
+                v.numbers("glossEdge", &a.view.toon.glossEdge, 1, 0.0f, 2.0f);
+                v.numbers("softness", &a.view.toon.softness, 1, 0.0f, 1.0f);
+                v.numbers("outlineColor", &a.view.outlineColor.x, 3, -1.0f, 1.0f);
+                v.numbers("outlineWidth", &a.view.outlineWidth, 1, 0.0f, 64.0f);
+                v.numbers("outlineDepth", &a.view.outlineDepth, 1, 0.0f, BIG);
+                v.end();
             }
             template<class V, class T> static void tie(V& v, T& t) {
                 v.numbers("region", &t.region[0].x, 4, -BIG, BIG);

@@ -16,7 +16,9 @@ void main() {
     // 색은 화면(sRGB) 값 그대로 다룸.
     vec3 c = texture(sampler2D(colorTexture, colorSampler), vUv).rgb;
     const float AMBIENT = 0.45;
-    c *= AMBIENT + (1.0 - AMBIENT) * max(dot(normalize(vNormal), pc.light.xyz) * 0.75 + 0.25, 0.0);
-    if (pc.light.w > 0.5) { c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+    float lit = dot(normalize(vNormal), pc.light.xyz);
+    if (pc.light.w > 1.5) { c *= mix(vec3(0.84, 0.74, 0.78), vec3(1.0), smoothstep(-0.02, 0.02, lit + 0.10)); }
+    else { c *= AMBIENT + (1.0 - AMBIENT) * max(lit * 0.75 + 0.25, 0.0); }
+    if (mod(pc.light.w, 2.0) > 0.5) { c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
     outColor = vec4(c, 1.0);
 }
