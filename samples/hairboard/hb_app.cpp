@@ -134,6 +134,7 @@ namespace yr::hb {
             float hatSize = 1.12f, hatUp = 0.03f, hatBrim = 0.15f, hatTilt = 12.0f, showBody = 0.0f;
             float seed = float(HairScatterOptions().seed);
             float pixel = 0.0f, pixelSamples = 4.0f, pixelLevels = 0.0f, pixelPalette = 0.0f, pixelStability = 0.5f;
+            float lookYaw = 0.0f, lookPitch = 0.0f, lookRoll = 0.0f;
         };
         Settings gSettings;
 
@@ -255,6 +256,10 @@ namespace yr::hb {
 
             { "showBody", "제한/몸 도형도(0·1)", 0.0f, 1.0f, 1.0f, &gSettings.showBody, Redo::NONE },
 
+            { "lookYaw", "머리 움직임/고개 좌우", -60.0f, 60.0f, 1.0f, &gSettings.lookYaw, Redo::NONE },
+            { "lookPitch", "머리 움직임/고개 위아래", -30.0f, 30.0f, 1.0f, &gSettings.lookPitch, Redo::NONE },
+            { "lookRoll", "머리 움직임/고개 갸웃", -25.0f, 25.0f, 1.0f, &gSettings.lookRoll, Redo::NONE },
+
             { "shadowEdge", "카툰/그늘 끝", 0.0f, 1.0f, 0.0f, &gSettings.view.toon.shadowEdge, Redo::NONE },
             { "lightEdge", "카툰/밝음 시작", 0.0f, 1.1f, 0.0f, &gSettings.view.toon.lightEdge, Redo::NONE },
             { "glossEdge", "카툰/반사 시작", 0.8f, 1.1f, 0.0f, &gSettings.view.toon.glossEdge, Redo::NONE },
@@ -368,8 +373,10 @@ namespace yr::hb {
             uint32_t hatCovers[2][PictureHat::SIDES] = {};   // 화면 그림의 알파, 마스크 전용
             Cover cover = Cover::NONE;
             bool modelReady = false;                  // 사람 모델을 읽었고 쓰기로 함
+            vec3 bodyPosition;                        // 고개가 도는 자리(목) 밑
             vec3 headPosition;                        // 이번 프레임의 머리
             quat headRotation;
+            float look[3] = {};                       // 판에서 정한 고개 가운데 지금까지 돌린 것
             HairGroom groom;
             HairScatterOptions scatter;               // groom 을 뿌린 값
             UniquePtr<HairBatch> hair;
@@ -749,6 +756,11 @@ namespace yr::hb {
                 present->setPredecessor(5002, pixels ? art.node() : nullptr);
                 if (shown) { shown->setPredecessor(1, lineNode); shown->setPredecessor(2, pixels ? art.node() : nullptr); }
                 if (crowdTargets.size() == 1) { crowdTargets[0]->node->setPredecessor(1, lineNode); }
+                if (modelReady) {
+                    if (art.source()) { art.source()->setPredecessor(2, model.node()); }
+                    present->setPredecessor(5003, model.node());
+                    if (shown) { shown->setPredecessor(3, model.node()); }
+                }
                 const float W = float(sceneWidth), H = float(sceneHeight);
                 HairView& v = gSettings.view;
                 v.forward = vec3(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
@@ -796,7 +808,13 @@ namespace yr::hb {
                 motionPhase = phase - std::floor(phase);
                 const float turn = 2.0f * 180.0f * DEG, size = gSettings.motionSize * motionEase * motionEase * (3.0f - 2.0f * motionEase), wave = std::sin(turn * motionPhase);
                 vec3 position(0.0f, 0.0f, 0.0f);
-                float headYaw = dragYaw, headPitch = dragPitch, headRoll = 0.0f;
+                // 판에서 정한 고개는 서서히.
+                const float goal[3] = { gSettings.lookYaw * DEG, gSettings.lookPitch * DEG, gSettings.lookRoll * DEG }, most = 40.0f * DEG * seconds;
+                for (uint32_t i = 0; i < 3; ++i) {
+                    const float left = goal[i] - look[i];
+                    look[i] += left > most ? most : left < -most ? -most : left;
+                }
+                float headYaw = dragYaw + look[0], headPitch = dragPitch + look[1], headRoll = look[2];
                 switch (playing) {
                 case HeadMotion::STILL: motionPhase = 0.0f; break;
                 case HeadMotion::TURN: headYaw += 30.0f * DEG * size * wave; break;
@@ -816,8 +834,8 @@ namespace yr::hb {
                 default: YR_DEBUG_ALERT("hairboard: 모르는 머리 움직임", unsigned(playing)); return;
                 }
                 if (modelReady && gSettings.view.scalpOnly) {
-                    // 사람 모델은 뼈대가 없어(목에서 머리와 몸의 자리를 섞을 뿐) 더 돌리면 목이 일그러짐. 끌어 돌린 값도 여기까지.
-                    const float most[3] = { 30.0f * DEG, 15.0f * DEG, 15.0f * DEG };
+                    // 사람이 돌릴 만한 만큼. 갸웃은 더 기울면 얼굴로 쓸린 앞머리가 겉면에 걸려 꺾임. 끌어 돌린 값도 여기까지.
+                    const float most[3] = { 60.0f * DEG, 30.0f * DEG, 25.0f * DEG };
                     float* const turned[3] = { &headYaw, &headPitch, &headRoll };
                     for (uint32_t i = 0; i < 3; ++i) { *turned[i] = *turned[i] < -most[i] ? -most[i] : *turned[i] > most[i] ? most[i] : *turned[i]; }
                     dragYaw = dragYaw < -most[0] ? -most[0] : dragYaw > most[0] ? most[0] : dragYaw;
@@ -825,8 +843,9 @@ namespace yr::hb {
                 }
                 const quat rotation = quat::rotationByUnit(vec3(0, 1, 0), headYaw) * quat::rotationByUnit(vec3(1, 0, 0), headPitch) *
                                       quat::rotationByUnit(vec3(0, 0, 1), headRoll);
-                headPosition = position;
+                headPosition = modelReady && gSettings.view.scalpOnly ? position + model.turn(rotation) : position;
                 headRotation = rotation;
+                bodyPosition = position;
                 HairMotion m = gSettings.motion;
                 m.step = 1.0f / gSettings.simRate;
                 m.gravity = vec3(0.0f, -gSettings.gravity, 0.0f);
@@ -865,7 +884,7 @@ namespace yr::hb {
                 }
                 if (head != HairBatch::NONE) {
                     setLimits(head, list, listCount);
-                    hair->setHeadPose(head, position, rotation);
+                    hair->setHeadPose(head, headPosition, rotation);
                     hair->setMotion(head, m);
                     if (simulate) { hair->advance(head, seconds); }
                 }
@@ -1043,7 +1062,7 @@ namespace yr::hb {
 
             /// 머리 여럿(--crowd)일 때는 모델 없이 헤어의 바탕(같은 겉면)만.
             void drawModel(RenderPass& pass) {
-                if (modelReady && gSettings.view.scalpOnly) { model.draw(pass, gSettings.view, headPosition, headRotation); }
+                if (modelReady && gSettings.view.scalpOnly) { model.draw(pass, gSettings.view, bodyPosition); }
             }
 
             /// 머리 하나 전부. 2D 모자는 헤어의 뒤와 앞 사이에.

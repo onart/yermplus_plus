@@ -12,6 +12,11 @@ if(YERM_DEBUG_PARAM STREQUAL "OFF")
     return()
 endif()
 
+if(NOT YERM_GLTF_IMPORT)
+    message(STATUS "hairboard: YERM_GLTF_IMPORT=OFF 라 만들지 않습니다(사람 모델을 엔진의 glTF 가져오기로 읽음).")
+    return()
+endif()
+
 set(_hb_dir ${CMAKE_CURRENT_LIST_DIR})
 yr_read_sources(_hb_sources ../samples/hairboard)
 file(GLOB _hb_headers CONFIGURE_DEPENDS ${_hb_dir}/*.h)
