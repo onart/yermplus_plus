@@ -23,11 +23,15 @@
         <button id="mode-ties" class="btn">묶음</button>
         <button id="mode-part" class="btn">가르마</button>
         <button id="mode-line" class="btn">두피 끝</button>
+        <button id="mode-clumps" class="btn">다발</button>
       </panel>
       <panel width="fill" layout="row" gap="4">
         <button id="tie-add" class="btn">묶음 추가</button>
         <button id="tie-remove" class="btn">빼기</button>
         <button id="tie-cap" class="btn">범위</button>
+      </panel>
+      <panel width="fill" layout="row" gap="4">
+        <button id="clump-reset" class="btn">고른 다발을 원래 길이로</button>
       </panel>
       <panel width="fill" layout="row" gap="6" align="center">
         <check id="mirror" class="dp-check" width="18" height="18" checked="true"/>

@@ -17,7 +17,7 @@ void main() {
     HairRoot r = loadRoot(strandCell(counts, cells, strand));
     uint clump = r.rest.z;
     // 길이 차: 같은 곡선을 짧게 읽음.
-    float len = (1.0 - vary.x * uintBitsToFloat(source[clumpCell(cells, clump)].w)) * (1.0 - vary.y * r.root.w);
+    float len = float(r.rest.w >> 8u & 0xFFFFu) / 65535.0 * (1.0 - vary.x * uintBitsToFloat(source[clumpCell(cells, clump)].w)) * (1.0 - vary.y * r.root.w);
     float s = float(k) / float(SEGMENTS);
     float t = s * len * float(SEGMENTS);
     uint i = min(uint(t), SEGMENTS - 1u);

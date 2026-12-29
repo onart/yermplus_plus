@@ -9,6 +9,7 @@
 //     "grow": { "guides": 170, "length": 2.5, "frontLength": 1, "gravity": 5.5, "lift": 0, "volume": 0.18, "part": 0 },
 //     "bangs": { "enabled": true, "start": 0.5, "width": 0.55, "length": 1.2, "sweep": 0.75, "guides": 3, "clumps": 4 },
 //     "ties": [ { "region": [0, 0, -1, -0.62], "region2": [0, 0, 0, -1], "position": [0, 0.55, -1.12], "axis": [0, 0.35, -1], "radius": 0.17, "spread": 0.6 } ],
+//     "cuts": [ { "at": [0.1, 0.2, -0.97], "length": 0.6 } ],                               // 길이를 따로 정한 다발(HairCut)
 //     "scatter": { "strands": 9000, "clumps": 190, "seed": 3 },
 //     "shape": { "clump": 0.86, ... },                                                      // HairShape 의 칸 그대로
 //     "motion": { "drag": 3, "hold": 400, "bend": 100, "follow": 0.9, "inertia": 1 },       // HairMotion 가운데 머리카락의 성질

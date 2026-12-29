@@ -1,6 +1,6 @@
 // 머리 스타일 애셋(spec-33 H3g, src/physvis/yr_hair_style_asset.cpp) 단위 시험. GPU·팩 없음.
 // 본 것: 모든 칸을 바꾼 값의 쓰기 → 읽기 → 쓰기가 같은 글, 읽은 값으로 기른 머리가 바이트까지 같음, 빈 객체 = 기본값, 짧은 글이 안 되는 float,
-// 거절(각 Result·JSON 줄, 실패하면 기본값), 로더 decode(기르기까지, 세부 값).
+// 다발 하나의 길이(그 다발만), 거절(각 Result·JSON 줄, 실패하면 기본값), 로더 decode(기르기까지, 세부 값).
 #include "../../../src/physvis/yr_hair_style_asset.h"
 
 #include <cstdint>
@@ -35,6 +35,11 @@ static HairStyleAsset changed() {
     a.groom.ties.pushBack(t);
     t.region[1].x = -1.0f; t.position.x = -0.98f; t.axis.x = -1.0f;
     a.groom.ties.pushBack(t);
+    HairCut c;
+    c.direction = vec3(0.6f, 0.0f, -0.8f); c.length = 0.3f + third;
+    a.groom.cuts.pushBack(c);
+    c.direction = vec3(-0.6f, 0.0f, -0.8f); c.length = 1.7f;
+    a.groom.cuts.pushBack(c);
     a.grow.guideDensity = 200; a.grow.length = 3.0f + third; a.grow.frontLength = 1.3f; a.grow.gravity = -2.0f; a.grow.lift = 0.5f; a.grow.volume = 0.25f;
     a.scatter.strandDensity = 2000; a.scatter.clumpDensity = 150; a.scatter.seed = 0xFFFFFFFFFFFFFFFFull;
     a.shape.clump = 0.5f; a.shape.clumpPower = 0.9f; a.shape.splay = 1.0f; a.shape.clumpLengthVary = 0.1f; a.shape.strandLengthVary = 0.2f;
@@ -63,6 +68,7 @@ static void testRoundTrip() {
     CHECK(b.shape == a.shape);
     CHECK(b.scatter.seed == a.scatter.seed && b.scatter.strandDensity == 2000 && b.grow.guideDensity == 200);
     CHECK(b.groom.ties.size() == 2 && b.groom.ties[1].region[1].w == -1e-6f && b.groom.ties[0].position.y == a.groom.ties[0].position.y);
+    CHECK(b.groom.cuts.size() == 2 && b.groom.cuts[0].length == a.groom.cuts[0].length && b.groom.cuts[1].direction.x == -0.6f);
     CHECK(b.motion.drag == 5.0f && b.motion.hold == 300.0f && b.motion.bend == 50.0f && b.motion.follow == 0.8f && b.motion.inertia == 0.7f);
     CHECK(b.view.hairColor.y == a.view.hairColor.y && b.view.bandColor.x == 0.8f && b.view.glossPower == 20.0f && b.view.rootOrder == 0.05f);
     CHECK(b.view.clumpTone == 0.1f && b.view.strandTone == 0.2f && b.view.gloss == 0.6f && b.view.clumpRound == 0.5f);
@@ -86,6 +92,40 @@ static void testDefaults() {
     CHECK(a.grow.length == 1.0f && a.grow.frontLength == HairGrowOptions().frontLength && a.groom.ties.empty());
 }
 
+/// 다발 하나의 길이: 그 다발만 바뀌고, 늘리면 기준 가닥이 길어지되 이웃 다발의 길이는 그대로.
+static void testCuts() {
+    constexpr uint32_t OWN = 40;
+    HairStyleAsset plain;
+    CHECK(plain.build());
+    const Array<HairClump>& before = plain.groom.clumpPlaces();
+    CHECK(before.size() == plain.groom.clumps().size() && before.size() > OWN);
+    for (const HairClump& p : before) { CHECK(p.length == 1.0f && p.end == float(HairGuide::SEGMENTS)); }
+    for (const HairRoot& r : plain.groom.strands()) { CHECK(r.count >> 8 == 65535); }
+    for (const float length : { 0.5f, 2.0f }) {
+        HairStyleAsset a;
+        HairCut c;
+        c.direction = before[OWN].direction;
+        c.length = length;
+        a.groom.cuts.pushBack(c);
+        CHECK(a.build());
+        const Array<HairClump>& after = a.groom.clumpPlaces();
+        CHECK(after.size() == before.size());
+        CHECK(sameBytes(a.groom.guides(), plain.groom.guides()) == (length <= 1.0f));
+        for (uint32_t i = 0; i < uint32_t(after.size()); ++i) {
+            CHECK(after[i].length == (i == OWN ? length : 1.0f));
+            // 섞은 곡선에서 end 까지의 길이가 원래 길이의 몇 배인가.
+            float natural = 0.0f, grown = 0.0f;
+            const HairRoot& r = a.groom.clumps()[i];
+            for (uint32_t k = 0; k < HairRoot::GUIDES; ++k) {
+                natural += float(r.weight[k]) * plain.groom.guides()[r.guide[k]].length;
+                grown += float(r.weight[k]) * a.groom.guides()[r.guide[k]].length;
+            }
+            const float got = after[i].end / float(HairGuide::SEGMENTS) * grown / natural;
+            CHECK(got > after[i].length - 0.01f && got < after[i].length + 0.01f);
+        }
+    }
+}
+
 static void testRejects() {
     static const struct { const char* text; Result result; } CASES[] = {
         { "[]", Result::NOT_OBJECT },
@@ -93,6 +133,9 @@ static void testRejects() {
         { "{ \"grow\": 3 }", Result::NOT_OBJECT },
         { "{ \"grow\": { \"lenght\": 3 } }", Result::NOT_OBJECT },
         { "{ \"ties\": [ 3 ] }", Result::NOT_OBJECT },
+        { "{ \"cuts\": [ 3 ] }", Result::NOT_OBJECT },
+        { "{ \"cuts\": [ { \"at\": [0, 0, 1], \"length\": 4 } ] }", Result::BAD_VALUE },
+        { "{ \"cuts\": [ { \"at\": [0, 0, 0], \"length\": 1 } ] }", Result::BAD_VALUE },
         { "{ \"ties\": [ { \"size\": 3 } ] }", Result::NOT_OBJECT },
         { "{ \"ties\": {} }", Result::BAD_VALUE },
         { "{ \"ties\": [ {}, {}, {}, {}, {}, {}, {}, {}, {} ] }", Result::BAD_VALUE },
@@ -143,6 +186,7 @@ static void testLoader() {
 int main() {
     testRoundTrip();
     testDefaults();
+    testCuts();
     testRejects();
     testLoader();
     if (failures == 0) { std::printf("hairstyle: all passed\n"); }

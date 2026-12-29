@@ -267,7 +267,7 @@ namespace yr {
 
         /// 머리 모양을 더합니다(기른 뒤 뿌린 것). 쓸 수 없는 모양이면 알리고 NONE.
         uint32_t addStyle(const HairGroom& groom);
-        /// 머리 모양을 바꿉니다. 그 모양의 머리들은 정지 자세로. 쓸 수 없는 모양이면 알리고 false(앞 모양 그대로).
+        /// 머리 모양을 바꿉니다. 그 모양의 머리들은 정지 자세로(기준 가닥이 그대로면 — 다시 뿌리거나 다발을 자르기만 했으면 — 움직이던 그대로). 쓸 수 없는 모양이면 알리고 false(앞 모양 그대로).
         bool setStyle(uint32_t style, const HairGroom& groom);
 
         /// 머리를 더합니다. 잘못된 모양이면 알리고 NONE.
@@ -295,6 +295,12 @@ namespace yr {
         void resetMotion(uint32_t head);
         /// 이번 프레임에 이 머리를 그립니다. 머리 하나에 보기는 하나. group = 함께 그릴 무리(타깃마다 하나).
         void show(uint32_t head, const HairView& view, uint32_t group = 0);
+        /// 이번 프레임에 그리는 머리의 다발 곡선을 읽어 옵니다(고르고 고치는 도구용). commit 뒤에 부르고, 몇 프레임 뒤 callback 이 받습니다.
+        /// 받는 것은 vec4 의 열: 다발마다 CLUMP_POINTS 개의 한가운데(머리 좌표, 길이 줄이기 전 — HairClump::end), 그 뒤로 다발마다 CLUMP_POINTS 개의 상태(x = 굵기).
+        /// 그리지 않는 머리면 false 이고 callback 은 불리지 않습니다.
+        bool readClumps(uint32_t head, ReadbackCallback callback, void* user);
+        /// 다발 곡선의 점 수.
+        static constexpr uint32_t CLUMP_POINTS = 25;
         /// 위의 것을 모아 GPU 로 올립니다. 프레임마다 다른 것을 다 부른 뒤 한 번. 실패하면 알리고 false(이 프레임은 그리지 않음).
         bool commit();
 

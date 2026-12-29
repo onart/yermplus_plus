@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/hairstyle	tree=55ba5396e43bf52b5dca698e2b81b4801fa57491	commit=7420bbc0b8c235d8b549a3f39dcae15d3e01c385
-# files=49
+# testrec_cov=1	test=unit/hairstyle	tree=e9b1869cb67f0b3394bea8375f0c35c1e1acdd82	commit=a23b524f10ff08785bd1c160203a7759e8a06bd5
+# files=50
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -42,11 +42,12 @@ src/math/yr_random.h	whole	c0b79abfd5a8bf909b3947619bc007e14c1f3815	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/math/yr_volume.h	whole	241d3d39ac6241e76ea5110bafb9a383b3df68f1	-	-
-src/physvis/yr_hair_batch.h	whole	0e85c26d50976dcf9c951315d59b0ad7662345e1	-	-
-src/physvis/yr_hair_groom.cpp	whole	9b0051cf4cb7396cdfa89c3b0a3705f4a025feec	-	-
-src/physvis/yr_hair_groom.h	whole	c7c0d8decc5fe6a4c4a076386b17fc3e9eaceb2f	-	-
-src/physvis/yr_hair_style_asset.cpp	whole	684183e60aedb94bc411cbe7c338f50d4f579d39	-	-
-src/physvis/yr_hair_style_asset.h	whole	ccc976538ff4a7edf7363796e04b4c12b3bf127f	-	-
+src/physvis/yr_hair_batch.h	whole	2bdc2798ba29c9614a4b6704378d41e8fa398e32	-	-
+src/physvis/yr_hair_groom.cpp	whole	2ae967ef8e5fbdc8eb0c1b1b9b05de85b9876856	-	-
+src/physvis/yr_hair_groom.h	whole	3849b8d44f1efe098a13c9538b00abb388b06e5d	-	-
+src/physvis/yr_hair_material.h	whole	6e137ebae8f254dca44ff7eff25ad9dba255a931	-	-
+src/physvis/yr_hair_style_asset.cpp	whole	b72b44f4b7e712df777f31828d1ffc946a3edf55	-	-
+src/physvis/yr_hair_style_asset.h	whole	968d576686e2181006954f0d3b0b2cbdf9ef8799	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/hairstyle/build.bat	whole	c8805ad3c0b1169d6a19ec1f9cc573c1390bd7e0	-	-
-tests/unit/hairstyle/test_hair_style.cpp	whole	236acbd5e1ceb806888588a098b25f1bff305db4	-	-
+tests/unit/hairstyle/test_hair_style.cpp	whole	f5b8bcd66154cb88a45059b190faf1603b3e3981	-	-

@@ -43,6 +43,7 @@
 namespace yr {
     namespace {
         constexpr uint32_t POINTS = HairGuide::SEGMENTS + 1;
+        static_assert(HairBatch::CLUMP_POINTS == POINTS);
         /// hair_head.vert 의 경도 64 × 위도 32.
         constexpr uint32_t HEAD_VERTICES = 32 * (65 * 2 + 2);
         /// hair_band.vert 의 둘레 32 × 단면 8.
@@ -249,10 +250,30 @@ namespace yr {
 
     bool HairBatch::setStyle(uint32_t style, const HairGroom& groom) {
         if (style >= styles.size()) { YR_DEBUG_ALERT("HairBatch::setStyle: 없는 머리 모양", style); return false; }
-        if (!pack(groom, &styles[style])) { return false; }
+        Style made;
+        if (!pack(groom, &made)) { return false; }
+        // 뿌리들 뒤(기준 가닥·묶음·겉면)가 그대로면 시뮬 상태도 맞음.
+        Style& old = styles[style];
+        const size_t from = (size_t(old.counts[0]) + old.counts[1]) * 3, to = (size_t(made.counts[0]) + made.counts[1]) * 3;
+        const bool same = old.counts[2] == made.counts[2] && old.counts[3] == made.counts[3] && old.radii.x == made.radii.x && old.radii.y == made.radii.y &&
+                          old.radii.z == made.radii.z && old.packed.size() - from == made.packed.size() - to &&
+                          std::memcmp(old.packed.data() + from, made.packed.data() + to, (made.packed.size() - to) * sizeof(vec4)) == 0;
+        old = std::move(made);
         sourceDirty = true;
         committed = false;
-        for (Head& h : heads) { if (h.used && h.style == style) { rest(&h); } }
+        for (Head& h : heads) {
+            if (!h.used || h.style != style) { continue; }
+            if (same) { h.dirty = true; }
+            else { rest(&h); }
+        }
+        return true;
+    }
+
+    bool HairBatch::readClumps(uint32_t head, ReadbackCallback callback, void* user) {
+        const Head* h = at(head, "readClumps");
+        if (!h || !committed || h->slot == NONE || !pointBuffer) { return false; }
+        const uint64_t clumps = styles[h->style].counts[0];
+        Graphics::readback(pointBuffer, uint64_t(h->slot) * pointCells * sizeof(vec4), clumps * POINTS * 2 * sizeof(vec4), callback, user);
         return true;
     }
 

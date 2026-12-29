@@ -8,7 +8,7 @@
 namespace yr::hb {
     namespace {
         constexpr float PICK_PIXELS = 14.0f;
-        constexpr uint32_t SELECTED = 0xFFFFC060u, OTHER = 0xFFE0E0E0u, GUIDE = 0xFF40C8FFu, AXIS_COLOR = 0xFF60E080u;
+        constexpr uint32_t SELECTED = 0xFFFFC060u, OTHER = 0xFFE0E0E0u, GUIDE = 0xFF40C8FFu, AXIS_COLOR = 0xFF60E080u, FAINT = 0x90FFFFFFu;
         /// 가르마를 그리는 호(앞에서 위로, 라디안)와 그 손잡이의 자리.
         constexpr float PART_LOW = 0.95f, PART_HIGH = 1.75f, PART_HANDLE = 1.25f;
     }
@@ -88,6 +88,12 @@ namespace yr::hb {
                 out[n++] = { Kind::LINE, knot, onSurface(vec3(x * r, h, z * r)), true };
             }
             break;
+        case EditMode::CLUMPS:
+            for (uint32_t i = 0; i < uint32_t(picked.size()) && i < MAX_TIPS && curvesReady(); ++i) {
+                const uint32_t clump = clumpOf(picked[i]);
+                if (clump != NONE) { out[n++] = { Kind::TIP, clump, curveAt(clump, groom->clumpPlaces()[clump].end), false }; }
+            }
+            break;
         default: YR_DEBUG_ALERT("StyleEditor: 모르는 모드", unsigned(mode)); return 0;
         }
         return n;
@@ -118,6 +124,34 @@ namespace yr::hb {
         if (held == Kind::TIE || held == Kind::AXIS || held == Kind::CAP || held == Kind::RIM) {
             tie = heldIndex;
             if (mirror) { heldPartner = partnerOf(parts, tie); }
+        }
+        if (held == Kind::TIP) {
+            // 끄는 동안 머리는 다시 길러지고 움직이므로, 잡은 때의 곡선 위에서 잼.
+            const HairClump& place = groom->clumpPlaces()[heldIndex];
+            const float from = place.region > 0 && place.region <= HairGroom::MAX_TIES ? float(HairGroom::TIE_NODE) : 0.0f;
+            constexpr uint32_t STEPS = 32;
+            heldCurve.clear();
+            heldAlong.clear();
+            for (uint32_t i = 0; i <= STEPS; ++i) {
+                const vec3 p = curveAt(heldIndex, from + (place.end - from) * float(i) / float(STEPS));
+                heldAlong.pushBack(i > 0 ? heldAlong[i - 1] + (p - heldCurve[i - 1]).length() : 0.0f);
+                heldCurve.pushBack(p);
+            }
+            heldEnd = heldAlong[STEPS];
+            if (!(heldEnd > 1e-4f)) { held = Kind::NONE; return false; }
+            heldLength = place.length;
+            const vec3 onward = (heldCurve[STEPS] - heldCurve[STEPS - 2]).normal();
+            const float most = heldEnd * HairCut::LONGEST / heldLength;
+            for (uint32_t i = 1; i <= STEPS; ++i) {
+                const float more = (most - heldEnd) * float(i) / float(STEPS);
+                heldCurve.pushBack(heldCurve[STEPS] + onward * more);
+                heldAlong.pushBack(heldEnd + more);
+            }
+            Array<uint32_t> list;
+            targets(&list);
+            heldTargets.clear();
+            heldLengths.clear();
+            for (uint32_t i : list) { heldTargets.pushBack(groom->clumpPlaces()[i].direction); heldLengths.pushBack(groom->clumpPlaces()[i].length); }
         }
         return true;
     }
@@ -166,6 +200,33 @@ namespace yr::hb {
             parts->hairline[heldIndex] = h;
             return changed;
         }
+        case Kind::TIP: {
+            // 잡은 곡선에서 커서에 가장 가까운 자리까지가 새 길이.
+            float best = 1.0e12f, along = heldEnd;
+            vec2 a;
+            bool seen = false;
+            for (uint32_t i = 0; i < uint32_t(heldCurve.size()); ++i) {
+                vec2 b;
+                if (!project(heldCurve[i], &b, nullptr)) { seen = false; continue; }
+                if (seen) {
+                    const vec2 d = b - a;
+                    const float l = d.dot(d);
+                    float t = l > 1e-6f ? (at - a).dot(d) / l : 0.0f;
+                    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+                    const float far = (a + d * t - at).length();
+                    if (far < best) { best = far; along = heldAlong[i - 1] + (heldAlong[i] - heldAlong[i - 1]) * t; }
+                }
+                a = b;
+                seen = true;
+            }
+            const float times = along / heldEnd;
+            bool changed = false;
+            for (uint32_t i = 0; i < uint32_t(heldTargets.size()); ++i) {
+                const uint32_t clump = clumpOf(heldTargets[i]);
+                if (clump != NONE) { changed = cut(parts, clump, heldLengths[i] * times) || changed; }
+            }
+            return changed;
+        }
         case Kind::NONE: default: YR_DEBUG_ALERT("StyleEditor: 모르는 손잡이", unsigned(held)); return false;
         }
     }
@@ -189,6 +250,151 @@ namespace yr::hb {
         // 꼭 한가운데의 뿌리가 어느 쪽에도 안 드는 일이 없게(뒤의 묶음이 조금 넓음).
         if (t.region[1].w == 0.0f) { t.region[1].w = -1e-6f; }
         parts->ties[to] = t;
+    }
+
+    vec3 StyleEditor::curveAt(uint32_t i, float t) const {
+        const uint32_t k = t < float(HairGuide::SEGMENTS) ? uint32_t(t) : HairGuide::SEGMENTS - 1;
+        const vec4* const c = curves + size_t(i) * HairBatch::CLUMP_POINTS + k;
+        const float f = t - float(k);
+        return vec3(c[0]) * (1.0f - f) + vec3(c[1]) * f;
+    }
+
+    uint32_t StyleEditor::clumpUnder(const vec2& cursor) const {
+        if (!view || !curvesReady()) { return NONE; }
+        const Array<HairClump>& places = groom->clumpPlaces();
+        const vec3 eye = headRotation.conjugate().rotate(view->eye - headPosition), r = groom->headRadii;
+        const vec3 o(eye.x / r.x, eye.y / r.y, eye.z / r.z);
+        // 굵기 안에 든 것 가운데 가장 앞의 것. 없으면(다발 사이의 틈) 굵기의 세 배 안에서 가장 가까운 것.
+        uint32_t best = NONE, beside = NONE;
+        float nearest = 1.0e12f, closest = 3.0f;
+        for (uint32_t i = 0; i < uint32_t(places.size()); ++i) {
+            vec2 a;
+            float before = 0.0f;
+            bool seen = false;
+            for (uint32_t k = 0; float(k) < places[i].end + 1.0f && k <= HairGuide::SEGMENTS; ++k) {
+                const float t = float(k) < places[i].end ? float(k) : places[i].end;
+                const vec3 p = curveAt(i, t);
+                vec2 b;
+                float depth = 0.0f;
+                if (!project(p, &b, &depth)) { seen = false; continue; }
+                if (seen) {
+                    const vec2 d = b - a;
+                    const float l = d.dot(d);
+                    float f = l > 1e-6f ? (cursor - a).dot(d) / l : 0.0f;
+                    f = f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
+                    // 다발의 굵기(그 마디의 가닥들이 벌어진 반지름)만큼, 너무 가늘면 몇 픽셀.
+                    const float pixels = curves[(size_t(curveClumps) + i) * HairBatch::CLUMP_POINTS + k].x * 0.8f * height / (2.0f * view->tanY * depth);
+                    const float reach = pixels < 5.0f ? 5.0f : pixels, far = (a + d * f - cursor).length() / reach, z = before + (depth - before) * f + 0.15f * far;
+                    if (far < 1.0f ? z < nearest : best == NONE && far < closest) {
+                        // 머리에 가려졌는가: 눈에서 그 자리까지의 선이 겉면보다 조금 안쪽의 타원체를 지나는가.
+                        const vec3 q(p.x / r.x, p.y / r.y, p.z / r.z), ray = q - o;
+                        const float A = ray.dot(ray), B = o.dot(ray), C = o.dot(o) - 0.85f, inside = B * B - A * C;
+                        const float hit = inside > 0.0f ? (-B - std::sqrt(inside)) / A : 2.0f;
+                        if (hit < 0.0f || hit > 0.97f) {
+                            if (far < 1.0f) { nearest = z; best = i; }
+                            else { closest = far; beside = i; }
+                        }
+                    }
+                }
+                a = b;
+                before = depth;
+                seen = true;
+            }
+        }
+        return best != NONE ? best : beside;
+    }
+
+    uint32_t StyleEditor::clumpOf(const vec3& d) const {
+        const Array<HairClump>& places = groom->clumpPlaces();
+        for (uint32_t i = 0; i < uint32_t(places.size()); ++i) { if ((places[i].direction - d).length() < 1e-4f) { return i; } }
+        return NONE;
+    }
+
+    uint32_t StyleEditor::oppositeOf(uint32_t clump) const {
+        const Array<HairClump>& places = groom->clumpPlaces();
+        vec3 d = places[clump].direction;
+        if (std::fabs(d.x) < 0.04f) { return NONE; }
+        d.x = -d.x;
+        uint32_t best = NONE;
+        float nearest = std::cos(0.3f);
+        for (uint32_t i = 0; i < uint32_t(places.size()); ++i) {
+            const float g = d.dot(places[i].direction);
+            if (i != clump && g > nearest && (places[i].region == HairGroom::BANGS) == (places[clump].region == HairGroom::BANGS)) { nearest = g; best = i; }
+        }
+        return best;
+    }
+
+    void StyleEditor::targets(Array<uint32_t>* out) const {
+        out->clear();
+        for (uint32_t pass = 0; pass < (mirror ? 2u : 1u); ++pass) {
+            for (const vec3& d : picked) {
+                const uint32_t own = clumpOf(d), i = own == NONE || pass == 0 ? own : oppositeOf(own);
+                bool fresh = i != NONE;
+                for (uint32_t had : *out) { fresh = fresh && had != i; }
+                if (fresh) { out->pushBack(i); }
+            }
+        }
+    }
+
+    bool StyleEditor::cut(StyleParts* parts, uint32_t clump, float length) const {
+        const Array<HairClump>& places = groom->clumpPlaces();
+        length = length < HairCut::SHORTEST ? HairCut::SHORTEST : length > HairCut::LONGEST ? HairCut::LONGEST : length;
+        if (std::fabs(length - 1.0f) < 0.02f) { length = 1.0f; }
+        // 그 다발에 걸리던 것은 모두 걷어 냄(다발 수를 바꾸면 방향이 꼭 맞지 않을 수 있음).
+        Array<HairCut> kept;
+        bool had = false, same = false;
+        for (const HairCut& c : parts->cuts) {
+            uint32_t own = NONE;
+            float nearest = -2.0f;
+            const uint32_t region = groom->regionOf(c.direction);
+            for (uint32_t i = 0; i < uint32_t(places.size()); ++i) {
+                const float g = places[i].region == region ? c.direction.dot(places[i].direction) : -2.0f;
+                if (g > nearest) { nearest = g; own = i; }
+            }
+            if (own != clump) { kept.pushBack(c); continue; }
+            had = true;
+            same = c.length == length;
+        }
+        if (same || (!had && length == 1.0f)) { return false; }
+        if (length != 1.0f) {
+            HairCut c;
+            c.direction = places[clump].direction;
+            c.length = length;
+            kept.pushBack(c);
+        }
+        parts->cuts = std::move(kept);
+        return true;
+    }
+
+    void StyleEditor::pick(const vec2& cursor, bool add) {
+        const uint32_t clump = clumpUnder(cursor);
+        if (!add) { picked.clear(); }
+        if (clump == NONE) { return; }
+        const vec3 d = groom->clumpPlaces()[clump].direction;
+        for (size_t i = 0; i < picked.size(); ++i) {
+            if ((picked[i] - d).length() < 1e-4f) { picked.erase(picked.begin() + i); return; }
+        }
+        if (picked.size() < MAX_TIPS) { picked.pushBack(d); }
+    }
+
+    bool StyleEditor::setLength(StyleParts* parts, float length) {
+        if (!groom) { return false; }
+        Array<uint32_t> list;
+        targets(&list);
+        bool changed = false;
+        for (uint32_t i : list) { changed = cut(parts, i, length) || changed; }
+        return changed;
+    }
+
+    float StyleEditor::pickedLength() const {
+        const uint32_t i = groom && !picked.empty() ? clumpOf(picked[0]) : NONE;
+        return i == NONE ? 0.0f : groom->clumpPlaces()[i].length;
+    }
+
+    void StyleEditor::drawClump(ui::DrawList* list, uint32_t clump, float radius, uint32_t color) const {
+        const float end = groom->clumpPlaces()[clump].end;
+        constexpr uint32_t DOTS = 40;
+        for (uint32_t i = 0; i <= DOTS; ++i) { dot(list, curveAt(clump, end * float(i) / float(DOTS)), radius, color, false); }
     }
 
     void StyleEditor::dot(ui::DrawList* list, const vec3& p, float radius, uint32_t color, bool onHead) const {
@@ -238,6 +444,19 @@ namespace yr::hb {
                 dot(list, onSurface(vec3(std::sin(a) * r, h, std::cos(a) * r)), 1.8f, GUIDE, true);
             }
             break;
+        case EditMode::CLUMPS: {
+            if (!curvesReady()) { return; }
+            const uint32_t under = held == Kind::NONE ? clumpUnder(hover) : NONE;
+            if (under != NONE) { drawClump(list, under, 1.6f, FAINT); }
+            Array<uint32_t> own;
+            targets(&own);
+            for (uint32_t i : own) {
+                bool direct = false;
+                for (const vec3& d : picked) { direct = direct || (groom->clumpPlaces()[i].direction - d).length() < 1e-4f; }
+                drawClump(list, i, direct ? 2.4f : 1.6f, direct ? SELECTED : GUIDE);
+            }
+            break;
+        }
         default: YR_DEBUG_ALERT("StyleEditor: 모르는 모드", unsigned(mode)); return;
         }
         Handle found[MAX_HANDLES];
@@ -246,7 +465,7 @@ namespace yr::hb {
             const Handle& h = found[i];
             const bool own = h.kind != Kind::TIE || h.index == tie, now = h.kind == held && h.index == heldIndex;
             const uint32_t color = h.kind == Kind::AXIS ? AXIS_COLOR : h.kind == Kind::CAP || h.kind == Kind::RIM ? GUIDE : own ? SELECTED : OTHER;
-            const float size = (h.kind == Kind::TIE || h.kind == Kind::PART ? 7.0f : 5.0f) + (now ? 2.0f : 0.0f);
+            const float size = (h.kind == Kind::TIE || h.kind == Kind::PART || h.kind == Kind::TIP ? 7.0f : 5.0f) + (now ? 2.0f : 0.0f);
             dot(list, h.at, size + 1.5f, 0xE0101010u, h.onHead);
             dot(list, h.at, size, color, h.onHead);
         }
@@ -254,7 +473,7 @@ namespace yr::hb {
 
     bool StyleEditor::find(const char* name, const StyleParts& parts, vec2* out) const {
         if (!view || !groom) { return false; }
-        const char* const names[] = { "", "tie", "axis", "cap", "rim", "part", "line" };
+        const char* const names[] = { "", "tie", "axis", "cap", "rim", "part", "line", "tip" };
         Handle list[MAX_HANDLES];
         const uint32_t n = handles(parts, list);
         for (uint32_t i = 0; i < n; ++i) {

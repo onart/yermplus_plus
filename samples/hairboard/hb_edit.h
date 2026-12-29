@@ -1,7 +1,8 @@
 #ifndef HB_EDIT_H_
 #define HB_EDIT_H_
 
-// 스타일 저작(spec-33 C1): 화면에서 끌어 고치는 손잡이. 묶음의 자리·방향·범위, 가르마, 두피 끝선을 머리 위의 점으로 보이고, 끈 만큼 StyleParts 를 바꿉니다.
+// 스타일 저작(spec-33 C1·C2): 화면에서 끌어 고치는 손잡이. 묶음의 자리·방향·범위, 가르마, 두피 끝선을 머리 위의 점으로 보이고, 끈 만큼 StyleParts 를 바꿉니다.
+// 다발 모드는 화면의 머리카락을 눌러(pick) 다발을 고르고, 고른 다발의 끝을 끌어 길이를 바꿉니다. 고른 다발은 번호가 아니라 방향으로 기억합니다(다시 뿌려도 남게).
 // 손잡이의 자리는 늘 값에서 바로 나오므로 되돌리기·불러오기 뒤에 맞출 것이 없습니다. 기르기는 부른 쪽이 합니다.
 
 #include "../../src/core/yr_array.h"
@@ -20,9 +21,10 @@ namespace yr::hb {
         HairBangs bangs;
         float part = 0.0f;
         float hairline[HairGroom::HAIRLINE_KNOTS] = {};
+        Array<HairCut> cuts;
     };
 
-    enum class EditMode : uint32_t { NONE, TIES, PART, HAIRLINE };
+    enum class EditMode : uint32_t { NONE, TIES, PART, HAIRLINE, CLUMPS };
 
     class StyleEditor {
     public:
@@ -34,8 +36,13 @@ namespace yr::hb {
         vec3 headPosition;
         quat headRotation;
         float width = 0.0f, height = 0.0f;
+        /// 지금 보이는 다발의 곡선(HairBatch::readClumps 가 준 것)과 그 다발 수. groom 의 것과 수가 다르면 쓰지 않음.
+        const vec4* curves = nullptr;
+        uint32_t curveClumps = 0;
 
         EditMode mode = EditMode::NONE;
+        /// 커서(밑의 다발을 미리 보임).
+        vec2 hover = vec2(-1.0e6f, -1.0e6f);
         /// 고른 묶음.
         uint32_t tie = 0;
         /// 좌우로 마주 보는 묶음을 함께 고침. 한가운데의 묶음은 가운데에 둠.
@@ -46,9 +53,19 @@ namespace yr::hb {
         /// 잡은 것을 옮김. 값이 바뀌었으면 true.
         bool drag(const vec2& cursor, StyleParts* parts);
         void release() { held = Kind::NONE; }
+
+        /// cursor 밑의 다발을 고름(CLUMPS 모드). add 면 고른 것에 더하거나 뺌. 머리카락이 없으면 고른 것을 비움.
+        void pick(const vec2& cursor, bool add);
+        /// 고른 다발(과 mirror 면 마주 보는 다발)의 길이를 length 배로. 바뀌었으면 true.
+        bool setLength(StyleParts* parts, float length);
+        /// 고른 첫 다발의 길이. 고른 것이 없으면 0.
+        float pickedLength() const;
+        uint32_t pickedCount() const { return uint32_t(picked.size()); }
+        /// 불러오거나 되돌린 뒤처럼 고른 것을 버릴 때.
+        void clearPicked() { picked.clear(); }
         bool dragging() const { return held != Kind::NONE; }
         void draw(ui::DrawList* list, const StyleParts& parts) const;
-        /// 이름의 손잡이가 보이는 자리(tie·axis·cap·rim·part·line0 ~ line7). 시험용.
+        /// 이름의 손잡이가 보이는 자리(tie·axis·cap·rim·part·line0 ~ line7·tip). 시험용.
         bool find(const char* name, const StyleParts& parts, vec2* out) const;
 
         /// 묶음 i 와 좌우로 마주 보는 묶음(없으면 NONE).
@@ -57,14 +74,15 @@ namespace yr::hb {
         static void copyMirrored(StyleParts* parts, uint32_t from, uint32_t to);
 
     private:
-        enum class Kind : uint32_t { NONE, TIE, AXIS, CAP, RIM, PART, LINE };
+        enum class Kind : uint32_t { NONE, TIE, AXIS, CAP, RIM, PART, LINE, TIP };
         struct Handle {
             Kind kind = Kind::NONE;
             uint32_t index = 0;
             vec3 at;              // 머리 좌표
             bool onHead = false;  // 머리 겉면 위(뒤쪽이면 흐리게)
         };
-        static constexpr uint32_t MAX_HANDLES = 2 * HairGroom::HAIRLINE_KNOTS + HairGroom::MAX_TIES + 3;
+        static constexpr uint32_t MAX_TIPS = 32;
+        static constexpr uint32_t MAX_HANDLES = 2 * HairGroom::HAIRLINE_KNOTS + HairGroom::MAX_TIES + 3 + MAX_TIPS;
         static constexpr float AXIS_LENGTH = 0.45f;
 
         /// 지금 모드의 손잡이들. 수를 돌려줌.
@@ -77,12 +95,32 @@ namespace yr::hb {
         vec3 onSurface(const vec3& direction) const;
         /// cursor 에서 본 머리 겉면의 방향(단위 구). 비껴가면 가장 가까운 쪽.
         vec3 directionAt(const vec2& cursor) const;
+        /// 다발 곡선이 지금 머리 모양의 것인가.
+        bool curvesReady() const { return groom && curves && curveClumps > 0 && curveClumps == groom->clumpPlaces().size(); }
+        /// 다발 i 의 곡선에서 마디 t(소수) 자리.
+        vec3 curveAt(uint32_t i, float t) const;
+        /// cursor 밑에서 가장 앞의 다발(없으면 NONE).
+        uint32_t clumpUnder(const vec2& cursor) const;
+        /// 방향이 d 인 다발(없으면 NONE)과, 그 좌우 맞은편에서 가장 가까운 다발(한가운데거나 멀면 NONE).
+        uint32_t clumpOf(const vec3& d) const;
+        uint32_t oppositeOf(uint32_t clump) const;
+        /// 길이를 바꿀 다발들: 고른 것과 그 맞은편, 겹치지 않게.
+        void targets(Array<uint32_t>* out) const;
+        bool cut(StyleParts* parts, uint32_t clump, float length) const;
+        void drawClump(ui::DrawList* list, uint32_t clump, float radius, uint32_t color) const;
         void dot(ui::DrawList* list, const vec3& p, float radius, uint32_t color, bool onHead) const;
 
         Kind held = Kind::NONE;
         uint32_t heldIndex = 0, heldPartner = NONE;
         float heldDepth = 0.0f;
         vec2 heldOffset;      // 손잡이 가운데 - 커서
+        Array<vec3> picked;                 // 고른 다발의 방향
+        // 다발의 끝을 잡은 동안: 그때의 곡선(머리 좌표, 끝 너머는 곧게 이은 것)과 거기까지의 길이, 그때의 다발들과 길이.
+        Array<vec3> heldCurve;
+        Array<float> heldAlong;
+        float heldEnd = 0.0f, heldLength = 1.0f;
+        Array<vec3> heldTargets;
+        Array<float> heldLengths;
     };
 }
 

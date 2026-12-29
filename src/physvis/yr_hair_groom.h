@@ -54,12 +54,23 @@ namespace yr {
         float guideDetail = 3.0f, clumpDetail = 4.0f;
     };
 
+    /// 다발 하나의 길이를 따로 정함. 다발은 번호가 아니라 뿌리의 방향으로 가리켜, 다시 뿌려도(두피 끝·묶음이 바뀌어도) 같은 다발에 걸립니다.
+    struct HairCut {
+        static constexpr float SHORTEST = 0.05f, LONGEST = 3.0f;
+        /// 다발의 방향(단위 구). 같은 부위에서 가장 가까운 다발에 걸리고, 다발 사이의 간격보다 멀면 걸리지 않음(지워지지는 않음).
+        vec3 direction = vec3(0.0f, 1.0f, 0.0f);
+        /// 원래 길이의 배. 묶인 머리는 묶음 뒤의 꼬리만.
+        float length = 1.0f;
+    };
+
     /// 기준 가닥 하나: 뿌리에서 끝까지의 점. 간격은 고르되, 묶이면 묶음 앞과 뒤가 저마다 고름.
     struct HairGuide {
         static constexpr uint32_t SEGMENTS = 24;
         /// 뿌리의 방향(단위 구).
         vec3 direction;
         float length = 0.0f;
+        /// 늘린 다발(HairCut)이 없을 때의 길이(묶이면 묶음 뒤의 것)와, 늘린 다발 때문에 그 몇 배로 길렀는가.
+        float natural = 0.0f, longer = 1.0f;
         /// 부위(HairGroom::regionOf). 부위가 다르면 섞이지 않음.
         uint32_t region = 0;
         vec3 points[SEGMENTS + 1];
@@ -79,7 +90,7 @@ namespace yr {
         uint16_t weight[GUIDES] = {};
         /// 가닥: 다발 번호. 다발: 첫 가닥 번호.
         uint32_t first = 0;
-        /// 가닥: 두피 끝에 가까운 정도 0 ~ 255(뿌리를 가늘게 시작함). 다발: 가닥 수.
+        /// 가닥: 아래 8 비트 = 두피 끝에 가까운 정도 0 ~ 255(뿌리를 가늘게 시작함), 위 16 비트 = 기준 가닥의 어디까지 자라는가(65535 = 끝까지). 다발: 가닥 수.
         uint32_t count : 24;
         /// 묶인 마디(0 = 안 묶임).
         uint32_t tieNode : 8;
@@ -87,6 +98,17 @@ namespace yr {
         HairRoot() : count(0), tieNode(0) {}
     };
     static_assert(sizeof(HairRoot) == 48);
+
+    /// 뿌린 다발 하나(고르고 고치는 도구용, HairGroom::clumps 와 같은 차례).
+    struct HairClump {
+        /// 뿌리의 방향(단위 구) — HairCut::direction 에 그대로.
+        vec3 direction;
+        uint32_t region = 0;
+        /// 걸린 HairCut 의 길이(없으면 1).
+        float length = 1.0f;
+        /// 곡선(HairBatch::readClumps)의 어디까지가 이 다발인가, 마디 번호 0 ~ SEGMENTS.
+        float end = 0.0f;
+    };
 
     /// 기준 가닥 기르기.
     struct HairGrowOptions {
@@ -149,6 +171,8 @@ namespace yr {
         Array<HairTie> ties;
         HairBangs bangs;
         float part = 0.0f;
+        /// 길이를 따로 정한 다발들. 줄이기만 했으면 scatter 만, 1 보다 늘린 것이 있으면(바뀌면) grow 부터 — 그 다발의 기준 가닥을 길게 기르고 이웃은 제 길이까지만 씁니다.
+        Array<HairCut> cuts;
         /// 방향 d 의 뿌리가 드는 부위.
         uint32_t regionOf(const vec3& direction) const;
         /// 두 뿌리가 가르마를 사이에 두고 갈라져 있는가(둘 다 region 에 듦).
@@ -163,12 +187,14 @@ namespace yr {
         /// 가닥 뿌리, 다발 차례.
         const Array<HairRoot>& strands() const noexcept { return strandList; }
         const Array<HairRoot>& clumps() const noexcept { return clumpList; }
+        const Array<HairClump>& clumpPlaces() const noexcept { return placeList; }
 
     private:
         Array<float> headNodes;   // (HEAD_CELLS + 1)², 비면 타원체
         Array<HairGuide> guideList;
         Array<HairRoot> strandList;
         Array<HairRoot> clumpList;
+        Array<HairClump> placeList;
     };
 }
 

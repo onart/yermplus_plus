@@ -10,7 +10,7 @@ namespace yr {
     namespace {
         constexpr float BIG = 1000.0f;
         /// 너무 큰 값으로 메모리를 다 쓰지 않게.
-        constexpr uint32_t MAX_GUIDE_DENSITY = 4000, MAX_STRAND_DENSITY = 1000000, MAX_CLUMP_DENSITY = 60000;
+        constexpr uint32_t MAX_GUIDE_DENSITY = 4000, MAX_STRAND_DENSITY = 1000000, MAX_CLUMP_DENSITY = 60000, MAX_CUTS = 60000;
 
         /// 파일의 칸 전부. 읽기(Reader)와 쓰기(Writer)가 같은 목록을 돎 — 칸을 더할 때는 여기만.
         class Fields {
@@ -39,6 +39,7 @@ namespace yr {
                 v.numbers("clumps", &a.groom.bangs.clumpDetail, 1, 0.0f, 16.0f);
                 v.end();
                 v.ties(a.groom.ties);
+                v.cuts(a.groom.cuts);
                 v.begin("scatter");
                 v.count("strands", &a.scatter.strandDensity, 1, MAX_STRAND_DENSITY);
                 v.count("clumps", &a.scatter.clumpDensity, 1, MAX_CLUMP_DENSITY);
@@ -95,6 +96,10 @@ namespace yr {
                 v.numbers("axis", &t.axis.x, 3, -BIG, BIG);
                 v.numbers("radius", &t.radius, 1, 0.0001f, BIG);
                 v.numbers("spread", &t.spread, 1, 0.0f, BIG);
+            }
+            template<class V, class T> static void cut(V& v, T& c) {
+                v.numbers("at", &c.direction.x, 3, -2.0f, 2.0f);
+                v.numbers("length", &c.length, 1, HairCut::SHORTEST, HairCut::LONGEST);
             }
         };
 
@@ -168,6 +173,23 @@ namespace yr {
                     out.pushBack(t);
                 }
             }
+            void cuts(Array<HairCut>& out) {
+                if (failed()) { return; }
+                const Json* list = doc.find("cuts");
+                if (!list) { return; }
+                ++sections;
+                if (!list->isArray() || list->size() > MAX_CUTS) { stop(HairStyleAsset::Result::BAD_VALUE); return; }
+                for (size_t i = 0; i < list->size() && !failed(); ++i) {
+                    section = &list->at(i);
+                    used = 0;
+                    if (!section->isObject()) { stop(HairStyleAsset::Result::NOT_OBJECT); return; }
+                    HairCut c;
+                    Fields::cut(*this, c);
+                    if (!failed() && !(c.direction.length() > 0.5f)) { stop(HairStyleAsset::Result::BAD_VALUE); }
+                    end();
+                    out.pushBack(c);
+                }
+            }
 
         private:
             bool failed() const { return result != HairStyleAsset::Result::OK; }
@@ -235,6 +257,16 @@ namespace yr {
                     text += i > 0 ? ",\n    {" : "\n    {";
                     firstField = true;
                     Fields::tie(*this, list[i]);
+                    text += " }";
+                }
+                text += list.empty() ? "]" : "\n  ]";
+            }
+            void cuts(const Array<HairCut>& list) {
+                text += ",\n  \"cuts\": [";
+                for (size_t i = 0; i < list.size(); ++i) {
+                    text += i > 0 ? ",\n    {" : "\n    {";
+                    firstField = true;
+                    Fields::cut(*this, list[i]);
                     text += " }";
                 }
                 text += list.empty() ? "]" : "\n  ]";
