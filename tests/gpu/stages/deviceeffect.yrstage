@@ -1,0 +1,6 @@
+// deviceeffect 블록: 견본 이펙트 셋(팩 effects_pack).
+{ "stage": 1, "nodes": [
+  { "key": "explosion", "parts": [ { "type": "Transform2D", "position": [75, 160] }, { "type": "Effect2D", "effect": "fx/explosion.yreffect", "seed": 1 } ] },
+  { "key": "puff", "parts": [ { "type": "Transform2D", "position": [208, 170] }, { "type": "Effect2D", "effect": "fx/puff.yreffect", "seed": 1 } ] },
+  { "key": "burn", "parts": [ { "type": "Transform2D", "position": [320, 160] }, { "type": "Effect2D", "effect": "fx/burn.yreffect", "seed": 1 } ] }
+] }

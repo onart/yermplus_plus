@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/effect	tree=2a1f765872e940f355803c6aa904b510e82c1562	commit=d48d90281ebd858c9199e14b2d150579bac210d3
-# files=63
+# testrec_cov=1	test=unit/effect	tree=a0b7ed378287d85245f3bc9468767c8545745240	commit=6efa6a45e231cb008153a1213af5709db8e867bc
+# files=64
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -7,10 +7,11 @@ src/core/yr_asset_manager.h	whole	fa65d147d21501eb6c7516a08541d42e930f6cfd	-	-
 src/core/yr_bitflags.h	whole	cae912bd0250c9963dcf15c1132f8853a586bc58	-	-
 src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
 src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_device_lost.h	whole	3a3ffe6ae621321a7e0cf17c6a5a11a1c910b82f	-	-
 src/core/yr_engine_dll.h	whole	aba4dd3789239ee7be9935d37da862889a2c54f6	-	-
 src/core/yr_exec_graph.h	whole	716e8ccab4a15b2e8a442f7247fbbe6490b15b57	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
-src/core/yr_gfx.h	whole	0edfa8527bfbb083c713b1b46b73db3f51dc83b9	-	-
+src/core/yr_gfx.h	whole	f6369ccb9f97850ff696c6541bb5bada22f065f8	-	-
 src/core/yr_gfx_pass.h	whole	bde559b2cf92a7946c4254faed4dafd644a2cbc1	-	-
 src/core/yr_gfx_resource.h	whole	dfb456617ded577ff5bbb094b967d600d374f8d5	-	-
 src/core/yr_gpu_capture_abi.h	whole	46df984c29133d2ef4a0186dc550397bf05f4bb7	-	-
@@ -42,7 +43,7 @@ src/effect/yr_effect.cpp	whole	71eab16f932cf37c1a660af51a8fd5bb6a8a2179	-	-
 src/effect/yr_effect.h	whole	4b2ddc2a44c3697307d4a742bb57a0966556f984	-	-
 src/effect/yr_effect_asset.cpp	whole	a71a6f41c96821b5a24524c152930d07f9f8db0b	-	-
 src/effect/yr_effect_asset.h	whole	526c4b6dd9db2b0658558976c4c68f201e0d6f78	-	-
-src/effect/yr_effect_draw2d.h	whole	a0f144aa4d90c85524a8b2323b33af1f0a80bbae	-	-
+src/effect/yr_effect_draw2d.h	whole	bc926fa541e8957fff67e7d52800884cc6afb35d	-	-
 src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
 src/math/yr_math.h	whole	a4079f85f646897226446bc79b7dec93ce93dccd	-	-
 src/math/yr_projection.h	whole	e65fb9a58e6fe12c207f9ebaf98b7cb570183df0	-	-
@@ -55,7 +56,7 @@ src/scene/yr_mask2d.h	whole	1a62a84fc6d6c123cc412caf48188acca09f5466	-	-
 src/scene/yr_material.h	whole	8c3292f344cd4865c8a05611698792c2064756b6	-	-
 src/scene/yr_nine_slice.h	whole	8c550af921e8a110228638b50cd4961c2f029f7a	-	-
 src/scene/yr_occlusion.h	whole	51369de634b0f0c334b63303f333ec825d51914a	-	-
-src/scene/yr_scene.h	whole	5fcc43b5a949f7326590524ea3b1d146f7b8c0a9	-	-
+src/scene/yr_scene.h	whole	4c25b191c7b5d1c6bd6a93b42e5f3f5db3cf974a	-	-
 src/scene/yr_sprite.h	whole	80c09277494308afeffd14c58f8b0bc24a9a16cd	-	-
 src/scene/yr_sprite_sheet.cpp	whole	18b57b11bdde03e2480be44281ca5b46ebe5fb86	-	-
 src/scene/yr_sprite_sheet.h	whole	ff13a4dde8bcd8c9cb4dde3f7444a6fc35a74b18	-	-

@@ -25,6 +25,7 @@
 //
 // tick 스레드 전용. 빌드 옵션 YERM_EFFECT(코드 정의 YR_EFFECT, 기본 ON)를 끄면 이 모듈이 통째로 빠집니다.
 
+#include "../core/yr_device_lost.h"
 #include "../core/yr_shared_ptr.h"
 #include "../scene/yr_material.h"
 #include "../scene/yr_scene.h"
@@ -34,8 +35,13 @@ namespace yr {
     class SpritePipeline;
     class SpriteSheet;
     namespace detail {
-        /// 이펙트 머티리얼이 나눠 쥐는 것.
-        struct EffectShaders2D {
+        /// 이펙트 머티리얼이 나눠 쥐는 것. 잡음은 엔진이 되살리지 않는 크기라, 디바이스를 되살리면(spec-62) 스스로 다시 채웁니다 — 그것을 든
+        /// 세트가 함께 살아납니다. 애셋 관리자와 같은 차례라 앱의 알림보다 먼저입니다.
+        struct EffectShaders2D final : DeviceListener {
+            EffectShaders2D();
+            void onDeviceRestored() override;
+            /// 잡음을 만들거나, 잃은 것이면 제자리에 다시 채움.
+            bool fillNoise();
             ShaderModule vertex;
             /// EffectFlow 번호 × 2 + 녹음. 처음 쓰는 머티리얼이 만듭니다.
             ShaderModule fragments[6];

@@ -525,6 +525,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "stages none STAGE stages/tileasset.yrstage tileasset.yrstage"
             "stages none MATERIAL_2D stages/mats2d/tile_nearest.yrmat2d mats2d/tile_nearest.yrmat2d"
             "stages none STAGE stages/sprite.yrstage sprite.yrstage"
+            "stages none STAGE stages/deviceeffect.yrstage deviceeffect.yrstage"
             "stages none TEXTURE textures/j2d_sprite8 ${yr_gputest_textures_OUTPUT_DIR}/j2d_sprite8.ktx2"
             "stages none MATERIAL_2D stages/mats2d/sprite_solid_nearest.yrmat2d mats2d/sprite_solid_nearest.yrmat2d"
             "stages none MATERIAL_2D stages/mats2d/sprite_blended_nearest.yrmat2d mats2d/sprite_blended_nearest.yrmat2d"

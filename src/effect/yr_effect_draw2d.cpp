@@ -2,6 +2,7 @@
 #include "yr_effect.h"
 #include "../core/yr_algorithm.h"
 #include "../core/yr_gfx.h"
+#include "../core/yr_update_priority.h"
 #include "../scene/yr_sprite.h"
 #include "../scene/yr_sprite_sheet.h"
 
@@ -51,6 +52,29 @@ namespace yr {
                 sort(texels.begin(), texels.end(), [](const Texel& a, const Texel& b) { return a.value != b.value ? a.value < b.value : a.index < b.index; });
                 for (uint32_t i = 0; i < NOISE_SIZE * NOISE_SIZE; ++i) { out[texels[i].index * 4 + channel] = uint8_t(i * 256 / (NOISE_SIZE * NOISE_SIZE)); }
             }
+        }
+    }
+
+    detail::EffectShaders2D::EffectShaders2D() : DeviceListener(PRIORITY_ASSET) {}
+
+    bool detail::EffectShaders2D::fillNoise() {
+        Array<uint8_t> texels;
+        texels.resize(NOISE_SIZE * NOISE_SIZE * 4);
+        makeNoise(texels.data());
+        TextureCreationOptions to;
+        to.format = TextureFormat::RGBA8_UNORM;
+        to.width = NOISE_SIZE;
+        to.height = NOISE_SIZE;
+        to.data = texels.data();
+        if (noise) { return noise.recreate(to); }
+        noise = Graphics::createTexture(to);
+        return bool(noise);
+    }
+
+    void detail::EffectShaders2D::onDeviceRestored() {
+        if (!noise || !isLostObject(noise.get())) { return; }
+        if (!fillNoise() && Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+            YR_DEBUG_ALERT("EffectMaterial2D: 되살린 뒤 잡음을 다시 채우지 못함", static_cast<uint32_t>(Graphics::lastResult()));
         }
     }
 
@@ -104,17 +128,7 @@ namespace yr {
             so.size = FRAGMENTS[variant].size;
             fragment = Graphics::createShaderModule(so);
         }
-        if (variant && !s->noise) {
-            Array<uint8_t> texels;
-            texels.resize(NOISE_SIZE * NOISE_SIZE * 4);
-            makeNoise(texels.data());
-            TextureCreationOptions to;
-            to.format = TextureFormat::RGBA8_UNORM;
-            to.width = NOISE_SIZE;
-            to.height = NOISE_SIZE;
-            to.data = texels.data();
-            s->noise = Graphics::createTexture(to);
-        }
+        if (variant && !s->noise) { s->fillNoise(); }
         Sampler clampSampler, repeatSampler;
         if (variant) {
             SamplerCreationOptions so;
