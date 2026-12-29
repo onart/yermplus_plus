@@ -1,6 +1,6 @@
 // 이펙트 신호와 JSON 애셋(spec-68 FX1c, src/effect/yr_effect.cpp·yr_effect_asset.cpp) 단위 시험. GPU·팩 없음 — 시트는 손으로 묶습니다.
 // 본 것: 신호가 프레임을 어떻게 쪼개도(반복 포함) 빠지거나 겹치지 않음·시각 0·끝·stop·상한, 정의를 바꾸면 처음부터, JSON 불꽃과 코드 불꽃의
-// 파티클 열이 비트까지 같음, 모든 모듈·모양·값의 꼴을 쓴 JSON 이 코드와 같음, 거절의 이유와 자리, 시트 묶기, 뺀 빌드의 NOT_BUILT(YR_EFFECT 없이 지은 판).
+// 파티클 열이 비트까지 같음, 흐름·녹음 칸과 텍스처 의존·묶기, 흐름 위상이 오래된 나이에서도 정밀함(FX1d), 모든 모듈·모양·값의 꼴을 쓴 JSON 이 코드와 같음, 거절의 이유와 자리, 시트 묶기, 뺀 빌드의 NOT_BUILT(YR_EFFECT 없이 지은 판).
 #include "../../../src/effect/yr_effect_asset.h"
 #include "../../../src/scene/yr_timeline.h"
 
@@ -286,6 +286,20 @@ namespace {
             { R"({"emitters":[{"name":"a","modules":[{"type":"noise_wind","strenght":1}],"draw":{"type":"sprite"}}]})", R::UNKNOWN_FIELD, "emitters[0].modules[0].strenght" },
             { R"({"emitters":[{"name":"a","modules":[{"type":"noise_wind","strength":1}],"draw":{"type":"sprite"}}]})", R::MISSING, "emitters[0].modules[0].scale" },
             { R"({"emitters":[{"name":"a","modules":[{"type":"drag","amount":-1}],"draw":{"type":"sprite"}}]})", R::BUILD, "emitters[0].modules[0]" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"strength":1}}}]})", R::MISSING, "emitters[0].draw.flow.type" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"type":"scroll"}}}]})", R::BAD_VALUE, "emitters[0].draw.flow.type" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"type":"flipbook"}}}]})", R::MISSING, "emitters[0].draw.frames" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","sheet":"s","sprite":"a","frames":2,"flow":{"type":"flipbook","texture":"t"}}}]})", R::MISSING, "emitters[0].draw.flow.strength" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","sheet":"s","sprite":"a","frames":2,"flow":{"type":"flipbook","period_ms":5}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.flow.period_ms" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"type":"map","strength":1}}}]})", R::MISSING, "emitters[0].draw.flow.period_ms" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"type":"map","strength":1,"period_ms":0}}}]})", R::BAD_VALUE, "emitters[0].draw.flow.period_ms" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"type":"map","period_ms":9}}}]})", R::MISSING, "emitters[0].draw.flow.strength" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":3}}]})", R::BAD_VALUE, "emitters[0].draw.flow" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":true}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"amount":1}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.dissolve.amount" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"softness":-1}}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve.softness" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"edge":-1}}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve.edge" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"edge_color":[1,1,1]}}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve.edge_color" },
             { R"({"signals":[{"name":"x"}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::MISSING, "signals[0].ms" },
             { R"({"signals":[{"name":"x","ms":-1}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "signals[0].ms" },
             { R"({"signals":[{"name":"costarring","ms":0},{"name":"liquid","ms":0}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::NAME_COLLISION, "signals[1].name" },
@@ -310,6 +324,46 @@ namespace {
         uint32_t detail = 0;
         expect(!AssetLoader<EffectAsset>::decode(std::move(bytes), &a, &detail) &&
                detail == (uint32_t(R::BUILD) | (uint32_t(EffectBuilder::Result::SIGNAL) << 8)), "로더의 세부 값");
+    }
+
+    /// 흐름·녹음(FX1d): 칸 읽기, 텍스처 의존과 묶기, 위상.
+    void surfaces() {
+        const char* const TEXT = R"({"emitters":[
+          {"name":"a","draw":{"type":"sprite","sheet":"s","sprite":"a","frames":2,"flow":{"type":"flipbook","texture":"t/move","strength":0.25}}},
+          {"name":"b","draw":{"type":"sprite","flow":{"type":"map","texture":"t/swirl","strength":-0.5,"period_ms":1500,"scale":3},
+            "dissolve":{"texture":"t/move","scale":2,"softness":0,"edge":0.125,"edge_color":[1,0.5,0.25,0.75]}}},
+          {"name":"c","draw":{"type":"sprite","sheet":"s","sprite":"a","frames":2,"flow":{"type":"flipbook"},"dissolve":{}}},
+          {"name":"d","draw":{"type":"sprite"}} ]})";
+        EffectAsset a;
+        String where;
+        expect(parse(TEXT, &a, &where) == R::OK, "흐름·녹음 읽기");
+        const Array<EffectAsset::Draw>& w = a.draws();
+        if (w.size() != 4) { return; }
+        expect(w[0].surface.flow == EffectFlow::FLIPBOOK && w[0].surface.flowStrength == 0.25f && w[0].flowTexture == 0 && !w[0].surface.dissolve &&
+               w[0].draw.flowPeriodNs == 0, "플립북 칸");
+        const EffectSurface2D& m = w[1].surface;
+        expect(m.flow == EffectFlow::MAP && m.flowStrength == -0.5f && m.flowScale == 3.0f && w[1].draw.flowPeriodNs == 1500 * MS && w[1].flowTexture == 1, "흐름 지도 칸");
+        expect(m.dissolve && m.dissolveScale == 2.0f && m.dissolveSoftness == 0.0f && m.dissolveEdge == 0.125f && m.dissolveEdgeColor.x == 1.0f &&
+               m.dissolveEdgeColor.y == 0.5f && m.dissolveEdgeColor.z == 0.25f && m.dissolveEdgeColor.w == 0.75f && w[1].dissolveTexture == 0, "녹음 칸");
+        expect(w[2].surface.flow == EffectFlow::FLIPBOOK && w[2].flowTexture == EffectAsset::NONE && w[2].surface.dissolve &&
+               w[2].dissolveTexture == EffectAsset::NONE && w[2].surface.dissolveSoftness == 0.1f, "텍스처 없는 흐름·녹음");
+        expect(w[3].surface.flow == EffectFlow::NONE && !w[3].surface.dissolve, "기본은 없음");
+        Array<AssetId> ids;
+        a.dependencies(&ids);
+        expect(ids.size() == 3 && ids[0].type == AssetType::SPRITE_SHEET && ids[1].type == AssetType::TEXTURE && ids[1].path.view() == StringView("t/move") &&
+               ids[2].type == AssetType::TEXTURE && ids[2].path.view() == StringView("t/swirl"), "의존: 시트 뒤 텍스처");
+        alignas(8) static const unsigned char fake[16] = {};   // 주소만 씁니다
+        const Texture* t[2] = { reinterpret_cast<const Texture*>(fake), nullptr };
+        expect(a.attachTextures(t, 1) == R::TEXTURE && a.attachTextures(t, 2) == R::TEXTURE && !w[0].surface.flowTexture, "텍스처 없음");
+        t[1] = reinterpret_cast<const Texture*>(fake + 8);
+        expect(a.attachTextures(t, 2) == R::OK && w[0].surface.flowTexture == t[0] && w[1].surface.flowTexture == t[1] && w[1].surface.dissolveTexture == t[0] &&
+               !w[2].surface.flowTexture, "텍스처 묶기");
+
+        // 위상: 70 분 가까운 나이에서도 1 µs 가 구별되고 [0, 1) 안.
+        expect(EffectBatch2D::flowPhase(0, 1000 * MS) == 0.0f && EffectBatch2D::flowPhase(250000, 1000 * MS) == 0.25f, "위상");
+        expect(EffectBatch2D::flowPhase(4000250000u, 1000 * MS) == 0.25f && EffectBatch2D::flowPhase(4000250001u, 1000 * MS) > 0.25f, "오래된 나이의 위상");
+        expect(EffectBatch2D::flowPhase(4294967295u, 700 * MS) == float(double(4294967295u % 700000u) / 700000.0), "나이의 끝");
+        expect(EffectBatch2D::flowPhase(123, 1) == 0.0f, "1 µs 보다 짧은 되풀이");
     }
 
     void sheets() {
@@ -478,6 +532,7 @@ int main() {
     flame();
     everyField();
     rejections();
+    surfaces();
     sheets();
     signals();
     replaced();

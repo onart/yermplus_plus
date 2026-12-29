@@ -11,6 +11,11 @@
 //   (순서·자세 곱하기는 여기서 따로 셈). 사각형·텍셀 경계 0.02 안의 픽셀은 뺍니다.
 // YR_EFFECT2D_SHOW=flame 이면 검사 없이 불꽃 견본을 그립니다(프레임마다 1/60 초): 왼쪽은 제자리, 오른쪽은 좌우로 움직임, 3배 확대.
 //   이펙트는 samples/effects/assets/flame.yreffect 이고 장 부품으로 놓습니다.
+// YR_EFFECT2D_SHOW=flow 이면 검사 없이 흐름·녹음 견본을 그립니다(FX1d): 왼쪽부터 뚝뚝 끊기는 연기(같은 컷, 흐름 없음), 흐름 플립북 연기,
+//   흐름 지도 기운, 타서 사라지는 카드.
+// YR_EFFECT2D_SHOW=surface 이면 흐름·녹음의 셰이더 판을 봅니다(suite 의 effect2d_surface): 파티클 하나씩을 놓고 여기 적은 식(선형 표본까지
+//   CPU 로 셈)과 모든 픽셀을 비교합니다. 선형 표본의 정밀도(하드웨어는 8 비트 비율)와 컷 비율의 8 비트 반올림 때문에 4 까지 봐줍니다.
+//   내장 잡음을 쓰는 넷은 성질만 봅니다: 정도 0 은 녹음 없는 그림과 같음, 1 은 바탕 그대로, 0.5 는 넓이의 절반쯤, 흐름은 그림이 달라짐.
 #if defined(YR_EFFECT)   // YERM_EFFECT 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "../../src/core/yr_algorithm.h"
@@ -67,6 +72,17 @@ namespace yr {
         const char* const EFFECT_AFTER = R"({ "emitters": [
   { "name": "dots", "loop": true, "spawn": { "rate": 90, "shape": { "type": "box", "half": [35, 35] } }, "start": { "size": 12.5e0 }, "draw": { "type": "sprite" } } ] })";
 
+        const char* const STAGE_FLOW = R"({ "stage": 1, "nodes": [
+  { "key": "cut", "parts": [ { "type": "Transform2D", "position": [80, 180] }, { "type": "Effect2D", "effect": "t/puff_cut.yreffect", "seed": 1 } ] },
+  { "key": "puff", "parts": [ { "type": "Transform2D", "position": [240, 180] }, { "type": "Effect2D", "effect": "fx/puff.yreffect", "seed": 1 } ] },
+  { "key": "aura", "parts": [ { "type": "Transform2D", "position": [400, 180] }, { "type": "Effect2D", "effect": "fx/aura.yreffect", "seed": 1 } ] },
+  { "key": "burn", "parts": [ { "type": "Transform2D", "position": [560, 180] }, { "type": "Effect2D", "effect": "fx/burn.yreffect", "seed": 1 } ] }
+] })";
+        const char* const EFFECT_PUFF_CUT = R"({ "emitters": [
+  { "name": "puff", "duration_ms": 1800, "loop": true, "spawn": { "bursts": [ { "ms": 0, "count": 1 } ] }, "start": { "life_ms": 1700, "size": 150 },
+    "modules": [ { "type": "frame_over_life", "frame": { "curve": [[0, 0], [1, 15]] } } ],
+    "draw": { "type": "sprite", "sheet": "fx/puff.sheet", "sprite": "00", "frames": 16 } } ] })";
+
         void texel(uint32_t x, uint32_t y, uint8_t out[4]) {
             out[0] = uint8_t(((x * 7 + y * 3) % 18) * 15);
             out[1] = uint8_t(((x * 5 + y * 11) % 18) * 15);
@@ -82,7 +98,7 @@ namespace yr {
             RenderPassCreationOptions passOptions() const override {
                 RenderPassCreationOptions po;
                 po.color[0].format = TextureFormat::RGBA8_UNORM;
-                const bool dark = flame();
+                const bool dark = showing("flame") || showing("flow");
                 for (int i = 0; i < 3; ++i) { po.color[0].clear[i] = dark ? 0.03f + 0.01f * float(i) : CLEAR[i]; }
                 po.color[0].clear[3] = 1.0f;
                 return po;
@@ -96,13 +112,15 @@ namespace yr {
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { YR_LOG("[effect2d] pipeline\n"); return false; }
-                const bool ok = flame() ? setupFlame() : setupCases() && setupStage();
+                const bool ok = showing("flame") ? setupFlame() : showing("flow") ? placeStage("t/flow.yrstage") : showing("surface") ? setupSurface()
+                                                     : setupCases() && setupStage();
                 if (!ok || !view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { YR_LOG("[effect2d] setup\n"); return false; }
                 return true;
             }
 
             void update(uint32_t frame) override {
-                if (!flame()) { return; }
+                if (showing("flow")) { for (const char* key : { "cut", "puff", "aura", "burn" }) { step(key, 1000000000ull / 60); } }
+                if (!showing("flame")) { return; }
                 const float t = float(frame) / 60.0f;
                 const auto right = stage.find(StageKey("right")).getComponent<StageTransform2D>();
                 if (!right) { failed = true; return; }
@@ -115,9 +133,10 @@ namespace yr {
 
             bool check(uint32_t frame, const ReadbackResult& img) override {
                 if (img.result != GfxResult::OK || img.format != TextureFormat::RGBA8_UNORM) { YR_LOG("[effect2d] f%u readback %u\n", frame, unsigned(img.result)); return false; }
-                if (flame()) { return true; }
+                if (showing("flame") || showing("flow")) { return true; }
                 if (img.width != 640 || img.height != 360) { YR_LOG("[effect2d] 640x360 only\n"); return false; }
                 const uint8_t* px = static_cast<const uint8_t*>(img.data);
+                if (showing("surface")) { return checkSurface(frame, px, img.rowBytes); }
                 // 장 부품과 코드.
                 int apart = 0;
                 uint32_t drawn[2] = {};
@@ -186,9 +205,9 @@ namespace yr {
                 float additive = 0.0f;
             };
 
-            static bool flame() {
+            static bool showing(const char* what) {
                 const char* v = std::getenv("YR_EFFECT2D_SHOW");
-                return v && !std::strcmp(v, "flame");
+                return v && !std::strcmp(v, what);
             }
 
             /// 이펙트 하나를 재생해 놓고 항목으로 더합니다.
@@ -354,6 +373,253 @@ namespace yr {
                 }
             }
 
+            // ── 흐름·녹음(FX1d) ─────────────────────────────────────────────────────
+            static constexpr uint32_t SURFACES = 18, FIELD = 32, COLOR_W = 128, COLOR_H = 32, SIDE = 96;
+
+            /// 파티클 하나. uv 는 텍스처 전체에 대한 비율.
+            struct Surface {
+                EffectSurface2D surface;
+                /// 시트(컷 넷, 넷째는 좌우로 뒤집힘)의 컷 진행. 음수면 시트 없이 텍스처 전체.
+                float frame = -1.0f;
+                float dissolve = 0.0f, additive = 0.0f, angle = 0.0f;
+                uint64_t age = 100 * MS, period = 0;
+                float side = float(SIDE);
+                /// CPU 와 비교하지 않는 것(내장 잡음).
+                bool loose = false;
+            };
+
+            static float wave(float x, float y, float a, float b, float c) { return 0.5f + 0.5f * std::sin(6.2831853f * (x * a + y * b) + c); }
+
+            /// 텍스처 한 장의 바이트(k: 0 색, 1 방향, 2 녹음 잡음). 방향·잡음은 되풀이해도 이어집니다.
+            static void surfaceTexel(uint32_t k, uint32_t x, uint32_t y, uint8_t out[4]) {
+                const float u = (float(x) + 0.5f) / float(k ? FIELD : COLOR_W), v = (float(y) + 0.5f) / float(k ? FIELD : COLOR_H);
+                float c[4] = { 0, 0, 0, 1 };
+                if (k == 0) {
+                    c[0] = wave(u, v, 4, 1, 0.3f); c[1] = wave(u, v, 8, -1, 1.0f); c[2] = wave(u, v, 3, 2, 2.0f); c[3] = 0.4f + 0.6f * wave(u, v, 5, 1, 4.0f);
+                }
+                else if (k == 1) { c[0] = wave(u, v, 1, 1, 0.5f); c[1] = wave(u, v, 1, -1, 2.0f); }
+                else { c[0] = wave(u, v, 1, 1, 0.0f) * 0.5f + wave(u, v, -1, 1, 1.0f) * 0.5f; }
+                for (int i = 0; i < 4; ++i) { out[i] = uint8_t(c[i] * 255.0f + 0.5f); }
+            }
+
+            /// 선형 표본(0~1). repeat 가 아니면 가장자리로 자름.
+            static vec4 sampled(uint32_t k, float u, float v, bool repeat) {
+                const int w = int(k ? FIELD : COLOR_W), h = int(k ? FIELD : COLOR_H);
+                const float x = u * float(w) - 0.5f, y = v * float(h) - 0.5f;
+                const float x0 = std::floor(x), y0 = std::floor(y);
+                vec4 sum(0, 0, 0, 0);
+                for (int i = 0; i < 4; ++i) {
+                    int tx = int(x0) + (i & 1), ty = int(y0) + (i >> 1);
+                    if (repeat) { tx = ((tx % w) + w) % w; ty = ((ty % h) + h) % h; }
+                    else { tx = yr::max(0, yr::min(tx, w - 1)); ty = yr::max(0, yr::min(ty, h - 1)); }
+                    uint8_t t[4];
+                    surfaceTexel(k, uint32_t(tx), uint32_t(ty), t);
+                    const float weight = ((i & 1) ? x - x0 : 1.0f - (x - x0)) * ((i >> 1) ? y - y0 : 1.0f - (y - y0));
+                    sum = sum + vec4(t[0], t[1], t[2], t[3]) * (weight / 255.0f);
+                }
+                return sum;
+            }
+
+            /// 컷 안으로 자른 색(미리 곱한 알파).
+            static vec4 cellColor(float u, float v, const vec4& c) {
+                const float ix = 0.5f / float(COLOR_W), iy = 0.5f / float(COLOR_H);
+                u = yr::min(yr::max(u, yr::min(c.x, c.z) + ix), yr::max(c.x, c.z) - ix);
+                v = yr::min(yr::max(v, yr::min(c.y, c.w) + iy), yr::max(c.y, c.w) - iy);
+                const vec4 t = sampled(0, u, v, false);
+                return vec4(t.x * t.w, t.y * t.w, t.z * t.w, t.w);
+            }
+
+            static vec4 cut(int i) { return i == 3 ? vec4(1.0f, 0, 0.75f, 1) : vec4(0.25f * float(i), 0, 0.25f * float(i + 1), 1); }
+
+            /// 사각형 안의 점(0~1)의 색(미리 곱한 알파).
+            static vec4 expected(const Surface& c, float x, float y) {
+                const EffectSurface2D& f = c.surface;
+                const float at = yr::max(c.frame, 0.0f);
+                const int now = yr::min(int(at), 3), after = yr::min(now + 1, 3);
+                const vec4 a = c.frame < 0.0f ? vec4(0, 0, 1, 1) : cut(now), b = c.frame < 0.0f ? a : cut(after);
+                const float u = a.x + (a.z - a.x) * x, v = a.y + (a.w - a.y) * y;
+                vec4 t;
+                if (f.flow == EffectFlow::FLIPBOOK) {
+                    const float ratio = now == 3 ? 0.0f : std::floor((at - float(now)) * 255.0f + 0.5f) / 255.0f;
+                    const float u1 = b.x + (b.z - b.x) * x, v1 = b.y + (b.w - b.y) * y;
+                    const vec4 m0 = sampled(1, u, v, true), m1 = sampled(1, u1, v1, true);
+                    const float s = f.flowTexture ? f.flowStrength : 0.0f;
+                    const auto push = [s](float m, float size) { return (m * 255.0f - 128.0f) / 127.0f * s * std::fabs(size); };
+                    const vec4 p = cellColor(u - push(m0.x, a.z - a.x) * ratio, v - push(m0.y, a.w - a.y) * ratio, a);
+                    const vec4 q = cellColor(u1 + push(m1.x, b.z - b.x) * (1.0f - ratio), v1 + push(m1.y, b.w - b.y) * (1.0f - ratio), b);
+                    t = p * (1.0f - ratio) + q * ratio;
+                }
+                else if (f.flow == EffectFlow::MAP) {
+                    const vec4 m = sampled(1, x * f.flowScale, y * f.flowScale, true);
+                    const float dx = (m.x * 255.0f - 128.0f) / 127.0f * f.flowStrength * (a.z - a.x), dy = (m.y * 255.0f - 128.0f) / 127.0f * f.flowStrength * (a.w - a.y);
+                    const double turns = c.period ? double(c.age) / double(c.period) : 0.0;
+                    const float p0 = float(turns - std::floor(turns)), p1 = p0 < 0.5f ? p0 + 0.5f : p0 - 0.5f, k = std::fabs(1.0f - 2.0f * p0);
+                    t = cellColor(u - dx * (p0 - 0.5f), v - dy * (p0 - 0.5f), a) * (1.0f - k) + cellColor(u - dx * (p1 - 0.5f), v - dy * (p1 - 0.5f), a) * k;
+                }
+                else {
+                    t = sampled(0, u, v, false);
+                    t = vec4(t.x * t.w, t.y * t.w, t.z * t.w, t.w);
+                }
+                vec4 rgb(t.x * TINT.x, t.y * TINT.y, t.z * TINT.z, 0);
+                float alpha = TINT.w;
+                if (f.dissolve) {
+                    const float amount = std::floor(c.dissolve * 255.0f + 0.5f) / 255.0f, soft = f.dissolveSoftness, edge = f.dissolveEdge;
+                    const float n = sampled(2, x * f.dissolveScale, y * f.dissolveScale, true).x - amount * (1.0f + soft + edge);
+                    alpha *= yr::min(yr::max((n + edge) / soft + 1.0f, 0.0f), 1.0f);
+                    const float g = edge > 0.0f ? yr::min(yr::max(-n / edge, 0.0f), 1.0f) * f.dissolveEdgeColor.w : 0.0f;
+                    rgb = rgb * (1.0f - g) + f.dissolveEdgeColor * (t.w * g);
+                }
+                return vec4(rgb.x * alpha, rgb.y * alpha, rgb.z * alpha, t.w * alpha * (1.0f - std::floor(c.additive * 255.0f + 0.5f) / 255.0f));
+            }
+
+            static vec2 surfaceAt(uint32_t i) { return vec2(56.0f + 104.0f * float(i % 6), 60.0f + 116.0f * float(i / 6)); }
+
+            bool setupSurface() {
+                for (uint32_t k = 0; k < 3; ++k) {
+                    Array<uint8_t> bytes;
+                    TextureCreationOptions to;
+                    to.format = TextureFormat::RGBA8_UNORM;
+                    to.width = k ? FIELD : COLOR_W;
+                    to.height = k ? FIELD : COLOR_H;
+                    bytes.resize(size_t(to.width) * to.height * 4);
+                    for (uint32_t i = 0; i < to.width * to.height; ++i) { surfaceTexel(k, i % to.width, i / to.width, bytes.data() + size_t(i) * 4); }
+                    to.data = bytes.data();
+                    fields[k] = Graphics::createTexture(to);
+                    if (!fields[k]) { YR_LOG("[effect2d] fields\n"); return false; }
+                }
+                static const char SHEET[] = R"({"texture":"grid","sprites":{"a":{"rect":[0,0,32,32]},"b":{"rect":[32,0,64,32]},"c":{"rect":[64,0,96,32]},"d":{"rect":[128,0,96,32]}}})";
+                uint32_t line = 0;
+                if (SpriteSheet::parse(SHEET, sizeof(SHEET) - 1, &sheet, &line) != SpriteSheet::Result::OK ||
+                    sheet.attachTexture(&fields[0], COLOR_W, COLOR_H) != SpriteSheet::Result::OK) { YR_LOG("[effect2d] sheet\n"); return false; }
+
+                Surface* c = surfaces;
+                // 0~4 플립북: 섞기만, 움직임, 뒤집힌 컷으로 넘어감, 끝 컷, 음수 세기.
+                for (uint32_t i = 0; i < 5; ++i) {
+                    const float FRAME[5] = { 0.4f, 1.3f, 2.6f, 7.0f, 0.75f };
+                    c[i].surface.flow = EffectFlow::FLIPBOOK;
+                    c[i].surface.flowTexture = i ? &fields[1] : nullptr;
+                    c[i].surface.flowStrength = i == 4 ? -0.3f : 0.2f;
+                    c[i].frame = FRAME[i];
+                }
+                // 5~9 흐름 지도: 위상 셋, 뒤집힌 컷, 9 분 된 나이.
+                for (uint32_t i = 5; i < 10; ++i) {
+                    c[i].surface.flow = EffectFlow::MAP;
+                    c[i].surface.flowTexture = &fields[1];
+                    c[i].surface.flowStrength = 0.3f;
+                    c[i].surface.flowScale = i == 6 ? 2.0f : 1.0f;
+                    c[i].period = (i == 5 ? 1000 : i == 6 ? 160 : 700) * MS;
+                    c[i].frame = i == 8 ? 3.0f : i == 7 ? 1.0f : -1.0f;
+                    if (i == 9) { c[i].age = 540250ull * MS; }
+                }
+                // 10~13 녹음과 함께 쓰기.
+                for (uint32_t i = 10; i < 14; ++i) {
+                    c[i].surface.dissolve = true;
+                    c[i].surface.dissolveTexture = &fields[2];
+                    c[i].surface.dissolveScale = i == 11 ? 2.0f : 1.0f;
+                    c[i].surface.dissolveSoftness = 0.3f;
+                    c[i].surface.dissolveEdge = i == 10 ? 0.0f : 0.2f;
+                    c[i].surface.dissolveEdgeColor = vec4(1, 0.5f, 0.1f, 0.8f);
+                    c[i].dissolve = i == 10 ? 0.4f : 0.5f;
+                    c[i].additive = i == 11 ? 0.6f : 0.0f;
+                    c[i].angle = i == 12 ? 0.5f : 0.0f;
+                }
+                c[12].surface.flow = EffectFlow::FLIPBOOK;
+                c[12].surface.flowTexture = &fields[1];
+                c[12].surface.flowStrength = 0.2f;
+                c[12].frame = 0.5f;
+                c[12].side = 72.0f;   // 돌려도 옆 칸에 닿지 않게
+                c[13].surface.flow = EffectFlow::MAP;
+                c[13].surface.flowTexture = &fields[1];
+                c[13].surface.flowStrength = 0.3f;
+                c[13].period = 300 * MS;
+                // 14~17 내장 잡음: 정도 0·0.5·1, 흐름.
+                for (uint32_t i = 14; i < 17; ++i) {
+                    c[i].surface.dissolve = true;
+                    c[i].surface.dissolveSoftness = 0.0f;
+                    c[i].surface.dissolveEdge = i == 14 ? 0.1f : 0.0f;
+                    c[i].dissolve = 0.5f * float(i - 14);
+                    c[i].loose = true;
+                }
+                c[17].surface.flow = EffectFlow::MAP;
+                c[17].surface.flowStrength = 0.3f;
+                c[17].period = 400 * MS;
+                c[17].loose = true;
+
+                for (uint32_t i = 0; i < SURFACES; ++i) {
+                    const vec2 at = surfaceAt(i);
+                    EffectBuilder b;
+                    EffectEmitterDesc d = still(at.x, at.y);
+                    d.life = EffectBuilder::MAX_LIFE_SECONDS;
+                    d.size = vec4(c[i].side, c[i].side, 0, 0);
+                    d.rotation = c[i].angle;
+                    d.additive = c[i].additive;
+                    const uint32_t e = b.emitter(d);
+                    b.burst(e, 0, 1);
+                    b.frameOverLife(e, yr::max(c[i].frame, 0.0f));
+                    b.dissolveOverLife(e, c[i].dissolve);
+                    EffectDraw2D draw;
+                    if (c[i].frame >= 0.0f) {
+                        draw.sheet = &sheet;
+                        draw.spriteCount = 4;
+                    }
+                    draw.flowPeriodNs = c[i].period;
+                    if (b.build(&surfaceEffects[i]) != EffectBuilder::Result::OK) { YR_LOG("[effect2d] surface build %u\n", i); return false; }
+                    EffectPlayer& p = surfacePlayers[i];
+                    p.setEffect(&surfaceEffects[i]);
+                    if (!p.play(i)) { return false; }
+                    p.update(c[i].age);
+                    if (!surfaceMaterials[i].setTexture(&fields[0]) || !surfaceMaterials[i].create(pipe, c[i].surface) || !surfaceBatches[i].update(p, 0, draw)) {
+                        YR_LOG("[effect2d] surface %u (%u)\n", i, unsigned(Graphics::lastResult()));
+                        return false;
+                    }
+                    surfaceBatches[i].apply(&surfaceItems[i]);
+                    surfaceItems[i].setMaterial(&surfaceMaterials[i]);
+                    if (!scene.add(&surfaceItems[i])) { return false; }
+                }
+                return true;
+            }
+
+            bool checkSurface(uint32_t frame, const uint8_t* px, uint32_t rowBytes) const {
+                bool ok = true;
+                for (uint32_t i = 0; i < SURFACES; ++i) {
+                    const Surface& c = surfaces[i];
+                    Surface plain;   // 흐름·녹음 없는 그림
+                    const vec2 center = surfaceAt(i);
+                    const float cs = std::cos(c.angle), sn = std::sin(c.angle);
+                    int worst = 0;
+                    uint32_t fails = 0, inside = 0, untouched = 0, moved = 0;
+                    const int half = int(SIDE) / 2 + 2;
+                    for (int y = -half; y < half; ++y) {
+                        for (int x = -half; x < half; ++x) {
+                            const float dx = float(x) + 0.5f, dy = float(y) + 0.5f;
+                            const float lx = (cs * dx + sn * dy) / c.side + 0.5f, ly = (-sn * dx + cs * dy) / c.side + 0.5f;
+                            const float edge = yr::min(yr::min(lx, 1.0f - lx), yr::min(ly, 1.0f - ly)) * c.side;
+                            if (edge < 0.02f) { continue; }
+                            ++inside;
+                            const uint8_t* p = px + size_t(int(center.y) + y) * rowBytes + size_t(int(center.x) + x) * 4;
+                            const vec4 want = expected(c.loose ? plain : c, lx, ly);
+                            int off = 0, bare = 0;
+                            for (int k = 0; k < 3; ++k) {
+                                const float w = yr::min((&want.x)[k] + CLEAR[k] * (1.0f - want.w), 1.0f) * 255.0f;
+                                off = yr::max(off, std::abs(int(p[k]) - int(std::lround(w))));
+                                bare = yr::max(bare, std::abs(int(p[k]) - int(std::lround(CLEAR[k] * 255.0f))));
+                            }
+                            worst = yr::max(worst, off);
+                            fails += off > 4 ? 1u : 0u;
+                            moved += off > 8 ? 1u : 0u;
+                            untouched += bare == 0 ? 1u : 0u;
+                        }
+                    }
+                    bool good = inside > 4000 && fails == 0;
+                    if (i == 15) { good = untouched > inside * 4 / 10 && untouched < inside * 6 / 10; }
+                    else if (i == 16) { good = untouched == inside; }
+                    else if (i == 17) { good = moved > inside / 10; }
+                    YR_LOG("[effect2d] f%u surface %u: max diff %d failed %u of %u, bare %u, moved %u%s\n", frame, i, worst, fails, inside, untouched, moved, good ? "" : "  FAIL");
+                    ok = ok && good;
+                }
+                return ok;
+            }
+
             struct File { AssetType type; const char* path; const char* text; };
 
             /// 메모리 팩(항목은 (타입, 경로) 순이어야 함). 팩은 떼지 않으므로 bytes 는 프로그램 끝까지 살아야 합니다.
@@ -394,9 +660,10 @@ namespace yr {
                 static bool attached = false;
                 if (!attached) {
                     const File files[] = { { AssetType::STAGE, "t/cases.yrstage", STAGE }, { AssetType::STAGE, "t/flame.yrstage", STAGE_FLAME },
+                                           { AssetType::STAGE, "t/flow.yrstage", STAGE_FLOW },
                                            { AssetType::EFFECT, "t/a.yreffect", EFFECT_A }, { AssetType::EFFECT, "t/after.yreffect", EFFECT_AFTER },
-                                           { AssetType::EFFECT, "t/b.yreffect", EFFECT_BEFORE } };
-                    if (!attachAssetPack(yr_gputest_effects_yrpack, yr_gputest_effects_yrpack_size) || !attach(files, 5, &packBytes())) {
+                                           { AssetType::EFFECT, "t/b.yreffect", EFFECT_BEFORE }, { AssetType::EFFECT, "t/puff_cut.yreffect", EFFECT_PUFF_CUT } };
+                    if (!attachAssetPack(yr_gputest_effects_yrpack, yr_gputest_effects_yrpack_size) || !attach(files, 7, &packBytes())) {
                         YR_LOG("[effect2d] pack (reason %u)\n", unsigned(lastAssetReason()));
                         return false;
                     }
@@ -545,6 +812,14 @@ namespace yr {
             EffectMaterial2D codeMaterials[4];
             EffectBatch2D codeBatches[4];
             RenderItem2D<> codeItems[4];
+            // 흐름·녹음(FX1d).
+            Texture fields[3];
+            Surface surfaces[SURFACES];
+            Effect surfaceEffects[SURFACES];
+            EffectPlayer surfacePlayers[SURFACES];
+            EffectMaterial2D surfaceMaterials[SURFACES];
+            EffectBatch2D surfaceBatches[SURFACES];
+            RenderItem2D<> surfaceItems[SURFACES];
             StageRegistry registry;
             UniquePtr<StageScene2DContext> context;
             UniquePtr<StageEffect2DContext> effectContext;

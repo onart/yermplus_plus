@@ -14,6 +14,14 @@
 //            번호이고, 범위를 넘으면 끝 컷입니다. 크기는 파티클의 크기 그대로입니다(컷의 픽셀 크기를 보지 않음).
 //   늘이기   stretch(초) > 0 이면 속도 방향으로 눕혀(그림의 +x 가 속도 쪽, 파티클의 회전은 안 봄) 너비에 속력 × stretch 를 더합니다.
 //            속도가 0 이면 파티클의 회전대로 그립니다.
+//   흐름     (spec-68 FX1d) 머티리얼을 만들 때 EffectSurface2D 로 정합니다. 방향 텍스처는 rg 에 적고, 바이트 128 이 0, 1·255 가 −1·+1
+//            입니다(x 오른쪽, y 아래, sRGB 가 아닌 포맷). 1 은 컷 크기 × 세기만큼. 민 자리는 컷 안으로 자릅니다.
+//            FLIPBOOK  컷 진행의 소수 부분으로 지금 컷과 다음 컷을 섞고, 움직임 텍스처(색 텍스처와 같은 배치, 이 컷의 텍셀이 다음 컷까지
+//                      가는 방향 — 그림 공간이라 뒤집힌 컷은 같이 뒤집힘)만큼 둘을 밀어 맞춥니다. 텍스처가 없으면 섞기만.
+//            MAP       그림을 흐름 방향(사각형 공간)으로 계속 밉니다. 되풀이 시간은 EffectDraw2D::flowPeriodNs 로, 파티클의 나이에서
+//                      셉니다(처음에는 밀리지 않은 그림). 텍스처가 없으면 내장 잡음, 파티클마다 다른 자리.
+//   녹음     파티클의 녹는 정도(EffectColumn::DISSOLVE)가 0 이면 그대로, 1 이면 다 사라짐. 잡음(r)이 작은 곳부터 사라지고 그 앞을
+//            테두리 색이 지나갑니다. 텍스처가 없으면 내장 잡음(값이 고르게 퍼져 있어 정도만큼의 넓이가 사라짐), 파티클마다 다른 자리.
 //
 // tick 스레드 전용. 빌드 옵션 YERM_EFFECT(코드 정의 YR_EFFECT, 기본 ON)를 끄면 이 모듈이 통째로 빠집니다.
 
@@ -28,10 +36,41 @@ namespace yr {
     namespace detail {
         /// 이펙트 머티리얼이 나눠 쥐는 것.
         struct EffectShaders2D {
-            ShaderModule vertex, fragment;
+            ShaderModule vertex;
+            /// EffectFlow 번호 × 2 + 녹음. 처음 쓰는 머티리얼이 만듭니다.
+            ShaderModule fragments[6];
             Texture white;
+            /// 내장 잡음(64×64, 이음매 없음, 채널마다 다른 무늬).
+            Texture noise;
         };
     }
+
+    /// uv 를 미는 법(머리말 "흐름").
+    enum class EffectFlow : uint32_t {
+        NONE,
+        FLIPBOOK,
+        MAP,
+    };
+
+    /// 이펙트 머티리얼의 겉(셰이더 판과 그 칸). 텍스처는 핸들을 복사합니다.
+    struct EffectSurface2D {
+        EffectFlow flow = EffectFlow::NONE;
+        /// FLIPBOOK 의 움직임, MAP 의 흐름. nullptr 이면 머리말대로.
+        const Texture* flowTexture = nullptr;
+        /// 컷 크기에 대한 비율.
+        float flowStrength = 0.0f;
+        /// MAP: 사각형 안에서 흐름 텍스처가 되풀이되는 수.
+        float flowScale = 1.0f;
+        bool dissolve = false;
+        const Texture* dissolveTexture = nullptr;
+        /// 사각형 안에서 잡음이 되풀이되는 수.
+        float dissolveScale = 1.0f;
+        /// 사라지는 경계의 부드러운 폭과 테두리의 폭(잡음 값으로 잼, 0 이상).
+        float dissolveSoftness = 0.1f;
+        float dissolveEdge = 0.0f;
+        /// 테두리 색(파티클 색을 곱하지 않음, 알파는 섞는 정도).
+        vec4 dissolveEdgeColor{ 1, 1, 1, 1 };
+    };
 
     /// 이펙트 머티리얼: 텍스처 × 색(세트 2 의 UBO) × 파티클 색.
     class EffectMaterial2D : public Material {
@@ -40,14 +79,15 @@ namespace yr {
         ~EffectMaterial2D() = default;
 
         /// pipeline(만든 것이어야 함)의 종류로 조리법·색 버퍼·세트를 만듭니다. 이미 만들었으면 아무것도 하지 않고 true.
-        /// 실패하면 만들지 않은 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
-        bool create(const SpritePipeline& pipeline);
+        /// 실패하면 만들지 않은 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림). surface 는 만든 뒤 바꾸지 못합니다.
+        bool create(const SpritePipeline& pipeline, const EffectSurface2D& surface = EffectSurface2D());
         bool isCreated() const noexcept { return static_cast<bool>(buffer); }
 
         /// 색(곱하지 않은 알파). 만들기 전이면 기억했다가 create 때 올립니다. 올리기 실패면 false(값은 바뀜).
         bool setColor(const vec4& c);
         const vec4& getColor() const noexcept { return block.color; }
-        /// 텍스처와 샘플러(핸들 복사). texture 가 nullptr 이면 흰 텍스처, sampler 가 nullptr 이면 텍스처의 기본 샘플러.
+        /// 텍스처와 샘플러(핸들 복사). texture 가 nullptr 이면 흰 텍스처, sampler 가 nullptr 이면 텍스처의 기본 샘플러
+        /// (흐름·녹음을 쓰는 머티리얼은 선형·CLAMP_TO_EDGE).
         /// premultiplied 는 텍스처의 색이 미리 곱한 알파인지. 만들기 전이면 기억만 합니다. 실패하면 이전 세트 그대로 false(기억은 바뀜).
         bool setTexture(const Texture* texture, const Sampler* sampler = nullptr, bool premultiplied = false);
 
@@ -56,11 +96,18 @@ namespace yr {
         struct alignas(16) Block {
             vec4 color{ 1, 1, 1, 1 };
             vec4 params{ 0, 0, 0, 0 };
+            vec4 dissolve{ 1, 0.1f, 0, 0 };
+            vec4 edgeColor{ 1, 1, 1, 0 };
         };
         /// 셰이더 모듈과 흰 텍스처(살아 있는 이펙트 머티리얼이 나눠 쥠).
         SharedPtr<detail::EffectShaders2D, true> shared;
         Texture texture;
         Sampler sampler;
+        /// 겉의 것(만든 뒤).
+        Texture flowTexture, dissolveTexture;
+        Sampler linear, repeat;
+        EffectFlow flow = EffectFlow::NONE;
+        bool dissolves = false;
         UniformBuffer buffer;
         Block block;
     };
@@ -86,13 +133,20 @@ namespace yr {
         EffectSort sort = EffectSort::NONE;
         /// 속도 방향 늘이기(초).
         float stretch = 0.0f;
+        /// EffectFlow::MAP 이 한 번 되풀이하는 시간. 그 머티리얼로 그릴 때만 넣고(다음 컷의 자리에 위상을 실음), 0 이면 흐르지 않습니다.
+        uint64_t flowPeriodNs = 0;
     };
 
     /// 이미터 하나의 파티클을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨).
     class EffectBatch2D {
     public:
         /// 인스턴스 하나의 바이트 수(셰이더 effect2d.vert 의 입력과 같은 꼴).
-        static constexpr uint32_t INSTANCE_STRIDE = 48;
+        static constexpr uint32_t INSTANCE_STRIDE = 64;
+        /// 나이(µs) → 흐름의 위상 [0, 1). 정수로 나눈 나머지라 오래된 파티클도 정밀합니다.
+        static float flowPhase(uint32_t ageUs, uint64_t periodNs) {
+            const uint64_t period = periodNs < 1000 ? 1 : periodNs / 1000;
+            return float(double(ageUs % period) / double(period));
+        }
 
         EffectBatch2D() = default;
         ~EffectBatch2D() = default;

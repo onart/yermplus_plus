@@ -1,0 +1,4 @@
+{
+  "texture": "fx/aura.tex",
+  "sprites": { "ring": { "rect": [0, 0, 128, 128] } }
+}

@@ -1,0 +1,12 @@
+// 마법진의 기운: 그림 한 장을 도는 흐름으로 계속 밉니다(흐름 지도).
+{
+  "emitters": [{
+    "name": "aura",
+    "max": 2,
+    "duration_ms": 6000,
+    "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+    "start": { "life_ms": 6000, "size": 150, "color": [0.45, 0.75, 1, 1] },
+    "draw": { "type": "sprite", "sheet": "fx/aura.sheet", "sprite": "ring", "additive": 0.8,
+              "flow": { "type": "map", "texture": "fx/swirl.tex", "strength": 0.3, "period_ms": 1600 } }
+  }]
+}

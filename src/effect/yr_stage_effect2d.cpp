@@ -23,7 +23,7 @@ namespace yr {
             }
             UniquePtr<detail::StageEffect2DSlot::Emitter> e = makeUnique<detail::StageEffect2DSlot::Emitter>();
             const Texture* texture = d.draw.sheet ? d.draw.sheet->texture() : nullptr;
-            if (!e->material.setColor(draw.color) || !e->material.setTexture(texture) || !e->material.create(*ctx->pipeline())) {
+            if (!e->material.setColor(draw.color) || !e->material.setTexture(texture) || !e->material.create(*ctx->pipeline(), d.surface)) {
                 slot->emitters.clear();
                 return false;
             }

@@ -8,11 +8,14 @@ layout(location = 1) in vec2 inSize;
 layout(location = 2) in vec2 inRotation;   // (cos, sin)
 layout(location = 3) in vec4 inUV;         // (u0, v0, u1, v1): 왼쪽 위, 오른쪽 아래
 layout(location = 4) in vec4 inColor;      // 곱하지 않은 알파
-layout(location = 5) in vec4 inState;      // (더하기 정도, 녹는 정도, 다음 컷으로 가는 비율, 나이 / 수명)
+layout(location = 5) in vec4 inState;      // (더하기 정도, 녹는 정도, 다음 컷으로 가는 비율, 파티클마다의 무작위)
+layout(location = 6) in vec4 inNext;       // 다음 컷의 uv, 흐름 지도면 x 가 위상
 
 layout(location = 0) out vec2 outUV;
 layout(location = 1) out vec4 outColor;
 layout(location = 2) out vec4 outState;
+layout(location = 3) flat out vec4 outCell;
+layout(location = 4) flat out vec4 outNext;
 
 void main() {
     vec2 c = yrQuadCorner();
@@ -22,5 +25,7 @@ void main() {
     outUV = mix(inUV.xy, inUV.zw, c);
     outColor = inColor;
     outState = inState;
+    outCell = inUV;
+    outNext = inNext;
     gl_Position = vec4(clip.xy, 0.0, 1.0);
 }

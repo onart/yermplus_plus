@@ -1,0 +1,16 @@
+// 연기: 컷 16 장을 움직임 텍스처로 이어 흘립니다(흐름 플립북).
+{
+  "emitters": [{
+    "name": "puff",
+    "max": 8,
+    "duration_ms": 1800,
+    "loop": true,
+    "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+    "start": { "life_ms": 1700, "size": 150 },
+    "modules": [
+      { "type": "frame_over_life", "frame": { "curve": [[0, 0], [1, 15]] } }
+    ],
+    "draw": { "type": "sprite", "sheet": "fx/puff.sheet", "sprite": "00", "frames": 16,
+              "flow": { "type": "flipbook", "texture": "fx/puff_motion.tex", "strength": 0.12 } }
+  }]
+}

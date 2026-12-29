@@ -7,13 +7,60 @@
 
 #include "effect/effect2d_vert_yrsh.h"
 #include "effect/effect2d_frag_yrsh.h"
+#include "effect/effect2d_dissolve_frag_yrsh.h"
+#include "effect/effect2d_flipbook_frag_yrsh.h"
+#include "effect/effect2d_flipbook_dissolve_frag_yrsh.h"
+#include "effect/effect2d_flow_frag_yrsh.h"
+#include "effect/effect2d_flow_dissolve_frag_yrsh.h"
 
 #include <cmath>
 #include <cstring>
 
 namespace yr {
-    bool EffectMaterial2D::create(const SpritePipeline& pipeline) {
+    namespace {
+        constexpr uint32_t NOISE_SIZE = 64;
+
+        /// 이음매 없는 잡음(RGBA8). 채널마다 격자 4·8·16 을 더한 뒤 크기 순위로 바꿔 0~255 가 고르게 나옵니다.
+        void makeNoise(uint8_t* out) {
+            struct Texel {
+                float value;
+                uint32_t index;
+            };
+            Array<Texel> texels;
+            texels.resize(NOISE_SIZE * NOISE_SIZE);
+            for (uint32_t channel = 0; channel < 4; ++channel) {
+                for (uint32_t i = 0; i < NOISE_SIZE * NOISE_SIZE; ++i) {
+                    float sum = 0.0f, weight = 1.0f;
+                    for (uint32_t cells = 4; cells <= 16; cells *= 2, weight *= 0.5f) {
+                        const uint32_t step = NOISE_SIZE / cells, x = i % NOISE_SIZE, y = i / NOISE_SIZE;
+                        float corner[4];
+                        for (uint32_t k = 0; k < 4; ++k) {
+                            uint32_t h = ((x / step + (k & 1)) % cells) * 0x9E3779B1u ^ ((y / step + (k >> 1)) % cells) * 0x85EBCA77u ^ (cells * 4 + channel) * 0xC2B2AE3Du;
+                            h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+                            h = (h ^ (h >> 12)) * 0x297A2D39u;
+                            corner[k] = float((h ^ (h >> 15)) >> 8) / 16777216.0f;
+                        }
+                        float fx = float(x % step) / float(step), fy = float(y % step) / float(step);
+                        fx = fx * fx * (3.0f - 2.0f * fx);
+                        fy = fy * fy * (3.0f - 2.0f * fy);
+                        const float top = corner[0] + (corner[1] - corner[0]) * fx, bottom = corner[2] + (corner[3] - corner[2]) * fx;
+                        sum += weight * (top + (bottom - top) * fy);
+                    }
+                    texels[i] = Texel{ sum, i };
+                }
+                sort(texels.begin(), texels.end(), [](const Texel& a, const Texel& b) { return a.value != b.value ? a.value < b.value : a.index < b.index; });
+                for (uint32_t i = 0; i < NOISE_SIZE * NOISE_SIZE; ++i) { out[texels[i].index * 4 + channel] = uint8_t(i * 256 / (NOISE_SIZE * NOISE_SIZE)); }
+            }
+        }
+    }
+
+    bool EffectMaterial2D::create(const SpritePipeline& pipeline, const EffectSurface2D& surface) {
         if (isCreated()) { return true; }
+        if (uint32_t(surface.flow) > uint32_t(EffectFlow::MAP) || !std::isfinite(surface.flowStrength + surface.flowScale + surface.dissolveScale) ||
+            !(surface.dissolveSoftness >= 0.0f && surface.dissolveEdge >= 0.0f && std::isfinite(surface.dissolveSoftness + surface.dissolveEdge))) {
+            YR_DEBUG_ALERT("EffectMaterial2D::create: 흐름·녹음의 칸이 맞지 않음");
+            return false;
+        }
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("EffectMaterial2D::create: 만들지 않은 SpritePipeline"); return false; }
 
         // 1. 셰이더 모듈·흰 텍스처: 살아 있는 다른 이펙트 머티리얼의 것을 같이 씀. 약한 참조라 마지막 머티리얼과 함께 사라짐.
@@ -25,9 +72,6 @@ namespace yr {
             so.data = effect2d_vert_yrsh;
             so.size = effect2d_vert_yrsh_size;
             s->vertex = Graphics::createShaderModule(so);
-            so.data = effect2d_frag_yrsh;
-            so.size = effect2d_frag_yrsh_size;
-            s->fragment = Graphics::createShaderModule(so);
             static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
             TextureCreationOptions to;
             to.format = TextureFormat::RGBA8_UNORM;
@@ -35,7 +79,7 @@ namespace yr {
             to.height = 1;
             to.data = WHITE;
             s->white = Graphics::createTexture(to);
-            if (!s->vertex || !s->fragment || !s->white) {
+            if (!s->vertex || !s->white) {
                 if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                     YR_DEBUG_ALERT("EffectMaterial2D::create: 셰이더·텍스처를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
                 }
@@ -43,7 +87,55 @@ namespace yr {
             }
         }
 
-        // 2. 색 버퍼·세트·조리법. 하나라도 못 만들면 처음 상태로.
+        // 2. 이 판의 조각 셰이더와 잡음, 샘플러: 처음 쓰는 머티리얼이 만듭니다.
+        static const struct { const void* data; size_t size; } FRAGMENTS[6] = {
+            { effect2d_frag_yrsh, effect2d_frag_yrsh_size },
+            { effect2d_dissolve_frag_yrsh, effect2d_dissolve_frag_yrsh_size },
+            { effect2d_flipbook_frag_yrsh, effect2d_flipbook_frag_yrsh_size },
+            { effect2d_flipbook_dissolve_frag_yrsh, effect2d_flipbook_dissolve_frag_yrsh_size },
+            { effect2d_flow_frag_yrsh, effect2d_flow_frag_yrsh_size },
+            { effect2d_flow_dissolve_frag_yrsh, effect2d_flow_dissolve_frag_yrsh_size },
+        };
+        const uint32_t variant = uint32_t(surface.flow) * 2 + (surface.dissolve ? 1 : 0);
+        ShaderModule& fragment = s->fragments[variant];
+        if (!fragment) {
+            ShaderModuleCreationOptions so;
+            so.data = FRAGMENTS[variant].data;
+            so.size = FRAGMENTS[variant].size;
+            fragment = Graphics::createShaderModule(so);
+        }
+        if (variant && !s->noise) {
+            Array<uint8_t> texels;
+            texels.resize(NOISE_SIZE * NOISE_SIZE * 4);
+            makeNoise(texels.data());
+            TextureCreationOptions to;
+            to.format = TextureFormat::RGBA8_UNORM;
+            to.width = NOISE_SIZE;
+            to.height = NOISE_SIZE;
+            to.data = texels.data();
+            s->noise = Graphics::createTexture(to);
+        }
+        Sampler clampSampler, repeatSampler;
+        if (variant) {
+            SamplerCreationOptions so;
+            clampSampler = Graphics::createSampler(so);
+            so.addressU = so.addressV = AddressMode::REPEAT;
+            repeatSampler = Graphics::createSampler(so);
+        }
+        if (!fragment || (variant && (!s->noise || !clampSampler || !repeatSampler))) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("EffectMaterial2D::create: 흐름·녹음의 셰이더·잡음을 만들지 못함", variant, static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+
+        // 3. 색 버퍼·세트·조리법. 하나라도 못 만들면 처음 상태로.
+        // 방향이 없는 플립북은 세기 0 의 잡음을 읽습니다(섞기만 함).
+        const bool still = surface.flow == EffectFlow::FLIPBOOK && !surface.flowTexture;
+        block.params = vec4(block.params.x, still ? 0.0f : surface.flowStrength, surface.flowScale, surface.flowTexture ? 0.0f : 1.0f);
+        block.dissolve = vec4(surface.dissolveScale, yr::max(surface.dissolveSoftness, 1e-4f), surface.dissolveEdge, surface.dissolveTexture ? 0.0f : 1.0f);
+        block.edgeColor = surface.dissolveEdgeColor;
+        if (surface.dissolveEdge <= 0.0f) { block.edgeColor.w = 0.0f; }
         UniformBufferCreationOptions uo;
         uo.size = sizeof(Block);
         uo.initialData = &block;
@@ -55,22 +147,29 @@ namespace yr {
             return false;
         }
         shared = s;
-        // 인스턴스 꼴(EffectBatch2D::update 가 쓰는 것): 가운데·크기·(cos, sin)·uv·색·상태.
-        const VertexAttribute attributes[6] = {
+        flow = surface.flow;
+        dissolves = surface.dissolve;
+        linear = clampSampler;
+        repeat = repeatSampler;
+        flowTexture = surface.flowTexture ? *surface.flowTexture : Texture();
+        dissolveTexture = surface.dissolveTexture ? *surface.dissolveTexture : Texture();
+        // 인스턴스 꼴(EffectBatch2D::update 가 쓰는 것): 가운데·크기·(cos, sin)·uv·색·상태·다음 컷(또는 위상).
+        const VertexAttribute attributes[7] = {
             { 0, 0, 2, VertexType::F32, false },
             { 1, 8, 2, VertexType::F32, false },
             { 2, 16, 2, VertexType::F32, false },
             { 3, 24, 4, VertexType::F32, false },
             { 4, 40, 4, VertexType::U8, true },
             { 5, 44, 4, VertexType::U8, true },
+            { 6, 48, 4, VertexType::F32, false },
         };
         PipelineCreationOptions po;
         po.instanceAttributes = attributes;
-        po.instanceAttributeCount = 6;
+        po.instanceAttributeCount = 7;
         po.instanceStride = EffectBatch2D::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
         po.vertexShader = &s->vertex;
-        po.fragmentShader = &s->fragment;
+        po.fragmentShader = &fragment;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
@@ -78,6 +177,7 @@ namespace yr {
         ShaderResourceSet set;
         if (!makeSet(&set) || !setPass(pipeline.pass(), po)) {
             buffer = UniformBuffer();
+            flowTexture = dissolveTexture = Texture();
             shared = SharedPtr<detail::EffectShaders2D, true>();
             return false;
         }
@@ -88,17 +188,21 @@ namespace yr {
 
     bool EffectMaterial2D::makeSet(ShaderResourceSet* out) const {
         const UniformBuffer* ubs[1] = { &buffer };
-        const Texture* ts[1] = { texture ? &texture : &shared->white };
-        const Sampler* ss[1] = { &sampler };
+        const Texture* ts[3] = { texture ? &texture : &shared->white };
+        uint32_t textures = 1;
+        if (flow != EffectFlow::NONE) { ts[textures++] = flowTexture ? &flowTexture : &shared->noise; }
+        if (dissolves) { ts[textures++] = dissolveTexture ? &dissolveTexture : &shared->noise; }
+        const bool plain = textures == 1;
+        const Sampler* ss[2] = { sampler || plain ? &sampler : &linear, &repeat };
         ShaderResourceSetCreationOptions o;
-        o.shader = &shared->fragment;
+        o.shader = &shared->fragments[uint32_t(flow) * 2 + (dissolves ? 1 : 0)];
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
         o.textures = ts;
-        o.textureCount = 1;
+        o.textureCount = textures;
         o.samplers = ss;
-        o.samplerCount = sampler ? 1 : 0;
+        o.samplerCount = plain ? (sampler ? 1 : 0) : 2;
         *out = Graphics::createShaderResourceSet(o);
         if (!*out) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
@@ -210,13 +314,16 @@ namespace yr {
             const float f = clamp(frame[i], 0.0f, last);
             const uint32_t cut = uint32_t(f);
             const vec4 uv = cuts ? cuts[cut].uv : vec4(0, 0, 1, 1);
+            const uint32_t age = clock - p.birth()[i];
+            const vec4 next = draw.flowPeriodNs ? vec4(flowPhase(age, draw.flowPeriodNs), 0, 0, 0) : cuts && cut < draw.spriteCount - 1 ? cuts[cut + 1].uv : uv;
             const float values[10] = { cx, cy, w, h, c, s, uv.x, uv.y, uv.z, uv.w };
             uint8_t* out = staging.data() + size_t(n) * INSTANCE_STRIDE;
             std::memcpy(out, values, sizeof(values));
-            const uint32_t life = p.life()[i];
             const float bytes[8] = { color[0][i], color[1][i], color[2][i], color[3][i], additive[i], dissolve[i], f - float(cut),
-                                     life ? float(clock - p.birth()[i]) / float(life) : 0.0f };
+                                     float((p.ordinal()[i] * 0x9E3779B1u) >> 24) / 255.0f };
             for (uint32_t k = 0; k < 8; ++k) { out[40 + k] = uint8_t(clamp(bytes[k], 0.0f, 1.0f) * 255.0f + 0.5f); }
+            const float after[4] = { next.x, next.y, next.z, next.w };
+            std::memcpy(out + 48, after, sizeof(after));
         }
 
         // 4. 메시: 이미터의 최대 개수만큼 한 번 만들고 그 안에서 갱신.

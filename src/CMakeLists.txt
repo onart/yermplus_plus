@@ -81,7 +81,8 @@ yr_read_sources(_effect_sources effect)
 yr_glob_headers(_effect_headers effect)
 set(_effect_shaders "")
 if(YERM_EFFECT)
-    set(_effect_shaders effect/effect2d.vert effect/effect2d.frag)
+    set(_effect_shaders effect/effect2d.vert effect/effect2d.frag effect/effect2d_flipbook.frag effect/effect2d_flow.frag
+        effect/effect2d_dissolve.frag effect/effect2d_flipbook_dissolve.frag effect/effect2d_flow_dissolve.frag)
 endif()
 
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
@@ -449,13 +450,25 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
     # effect2d 블록(spec-68 FX1c): 견본 이펙트(samples/effects)의 애셋을 그대로 씁니다.
     if(YERM_EFFECT)
         set(_effect_assets ${CMAKE_CURRENT_LIST_DIR}/../samples/effects/assets)
-        yr_add_textures(yr_gputest_effect_textures ROOT ${_effect_assets} SOURCES basic.texbake)
+        yr_add_textures(yr_gputest_effect_textures ROOT ${_effect_assets} SOURCES basic.texbake puff.texbake puff_motion.texbake
+                        aura.texbake swirl.texbake card.texbake)
         yr_add_pack(yr_gputest_effects OUTPUT gputest_effects.yrpack EMBED
             ROOT ${yr_gputest_effect_textures_OUTPUT_DIR} DEPENDS yr_gputest_effect_textures
             ENTRIES
                 "fx none TEXTURE fx/basic.tex basic.ktx2"
                 "fx none SPRITE_SHEET fx/basic.sheet ${_effect_assets}/basic.sheet.json"
+                "fx none TEXTURE fx/puff.tex puff.ktx2"
+                "fx none TEXTURE fx/puff_motion.tex puff_motion.ktx2"
+                "fx none TEXTURE fx/aura.tex aura.ktx2"
+                "fx none TEXTURE fx/swirl.tex swirl.ktx2"
+                "fx none TEXTURE fx/card.tex card.ktx2"
+                "fx none SPRITE_SHEET fx/puff.sheet ${_effect_assets}/puff.sheet.json"
+                "fx none SPRITE_SHEET fx/aura.sheet ${_effect_assets}/aura.sheet.json"
+                "fx none SPRITE_SHEET fx/card.sheet ${_effect_assets}/card.sheet.json"
                 "fx none EFFECT fx/flame.yreffect ${_effect_assets}/flame.yreffect"
+                "fx none EFFECT fx/puff.yreffect ${_effect_assets}/puff.yreffect"
+                "fx none EFFECT fx/aura.yreffect ${_effect_assets}/aura.yreffect"
+                "fx none EFFECT fx/burn.yreffect ${_effect_assets}/burn.yreffect"
         )
     endif()
     # tileasset 블록(spec-31 OS2b): 아틀라스 텍스처 + 타일셋 JSON 둘 + 타일맵 JSON(굽지 않고 그대로 — 새 종류 TILE_SET·TILE_MAP, 칸은 base64).

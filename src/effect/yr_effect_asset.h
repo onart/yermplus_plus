@@ -15,7 +15,9 @@
 //                  "rotation_deg": 0, "spin_deg": 0, "color": [1, 1, 1, 1], "user": [0, 0, 0, 0] },
 //       "modules": [ { "type": "drag", "amount": 1.2 } ],
 //       "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "frames": 1, "additive": 1,
-//                 "sort": "none", "stretch": 0, "pivot": [0.5, 0.5], "priority": 0 }
+//                 "sort": "none", "stretch": 0, "pivot": [0.5, 0.5], "priority": 0,
+//                 "flow": { "type": "map", "texture": "fx/swirl.tex", "strength": 0.2, "period_ms": 1000, "scale": 1 },
+//                 "dissolve": { "texture": "fx/noise.tex", "scale": 1, "softness": 0.1, "edge": 0.05, "edge_color": [1, 0.6, 0.2, 1] } }
 //     } ]
 //   }
 //
@@ -35,9 +37,13 @@
 //           frame 은 emitter | world(gravity 만 기본이 world), 적은 순서대로 돕니다.
 //   draw    type 은 sprite 만(화면을 읽는 계열은 아직 없음 — UNKNOWN_DRAW). sheet·sprite 가 없으면 흰 네모. frames 는 시트에서 sprite 부터
 //           이어진 컷 수, priority 는 이미터끼리 앞뒤를 정하는 값(장 부품의 sortPriority 에 더함).
+//           flow·dissolve 의 뜻은 yr_effect_draw2d.h "흐름"·"녹음". 텍스처는 TEXTURE 애셋이고 없어도 됩니다.
+//             flow { type: flipbook, texture, strength(texture 가 있으면 꼭) } — frames 가 2 이상이어야 함
+//             flow { type: map, texture, strength*, period_ms*(0 보다 큼), scale }
+//             dissolve { texture, scale, softness, edge, edge_color } — 정도는 dissolve_over_life 모듈이 정함(dissolve 칸이 없으면 안 보임)
 //   이름    이미터·신호의 id = timelineId(이름)(scene/yr_timeline.h). 이미터끼리·신호끼리 다른 이름이 같은 id 면 거절, 이미터는 같은
 //           이름도 거절합니다. 신호는 같은 이름을 여러 번 써도 됩니다.
-//   의존    SPRITE_SHEET(나온 순서, 겹치지 않음).
+//   의존    SPRITE_SHEET, 그 뒤 TEXTURE(저마다 나온 순서, 겹치지 않음).
 //
 // 실패: 이유는 Result, 자리는 parse 의 where("emitters[0].modules[2].strenght"). 로더는 둘을 로그로 남기고, 세부 값은 낮은 8 비트가
 // Result, 그 위가 JSON 문법 오류의 줄(JSON)이나 빌더의 결과(BUILD)입니다.
@@ -83,6 +89,8 @@ namespace yr {
             SHEET,
             /// 묶을 때: 시트에 그 이름의 스프라이트가 없거나 frames 가 시트를 넘음.
             SPRITE,
+            /// 묶을 때: 흐름·녹음의 텍스처가 없음.
+            TEXTURE,
             /// 이펙트를 뺀 빌드(YERM_EFFECT).
             NOT_BUILT,
         };
@@ -97,6 +105,10 @@ namespace yr {
             /// sheetPath 의 번호(없으면 NONE).
             uint32_t sheet = NONE;
             String sprite;
+            /// 텍스처는 attachTextures 가 채웁니다.
+            EffectSurface2D surface;
+            /// texturePath 의 번호(없으면 NONE).
+            uint32_t flowTexture = NONE, dissolveTexture = NONE;
         };
 
         EffectAsset() = default;
@@ -109,10 +121,12 @@ namespace yr {
         static Result parse(const char* text, size_t size, EffectAsset* out, uint32_t* line, String* where = nullptr);
         /// Result 의 이름("UNKNOWN_FIELD" 등).
         static const char* resultName(Result r);
-        /// 의존(시트들, 나온 순서).
+        /// 의존(시트들, 텍스처들).
         void dependencies(Array<AssetId>* out) const;
         /// sheets[i] 가 sheetPath(i) 의 시트일 때 그리기를 묶습니다(관리자 스레드, 로더 create 가 부름). 시트는 이것보다 오래 살아야 합니다.
         Result attachSheets(const SpriteSheet* const* sheets, uint32_t count);
+        /// textures[i] 가 texturePath(i) 의 텍스처일 때 흐름·녹음에 묶습니다(attachSheets 와 같은 조건).
+        Result attachTextures(const Texture* const* textures, uint32_t count);
 
         const Effect& effect() const noexcept { return effect_; }
         /// 이미터 순서.
@@ -121,16 +135,18 @@ namespace yr {
         bool pausesOffscreen() const noexcept { return pausesOffscreen_; }
         uint32_t sheetCount() const noexcept { return uint32_t(sheetPaths_.size()); }
         const String& sheetPath(uint32_t i) const { return sheetPaths_[i]; }
+        uint32_t textureCount() const noexcept { return uint32_t(texturePaths_.size()); }
+        const String& texturePath(uint32_t i) const { return texturePaths_[i]; }
         /// parse 가 BUILD 였으면 빌더의 결과(그 밖은 OK).
         EffectBuilder::Result builderResult() const noexcept { return builderResult_; }
 
-        /// 의존 핸들(시트를 살려 둠, 로더가 채움).
-        Array<UniquePtr<detail::ErasedRef>> sheetRefs;
+        /// 의존 핸들(시트·텍스처를 살려 둠, 로더가 채움).
+        Array<UniquePtr<detail::ErasedRef>> refs;
 
     private:
         Effect effect_;
         Array<Draw> draws_;
-        Array<String> sheetPaths_;
+        Array<String> sheetPaths_, texturePaths_;
         bool pausesOffscreen_ = false;
         EffectBuilder::Result builderResult_ = EffectBuilder::Result::OK;
     };
@@ -151,12 +167,21 @@ namespace yr {
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, EffectAsset* out, uint32_t* detail) {
             *out = std::move(staged);
             Array<const SpriteSheet*> sheets;
+            Array<const Texture*> textures;
             for (size_t i = 0; i < deps.size(); ++i) {
-                auto s = deps.template get<SpriteSheet>(i);
-                sheets.pushBack(s.get());
-                if (s.get()) { out->sheetRefs.pushBack(UniquePtr<detail::ErasedRef>(new detail::RefHolder<SpriteSheet, MT>(std::move(s)))); }
+                if (i < out->sheetCount()) {
+                    auto s = deps.template get<SpriteSheet>(i);
+                    sheets.pushBack(s.get());
+                    if (s.get()) { out->refs.pushBack(UniquePtr<detail::ErasedRef>(new detail::RefHolder<SpriteSheet, MT>(std::move(s)))); }
+                }
+                else {
+                    auto t = deps.template get<Texture>(i);
+                    textures.pushBack(t.get());
+                    if (t.get()) { out->refs.pushBack(UniquePtr<detail::ErasedRef>(new detail::RefHolder<Texture, MT>(std::move(t)))); }
+                }
             }
-            const EffectAsset::Result r = out->attachSheets(sheets.data(), uint32_t(sheets.size()));
+            EffectAsset::Result r = out->attachSheets(sheets.data(), uint32_t(sheets.size()));
+            if (r == EffectAsset::Result::OK) { r = out->attachTextures(textures.data(), uint32_t(textures.size())); }
             *detail = uint32_t(r);
             return r == EffectAsset::Result::OK;
         }

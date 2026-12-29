@@ -1,0 +1,16 @@
+// 타서 사라지는 카드(녹아 사라짐).
+{
+  "emitters": [{
+    "name": "card",
+    "max": 2,
+    "duration_ms": 1800,
+    "loop": true,
+    "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+    "start": { "life_ms": 1750, "size": 130 },
+    "modules": [
+      { "type": "dissolve_over_life", "amount": { "curve": [[0, 0], [0.2, 0], [0.95, 1]] } }
+    ],
+    "draw": { "type": "sprite", "sheet": "fx/card.sheet", "sprite": "card",
+              "dissolve": { "softness": 0.03, "edge": 0.1, "edge_color": [1, 0.55, 0.12, 1] } }
+  }]
+}

@@ -27,6 +27,7 @@ namespace yr {
         case Result::BUILD: return "BUILD";
         case Result::SHEET: return "SHEET";
         case Result::SPRITE: return "SPRITE";
+        case Result::TEXTURE: return "TEXTURE";
         case Result::NOT_BUILT: return "NOT_BUILT";
         }
         return "?";
@@ -45,6 +46,7 @@ namespace yr {
 
     void EffectAsset::dependencies(Array<AssetId>* out) const {
         for (const String& s : sheetPaths_) { out->pushBack(AssetId{ AssetType::SPRITE_SHEET, s.clone() }); }
+        for (const String& t : texturePaths_) { out->pushBack(AssetId{ AssetType::TEXTURE, t.clone() }); }
     }
 
 #if !defined(YR_EFFECT)
@@ -57,6 +59,7 @@ namespace yr {
     }
 
     EffectAsset::Result EffectAsset::attachSheets(const SpriteSheet* const*, uint32_t) { return Result::NOT_BUILT; }
+    EffectAsset::Result EffectAsset::attachTextures(const Texture* const*, uint32_t) { return Result::NOT_BUILT; }
 
 #else
 
@@ -185,6 +188,12 @@ namespace yr {
                 if (n == 0) { return fail(R::BAD_VALUE, at, key); }
                 *out = StringView(p, n);
                 return true;
+            }
+
+            /// 색 상수 [r, g, b, a].
+            bool color(const Json& o, const At& at, const char* key, vec4* out) {
+                const Json* v = o.find(key);
+                return !v || item(*v, FOUR, out) || fail(R::BAD_VALUE, at, key);
             }
 
             /// "name" → id. names 는 지금까지의 이름, repeat 면 같은 이름을 다시 써도 됨.
@@ -419,10 +428,11 @@ namespace yr {
             return r.fail(R::BAD_VALUE, at, "type");
         }
 
-        bool readDraw(EffectReader& r, const Json& o, const At& at, EffectEmitterDesc* d, EffectAsset::Draw* out, StringView* sheet) {
+        /// textures: [0] 흐름, [1] 녹음.
+        bool readDraw(EffectReader& r, const Json& o, const At& at, EffectEmitterDesc* d, EffectAsset::Draw* out, StringView* sheet, StringView* textures) {
             static const char* const TYPES[] = { "sprite" };
             static const char* const SORTS[] = { "none", "birth", "back_to_front" };
-            static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority" };
+            static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority", "flow", "dissolve" };
             if (!o.isObject()) { return r.fail(R::BAD_VALUE, at); }
             uint32_t type = 0, sort = 0;
             int64_t frames = 1, priority = 0;
@@ -435,6 +445,37 @@ namespace yr {
                 !r.integer(o, at, "priority", -32768, 32767, &priority)) { return false; }
             if (out->draw.stretch < 0.0f) { return r.fail(R::BAD_VALUE, at, "stretch"); }
             if (sheet->size() == 0 && (sprite.size() || frames != 1)) { return r.fail(R::MISSING, at, "sheet"); }
+            EffectSurface2D& s = out->surface;
+            if (const Json* flow = o.find("flow")) {
+                static const char* const FLOWS[] = { "flipbook", "map" };
+                const At f{ &at, "flow", 0 };
+                uint32_t kind = 0;
+                if (!flow->isObject()) { return r.fail(R::BAD_VALUE, f); }
+                if (!r.choice(*flow, f, "type", FLOWS, &kind, true) || !r.text(*flow, f, "texture", &textures[0])) { return false; }
+                if (kind == 0) {
+                    static const char* const FLIPBOOK[] = { "type", "texture", "strength" };
+                    s.flow = EffectFlow::FLIPBOOK;
+                    if (!r.only(*flow, f, FLIPBOOK) || !r.number(*flow, f, "strength", &s.flowStrength, 1.0, textures[0].size() != 0)) { return false; }
+                    if (frames < 2) { return r.fail(R::MISSING, at, "frames"); }
+                }
+                else {
+                    static const char* const MAP[] = { "type", "texture", "strength", "period_ms", "scale" };
+                    s.flow = EffectFlow::MAP;
+                    if (!r.only(*flow, f, MAP) || !r.number(*flow, f, "strength", &s.flowStrength, 1.0, true) ||
+                        !r.time(*flow, f, "period_ms", &out->draw.flowPeriodNs, true) || !r.number(*flow, f, "scale", &s.flowScale)) { return false; }
+                    if (out->draw.flowPeriodNs == 0) { return r.fail(R::BAD_VALUE, f, "period_ms"); }
+                }
+            }
+            if (const Json* dissolve = o.find("dissolve")) {
+                static const char* const DISSOLVE[] = { "texture", "scale", "softness", "edge", "edge_color" };
+                const At f{ &at, "dissolve", 0 };
+                s.dissolve = true;
+                if (!r.only(*dissolve, f, DISSOLVE) || !r.text(*dissolve, f, "texture", &textures[1]) || !r.number(*dissolve, f, "scale", &s.dissolveScale) ||
+                    !r.number(*dissolve, f, "softness", &s.dissolveSoftness) || !r.number(*dissolve, f, "edge", &s.dissolveEdge) ||
+                    !r.color(*dissolve, f, "edge_color", &s.dissolveEdgeColor)) { return false; }
+                if (s.dissolveSoftness < 0.0f) { return r.fail(R::BAD_VALUE, f, "softness"); }
+                if (s.dissolveEdge < 0.0f) { return r.fail(R::BAD_VALUE, f, "edge"); }
+            }
             out->draw.sort = EffectSort(sort);
             out->draw.spriteCount = uint32_t(frames);
             out->draw.pivot = vec2(pivot.x, pivot.y);
@@ -509,13 +550,22 @@ namespace yr {
                 const Json* draw = o.find("draw");
                 if (!draw) { return r.fail(R::MISSING, at, "draw"); }
                 Draw one;
-                StringView sheet;
-                if (!readDraw(r, *draw, At{ &at, "draw", 0 }, &d, &one, &sheet)) { return false; }
+                StringView sheet, textures[2];
+                if (!readDraw(r, *draw, At{ &at, "draw", 0 }, &d, &one, &sheet, textures)) { return false; }
                 if (sheet.size()) {
                     for (uint32_t s = 0; s < a.sheetPaths_.size() && one.sheet == NONE; ++s) { if (a.sheetPaths_[s].view() == sheet) { one.sheet = s; } }
                     if (one.sheet == NONE) {
                         one.sheet = uint32_t(a.sheetPaths_.size());
                         a.sheetPaths_.pushBack(String(sheet));
+                    }
+                }
+                for (uint32_t k = 0; k < 2; ++k) {
+                    uint32_t& index = k ? one.dissolveTexture : one.flowTexture;
+                    if (!textures[k].size()) { continue; }
+                    for (uint32_t t = 0; t < a.texturePaths_.size() && index == NONE; ++t) { if (a.texturePaths_[t].view() == textures[k]) { index = t; } }
+                    if (index == NONE) {
+                        index = uint32_t(a.texturePaths_.size());
+                        a.texturePaths_.pushBack(String(textures[k]));
                     }
                 }
                 a.draws_.pushBack(std::move(one));
@@ -576,6 +626,16 @@ namespace yr {
             if (first == SpriteSheet::NONE || d.draw.spriteCount > s->sprites().size() - first) { return Result::SPRITE; }
             d.draw.sheet = s;
             d.draw.firstSprite = first;
+        }
+        return Result::OK;
+    }
+
+    EffectAsset::Result EffectAsset::attachTextures(const Texture* const* textures, uint32_t count) {
+        if (count != texturePaths_.size()) { return Result::TEXTURE; }
+        for (uint32_t i = 0; i < count; ++i) { if (!textures[i]) { return Result::TEXTURE; } }
+        for (Draw& d : draws_) {
+            if (d.flowTexture != NONE) { d.surface.flowTexture = textures[d.flowTexture]; }
+            if (d.dissolveTexture != NONE) { d.surface.dissolveTexture = textures[d.dissolveTexture]; }
         }
         return Result::OK;
     }
