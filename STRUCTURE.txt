@@ -549,7 +549,7 @@ node GFX_WEBGL
 node GFX_WEBGPU
   what  WebGPU 백엔드
   backend webgpu
-  needs GFX ALGORITHM GPU_PROFILE GPU_CAPTURE
+  needs GFX ALGORITHM GPU_PROFILE GPU_CAPTURE DEVICE_LOST
   file  src/gfx/webgpu/yr_gfx_webgpu.h src/gfx/webgpu/yr_gfx_webgpu.cpp
   work  G
 

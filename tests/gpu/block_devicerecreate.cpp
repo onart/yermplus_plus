@@ -1,6 +1,6 @@
 // devicerecreate 블록(spec-62 2·3단계): DeviceLostPolicy::RECREATE 와 애셋 관리자의 AssetDeviceLostMode::RELOAD, 제자리 되살리기.
 //   잃기 전   애셋 관리자로 읽은 텍스처 둘(k/uastc·k/raw — ktx2 블록의 팩)을 오프스크린에 나란히 그려 읽어 둠. 화면 노드도 돎.
-//   잃음 1    같은 tick 에(webgl 은 WEBGL_lose_context 로 진짜 잃고 브라우저가 되살린 뒤의 tick 에) onDeviceLost → 디바이스 다시 만들기 → 애셋 다시 읽기 → 앱의 onDeviceRestored(우선순위 0). 그 안에서 텍스처 핸들은
+//   잃음 1    같은 tick 에(webgl 은 WEBGL_lose_context 로 진짜 잃고 브라우저가 되살린 뒤의 tick 에, webgpu 는 디바이스를 없애 진짜로 잃고 새 디바이스 응답이 온 뒤의 tick 에) onDeviceLost → 디바이스 다시 만들기 → 애셋 다시 읽기 → 앱의 onDeviceRestored(우선순위 0). 그 안에서 텍스처 핸들은
 //             주소 그대로 새 내용이고, 앱이 타깃(렌더 패스)만 다시 만들고 옛 파이프라인·세트·메시 핸들로 그린 그림이 잃기 전과 바이트로
 //             같아야 함. 화면은 다시 READY. 왼쪽 둘은 애셋 텍스처 세트(관리자가 채움), 오른쪽 둘은 유니폼 버퍼 둘(고정·갱신) + 텍스처:
 //             하나는 작은 텍스처(엔진이 되살림), 하나는 큰 텍스처(앱이 Texture::recreate). 메시는 갱신 가능(엔진)과 고정(앱이 Mesh::recreate)을
@@ -126,8 +126,8 @@ namespace yr {
             void onDeviceRestored() override {
                 ++restored;
                 if (restored != 1) { return; }
-                // 웹은 브라우저가 되살려 주는 뒤의 tick 에
-                if (std::strcmp(backendName(), "webgl") != 0) { expect(lostFrame == int64_t(Context::frameSN), "the device came back in the tick of the loss"); }
+                // 웹은 브라우저가 되살려 주거나 새 디바이스를 주는 뒤의 tick 에
+                if (std::strcmp(backendName(), "webgl") != 0 && std::strcmp(backendName(), "webgpu") != 0) { expect(lostFrame == int64_t(Context::frameSN), "the device came back in the tick of the loss"); }
                 expect(Graphics::isDeviceReady(), "isDeviceReady inside onDeviceRestored");
                 expect(textures[0].get() == address[0] && textures[1].get() == address[1], "asset handles keep their address");
                 expect(!detail::isLostObject(textures[0]->get()) && !detail::isLostObject(assetCopy.get()), "a copied handle of an asset texture is alive");

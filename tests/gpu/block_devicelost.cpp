@@ -1,9 +1,9 @@
 // devicelost 블록(spec-62 1단계): 디바이스를 잃게 한 뒤(디버그 전용 흉내) 엔진이 알리고 회수하고, 다시 만든 디바이스에서 낡은 핸들을 거르는지 봅니다.
 //   잃기 전   화면 노드 + 병렬 도장 컴퓨트 노드(readbackorder_stamp.comp) + 오프스크린 노드(왼 칸 = 초록)를 몇 프레임 돌려 노드마다 디바이스 객체를 쥐게 함.
-//   잃게 함   도장 버퍼 읽기를 걸어 둔 채 detail::simulateDeviceLost — vulkan 은 보고만, d3d12 는 ID3D12Device5::RemoveDevice 로 진짜 잃음.
+//   잃게 함   도장 버퍼 읽기를 걸어 둔 채 detail::simulateDeviceLost — vulkan 은 보고만, d3d12 는 ID3D12Device5::RemoveDevice 로, webgpu 는 wgpuDeviceDestroy 로 진짜 잃음.
 //   잃은 뒤   DeviceListener 셋이 우선순위 순으로 한 번씩, 걸어 둔 읽기는 DEVICE_LOST 로 한 번, isDeviceReady 거짓, 새로 만들기는 DEVICE_LOST,
 //             화면 노드 상태 DEVICE_LOST, 엔진의 잃음 로그 한 줄.
-//   되살림    detail::restoreDevice 가 같은 순서로 onDeviceRestored. 새 타깃의 왼 칸은 새 파이프라인·새 세트(빨강), 가운데는 낡은 파이프라인, 오른쪽은
+//   되살림    detail::restoreDevice 가(비동기인 webgpu 는 뒤의 tick 에) 같은 순서로 onDeviceRestored. 새 타깃의 왼 칸은 새 파이프라인·새 세트(빨강), 가운데는 낡은 파이프라인, 오른쪽은
 //             새 파이프라인 + 낡은 세트 — 뒤의 둘은 지운 색 그대로여야 함. 두 프레임 돌려도 낡은 핸들 로그는 객체마다 한 줄. 화면은 다시 READY.
 // 틀이 찍는 그림(잃기 전의 마지막 프레임)은 지우기만 합니다. 흉내가 없는 빌드(NDEBUG)·백엔드는 notImplemented 로 통과합니다.
 #include "yr_gputest.h"
@@ -167,7 +167,12 @@ namespace yr {
                         expect(screen->surfaceStatus() == SurfaceStatus::DEVICE_LOST, "the screen node reports DEVICE_LOST");
                         expect(g_lostLines.load() == 1, "one log line for the loss");
                         expect(std::strcmp(lostOrder, "abc") == 0, "no second onDeviceLost");
-                        if (detail::restoreDevice() != detail::DeviceRecreate::DONE) { expect(false, "restoreDevice"); step = Step::DONE; return; }
+                        if (detail::restoreDevice() == detail::DeviceRecreate::FAILED) { expect(false, "restoreDevice"); step = Step::DONE; return; }
+                        step = Step::RESTORING;
+                        waitStart = TimePoint::now();
+                        [[fallthrough]];
+                    case Step::RESTORING:   // PENDING 이면 뒤의 tick 에 엔진이 이어서 끝냄
+                        if (!restoredOrder[0] && TimePoint::now() - waitStart <= WAIT_LIMIT) { return; }
                         expect(std::strcmp(restoredOrder, "abc") == 0, "onDeviceRestored once each, in priority order");
                         expect(Graphics::isDeviceReady(), "isDeviceReady is true after the restore");
                         if (!create(fresh, RED)) { expect(false, "creation on the new device"); step = Step::DONE; return; }
@@ -211,7 +216,7 @@ namespace yr {
             }
 
         private:
-            enum class Step : uint8_t { BEFORE, LOSING, LOST, RESTORED, DONE };
+            enum class Step : uint8_t { BEFORE, LOSING, LOST, RESTORING, RESTORED, DONE };
 
             void note(char* order, char name) {
                 const size_t n = std::strlen(order);
