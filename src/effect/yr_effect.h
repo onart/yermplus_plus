@@ -1,0 +1,479 @@
+#ifndef YR_EFFECT_H_
+#define YR_EFFECT_H_
+
+// 이펙트 본체(spec-68 FX1a): 파티클을 뿌리고 모듈 목록으로 움직이는 CPU 시뮬레이션. 그래픽스를 모릅니다(그리기는 아래 열을 읽기만 함).
+//
+// 정의(Effect): EffectBuilder 로 만드는 읽기 전용 배열입니다. 이미터 여럿이고, 이미터마다 뿌리는 규칙·태어날 때 값·모듈 목록이 있습니다.
+//   여러 재생기가 나눠 씁니다(재생기가 쓰는 동안 살아 있어야 함 — 감지하지 않음).
+// 재생기(EffectPlayer): setEffect 때 최대 개수만큼 한 번 할당하고, update 는 할당도 로그도 하지 않습니다. tick 스레드 전용.
+//
+//   시간    ns 정수, 속도는 16.16 고정소수. 이미터의 시계는 1 µs 단위로도 읽어 파티클의 태어난 때·수명(u32 µs)과 견줍니다. 나이를 더해 가지
+//           않으므로 프레임을 어떻게 쪼개도 같은 때에 죽습니다. 긴 dt 는 STEP_NS 이하로 나눠 돌리고(최대 MAX_STEPS 번, 넘으면 걸음이
+//           길어짐), 한 update 는 MAX_UPDATE_NS 까지만 셉니다.
+//   뿌리기  초당(rate, 0.001 개 단위 정수로 이월)·움직인 거리당(perDistance)·정한 때에 한 번에(burst). 뿌린 때와 자리는 프레임 안에서 나누고
+//           그만큼 나이를 먹입니다. 첫 초당 파티클은 1/rate 초 뒤입니다. 시각 0 의 burst 는 play 뒤 첫 update 에서(update(0) 도 됨).
+//           구간은 (이전, 지금] 이라 끝(duration)과 딱 맞는 것도 냅니다. loop 면 끝과 다음 처음이 같은 순간입니다.
+//   개수    차 있으면 뿌리지 않고 dropped 로 셉니다. emitted 는 못 뿌린 것까지 센 수라 최대 개수·프레임 나눔과 무관합니다(초당·burst).
+//   무작위  (시드, 이미터 번호, 태어난 순번, 쓰임 번호)에서 바로 뽑습니다. 다른 파티클·최대 개수에 기대지 않습니다.
+//   결정성  같은 시드·같은 자리 열·같은 dt 열이면 같은 빌드·같은 기계에서 비트까지 같습니다.
+//   순서    파티클은 늘 태어난 순서로 놓입니다(죽은 칸은 순서를 지키며 뺌).
+//   한 걸음 죽은 것 빼기 → 크기·색을 태어날 때 값으로 → 모듈(적은 순서) → 자리·회전 옮기기 → 부딪힘 모듈(적은 순서).
+//   좌표    1 단위 = 픽셀, y 아래, 각은 라디안(0 = +x, 양의 각은 x 축이 y 축 쪽으로 — 화면에서 시계 방향). 자리는 vec3 이고, flat(2D, 기본)이면
+//           모듈이 z 를 보지도 바꾸지도 않습니다(z 는 그리기의 정렬 기준).
+//   공간    WORLD(기본)는 뿌린 자리에 남고, LOCAL 은 이미터 좌표로 셉니다(그리는 쪽이 이미터 자세를 곱함).
+//   모듈 틀 점·방향을 갖는 모듈은 EMITTER(이미터를 따라감) 또는 WORLD 틀로 적습니다. 틀은 걸음 끝의 자세입니다.
+//
+// 바이트 배치(FX4 의 컴퓨트가 같은 것을 읽을 약속 — 포인터 없음):
+//   EffectModule 64 바이트: kind u32, flags u32, curveA u32, curveB u32, p[12] float. 칸 뜻은 EffectModuleKind 에 적었습니다.
+//     flags  비트 0~1 값의 꼴(EffectValueKind), FLAG_WORLD, FLAG_INSIDE, FLAG_KILL.
+//     수명 값 모듈: p[0~3] 상수 또는 범위 아래, p[4~7] 범위 위. 곡선이면 curveA(·curveB) 가 Effect::curves() 의 자리.
+//   곡선 표 하나는 성분 네 개 × CURVE_SAMPLES 개(성분별로 이어 놓음). 표본 i 의 자리는 i / (CURVE_SAMPLES − 1), 사이는 선형입니다.
+//     표보다 촘촘한 꺾임은 뭉개집니다.
+
+#include <cstdint>
+
+#include "../core/yr_array.h"
+#include "../math/yr_math.h"
+#include "../math/yr_random.h"
+
+namespace yr {
+
+    /// 값의 꼴.
+    enum class EffectValueKind : uint32_t {
+        CONSTANT,
+        /// 두 값 사이 무작위(파티클마다 하나 — 성분이 여럿이면 같은 비율).
+        RANGE,
+        /// 곡선.
+        CURVE,
+        /// 두 곡선 사이 무작위.
+        CURVES,
+    };
+
+    /// 곡선의 키. t 는 0~1, 늘어나는 순서. 한 성분 값은 네 칸에 같은 수를 넣습니다.
+    struct EffectKey {
+        float t = 0.0f;
+        float value[4] = {};
+
+        EffectKey() = default;
+        EffectKey(float t, float v) : t(t), value{ v, v, v, v } {}
+        EffectKey(float t, const vec4& v) : t(t), value{ v.x, v.y, v.z, v.w } {}
+    };
+
+    /// 만들 때 적는 값 하나. 곡선의 가로축은 수명 값 모듈에서는 나이 / 수명, 태어날 때 값에서는 이미터 한 바퀴 안의 자리입니다.
+    struct EffectValue {
+        EffectValueKind kind = EffectValueKind::CONSTANT;
+        float low[4] = {};
+        float high[4] = {};
+        Array<EffectKey> first;
+        Array<EffectKey> second;
+
+        EffectValue() = default;
+        /// 네 성분에 같은 수.
+        EffectValue(float v);
+        EffectValue(const vec4& v);
+        static EffectValue range(float a, float b);
+        static EffectValue range(const vec4& a, const vec4& b);
+        static EffectValue curve(const EffectKey* keys, uint32_t n);
+        static EffectValue curves(const EffectKey* a, uint32_t na, const EffectKey* b, uint32_t nb);
+    };
+
+    enum class EffectSpace : uint32_t { WORLD, LOCAL };
+
+    /// 뿌리는 자리. 아래 이름은 EffectEmitterDesc 의 칸입니다.
+    enum class EffectShape : uint32_t {
+        /// center.
+        POINT,
+        /// center 둘레의 innerRadius ~ radius(넓이에 고르게).
+        CIRCLE,
+        /// center ± half.
+        BOX,
+        /// center ~ end.
+        LINE,
+        /// center 에서 angle ± spread / 2 쪽으로 innerRadius ~ radius 떨어진 곳. 방향은 늘 그쪽입니다.
+        CONE,
+    };
+
+    enum class EffectModuleKind : uint32_t {
+        /// p[0~2] 가속도(px/s²).
+        FORCE,
+        /// p[0] 1 초당 감쇠 k(속도 × e^(−k·dt)).
+        DRAG,
+        /// p[0] 속도 상한(px/s).
+        SPEED_LIMIT,
+        /// p[0~2] 점, p[3] 가속도(음수면 밂), p[4] 반지름(0 이면 끝없음, 있으면 가장자리로 갈수록 0).
+        ATTRACT,
+        /// p[0~2] 중심, p[3~5] 축, p[6] 돌리는 가속도, p[7] 반지름(ATTRACT 와 같음).
+        VORTEX,
+        /// p[0~2] 축마다의 가속도, p[3] 덩어리 크기(px), p[4] 1 초에 바뀌는 덩어리 수.
+        NOISE_WIND,
+        /// p[0~2] 점, p[3~5] 법선, p[6] 튐, p[7] 마찰, p[8] 파티클 반지름.
+        COLLIDE_PLANE,
+        /// p[0~2] 중심, p[3] 반지름, p[6~8] 위와 같음. FLAG_INSIDE 면 원 안에 가둠.
+        COLLIDE_CIRCLE,
+        /// p[0~2] 중심, p[3~5] 반 크기, p[6~8] 위와 같음, p[9] 각.
+        COLLIDE_BOX,
+        /// 값 × 태어날 때 크기.
+        SIZE_OVER_LIFE,
+        /// 값 × 태어날 때 색.
+        COLOR_OVER_LIFE,
+        /// 값 = 도는 속도(라디안/s), 회전에 더함.
+        ROTATION_OVER_LIFE,
+        /// 값 = 컷 진행(컷 번호, 소수는 다음 컷으로 가는 비율).
+        FRAME_OVER_LIFE,
+        /// 값 = 녹는 정도(0~1).
+        DISSOLVE_OVER_LIFE,
+    };
+
+    /// 모듈의 점·방향을 적는 틀.
+    enum class EffectFrame : uint32_t { EMITTER, WORLD };
+
+    /// 모듈 하나(머리말 "바이트 배치").
+    struct EffectModule {
+        static constexpr uint32_t VALUE_MASK = 3u;
+        static constexpr uint32_t FLAG_WORLD = 1u << 8;
+        static constexpr uint32_t FLAG_INSIDE = 1u << 9;
+        static constexpr uint32_t FLAG_KILL = 1u << 10;
+
+        EffectModuleKind kind = EffectModuleKind::FORCE;
+        uint32_t flags = 0;
+        uint32_t curveA = 0, curveB = 0;
+        float p[12] = {};
+    };
+    static_assert(sizeof(EffectModule) == 64, "EffectModule 은 64 바이트");
+
+    /// 구운 값(태어날 때 값). 칸 뜻은 수명 값 모듈과 같습니다.
+    struct EffectValueData {
+        EffectValueKind kind = EffectValueKind::CONSTANT;
+        uint32_t curveA = 0, curveB = 0;
+        uint32_t reserved = 0;
+        float low[4] = {};
+        float high[4] = {};
+    };
+
+    /// 정한 때에 한 번에 뿌림.
+    struct EffectBurst {
+        uint64_t timeNs = 0;
+        uint32_t count = 0;
+    };
+
+    /// 부딪힘 모듈이 나눠 쓰는 값.
+    struct EffectBounce {
+        /// 법선 속도가 되돌아오는 비율(0~1).
+        float bounce = 0.3f;
+        /// 부딪힐 때 줄어드는 접선 속도 비율(0~1).
+        float friction = 0.1f;
+        /// 파티클 반지름(px).
+        float radius = 0.0f;
+        /// 부딪히면 사라짐.
+        bool kill = false;
+        EffectFrame frame = EffectFrame::EMITTER;
+    };
+
+    /// 이미터의 뿌리는 규칙(정의와 적는 꼴이 나눠 씀).
+    struct EffectEmission {
+        /// 앱이 찾는 번호(이름 해시 등). 엔진은 보지 않습니다.
+        uint32_t id = 0;
+        uint32_t maxParticles = 64;
+        EffectSpace space = EffectSpace::WORLD;
+        /// 2D(머리말 "좌표").
+        bool flat = true;
+        bool loop = false;
+        uint64_t durationNs = 1000000000ull;
+        /// 처음 시작할 때 미리 돌려 두는 시간.
+        uint64_t prewarmNs = 0;
+        /// 초당 개수(0.001 단위로 반올림).
+        float rate = 0.0f;
+        /// 움직인 1 px 당 개수.
+        float perDistance = 0.0f;
+        EffectShape shape = EffectShape::POINT;
+        vec3 center;
+        vec3 half;
+        vec3 end;
+        float radius = 0.0f, innerRadius = 0.0f;
+        float angle = 0.0f, spread = 0.0f;
+        /// 방향을 자리의 바깥쪽으로(CIRCLE). 끄면 direction 값. CONE 은 늘 바깥쪽.
+        bool outward = false;
+    };
+
+    /// 적는 꼴의 이미터.
+    struct EffectEmitterDesc : EffectEmission {
+        /// 초.
+        EffectValue life{ 1.0f };
+        /// 라디안(xy 평면).
+        EffectValue direction{ 0.0f };
+        /// px/s.
+        EffectValue speed{ 0.0f };
+        /// 너비·높이(px).
+        EffectValue size{ 16.0f };
+        EffectValue rotation{ 0.0f };
+        /// 라디안/s.
+        EffectValue spin{ 0.0f };
+        EffectValue color{ 1.0f };
+        /// 더하기 정도(0 보통 ~ 1 더하기).
+        EffectValue additive{ 0.0f };
+        /// 사용자 칸.
+        EffectValue user{ 0.0f };
+    };
+
+    /// 정의 안의 이미터.
+    struct EffectEmitter : EffectEmission {
+        /// 초당 0.001 개 단위.
+        uint64_t rateMilli = 0;
+        EffectValueData life, direction, speed, size, rotation, spin, color, additive, user;
+        /// Effect::modules()·bursts() 의 [first, first + count).
+        uint32_t firstModule = 0, moduleCount = 0;
+        uint32_t firstBurst = 0, burstCount = 0;
+    };
+
+    /// 이펙트 정의(머리말).
+    class Effect {
+    public:
+        static constexpr uint32_t CURVE_SAMPLES = 64;
+        static constexpr uint32_t CURVE_STRIDE = CURVE_SAMPLES * 4;
+
+        Effect() = default;
+        Effect(Effect&&) noexcept = default;
+        Effect& operator=(Effect&&) noexcept = default;
+        Effect(const Effect&) = delete;
+        Effect& operator=(const Effect&) = delete;
+
+        const Array<EffectEmitter>& emitters() const noexcept { return emitters_; }
+        const Array<EffectModule>& modules() const noexcept { return modules_; }
+        /// 이미터 안에서 시각 순(같은 시각은 넣은 순서).
+        const Array<EffectBurst>& bursts() const noexcept { return bursts_; }
+        const Array<float>& curves() const noexcept { return curves_; }
+
+    private:
+        friend class EffectBuilder;
+        Array<EffectEmitter> emitters_;
+        Array<EffectModule> modules_;
+        Array<EffectBurst> bursts_;
+        Array<float> curves_;
+    };
+
+    /// 정의를 쌓아 build 로 Effect 를 만듭니다. 처음 난 잘못을 기억했다가 build 가 돌려줍니다(그 뒤 넣는 것은 무시).
+    class EffectBuilder {
+    public:
+        enum class Result : uint32_t {
+            OK,
+            /// 이미터가 없거나 MAX_EMITTERS 를 넘음.
+            EMITTERS,
+            /// 없는 이미터에 넣음.
+            NO_EMITTER,
+            /// 최대 개수가 1 ~ MAX_PARTICLES 밖.
+            MAX_COUNT,
+            /// duration 이 1 ms ~ 1 시간 밖이거나 prewarm 이 1 분을 넘음.
+            DURATION,
+            /// 초당·거리당 개수가 음수·유한 아님·너무 큼.
+            RATE,
+            /// burst 시각이 duration 밖이거나 개수가 0.
+            BURST,
+            /// 자리 모양을 모르거나 값이 유한하지 않음·반지름이 음수·안쪽 반지름이 더 큼.
+            SHAPE,
+            /// 값이 유한하지 않거나 꼴을 모름.
+            VALUE,
+            /// 곡선 키가 없거나, t 가 0~1 밖이거나 늘어나지 않음.
+            CURVE,
+            /// 수명이 0 이하이거나 MAX_LIFE_SECONDS 를 넘음.
+            LIFE,
+            /// 모듈 값이 맞지 않음(유한 아님, 음수인 감쇠·상한·반지름, 크기 0 인 법선·축·덩어리, 0~1 밖의 튐·마찰).
+            MODULE,
+            /// 공간·틀을 모름.
+            SPACE,
+        };
+        static constexpr uint32_t MAX_EMITTERS = 64;
+        static constexpr uint32_t MAX_PARTICLES = 1u << 20;
+        static constexpr float MAX_RATE = 100000.0f;
+        static constexpr float MAX_PER_DISTANCE = 100.0f;
+        static constexpr float MAX_LIFE_SECONDS = 600.0f;
+
+        /// 이미터를 더하고 번호를 돌려줍니다.
+        uint32_t emitter(const EffectEmitterDesc& desc);
+        void burst(uint32_t emitter, uint64_t timeNs, uint32_t count);
+
+        // ---- 모듈(넣은 순서로 돎, 칸 뜻은 EffectModuleKind) ----
+        /// 일정한 힘·중력. 기본 틀이 WORLD 라 이미터가 돌아도 아래는 아래입니다.
+        void force(uint32_t emitter, const vec3& acceleration, EffectFrame frame = EffectFrame::WORLD);
+        void drag(uint32_t emitter, float amount);
+        void speedLimit(uint32_t emitter, float speed);
+        void attract(uint32_t emitter, const vec3& point, float strength, float radius = 0.0f, EffectFrame frame = EffectFrame::EMITTER);
+        void vortex(uint32_t emitter, const vec3& center, float strength, float radius = 0.0f, const vec3& axis = vec3(0, 0, 1),
+                    EffectFrame frame = EffectFrame::EMITTER);
+        /// 자리(시뮬레이션 좌표)와 시간에 따라 부드럽게 바뀌는 힘.
+        void noiseWind(uint32_t emitter, const vec3& strength, float scale, float speed = 1.0f);
+        void collidePlane(uint32_t emitter, const vec3& point, const vec3& normal, const EffectBounce& bounce = EffectBounce());
+        void collideCircle(uint32_t emitter, const vec3& center, float radius, bool inside = false, const EffectBounce& bounce = EffectBounce());
+        void collideBox(uint32_t emitter, const vec3& center, const vec3& half, float angle = 0.0f, const EffectBounce& bounce = EffectBounce());
+        void sizeOverLife(uint32_t emitter, const EffectValue& scale);
+        void colorOverLife(uint32_t emitter, const EffectValue& color);
+        void rotationOverLife(uint32_t emitter, const EffectValue& speed);
+        void frameOverLife(uint32_t emitter, const EffectValue& frame);
+        void dissolveOverLife(uint32_t emitter, const EffectValue& amount);
+
+        /// 만듭니다(한 번만 — 만든 뒤 빌더는 비어 있음). 실패하면 out 은 그대로.
+        Result build(Effect* out);
+
+    private:
+        struct Pending {
+            Array<EffectModule> modules;
+            Array<EffectBurst> bursts;
+        };
+        /// 첫 잘못만 기억합니다.
+        void fail(Result r) noexcept { if (error == Result::OK) { error = r; } }
+        /// 값을 검사하고 곡선을 구워 out 에. 잘못이면 기억하고 out 은 그대로.
+        void bake(const EffectValue& v, EffectValueData* out);
+        /// 모듈을 이미터에 붙입니다. 유한하지 않은 칸·없는 이미터는 기억.
+        void add(uint32_t emitter, const EffectModule& m);
+        /// 수명 값 모듈.
+        void addValue(uint32_t emitter, EffectModuleKind kind, const EffectValue& v);
+        /// 부딪힘 공통 칸(p[6~8]·flags).
+        void addCollision(uint32_t emitter, EffectModule m, const EffectBounce& b);
+
+        Result error = Result::OK;
+        Effect effect;
+        Array<Pending> pending;
+    };
+
+    /// 파티클의 float 열.
+    enum class EffectColumn : uint32_t {
+        POSITION_X, POSITION_Y, POSITION_Z,
+        VELOCITY_X, VELOCITY_Y, VELOCITY_Z,
+        SIZE_X, SIZE_Y,
+        ROTATION, SPIN,
+        COLOR_R, COLOR_G, COLOR_B, COLOR_A,
+        /// 컷 진행(번호 + 다음 컷으로 가는 비율).
+        FRAME,
+        ADDITIVE,
+        DISSOLVE,
+        USER_0, USER_1, USER_2, USER_3,
+        /// 태어날 때 크기·색.
+        BIRTH_SIZE_X, BIRTH_SIZE_Y, BIRTH_COLOR_R, BIRTH_COLOR_G, BIRTH_COLOR_B, BIRTH_COLOR_A,
+        COUNT,
+    };
+
+    /// 이미터 하나의 파티클(열마다 배열, 태어난 순서). 다음 update·play·clear·setEffect 까지만 유효합니다.
+    class EffectParticles {
+    public:
+        uint32_t count() const noexcept { return count_; }
+        uint32_t capacity() const noexcept { return capacity_; }
+        const float* column(EffectColumn c) const noexcept { return floats_.data() + size_t(c) * capacity_; }
+        /// 태어난 때(이미터 시계 µs, u32 로 감김).
+        const uint32_t* birth() const noexcept { return ints_.data(); }
+        /// 수명(µs).
+        const uint32_t* life() const noexcept { return ints_.data() + capacity_; }
+        /// 태어난 순번(0 부터).
+        const uint32_t* ordinal() const noexcept { return ints_.data() + size_t(capacity_) * 2; }
+
+    private:
+        friend class EffectPlayer;
+        Array<float> floats_;
+        Array<uint32_t> ints_;
+        uint32_t count_ = 0, capacity_ = 0;
+    };
+
+    /// 이펙트 재생기(머리말). 복사하지 않습니다(옮기기는 됨).
+    class EffectPlayer {
+    public:
+        static constexpr int32_t SPEED_ONE = 1 << 16;
+        /// 한 걸음의 길이 상한.
+        static constexpr uint64_t STEP_NS = 50000000ull;
+        static constexpr uint32_t MAX_STEPS = 200;
+        /// 한 update 가 세는 시간의 상한(1 시간).
+        static constexpr uint64_t MAX_UPDATE_NS = 3600000000000ull;
+
+        EffectPlayer() = default;
+        EffectPlayer(EffectPlayer&&) noexcept = default;
+        EffectPlayer& operator=(EffectPlayer&&) noexcept = default;
+        EffectPlayer(const EffectPlayer&) = delete;
+        EffectPlayer& operator=(const EffectPlayer&) = delete;
+
+        /// 정의를 물리고 최대 개수만큼 할당합니다(멈춤 상태, play 로 시작). nullptr 이면 비웁니다.
+        void setEffect(const Effect* effect);
+        const Effect* effect() const noexcept { return def; }
+
+        /// 처음부터 재생합니다. 살아 있던 파티클은 지웁니다. 정의가 없으면 false.
+        bool play(uint64_t seed);
+        /// 뿌리기를 그칩니다. 살아 있는 것은 끝까지 돕니다.
+        void stop() noexcept;
+        /// 뿌리기를 그치고 파티클도 지웁니다.
+        void clear() noexcept;
+        void pause() noexcept { paused = true; }
+        void resume() noexcept { paused = false; }
+        bool isPaused() const noexcept { return paused; }
+        /// 재생 속도(16.16, 0 이상). 음수는 알린 뒤 무시.
+        void setSpeed(int32_t speed);
+        int32_t speed() const noexcept { return speedFixed; }
+
+        /// 이미터의 자리·회전. 다음 update 는 지난 자리에서 이 자리까지 곧게 움직인 것으로 셉니다(처음 update 는 이 자리에서 시작).
+        /// 유한하지 않은 값은 알린 뒤 무시.
+        void setPosition(const vec3& p);
+        const vec3& position() const noexcept { return target; }
+        void setRotation(const quat& q);
+        /// xy 평면의 회전(라디안).
+        void setAngle(float radians);
+        /// 지나온 길 없이 옮깁니다(거리당 뿌리기·사이 자리 나누기 없음).
+        void warp(const vec3& p);
+
+        /// dt(ns)만큼 진행합니다. 재생 중이 아니거나 멈춤이면 아무것도 하지 않습니다(그동안 움직인 길은 버림).
+        void update(uint64_t dtNs);
+
+        /// play 뒤 뿌리기가 모두 끝나고 살아 있는 파티클이 없음.
+        bool finished() const noexcept { return done; }
+        bool isPlaying() const noexcept { return playing; }
+        /// play 뒤 지난 시간(ns, 속도를 곱한 것. 미리 돌려 둔 시간은 빼고).
+        uint64_t time() const noexcept { return timeNs; }
+        uint32_t emitterCount() const noexcept { return uint32_t(states.size()); }
+        /// 이미터 i 의 파티클. i < emitterCount().
+        const EffectParticles& particles(uint32_t i) const { return states[i].particles; }
+        /// 이미터 i 의 시계(µs, u32 로 감김). 나이 = clock − birth.
+        uint32_t clock(uint32_t i) const { return uint32_t(states[i].clockNs / 1000); }
+        /// play 뒤 뿌린 수(못 뿌린 것 포함).
+        uint64_t emitted(uint32_t i) const { return states[i].emitted; }
+        /// 그 가운데 자리가 없어 못 뿌린 수.
+        uint64_t dropped(uint32_t i) const { return states[i].dropped; }
+        /// 살아 있는 파티클 수의 합.
+        uint32_t aliveCount() const noexcept;
+
+    private:
+        /// 좌표 틀: 원점과 세 축.
+        struct Basis {
+            vec3 origin, x{ 1, 0, 0 }, y{ 0, 1, 0 }, z{ 0, 0, 1 };
+            vec3 direction(const vec3& v) const { return x * v.x + y * v.y + z * v.z; }
+            vec3 point(const vec3& v) const { return origin + direction(v); }
+        };
+        struct State {
+            EffectParticles particles;
+            Array<uint32_t> survivors;      // 죽은 칸 빼기에 쓰는 번호(최대 개수만큼)
+            Rng random;                     // (시드, 이미터)의 스트림
+            uint64_t clockNs = 0;
+            uint64_t cycleNs = 0;           // 이번 바퀴 안의 때
+            uint64_t rateCarry = 0;         // 초당 뿌리기의 나머지(1e12 = 한 개)
+            double distanceCarry = 0.0;     // 거리당 뿌리기의 나머지(px)
+            uint64_t emitted = 0, dropped = 0;
+            bool active = false;            // 뿌리는 중
+            bool fresh = false;             // 시각 0 의 burst 를 아직 안 냄
+            bool resetSize = false, resetColor = false;
+            bool killed = false;            // 이번 걸음에 부딪혀 사라진 것이 있음
+        };
+
+        /// 이미터 i 를 ns 만큼, 자리 from → to.
+        void step(uint32_t i, uint64_t ns, const vec3& from, const vec3& to);
+        /// 이미터 i 의 파티클 하나를 이번 걸음의 offset(ns)에. from·to·ns 는 step 의 것.
+        void spawn(uint32_t i, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to);
+        /// 파티클 [first, first + count) 를 dt(초)만큼.
+        void simulate(uint32_t i, uint32_t first, uint32_t count, float dt, const vec3& origin);
+        /// 수명이 다한 칸을 순서를 지키며 뺍니다.
+        void compact(State& s);
+
+        const Effect* def = nullptr;
+        Array<State> states;
+        Basis rotation;                     // 원점은 쓰지 않음
+        vec3 previous, target;
+        uint64_t timeNs = 0;
+        uint64_t speedCarry = 0;
+        int32_t speedFixed = SPEED_ONE;
+        bool playing = false, paused = false, started = false, done = false;
+    };
+}
+
+#endif // YR_EFFECT_H_

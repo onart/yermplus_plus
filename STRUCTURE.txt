@@ -751,6 +751,13 @@ node CAMERA_RIG2D
   test  gpu/camera2d unit/camera2d
   work  OS
 
+node EFFECT
+  what  이펙트 본체(spec-68 FX1a, 그래픽스 없음): 정의 Effect·빌더 EffectBuilder(이미터·값·곡선 표·모듈 목록)·재생기 EffectPlayer(뿌리기·모듈·도형 부딪힘, 파티클 열)
+  needs MATH RANDOM LOG CONTAINERS
+  file  src/effect/yr_effect.h src/effect/yr_effect.cpp
+  test  unit/effect
+  work  FX
+
 node TIMELINE
   what  타임라인(spec-41 TL): 정의 Timeline·빌더 TimelineBuilder·재생기 TimelinePlayer — 사건·클립·값 트랙·하위 타임라인, hits 폴링
   needs LOG CONTAINERS
