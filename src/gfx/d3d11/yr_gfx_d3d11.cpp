@@ -5,6 +5,8 @@
 #include "../../core/yr_gpu_capture.h"
 #include "../../core/yr_gpu_profile.h"
 #include "../../platform/yr_gui_internal.h"
+#include "../yr_gfx_node_data.h"
+#include "../yr_gfx_recipe.h"
 #include "../../shaders/yr_shader_blob.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -56,7 +58,13 @@ namespace yr {
             D3D11Object* livePrev = nullptr;   // LiveList
             D3D11Object* liveNext = nullptr;
             uint32_t generation = 0;           // 만든 디바이스 세대
+            UniquePtr<detail::GfxRecipe> recipe;   // 잃은 뒤 다시 만들 재료(spec-62, DeviceLostPolicy::RECREATE 일 때만)
 
+            D3D11Object() = default;
+            /// 파생의 옮기기가 내용만 옮기게 합니다(takeBody): 참조 수·목록 고리·세대·이름은 객체의 신원이라 그대로 둡니다.
+            D3D11Object& operator=(D3D11Object&&) noexcept { return *this; }
+            /// GPU 쪽이 빈(잃은) 이것에 같은 종류의 o 의 내용을 옮기고 o 를 비웁니다(detail::moveIntoLost). 못 옮기는 종류이거나 꼴이 다르면 false.
+            virtual bool takeBody(D3D11Object*) { return false; }
             virtual ~D3D11Object() = default;
             /// COM 객체를 놓고 비웁니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다(핸들은 빈 껍데기가 됨).
             virtual void releaseGpu() = 0;
@@ -89,7 +97,30 @@ namespace yr {
                 o->livePrev = o->liveNext = nullptr;
                 --count;
             }
+            /// o 의 것을 모두 가져옵니다(o 는 빔).
+            void take(LiveList& o) {
+                if(!o.head) return;
+                D3D11Object* tail = o.head;
+                while(tail->liveNext) tail = tail->liveNext;
+                tail->liveNext = head;
+                if(head) head->livePrev = tail;
+                head = o.head;
+                count += o.count;
+                o = LiveList{};
+            }
+            /// 잃은 목록 from 의 o 를 지금 디바이스(generation)의 것으로 되돌립니다. GPU 쪽은 이미 다시 만든 뒤여야 합니다.
+            void revive(D3D11Object* o, LiveList& from, uint32_t generation) {
+                from.unlink(o);
+                link(o);
+                o->generation = generation;
+                o->staleLogged = false;
+#if YR_GPU_PROFILE
+                if(!o->debugName.empty()) detail::gfxDebugNameChanged(o);
+#endif
+            }
         };
+        /// 디바이스를 놓아 GPU 쪽이 비었는데 핸들이 살아 있는 것(spec-62). 디바이스를 다시 만들면 여기서 되살리므로 컨텍스트보다 오래 삽니다.
+        LiveList lost;
 
         /// 단계(정점·픽셀)마다 지금 묶여 있는 상수 버퍼·SRV·샘플러. 같은 범위가 이미 묶여 있으면 다시 부르지 않습니다.
         /// 레지스터는 파이프라인(셰이더)이 정하므로 세트 자리가 아니라 레지스터로 기억합니다(다른 파이프라인의 다른 세트가 같은
@@ -250,14 +281,18 @@ namespace yr {
             RenderPassChain openChainRef;   // 열려 있는 동안 사슬을 살려 둠
 
             /// 핸들이 아직 살아 있는 리소스의 GPU 쪽을 놓습니다(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등).
-            /// 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓). 디바이스 것인 push 버퍼도 놓습니다.
+            /// 핸들은 빈 껍데기가 되어 lost 목록으로 가고(세대가 달라 isCurrent 가 거짓), 되살아나거나 놓일 때 CPU 쪽만 지웁니다.
+            /// 디바이스 것인 push 버퍼도 놓습니다.
             void releaseResources() {
+                if(!device) return;
+                detail::GfxNodeData::releaseAll();      // 노드가 쥔 것(스왑체인)과 화면 패스 핸들(spec-62)
+                detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의를 장치보다 먼저(spec-29 GT ②a)
                 openChain = nullptr;
                 openChainRef = RenderPassChain{};   // 마지막 참조면 여기서 놓임(아직 살아 있는 목록에 있음)
                 if(live.count) {
                     LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                     for(D3D11Object* o = live.head; o; o = o->liveNext) o->releaseGpu();
-                    live = LiveList{};
+                    lost.take(live);
                 }
                 // 읽기: 기다리던 것은 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
                 for(ReadbackStaging& s : freeStaging) release(s.resource);
@@ -282,6 +317,10 @@ namespace yr {
 #ifndef NDEBUG
                 release(infoQueue);
 #endif
+                if(context) {   // flip 모델은 창 하나에 스왑체인 하나라, 미뤄 둔 해제(스왑체인)를 여기서 끝내야 새 디바이스가 만들 수 있음
+                    context->ClearState();
+                    context->Flush();
+                }
                 release(context1);
                 cbOffsetting = false;
                 release(context);
@@ -297,7 +336,8 @@ namespace yr {
         bool D3D11Object::isCurrent() const { return ctx && ctx->device && generation == ctx->generation; }
 
         void D3D11Object::dispose() {
-            if(isCurrent()) ctx->live.unlink(this);   // 아니면 디바이스와 함께 이미 빠지고 GPU 쪽도 놓임
+            if(isCurrent()) ctx->live.unlink(this);
+            else lost.unlink(this);   // 디바이스와 함께 GPU 쪽은 이미 놓임
             delete this;
         }
 
@@ -447,6 +487,14 @@ namespace yr {
                 LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
                     "feature level", ctx->device->GetFeatureLevel() == D3D_FEATURE_LEVEL_11_1 ? "11_1" : "11_0",
                     "runtime 11.1", ctx->context1 != nullptr, "cb offsetting", ctx->cbOffsetting);
+#if YR_GPU_PROFILE
+                {   // GPU 측정 모듈에 장치·즉시 컨텍스트(spec-29 GT ②a)
+                    GpuProfileHost host;
+                    host.d3d11Device = ctx->device;
+                    host.d3d11Context = ctx->context;
+                    detail::gpuProfileDeviceCreated(host);
+                }
+#endif
                 return true;
             }
         }
@@ -457,7 +505,13 @@ namespace yr {
             if(ctx->context) ctx->context->ClearState();
             drainDebugMessages();
             ctx->releaseDevice();
-            return createDevice();
+            if(!createDevice()) return false;
+            detail::clearDeviceLost();
+            return true;
+        }
+
+        bool isDeviceLost(HRESULT hr) {
+            return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG;
         }
     }
 
@@ -495,14 +549,6 @@ namespace yr {
             return false;
         }
         owner.release();
-#if YR_GPU_PROFILE
-        {   // GPU 측정 모듈에 장치·즉시 컨텍스트(spec-29 GT ②a)
-            GpuProfileHost host;
-            host.d3d11Device = ctx->device;
-            host.d3d11Context = ctx->context;
-            detail::gpuProfileDeviceCreated(host);
-        }
-#endif
         YR_CAPTURE(detail::gpuCaptureReadNow = captureTouched; detail::gpuCaptureMeshSize = captureMeshSize;)
         return true;
     }
@@ -513,7 +559,6 @@ namespace yr {
         waitDeviceIdle();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
-        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의를 장치보다 먼저(spec-29 GT ②a)
         if(ctx->context) ctx->context->ClearState();
         ctx->releaseResources();   // 아래 보고에 엔진 리소스가 섞이지 않게 먼저
 #ifndef NDEBUG
@@ -538,10 +583,17 @@ namespace yr {
         ctx->context->End(query);
         ctx->context->Flush();
         BOOL done = FALSE;
-        while(ctx->context->GetData(query, &done, sizeof(done), 0) == S_FALSE) {
+        HRESULT hr;
+        ULONGLONG begin = GetTickCount64();
+        while((hr = ctx->context->GetData(query, &done, sizeof(done), 0)) == S_FALSE) {
+            if(begin && GetTickCount64() - begin > 5000) {
+                LOGWARN("Waiting for the GPU for more than 5 seconds");   // 알리기만 하고 계속 기다림(spec-62)
+                begin = 0;
+            }
             std::this_thread::yield();
         }
         release(query);
+        if(isDeviceLost(hr)) detail::reportDeviceLost("GPU wait", ctx->device->GetDeviceRemovedReason());
     }
 
     // =====================================================================
@@ -555,7 +607,10 @@ namespace yr {
         /// HRESULT → 공용 결과.
         GfxResult toResult(HRESULT hr) {
             if(hr == E_OUTOFMEMORY) return GfxResult::OUT_OF_DEVICE_MEMORY;
-            if(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG) return GfxResult::DEVICE_LOST;
+            if(isDeviceLost(hr)) {
+                detail::reportDeviceLost("resource creation", hr);
+                return GfxResult::DEVICE_LOST;
+            }
             return GfxResult::BACKEND_ERROR;
         }
 
@@ -614,7 +669,11 @@ namespace yr {
             // 유니폼 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
-            Array<uint8_t> shadow;   // 갱신 가능 버퍼(메시 포함)·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
+            /// 갱신 가능 버퍼(메시 포함)·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀). 고정 유니폼 버퍼도
+            /// detail::keepsForRestore 면 있습니다. 있으면 디바이스를 잃은 뒤 되살아납니다(spec-62).
+            Array<uint8_t> shadow;
+            bool zeroed = false;            // 고정인데 처음 내용 없이 0 으로 만듦(GPU 가 채움) — 잃은 뒤 다시 0 으로 되살림(spec-62)
+            D3D11_BUFFER_DESC desc{};       // 되살릴 때 같은 버퍼를 만듦
             uint32_t loadedIndex = UINT32_MAX;   // 동적 UBO: 단일 CB 에 지금 든 칸. 그 칸을 update 하면 UINT32_MAX(다음 그리기에 다시 올림)
             uint64_t drawSerial = 0;             // 동적 UBO(11.0): 마지막으로 칸을 정한 그리기와 그 칸
             uint32_t drawIndex = 0;
@@ -660,6 +719,16 @@ namespace yr {
                 return true;
             }
 
+            BufferObject& operator=(BufferObject&&) = default;
+            /// 이미 만든 세트·쓰는 쪽이 기대하는 꼴(메시인가, 동적 자리, 갱신 가능, 쓰기, 간접 인자)이 같아야 합니다.
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<BufferObject*>(o);
+                if((vertexStride != 0) != (f->vertexStride != 0) || dynamic != f->dynamic || (vertexStride == 0 && fixed != f->fixed)
+                    || (writable && !f->writable) || (indirect && !f->indirect)) return false;
+                *this = std::move(*f);
+                *f = BufferObject{};
+                return true;
+            }
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
                 for(ID3D11ShaderResourceView*& v : elementSrvs) release(v);
@@ -669,6 +738,22 @@ namespace yr {
                 release(buffer);
             }
         };
+    }
+
+    namespace {
+        /// 빈 핸들이면 알리고, 잃은 디바이스의 핸들이면 한 번 남기고(결과 DEVICE_LOST) nullptr.
+        BufferObject* liveBuffer(detail::GfxObject* o) {
+            auto b = static_cast<BufferObject*>(o);
+            if(!b || !b->isCurrent()) {
+                if(b) {
+                    detail::logStaleHandle(b, "Buffer");
+                    if(detail::onGfxTickThread()) detail::setGfxResult(GfxResult::DEVICE_LOST);
+                }
+                else YR_DEBUG_ALERT("buffer handle is empty");
+                return nullptr;
+            }
+            return b;
+        }
     }
 
     void Graphics::beginUploadBatch() {}   // D3D11 은 만드는 즉시 내용이 들어갑니다
@@ -758,6 +843,8 @@ namespace yr {
             if(bytes.empty()) bytes.assign(size, 0);
             b->shadow = std::move(bytes);
         }
+        b->zeroed = o.gpuWritable && !o.vertices && !o.indices;
+        b->desc = bd;
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -773,11 +860,8 @@ namespace yr {
 
     bool Mesh::update(const void* vertices, uint32_t vertexCount, const void* indices, uint32_t indexCount) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("vertexCount", vertexCount).uintArg("indexCount", indexCount);)
-        auto b = static_cast<BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        BufferObject* b = liveBuffer(get());
+        if(!b) return false;
         if(b->fixed || vertexCount > b->vertexCapacity || indexCount > b->indexCapacity
             || (vertexCount && !vertices) || (indexCount && !indices)) return false;
         // WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로(이전 내용은 GPU 가 다 읽을 때까지 남음) 쓸 것을 다 씁니다.
@@ -800,11 +884,8 @@ namespace yr {
 
     bool Mesh::updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount, const void* indices, uint32_t firstIndex, uint32_t indexCount) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("firstVertex", firstVertex).uintArg("vertexCount", vertexCount).uintArg("firstIndex", firstIndex).uintArg("indexCount", indexCount);)
-        auto b = static_cast<BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        BufferObject* b = liveBuffer(get());
+        if(!b) return false;
         if(b->fixed || (vertexCount && !vertices) || (indexCount && !indices)
             || (vertexCount && (vertexCount > b->vertexCount || firstVertex > b->vertexCount - vertexCount))
             || (indexCount && (indexCount > b->indexCount || firstIndex > b->indexCount - indexCount))) return false;
@@ -826,11 +907,7 @@ namespace yr {
     }
 
     bool Mesh::isUploaded() const {
-        auto b = static_cast<const BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        if(!liveBuffer(get())) return false;
         return true;   // 만드는 즉시 들어감
     }
 
@@ -872,8 +949,8 @@ namespace yr {
             b->ringOffsets.assign(o.count, UINT32_MAX);
         }
 
-        // 그림자: 동적이거나 갱신 가능하면. initialData 는 칸 사이 틈 없이 size × count 바이트, 그림자는 칸마다 stride.
-        if(o.dynamic || !o.fixed) {
+        // 그림자: 동적이거나 갱신 가능하면(잃은 뒤 되살릴 것이면 고정도). initialData 는 칸 사이 틈 없이 size × count 바이트, 그림자는 칸마다 stride.
+        if(o.dynamic || !o.fixed || detail::keepsForRestore()) {
             b->shadow.assign(size_t(b->elementStride) * o.count, 0);
             if(o.initialData) {
                 for(uint32_t i = 0; i < o.count; ++i) {
@@ -898,6 +975,7 @@ namespace yr {
             detail::setGfxResult(toResult(hr), hr);
             return {};
         }
+        b->desc = bd;
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -913,11 +991,8 @@ namespace yr {
 
     bool UniformBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("index", index).uintArg("offset", offset).uintArg("size", size);)
-        auto b = static_cast<BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        BufferObject* b = liveBuffer(get());
+        if(!b) return false;
         if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
         if(size == 0) size = b->elementSize - offset;
         if(size > b->elementSize - offset) return false;
@@ -943,11 +1018,8 @@ namespace yr {
 
     bool UniformBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("first", first).uintArg("count", count);)
-        auto b = static_cast<BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        BufferObject* b = liveBuffer(get());
+        if(!b) return false;
         if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
             || (srcStride && srcStride < b->elementSize)) return false;
         if(count == 0) return true;
@@ -976,11 +1048,7 @@ namespace yr {
     }
 
     bool UniformBuffer::isUploaded() const {
-        auto b = static_cast<const BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        if(!liveBuffer(get())) return false;
         return true;
     }
 
@@ -1063,6 +1131,8 @@ namespace yr {
             return {};
         }
         if(!o.fixed) b->shadow = std::move(init);
+        b->zeroed = !o.initialData && o.fixed;
+        b->desc = bd;
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -1089,11 +1159,8 @@ namespace yr {
 
     bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE); cap.resourceArg("resource", *this).uintArg("index", index).uintArg("offset", offset).uintArg("size", size);)
-        auto b = static_cast<BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        BufferObject* b = liveBuffer(get());
+        if(!b) return false;
         if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
         if(size == 0) size = b->elementSize - offset;
         if(size > b->elementSize - offset) return false;
@@ -1113,11 +1180,8 @@ namespace yr {
 
     bool StorageBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_RANGE); cap.resourceArg("resource", *this).uintArg("first", first).uintArg("count", count);)
-        auto b = static_cast<BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        BufferObject* b = liveBuffer(get());
+        if(!b) return false;
         if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
             || (srcStride && srcStride < b->elementSize)) return false;
         if(count == 0) return true;
@@ -1140,11 +1204,7 @@ namespace yr {
     }
 
     bool StorageBuffer::isUploaded() const {
-        auto b = static_cast<const BufferObject*>(get());
-        if(!b || !b->isCurrent()) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return false;
-        }
+        if(!liveBuffer(get())) return false;
         return true;
     }
 
@@ -1160,6 +1220,13 @@ namespace yr {
             ID3D11SamplerState* state{};
             SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
 
+            SamplerObject& operator=(SamplerObject&&) = default;
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<SamplerObject*>(o);
+                *this = std::move(*f);
+                *f = SamplerObject{};
+                return true;
+            }
             ~SamplerObject() override { releaseGpu(); }
             void releaseGpu() override { release(state); }
         };
@@ -1183,6 +1250,7 @@ namespace yr {
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
             bool renderTarget = false;   // TextureCreationOptions::renderTarget(spec-38 GB①) — 패스가 (layer, mip) 하나에 RTV·DSV 를 만듦
             bool generateMips = false;   // TextureCreationOptions::generateMips(spec-38 GB②) — GENERATE_MIPS 로 만듦, TransferPass::generateMips 를 받음
+            bool volumeType = false;     // TEXTURE_3D(volume 은 잃으면 비므로 따로 기억)
             bool cube = false;           // TEXTURE_CUBE(층 범위 밉 생성의 뷰를 2D 배열로 — 큐브 자원도 2D 배열 뷰를 받음)
             bool updatable = false;      // TextureCreationOptions::updatable(spec-38 GB③) — DEFAULT 로 만듦, Texture::updateRegion 을 받음
             /// 스텐실 읽기(spec-38 GB④): D3D11 의 스텐실 면 보기는 스텐실을 G 에 두므로(X24_TYPELESS_G8_UINT), 엔진이 패스 끝에 R8_UINT 사본으로
@@ -1191,8 +1259,29 @@ namespace yr {
             bool stencilSampledAfter = false;
             bool stencilOnly = false;
             Texture stencilCopy;
+            bool target = false;      // 패스·사슬이 만든 타깃(본체 포함). 재료(TargetRecipe)가 되살림
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
+            /// 되살린 렌더 타깃(spec-62): 아직 아무것도 그리지 않은 하위 자원(층 × 밉 수 + 밉)이 1. 처음 쓰는 패스가 LOAD 면 지움 값으로
+            /// 시작합니다. 되살린 적이 없으면 비어 있음.
+            Array<uint8_t> noContent;
 
+            TextureObject& operator=(TextureObject&&) = default;
+            /// 패스 타깃은 재료(TargetRecipe)가 되살리고, 데이터 텍스처는 세트가 읽는 꼴이 같아야 합니다(큐브는 배열이 아닌 층 6).
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<TextureObject*>(o);
+                if(stencilOnly != f->stencilOnly || arrayType != f->arrayType || (!stencilOnly && (target || f->target || volumeType != f->volumeType || storage != f->storage
+                    || (!arrayType && layers != f->layers) || formatBaseType(engineFormat) != formatBaseType(f->engineFormat)))) return false;
+                Texture copy = std::move(stencilCopy);   // 앱이 쥔 스텐실 사본은 제 핸들 그대로 되살림
+                *this = std::move(*f);
+                if(copy && stencilCopy) {
+                    auto c = static_cast<TextureObject*>(copy.get());
+                    auto made = static_cast<const TextureObject*>(stencilCopy.get());
+                    if(c->isCurrent() ? c->width == made->width && c->height == made->height && c->mipLevels == made->mipLevels && c->layers == made->layers
+                        : detail::moveIntoLost(c, stencilCopy.get())) stencilCopy = std::move(copy);
+                }
+                *f = TextureObject{};
+                return true;
+            }
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
                 for(ID3D11UnorderedAccessView*& v : mipUavs) release(v);
@@ -1204,6 +1293,32 @@ namespace yr {
                 release(texture);
                 release(volume);
             }
+        };
+
+        /// 패스·사슬이 만든 타깃과 스텐실 사본의 재료(spec-62 4단계). 텍스처마다 하나씩이라 여러 패스가 함께 쓰는(shareFrom) 것도 앱이 따로 쥔 것도 한
+        /// 번에 됩니다. RTV·DSV 는 패스가 다시 만듭니다. 그린 내용은 돌아오지 않습니다(TextureObject::noContent).
+        class TargetRecipe final : public detail::GfxRecipe {
+        public:
+            /// srv 는 셰이더가 읽지 않으면 nullptr.
+            TargetRecipe(const D3D11_TEXTURE2D_DESC& desc, const D3D11_SHADER_RESOURCE_VIEW_DESC* srv) : GfxRecipe(0), desc(desc), hasSrv(srv != nullptr) {
+                if(srv) srvDesc = *srv;
+            }
+            bool remake(detail::GfxObject* o) const override {
+                auto t = static_cast<TextureObject*>(o);
+                HRESULT hr = ctx->device->CreateTexture2D(&desc, nullptr, &t->texture);
+                if(SUCCEEDED(hr) && hasSrv) hr = ctx->device->CreateShaderResourceView(t->texture, &srvDesc, &t->srv);
+                if(FAILED(hr)) {
+                    t->releaseGpu();
+                    detail::setGfxResult(toResult(hr), hr);
+                    return false;
+                }
+                ctx->live.revive(t, lost, ctx->generation);
+                return true;
+            }
+        private:
+            D3D11_TEXTURE2D_DESC desc;
+            D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            bool hasSrv;
         };
 
         /// 스텐실 사본(spec-38 GB④): R8_UINT, 크기·밉·층은 깊이 쪽과 같고 종류는 array 면 2D 배열, 아니면 2D(큐브는 면 6 층의 2D 배열 —
@@ -1246,6 +1361,7 @@ namespace yr {
                     vd.Texture2D.MipLevels = mips;
                 }
                 hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+                if(detail::keepsForRestore()) t->recipe = makeUnique<TargetRecipe>(td, &vd);
             }
             if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
                 detail::setGfxResult(toResult(hr), hr);
@@ -1444,6 +1560,7 @@ namespace yr {
         t->generateMips = o.generateMips;
         t->updatable = o.updatable;
         t->cube = cube;
+        t->volumeType = volume;
         t->mipLevels = o.mipLevels;
         // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
         // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
@@ -1531,6 +1648,10 @@ namespace yr {
             if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
                 detail::setGfxResult(toResult(hr), hr);
                 return {};
+            }
+            if(detail::keepsForRestore()) {
+                if(!o.data) t->recipe = makeUnique<detail::BlankTextureRecipe>(o);
+                else if(detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
             }
             t->generation = ctx->generation;
             ctx->live.link(t.get());
@@ -1624,6 +1745,10 @@ namespace yr {
             }
             if(o.mipLevels > 1) ctx->context->GenerateMips(t->srv);
         }
+        if(detail::keepsForRestore()) {
+            if(!o.data) t->recipe = makeUnique<detail::BlankTextureRecipe>(o);
+            else if(detail::SmallTextureRecipe::fits(o)) t->recipe = makeUnique<detail::SmallTextureRecipe>(o);
+        }
         t->generation = ctx->generation;
         ctx->live.link(t.get());
         detail::setGfxResult(GfxResult::OK);
@@ -1640,7 +1765,11 @@ namespace yr {
     Texture Texture::stencil() const {
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !t->isCurrent()) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return {};
         }
         return t->stencilCopy;   // stencilSampledAfter 가 아니면 빈 핸들
@@ -1661,7 +1790,11 @@ namespace yr {
     bool Texture::isUploaded() const {
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !t->isCurrent()) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return false;
         }
         return true;
@@ -1671,9 +1804,13 @@ namespace yr {
     // 뒤의 것은 새 내용을 봅니다(드라이버가 사본을 쥠). 3D 는 상자의 z 가 layer.
     bool Texture::updateRegion(const void* data, uint32_t layer, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowBytes) {
         YR_CAPTURE(detail::GpuCaptureCommand cap(detail::gpuCaptureOutside(), GpuCaptureOp::UPDATE_REGION); cap.resourceArg("resource", *this).uintArg("layer", layer).uintArg("mip", mip).uintArg("x", x).uintArg("y", y).uintArg("width", width).uintArg("height", height);)
-        auto t = static_cast<const TextureObject*>(get());
+        auto t = static_cast<TextureObject*>(get());
         if(!t || !t->isCurrent()) {
-            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            if(t) {
+                detail::logStaleHandle(t, "Texture");
+                detail::setGfxResult(GfxResult::DEVICE_LOST);
+            }
+            else YR_DEBUG_ALERT("texture handle is empty");
             return false;
         }
         uint32_t rowSize = 0, rows = 0;
@@ -1682,6 +1819,7 @@ namespace yr {
                 layer, mip, x, y, width, height, rowBytes, &rowSize, &rows)) {
             return false;
         }
+        if(!t->noContent.empty() && !t->volume) t->noContent[size_t(layer) * t->mipLevels + mip] = 0;
         // 압축 포맷의 밉 끝 조각 블록은 상자를 블록 배수(물리 크기)로 늘립니다 — 상자 좌표는 블록 정렬이어야 함(디버그 층)
         const uint32_t bw = formatBlockWidth(t->engineFormat), bh = formatBlockHeight(t->engineFormat);
         const D3D11_BOX box{ x, y, t->volume ? layer : 0, x + (width + bw - 1) / bw * bw, y + (height + bh - 1) / bh * bh, (t->volume ? layer : 0) + 1 };
@@ -1772,6 +1910,13 @@ namespace yr {
             uint32_t inputAttachmentMask = 0;  // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
             bool inputMultisample = false;        // #pragma yr_input_multisample 판(spec-04q G9c — 표본 > 1 사슬 전용)
 
+            ShaderModuleObject& operator=(ShaderModuleObject&&) = default;
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<ShaderModuleObject*>(o);
+                *this = std::move(*f);
+                *f = ShaderModuleObject{};
+                return true;
+            }
             ~ShaderModuleObject() override { releaseGpu(); }
             void releaseGpu() override { release(shader); }
         };
@@ -1868,6 +2013,7 @@ namespace yr {
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputCount);
 
+        if(detail::keepsForRestore()) m->recipe = makeUnique<detail::ShaderRecipe>(o);
         m->generation = ctx->generation;
         ctx->live.link(m.get());
         detail::setGfxResult(GfxResult::OK);
@@ -1922,6 +2068,13 @@ namespace yr {
             /// [단계 0 정점·1 픽셀][세트][타입] 그 단계 셰이더의 레지스터 시작. 그 단계가 선언하지 않았으면 SHADER_NO_REGISTER.
             uint8_t registers[BindCache::STAGES][SHADER_SET_COUNT][SHADER_RESOURCE_TYPE_COUNT]{};
 
+            PipelineObject& operator=(PipelineObject&&) = default;
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<PipelineObject*>(o);
+                *this = std::move(*f);
+                *f = PipelineObject{};
+                return true;
+            }
             ~PipelineObject() override { releaseGpu(); }
             void releaseGpu() override {
                 release(blend);
@@ -2323,6 +2476,7 @@ namespace yr {
         p->targets = tl;
         p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
         p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
+        if(detail::keepsForRestore()) p->recipe = makeUnique<detail::PipelineRecipe>(o);
         p->generation = ctx->generation;
         ctx->live.link(p.get());
         detail::setGfxResult(GfxResult::OK);
@@ -2352,6 +2506,13 @@ namespace yr {
             bool declared[SHADER_SET_COUNT]{};
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
 
+            ComputePipelineObject& operator=(ComputePipelineObject&&) = default;
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<ComputePipelineObject*>(o);
+                *this = std::move(*f);
+                *f = ComputePipelineObject{};
+                return true;
+            }
             ~ComputePipelineObject() override { releaseGpu(); }
             void releaseGpu() override { release(cs); }
         };
@@ -2383,6 +2544,7 @@ namespace yr {
             p->sets[s] = csm->sets[s];
             for(uint16_t c : p->sets[s].count) p->declared[s] |= c != 0;
         }
+        if(detail::keepsForRestore()) p->recipe = makeUnique<detail::ComputePipelineRecipe>(o);
         p->generation = ctx->generation;
         ctx->live.link(p.get());
         detail::setGfxResult(GfxResult::OK);
@@ -2437,10 +2599,13 @@ namespace yr {
             void runSubpass(uint32_t k, PassRecorder* r);
             /// 남은 서브패스를 빈 채로 돌려 닫습니다. 열려 있지 않으면 아무것도 안 함.
             void close();
+            ChainObject& operator=(ChainObject&&) = default;
+            bool takeBody(D3D11Object* o) override;   // 사슬 절
             void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
         };
 
-        /// 불변 세트. 묶은 리소스의 참조를 쥐고, 그리기 때 넘길 COM 포인터를 같은 순서로 모아 둡니다(핸들이 쥐므로 AddRef 하지 않음).
+        /// 불변 세트. 묶은 리소스의 참조를 쥐고, 그리기 때 넘길 COM 포인터를 같은 순서로 모아 둡니다(핸들이 쥐므로 AddRef 하지 않음 — 디바이스를
+        /// 되살리면 reviveResourceSets 가 핸들에서 다시 모음).
         /// 저장 리소스(G5e)는 셰이더가 읽기만 하는 자리면 SRV(t), 쓰면 UAV(u)를 모읍니다. 동적 저장 버퍼는 칸마다 뷰가 달라 묶을 때 고릅니다.
         struct SetObject : D3D11Object {
             ShaderSetLayout layout{};                         // 타입별 개수·읽기 전용 표시(파이프라인과 대조)
@@ -2451,6 +2616,7 @@ namespace yr {
             Array<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
             Array<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
             Array<Texture> storageTextures;             // STORAGE_TEXTURE 자리
+            Array<uint32_t> storageMips;                // 위와 나란한 밉(storageTextureMips) — 되살릴 때 뷰를 다시 고름
             Array<Texture> inputAttachments;            // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
             Array<ID3D11Buffer*> cbs;
             Array<ID3D11Buffer*> dynamicCbs;
@@ -2655,6 +2821,7 @@ namespace yr {
                 return {};
             }
             s->storageTextures.pushBack(*o.storageTextures[i]);
+            s->storageMips.pushBack(mip);
             if(readOnly) s->storageTextureSrvs.pushBack(t->mipSrvs.empty() ? t->srv : t->mipSrvs[mip]);   // 밉 하나(spec-04r G10)
             else s->storageTextureUavs.pushBack(mip == 0 ? t->uav : t->mipUavs[mip - 1]);
         }
@@ -2752,8 +2919,8 @@ namespace yr {
             /// 타깃 공유(shareFrom)면 빌린 본체·이미지의 참조를 쥐고 뷰는 이 패스 것입니다. 화면 패스는 본체 칸 0 만 있고 결과는 백버퍼이며,
             /// 깊이는 depth 가 MSAA 텍스처 그대로(G9a)입니다.
             static constexpr uint32_t DEPTH_TARGET = TargetLayout::MAX_COLOR_TARGETS;   // 아래 칸 배열의 깊이 자리
-            ID3D11Texture2D* msaaColors[TargetLayout::MAX_COLOR_TARGETS]{};
-            ID3D11Texture2D* msaaDepth{};
+            Texture msaaColors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture msaaDepth;
             ID3D11RenderTargetView* rtvs[TargetLayout::MAX_COLOR_TARGETS]{};
             ID3D11DepthStencilView* dsv{};
             /// 정수 색 타깃(spec-04r G10c)의 지우기 UAV(RTV 지우기는 float 를 정수로 바꿔 2^24 위가 깨짐). 없으면 nullptr.
@@ -2773,6 +2940,7 @@ namespace yr {
                 NO_SHADER_RESOLVE };
             static_assert(TargetLayout::MAX_COLOR_TARGETS + 1 == 5, "shaderKind initializer");
             bool borrowedColor = false;                // 화면 패스: rtvs[0] 은 빌린 것
+            bool screen = false;                       // 화면 패스(PresentGraph 가 만들고 되살림)
             /// 사슬 서브패스의 패스(사슬 절): 칸 = 첨부 번호이고 그 서브패스가 쓰는 칸만 RTV·DSV 가 있음. 사슬의 내부 노드만 돌립니다(chainRun).
             const ChainObject* chain = nullptr;
             bool chainRun = false;
@@ -2816,23 +2984,33 @@ namespace yr {
                 for(const SetObject*& c : checked) c = nullptr;
             }
 
+            RenderPassObject& operator=(RenderPassObject&&) = default;
+            bool takeBody(D3D11Object* o) override {
+                auto f = static_cast<RenderPassObject*>(o);
+                *this = std::move(*f);
+                *f = RenderPassObject{};
+                return true;
+            }
             ~RenderPassObject() override { releaseGpu(); }
             void releaseGpu() override {
                 for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
                     release(clearUavs[i]);
                     if(i == 0 && borrowedColor) rtvs[0] = nullptr;
                     else release(rtvs[i]);
-                    release(msaaColors[i]);
                     release(resultRtvs[i]);
                 }
                 for(ID3D11ShaderResourceView*& v : bodySrvs) release(v);
                 release(stencilSrv);
                 release(stencilRtv);
-                release(msaaDepth);
                 release(resultDsv);
                 release(dsv);
             }
         };
+
+        /// 되살리는 중인 패스·사슬(spec-62, reviveResourceSets). 있으면 createRenderPass·createRenderPassChain 이 타깃을 새로 만들지 않고 그것의
+        /// 텍스처(이미 제자리에서 살아났음)를 씁니다. tick 스레드 전용.
+        const RenderPassObject* revivingPass = nullptr;
+        const ChainObject* revivingChain = nullptr;
     }
 
     RenderPass Graphics::createRenderPass(const RenderPassCreationOptions& o) {
@@ -2979,7 +3157,7 @@ namespace yr {
             bool ok = src->isCurrent() && !src->chain && !src->borrowedColor && src->options.width == o.width && src->options.height == o.height
                 && src->layout.samples == samples
                 && (isDepth ? src->layout.depthStencil == dt.format : k < src->colorCount && src->layout.color[k] == o.color[t].format);
-            if(ok && msaa) ok = (isDepth ? src->msaaDepth != nullptr : src->msaaColors[k] != nullptr) && src->bodyKept[isDepth ? DEPTH_T : k];
+            if(ok && msaa) ok = static_cast<bool>(isDepth ? src->msaaDepth : src->msaaColors[k]) && src->bodyKept[isDepth ? DEPTH_T : k];
             if(ok && !msaa) {
                 auto ti = static_cast<const TextureObject*>((isDepth ? src->depth : src->colors[k]).get());
                 const bool sampled = isDepth ? dt.sampledAfter : o.color[t].sampledAfter;
@@ -2999,8 +3177,9 @@ namespace yr {
 
         // ---- MSAA 의 LOAD·resolve(spec-04q G9b): LOAD 는 본체가 남아 있을 때만(자기 본체 keepSamples, 빌린 본체는 위에서 봄).
         //      깊이 결과는 늘 셰이더 resolve(ResolveSubresource 는 깊이를 못 함), 색은 평균이면 ResolveSubresource·표본 0 이면 셰이더 ----
+        const RenderPassObject* const revived = revivingPass;   // 있으면 타깃은 모두 그것의 텍스처(공유한 원본이 이미 놓였어도 됨)
         const bool depthResult = msaa && hasDepth && (dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
-        if(msaa) {
+        if(msaa && !revived) {
             bool misuse = hasDepth && dt.load == LoadOp::LOAD && !dt.keepSamples && !srcs[DEPTH_T];
             for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || (o.color[i].load == LoadOp::LOAD && !o.color[i].keepSamples && !srcs[i]);
             if(misuse) {
@@ -3041,13 +3220,22 @@ namespace yr {
                     (isDepth ? p->depth : p->colors[t]) = isDepth ? dt.texture : o.color[t].texture;
                     raw = static_cast<TextureObject*>((isDepth ? p->depth : p->colors[t]).get())->texture;
                 }
+                else if(revived) {
+                    const Texture& from = body ? (isDepth ? revived->msaaDepth : revived->msaaColors[t]) : (isDepth ? revived->depth : revived->colors[t]);
+                    if(body) {
+                        (isDepth ? p->msaaDepth : p->msaaColors[t]) = from;
+                        p->bodyKept[t] = revived->bodyKept[t];
+                    }
+                    else (isDepth ? p->depth : p->colors[t]) = from;
+                    raw = static_cast<const TextureObject*>(from.get())->texture;
+                }
                 else if(role == 0 && srcs[t]) {
                     const RenderPassObject* src = srcs[t];
                     const uint32_t k = srcIndex[t];
                     if(body) {
-                        raw = k == DEPTH_T ? src->msaaDepth : src->msaaColors[k];
-                        raw->AddRef();
-                        (isDepth ? p->msaaDepth : p->msaaColors[t]) = raw;
+                        const Texture& from = k == DEPTH_T ? src->msaaDepth : src->msaaColors[k];
+                        (isDepth ? p->msaaDepth : p->msaaColors[t]) = from;
+                        raw = static_cast<const TextureObject*>(from.get())->texture;
                         p->bodyKept[t] = true;
                     }
                     else {
@@ -3071,18 +3259,16 @@ namespace yr {
                     td.BindFlags = (isDepth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) | (sampled ? D3D11_BIND_SHADER_RESOURCE : 0);
                     if(!isDepth && formatBaseType(format) != ShaderBaseType::FLOAT) td.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;   // 정수 지우기 UAV
                     hr = ctx->device->CreateTexture2D(&td, nullptr, &raw);
-                    if(SUCCEEDED(hr) && body) {
-                        (isDepth ? p->msaaDepth : p->msaaColors[t]) = raw;
-                        p->bodyKept[t] = keep;
-                    }
-                    else if(SUCCEEDED(hr)) {
+                    if(SUCCEEDED(hr)) {
                         auto tex = makeUnique<TextureObject>();
                         tex->width = o.width;
                         tex->height = o.height;
                         tex->texture = raw;
                         tex->engineFormat = format;
-                        if(sampled) {
-                            D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                        tex->target = true;
+                        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                        const bool hasSrv = sampled && !body;   // 본체의 SRV(Texture2DMS)는 패스가 듦
+                        if(hasSrv) {
                             vd.Format = srvFormat;
                             vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
                             vd.Texture2D.MipLevels = 1;
@@ -3093,9 +3279,11 @@ namespace yr {
                             }
                         }
                         if(FAILED(hr)) break;   // 만든 것은 tex 의 소멸자가 놓음
+                        if(detail::keepsForRestore()) tex->recipe = makeUnique<TargetRecipe>(td, hasSrv ? &vd : nullptr);
                         tex->generation = ctx->generation;
                         ctx->live.link(tex.get());
-                        (isDepth ? p->depth : p->colors[t]) = Texture(tex.release());
+                        if(body) p->bodyKept[t] = keep;
+                        (body ? (isDepth ? p->msaaDepth : p->msaaColors[t]) : (isDepth ? p->depth : p->colors[t])) = Texture(tex.release());
                     }
                 }
                 if(FAILED(hr)) break;
@@ -3149,6 +3337,7 @@ namespace yr {
             auto dti = static_cast<TextureObject*>(p->depth.get());
             const uint32_t sLayer = texTarget[DEPTH_T] ? dt.layer : 0, sMip = texTarget[DEPTH_T] ? dt.mip : 0;
             if(texTarget[DEPTH_T]) p->stencil = dti->stencilCopy;
+            else if(revived) p->stencil = revived->stencil;
             else if(TextureObject* sc = createStencilCopy(o.width, o.height, 1, 1, false)) p->stencil = Texture(sc);
             if(!p->stencil) return {};   // 결과는 만드는 쪽이 남김
             D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
@@ -3263,7 +3452,12 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(p ? p->captureNode : nullptr, GpuCaptureOp::BIND_PIPELINE); cap.resourceArg("pipeline", pipeline);)
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
         auto po = static_cast<const PipelineObject*>(pipeline.get());
-        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(!po || !po->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "Pipeline");
+            YR_DEBUG_ALERT("empty or stale Pipeline handle");
+            p->pipeline = nullptr;
+            return;
+        }
         if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
             YR_DEBUG_ALERT("pipeline target layout does not match the pass");
             p->pipeline = nullptr;
@@ -3322,7 +3516,12 @@ namespace yr {
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !s->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            p->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // 동적 UBO, 이어서 동적 저장 버퍼마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
         const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
@@ -3371,12 +3570,10 @@ namespace yr {
         if(po->cullAll) return;   // Culling::ALL: D3D 에 없는 상태라 그리기를 건너뜀(yr_gfx_resource.h)
 
         // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
-        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
-        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
-        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return;
-        }
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
         if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::draw got a buffer that is not a mesh"); return; }
         if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
         if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
@@ -3659,12 +3856,10 @@ namespace yr {
         if(po->cullAll) return;   // Culling::ALL: D3D 에 없는 상태라 그리기를 건너뜀(yr_gfx_resource.h)
 
         // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
-        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
-        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
-        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return;
-        }
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
         if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirect got a buffer that is not a mesh"); return; }
         if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
         if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
@@ -3679,8 +3874,8 @@ namespace yr {
         }
 
         // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
-        auto a = static_cast<BufferObject*>(args.get());
-        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
         if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirect: args is not an indirect storage buffer"); return; }
         const bool indexed = m && m->indexSize;
         const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
@@ -3946,12 +4141,10 @@ namespace yr {
         if(po->cullAll) return;   // Culling::ALL: D3D 에 없는 상태라 그리기를 건너뜀(yr_gfx_resource.h)
 
         // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
-        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
-        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
-        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
-            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
-            return;
-        }
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
         if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount got a buffer that is not a mesh"); return; }
         if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
         if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
@@ -3966,8 +4159,8 @@ namespace yr {
         }
 
         // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
-        auto a = static_cast<BufferObject*>(args.get());
-        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
         if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: args is not an indirect storage buffer"); return; }
         const bool indexed = m && m->indexSize;
         const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
@@ -3979,8 +4172,8 @@ namespace yr {
                 "bytes (or not 4-byte aligned)");
             return;
         }
-        auto cb = static_cast<BufferObject*>(count.get());
-        if(!cb || !cb->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        BufferObject* cb = liveBuffer(count.get());
+        if(!cb) return;
         if(!cb->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirectCount: count is not an indirect storage buffer"); return; }
         const uint64_t countBytes = uint64_t(cb->elementStride) * cb->elementCount;
         if(countOffset % 4 || countOffset > countBytes || countBytes - countOffset < 4) {
@@ -4254,7 +4447,11 @@ namespace yr {
         for(const ShaderResourceSet* set : item.sets) {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
-            if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            if(!s || !s->isCurrent()) {
+                detail::logStaleHandle(s, "ShaderResourceSet");
+                YR_DEBUG_ALERT("DrawItem has an empty or stale set");
+                return;
+            }
             need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
@@ -5049,7 +5246,10 @@ namespace yr {
             bool finished = v[i].lost;
             if(!finished && ctx->device) {
                 const HRESULT hr = ctx->context->GetData(v[i].query, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
-                if(FAILED(hr)) v[i].lost = true;
+                if(FAILED(hr)) {
+                    v[i].lost = true;
+                    if(isDeviceLost(hr)) detail::reportDeviceLost("readback", ctx->device->GetDeviceRemovedReason());
+                }
                 finished = hr != S_FALSE;
             }
             if(finished) {
@@ -5138,19 +5338,32 @@ namespace yr {
             bc.srvEnd[st] = 0;
         }
 
+        // 디바이스를 되살린 뒤(spec-62) 아직 그리지 않은 타깃을 이어 그리면(LOAD) 내용이 없으므로 지움 값으로 시작. 사슬의 첨부는 되살릴 때 지웠음
+        uint32_t restart = 0;   // 비트 = 타깃 칸
+        for(uint32_t t = 0; !rp->chain && t <= RenderPassObject::DEPTH_TARGET; ++t) {
+            const bool isDepth = t == RenderPassObject::DEPTH_TARGET;
+            const Texture& face = isDepth ? (rp->msaaDepth ? rp->msaaDepth : rp->depth) : (rp->msaaColors[t] ? rp->msaaColors[t] : rp->colors[t]);
+            auto ti = static_cast<TextureObject*>(face.get());
+            if(!ti || ti->noContent.empty()) continue;
+            const size_t at = !(isDepth ? o.depth.texture : o.color[t].texture) ? 0
+                : size_t(isDepth ? o.depth.layer : o.color[t].layer) * ti->mipLevels + (isDepth ? o.depth.mip : o.color[t].mip);
+            if(ti->noContent[at] && (isDepth ? o.depth.load : o.color[t].load) == LoadOp::LOAD) restart |= 1u << t;
+            ti->noContent[at] = 0;
+        }
+
         // 2. 타깃을 묶고 CLEAR 인 것을 지움(LOAD 는 할 일 없음, DONT_CARE 는 11.1 이면 DiscardView), 뷰포트·가위는 타깃 전체
         // 정수 색 타깃의 CLEAR 는 UAV 로 정수 그대로(spec-04r G10c), 묶기 전에
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
-            if(rp->clearUavs[i] && o.color[i].load == LoadOp::CLEAR) c->ClearUnorderedAccessViewUint(rp->clearUavs[i], o.color[i].clearUint);
+            if(rp->clearUavs[i] && (o.color[i].load == LoadOp::CLEAR || ((restart >> i) & 1u))) c->ClearUnorderedAccessViewUint(rp->clearUavs[i], o.color[i].clearUint);
         }
         c->OMSetRenderTargets(rp->colorCount, rp->rtvs, rp->dsv);
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
             if(!rp->rtvs[i]) continue;   // 사슬 서브패스가 쓰지 않는 칸
             if(rp->clearUavs[i]) continue;   // 위에서 지움
-            if(o.color[i].load == LoadOp::CLEAR) c->ClearRenderTargetView(rp->rtvs[i], o.color[i].clear);
+            if(o.color[i].load == LoadOp::CLEAR || ((restart >> i) & 1u)) c->ClearRenderTargetView(rp->rtvs[i], o.color[i].clear);
             else if(o.color[i].load == LoadOp::DONT_CARE && ctx->context1) ctx->context1->DiscardView(rp->rtvs[i]);
         }
-        if(rp->dsv && o.depth.load == LoadOp::CLEAR) {
+        if(rp->dsv && (o.depth.load == LoadOp::CLEAR || ((restart >> RenderPassObject::DEPTH_TARGET) & 1u))) {
             const UINT flags = D3D11_CLEAR_DEPTH | (hasStencil(o.depth.format) ? D3D11_CLEAR_STENCIL : 0);
             c->ClearDepthStencilView(rp->dsv, flags, o.depth.clearDepth, static_cast<UINT8>(o.depth.clearStencil));
         }
@@ -5179,7 +5392,8 @@ namespace yr {
         for(uint32_t t = 0; t <= RenderPassObject::DEPTH_TARGET; ++t) shaderResolve = shaderResolve || rp->shaderKind[t] != RenderPassObject::NO_SHADER_RESOLVE;
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
             if(!rp->msaaColors[i] || o.color[i].store != StoreOp::STORE || rp->shaderKind[i] != RenderPassObject::NO_SHADER_RESOLVE) continue;
-            c->ResolveSubresource(static_cast<TextureObject*>(rp->colors[i].get())->texture, 0, rp->msaaColors[i], 0, toDxgiFormat(o.color[i].format));
+            c->ResolveSubresource(static_cast<TextureObject*>(rp->colors[i].get())->texture, 0,
+                static_cast<TextureObject*>(rp->msaaColors[i].get())->texture, 0, toDxgiFormat(o.color[i].format));
         }
         if(shaderResolve) {
             // 파이프라인 상태를 직접 바꾸므로 다음 패스의 beginRecording 이 파이프라인을 다시 묶습니다(패스마다 비움). SRV 칸 0 은 풀고 기억도 비움
@@ -5288,7 +5502,12 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(d->captureNode, GpuCaptureOp::BIND_PIPELINE); cap.resourceArg("pipeline", pipeline);)
         if(!d->recording) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
         auto po = static_cast<const ComputePipelineObject*>(pipeline.get());
-        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(!po || !po->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(po, "ComputePipeline");
+            YR_DEBUG_ALERT("empty or stale ComputePipeline handle");
+            d->pipeline = nullptr;
+            return;
+        }
         if(d->pipeline == po) {
             YR_CAPTURE(cap.sent();)   // 묶인 상태는 같으므로 캡처에는 한 것으로
             return;   // 같은 파이프라인은 생략
@@ -5304,7 +5523,12 @@ namespace yr {
         if(!d->recording) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
-        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        if(!s || !s->isCurrent()) {   // 직전에 묶은 것으로 그리지 않게 자리를 비움(spec-62)
+            detail::logStaleHandle(s, "ShaderResourceSet");
+            YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle");
+            d->wanted[slot] = RenderPassObject::WantedSet{};
+            return;
+        }
         // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
         const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
         const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
@@ -5522,8 +5746,8 @@ namespace yr {
         YR_CAPTURE(detail::GpuCaptureCommand cap(d->captureNode, GpuCaptureOp::DISPATCH_INDIRECT); cap.resourceArg("args", args).uintArg("offset", offset);)
         if(!d->recording) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect outside recording"); return; }
         if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect without a pipeline — is this a mistake?"); return; }
-        auto a = static_cast<BufferObject*>(args.get());
-        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
         if(!a->indirect) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args is not an indirect storage buffer"); return; }
         const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
         if(offset % 4 || offset > argBytes || argBytes - offset < sizeof(DispatchIndirectArgs)) {
@@ -5805,6 +6029,9 @@ namespace yr {
         if(!t->generateMips) { YR_DEBUG_ALERT("TransferPass::generateMips: the texture was not created with generateMips"); return; }
         if(firstLayer >= t->layers) { YR_DEBUG_ALERT("TransferPass::generateMips: firstLayer", firstLayer, "out of", t->layers); return; }
         if(t->mipLevels == 1) return;
+        for(uint32_t i = firstLayer; !t->noContent.empty() && i < firstLayer + yr::min(layerCount, t->layers - firstLayer); ++i) {
+            for(uint32_t mip = 1; mip < t->mipLevels; ++mip) t->noContent[size_t(i) * t->mipLevels + mip] = 0;
+        }
         const uint32_t count = yr::min(layerCount, t->layers - firstLayer);
         if(firstLayer == 0 && count == t->layers) {   // 통째면 텍스처의 SRV 로
             ctx->context->GenerateMips(t->srv);
@@ -5878,7 +6105,10 @@ namespace yr {
     // UNORM + SRGB_NONLINEAR 색 공간을 고르므로 UNORM 으로 맞춥니다(SRGB 화면이 필요해지면 두 백엔드를 함께 바꿈).
 
     namespace {
-        struct PresentData {
+        /// 노드별 백엔드 상태의 공통 기반(PresentData 뿐). 디바이스를 놓을 때 목록으로 훑습니다(yr_gfx_node_data.h).
+        using NodeData = detail::GfxNodeData;
+
+        struct PresentData : NodeData {
             IDXGISwapChain1* swapchain{};
             ID3D11RenderTargetView* rtv{};
             HWND hwnd{};
@@ -5897,7 +6127,11 @@ namespace yr {
                 release(rtv);
                 release(swapchain);
             }
-            ~PresentData() { reset(); }
+            void releaseDeviceObjects() override {
+                screen = RenderPass{};   // 다음 execute 가 스왑체인과 함께 다시 만듦
+                reset();
+            }
+            ~PresentData() override { reset(); }
         };
 
         constexpr UINT BUFFER_COUNT = 2;
@@ -5950,16 +6184,13 @@ namespace yr {
             HRESULT hr = p.swapchain->ResizeBuffers(BUFFER_COUNT, width, height, FORMAT, p.flags);
             if(FAILED(hr)) {
                 LOGWITH("ResizeBuffers failed:", static_cast<long>(hr));
+                if(isDeviceLost(hr)) detail::reportDeviceLost("ResizeBuffers", ctx->device->GetDeviceRemovedReason());
                 return false;
             }
             p.width = width;
             p.height = height;
             ++p.serial;
             return createRTV(p);
-        }
-
-        bool isDeviceLost(HRESULT hr) {
-            return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET;
         }
 
         /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
@@ -5975,7 +6206,7 @@ namespace yr {
     // data 는 PresentGraph 만 씁니다(PresentData). 다른 GfxGraph 는 nullptr 로 둡니다.
     void GfxGraph::createBackend() {}
     void GfxGraph::destroyBackend() {
-        delete static_cast<PresentData*>(data);
+        delete static_cast<NodeData*>(data);
         data = nullptr;
     }
     void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
@@ -6028,7 +6259,13 @@ namespace yr {
             data = p;
         }
         if(!p->swapchain || p->hwnd != hwnd || p->generation != ctx->generation) {
-            if(FAILED(buildSwapchain(*p, hwnd, width, height))) { status = SurfaceStatus::LOST; drainDebugMessages(); return; }
+            const HRESULT hr = buildSwapchain(*p, hwnd, width, height);
+            if(FAILED(hr)) {
+                if(isDeviceLost(hr)) detail::reportDeviceLost("swapchain creation", ctx->device->GetDeviceRemovedReason());
+                status = isDeviceLost(hr) ? SurfaceStatus::DEVICE_LOST : SurfaceStatus::LOST;
+                drainDebugMessages();
+                return;
+            }
         }
         else if(p->width != width || p->height != height) {
             if(!resize(*p, width, height)) { status = SurfaceStatus::LOST; drainDebugMessages(); return; }
@@ -6044,6 +6281,7 @@ namespace yr {
 
             // 구성: 크기는 스왑체인, 색 타깃 0 은 스왑체인, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
             auto sp = makeUnique<RenderPassObject>();
+            sp->screen = true;
             RenderPassCreationOptions& o = sp->options;
             o = *passOptions;
             o.width = p->width;
@@ -6131,6 +6369,7 @@ namespace yr {
                 t->width = p->width;
                 t->height = p->height;
                 t->engineFormat = dt.format;
+                t->target = true;
                 D3D11_TEXTURE2D_DESC td{};
                 td.Width = p->width;
                 td.Height = p->height;
@@ -6176,8 +6415,18 @@ namespace yr {
                 td.SampleDesc.Quality = D3D11_STANDARD_MULTISAMPLE_PATTERN;
                 td.Usage = D3D11_USAGE_DEFAULT;
                 td.BindFlags = D3D11_BIND_RENDER_TARGET;
-                hr = ctx->device->CreateTexture2D(&td, nullptr, &sp->msaaColors[0]);
-                if(SUCCEEDED(hr)) hr = ctx->device->CreateRenderTargetView(sp->msaaColors[0], nullptr, &sp->rtvs[0]);
+                auto t = makeUnique<TextureObject>();
+                t->width = p->width;
+                t->height = p->height;
+                t->engineFormat = TextureFormat::BGRA8_UNORM;
+                t->target = true;
+                hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+                if(SUCCEEDED(hr)) hr = ctx->device->CreateRenderTargetView(t->texture, nullptr, &sp->rtvs[0]);
+                if(SUCCEEDED(hr)) {
+                    t->generation = ctx->generation;
+                    ctx->live.link(t.get());
+                    sp->msaaColors[0] = Texture(t.release());
+                }
             }
             if(FAILED(hr)) {   // 다음 프레임에 다시 시도. 만든 것은 소멸자가 놓음
                 LOGWITH("Failed to create the screen pass:", static_cast<long>(hr));
@@ -6238,7 +6487,7 @@ namespace yr {
         if(rp->msaaColors[0] && o.color[0].store == StoreOp::STORE) {
             ID3D11Resource* back{};
             p->rtv->GetResource(&back);
-            c->ResolveSubresource(back, 0, rp->msaaColors[0], 0, FORMAT);
+            c->ResolveSubresource(back, 0, static_cast<TextureObject*>(rp->msaaColors[0].get())->texture, 0, FORMAT);
             release(back);
         }
         if(ctx->context1) {
@@ -6263,7 +6512,7 @@ namespace yr {
             hr = p->swapchain->Present(interval, presentFlags);
         }
         if(isDeviceLost(hr)) {
-            LOGWITH("D3D11 device lost:", static_cast<long>(ctx->device->GetDeviceRemovedReason()));
+            detail::reportDeviceLost("Present", ctx->device->GetDeviceRemovedReason());
             status = SurfaceStatus::DEVICE_LOST;
         }
         else if(FAILED(hr)) {
@@ -6514,6 +6763,28 @@ namespace yr {
             rp->chainRun = false;
         }
 
+        /// 앱이 쥔 서브패스 패스와 그것을 도는 내부 노드도 제자리에 둡니다.
+        bool ChainObject::takeBody(D3D11Object* o) {
+            auto f = static_cast<ChainObject*>(o);
+            RenderPass keptPasses[MAX_SUB];
+            UniquePtr<ChainPassGraph> keptNodes[MAX_SUB];
+            for(uint32_t k = 0; k < MAX_SUB; ++k) {
+                keptPasses[k] = std::move(passes[k]);
+                keptNodes[k] = std::move(nodes[k]);
+            }
+            *this = std::move(*f);
+            *f = ChainObject{};
+            for(uint32_t k = 0; k < MAX_SUB; ++k) {
+                if(!keptPasses[k]) continue;
+                nodes[k].reset();   // 새 패스의 참조를 하나로
+                detail::moveIntoLost(keptPasses[k].get(), passes[k].get());
+                static_cast<RenderPassObject*>(keptPasses[k].get())->chain = this;
+                passes[k] = std::move(keptPasses[k]);
+                nodes[k] = std::move(keptNodes[k]);
+            }
+            return true;
+        }
+
         void ChainObject::close() {
             if(next == 0) return;
             RenderPassChain keep;   // 닫는 동안 살려 둠(마지막 참조가 열린 사슬 표시였을 수 있음)
@@ -6530,16 +6801,205 @@ namespace yr {
         }
     }
 
-    // ---- 디바이스 잃음(spec-62): 이 백엔드는 아직 다루지 않음(4단계) ----
-    void detail::reclaimGraphicsDevice() {}
-    bool detail::recreateGraphicsDevice() { return false; }
-    bool detail::isLostObject(const GfxObject*) noexcept { return false; }
-    void detail::reviveGraphicsObjects() {}
-    void detail::reviveResourceSets() {}
-    bool detail::moveIntoLost(GfxObject*, GfxObject*) { return false; }
+    // ---- 디바이스 잃음(spec-62) ----
+
+    void detail::reclaimGraphicsDevice() {
+        if(!ctx || !ctx->device) return;
+        drainDebugMessages();
+        ctx->releaseDevice();
+    }
+
+    bool detail::recreateGraphicsDevice() {
+        if(!ctx || ctx->device) return false;
+        if(!ctx->factory->IsCurrent()) {   // 어댑터 구성이 바뀌었으면(드라이버 갱신·장치 빼기) 옛 목록이라 새로
+            IDXGIFactory2* fresh{};
+            if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&fresh)))) return false;
+            release(ctx->factory);
+            ctx->factory = fresh;
+        }
+        const size_t excluded = ctx->excluded.size();
+        if(createDevice()) return true;
+        ctx->excluded.resize(excluded);   // 지금 못 만든 어댑터도 다음에 다시 해 보게
+        return false;
+    }
+
 #ifndef NDEBUG
-    bool detail::simulateDeviceLost() { return false; }
+    // D3D11 에는 디바이스를 일부러 잃게 하는 공개 호출이 없어 보고만 합니다.
+    bool detail::simulateDeviceLost() {
+        if(!ctx || !ctx->device) return false;
+        detail::reportDeviceLost("simulated", 0);
+        return true;
+    }
 #endif
+
+    // ---- 되살리기 (spec-62 3·4단계) ----
+    // Vulkan 과 같은 꼴입니다(그쪽 머리말). 다른 자원 없이 만들 수 있는 것은 reviveGraphicsObjects 가, 다른 자원을 든 것은 그 자원이 모두
+    // 살아난 뒤 reviveResourceSets 가 제자리에 다시 만듭니다. GPU 가 쓴 내용은 돌아오지 않습니다(TextureObject::noContent).
+
+    bool detail::isLostObject(const GfxObject* o) noexcept { return o && !static_cast<const D3D11Object*>(o)->isCurrent(); }
+
+    bool detail::moveIntoLost(GfxObject* lostObject, GfxObject* freshObject) {
+        auto l = static_cast<D3D11Object*>(lostObject), f = static_cast<D3D11Object*>(freshObject);
+        if(!l || !f || !(ctx && ctx->device) || l->isCurrent() || !f->isCurrent() || f->refs != 1 || !l->takeBody(f)) return false;
+        ctx->live.revive(l, lost, ctx->generation);
+        return true;
+    }
+
+    void detail::reviveGraphicsObjects() {
+        if(!ctx || !ctx->device || !lost.head) return;
+        Array<D3D11Object*> todo;   // 되살리면 목록에서 빠지므로 먼저 모음
+        // 1. CPU 사본이 있는 버퍼와 0 으로 시작한 고정 버퍼.
+        for(D3D11Object* o = lost.head; o; o = o->liveNext) {
+            auto b = dynamic_cast<BufferObject*>(o);
+            if(b && (!b->shadow.empty() || b->zeroed)) todo.pushBack(o);
+        }
+        for(D3D11Object* o : todo) {
+            auto b = static_cast<BufferObject*>(o);
+            const bool ring = b->dynamic && !b->storage;   // 동적 UBO: 내용은 그리기가 옮김
+            if(ring) {   // 새 디바이스가 오프셋을 받는지에 따라 배치가 다름(createUniformBuffer 와 같음)
+                b->ringSize = ctx->cbOffsetting ? static_cast<uint32_t>(b->shadow.size() + yr::max(b->shadow.size(), size_t(RING_TAIL_MIN))) : 0;
+                b->ringTail = b->ringSize;
+                b->ringOffsets.assign(ctx->cbOffsetting ? b->elementCount : 0, UINT32_MAX);
+                b->desc.ByteWidth = ctx->cbOffsetting ? b->ringSize : (b->elementSize + 15) / 16 * 16;
+                b->loadedIndex = UINT32_MAX;
+                b->drawSerial = 0;
+            }
+            Array<uint8_t> bytes;
+            if(!ring) {
+                bytes.assign(b->desc.ByteWidth, 0);
+                if(!b->shadow.empty()) std::memcpy(bytes.data(), b->shadow.data(), yr::min(b->shadow.size(), bytes.size()));
+            }
+            const D3D11_SUBRESOURCE_DATA init{ bytes.data(), 0, 0 };
+            HRESULT hr = ctx->device->CreateBuffer(&b->desc, ring ? nullptr : &init, &b->buffer);
+            if(SUCCEEDED(hr) && b->storage && !b->dynamic) {   // 버퍼 전체의 뷰(칸 뷰는 처음 쓸 때)
+                D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+                sd.Format = DXGI_FORMAT_R32_TYPELESS;
+                sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+                sd.BufferEx.NumElements = b->elementSize / 4;
+                sd.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+                hr = ctx->device->CreateShaderResourceView(b->buffer, &sd, &b->srv);
+                if(SUCCEEDED(hr) && b->writable) {
+                    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+                    ud.Format = DXGI_FORMAT_R32_TYPELESS;
+                    ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                    ud.Buffer.NumElements = b->elementSize / 4;
+                    ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+                    hr = ctx->device->CreateUnorderedAccessView(b->buffer, &ud, &b->uav);
+                }
+            }
+            if(FAILED(hr)) {
+                b->releaseGpu();
+                setGfxResult(toResult(hr), hr);
+                continue;
+            }
+            ctx->live.revive(o, lost, ctx->generation);
+        }
+        // 2. 샘플러. 옵션이 같은 잃은 것이 여럿일 수 있어, 있는 것을 돌려받지 않게 합치기 표를 잠시 비웁니다.
+        todo.clear();
+        for(D3D11Object* o = lost.head; o; o = o->liveNext) if(dynamic_cast<SamplerObject*>(o)) todo.pushBack(o);
+        Array<D3D11Object*> table;
+        table.swap(ctx->samplers);
+        for(D3D11Object* o : todo) {
+            const Sampler fresh = Graphics::createSampler(static_cast<SamplerObject*>(o)->options);
+            if(fresh && moveIntoLost(o, fresh.get())) table.pushBack(o);
+        }   // fresh 는 놓이며 표에서 스스로 빠짐
+        table.swap(ctx->samplers);
+        // 3. 재료가 있는 것(패스의 타깃 포함 — TargetRecipe). 렌더 타깃은 아직 그린 것이 없음.
+        for(int order = 0; order < GfxRecipe::ORDERS; ++order) {
+            todo.clear();
+            for(D3D11Object* o = lost.head; o; o = o->liveNext) if(o->recipe && o->recipe->order == order) todo.pushBack(o);
+            for(D3D11Object* o : todo) {
+                if(o->isCurrent()) continue;   // 스텐실 사본은 그 깊이 텍스처와 함께 이미 살아났을 수 있음(TextureObject::takeBody)
+                if(!o->recipe->remake(o)) continue;
+                auto t = dynamic_cast<TextureObject*>(o);
+                if(t && (t->target || t->renderTarget)) t->noContent.assign(size_t(t->layers) * t->mipLevels, 1);
+            }
+        }
+    }
+
+    void detail::reviveResourceSets() {
+        if(!ctx || !ctx->device || !lost.head) return;
+        Array<D3D11Object*> todo;
+        // 1. 렌더 패스(텍스처 타깃은 주인이 다시 채울 수 있음)·사슬. 화면 패스는 화면 노드가 스스로, 사슬의 서브패스는 사슬과 함께.
+        for(D3D11Object* o = lost.head; o; o = o->liveNext) {
+            if(auto p = dynamic_cast<RenderPassObject*>(o)) {
+                bool ok = !p->screen && !p->chain && !isLostObject(p->depth.get()) && !isLostObject(p->msaaDepth.get()) && !isLostObject(p->stencil.get());
+                for(uint32_t i = 0; i < p->colorCount; ++i) ok = ok && !isLostObject(p->colors[i].get()) && !isLostObject(p->msaaColors[i].get());
+                if(ok) todo.pushBack(o);
+            }
+            else if(auto c = dynamic_cast<ChainObject*>(o)) {
+                bool ok = !isLostObject(c->depth.get());
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ok = ok && !isLostObject(c->colors[i].get()) && !isLostObject(c->results[i].get());
+                if(ok) todo.pushBack(o);
+            }
+        }
+        for(D3D11Object* o : todo) {
+            if(auto c = dynamic_cast<ChainObject*>(o)) {
+                revivingChain = c;
+                const RenderPassChain fresh = Graphics::createRenderPassChain(c->options);
+                revivingChain = nullptr;
+                if(fresh) moveIntoLost(o, fresh.get());
+                continue;
+            }
+            revivingPass = static_cast<RenderPassObject*>(o);
+            const RenderPass fresh = Graphics::createRenderPass(revivingPass->options);
+            revivingPass = nullptr;
+            if(fresh) moveIntoLost(o, fresh.get());
+        }
+        // 2. 복사 받는 쪽(내용 없음). 원본과 무관하게 크기·포맷만으로.
+        todo.clear();
+        for(D3D11Object* o = lost.head; o; o = o->liveNext) if(dynamic_cast<CopyTargetObject*>(o)) todo.pushBack(o);
+        for(D3D11Object* o : todo) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            TextureObject* made = nullptr;
+            const HRESULT hr = c->allocate(&made);
+            if(FAILED(hr)) {
+                setGfxResult(toResult(hr), hr);
+                continue;
+            }
+            const bool ok = !made || moveIntoLost(c->texture.get(), made);
+            if(made) made->dispose();   // 옮겼으면 빈 껍데기
+            if(ok) ctx->live.revive(c, lost, ctx->generation);
+        }
+        // 3. 세트: 그리기 때 넘길 COM 포인터를 살아난 핸들에서 다시 모음(createShaderResourceSet 과 같은 순서).
+        todo.clear();
+        for(D3D11Object* o = lost.head; o; o = o->liveNext) {
+            auto s = dynamic_cast<SetObject*>(o);
+            if(!s) continue;
+            bool ok = true;
+            for(const Array<UniformBuffer>* list : { &s->uniformBuffers, &s->dynamicUniformBuffers }) {
+                for(const UniformBuffer& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Array<StorageBuffer>* list : { &s->storageBuffers, &s->dynamicStorageBuffers }) {
+                for(const StorageBuffer& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Array<Texture>* list : { &s->textures, &s->storageTextures, &s->inputAttachments }) {
+                for(const Texture& h : *list) ok = ok && !isLostObject(h.get());
+            }
+            for(const Sampler& h : s->samplers) ok = ok && !isLostObject(h.get());
+            if(ok) todo.pushBack(o);
+        }
+        for(D3D11Object* o : todo) {
+            auto s = static_cast<SetObject*>(o);
+            for(size_t i = 0; i < s->cbs.size(); ++i) s->cbs[i] = static_cast<const BufferObject*>(s->uniformBuffers[i].get())->buffer;
+            for(size_t i = 0; i < s->dynamicCbs.size(); ++i) s->dynamicCbs[i] = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get())->buffer;
+            for(size_t i = 0; i < s->srvs.size(); ++i) s->srvs[i] = static_cast<const TextureObject*>(s->textures[i].get())->srv;
+            for(size_t i = 0; i < s->samplerStates.size(); ++i) s->samplerStates[i] = static_cast<const SamplerObject*>(s->samplers[i].get())->state;
+            for(size_t i = 0; i < s->storageSrvs.size(); ++i) s->storageSrvs[i] = static_cast<const BufferObject*>(s->storageBuffers[i].get())->srv;
+            for(size_t i = 0; i < s->storageUavs.size(); ++i) s->storageUavs[i] = static_cast<const BufferObject*>(s->storageBuffers[i].get())->uav;
+            for(size_t i = 0; i < s->storageTextureSrvs.size(); ++i) {
+                auto t = static_cast<const TextureObject*>(s->storageTextures[i].get());
+                s->storageTextureSrvs[i] = t->mipSrvs.empty() ? t->srv : t->mipSrvs[s->storageMips[i]];
+            }
+            for(size_t i = 0; i < s->storageTextureUavs.size(); ++i) {
+                auto t = static_cast<const TextureObject*>(s->storageTextures[i].get());
+                const uint32_t mip = s->storageMips[i];
+                s->storageTextureUavs[i] = mip == 0 ? t->uav : t->mipUavs[mip - 1];
+            }
+            for(size_t i = 0; i < s->inputSrvs.size(); ++i) s->inputSrvs[i] = static_cast<const TextureObject*>(s->inputAttachments[i].get())->srv;
+            ctx->live.revive(s, lost, ctx->generation);
+        }
+    }
 
     void detail::flushGraphicsFrame() {
         if(!ctx || !ctx->device || !ctx->openChain) return;
@@ -6665,10 +7125,15 @@ namespace yr {
 
         // ---- 첨부 이미지: 텍스처 객체로(sampledAfter·입력이면 SRV 도, 깊이를 읽으면 TYPELESS — createRenderPass 와 같음) ----
         HRESULT hr = S_OK;
+        const ChainObject* const revived = revivingChain;   // 되살리는 사슬(spec-62): 첨부 텍스처는 이미 제자리에서 살아났음
         for(uint32_t a = 0; a <= MAX_COLOR && SUCCEEDED(hr); ++a) {
             const bool isDepth = a == MAX_COLOR;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
+            if(revived) {
+                (isDepth ? c->depth : c->colors[a]) = isDepth ? revived->depth : revived->colors[a];
+                continue;
+            }
             const bool sampledAfter = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);   // 표본 > 1 이면 결과가 읽힘(아래)
             const bool sampled = sampledAfter || ((inputs >> a) & 1u);   // 깊이는 a = MAX_COLOR(깊이 입력)
             DXGI_FORMAT texFormat = toDxgiFormat(format), srvFormat = texFormat;
@@ -6689,9 +7154,10 @@ namespace yr {
             td.SampleDesc.Count = samples;
             td.Usage = D3D11_USAGE_DEFAULT;
             td.BindFlags = (isDepth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) | (sampled ? D3D11_BIND_SHADER_RESOURCE : 0);
+            t->target = true;
             hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+            D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
             if(SUCCEEDED(hr) && sampled) {
-                D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
                 vd.Format = srvFormat;
                 vd.ViewDimension = samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
                 vd.Texture2D.MipLevels = 1;
@@ -6702,6 +7168,7 @@ namespace yr {
                 if(!t->defaultSampler) hr = E_OUTOFMEMORY;
             }
             if(FAILED(hr)) break;   // 만든 것은 t·c 의 소멸자가 놓음
+            if(detail::keepsForRestore()) t->recipe = makeUnique<TargetRecipe>(td, sampled ? &vd : nullptr);
             t->generation = ctx->generation;
             ctx->live.link(t.get());
             (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
@@ -6709,6 +7176,10 @@ namespace yr {
         // ---- resolve 결과(표본 > 1, layout.resolveMask): 단일 표본 색 텍스처(sampledAfter 면 SRV·기본 샘플러) ----
         for(uint32_t a = 0; a < MAX_COLOR && SUCCEEDED(hr); ++a) {
             if(!((layout.resolveMask >> a) & 1u)) continue;
+            if(revived) {
+                c->results[a] = revived->results[a];
+                continue;
+            }
             const bool sampledAfter = o.color[a].sampledAfter;
             auto t = makeUnique<TextureObject>();
             t->width = o.width;
@@ -6723,9 +7194,10 @@ namespace yr {
             td.SampleDesc.Count = 1;
             td.Usage = D3D11_USAGE_DEFAULT;
             td.BindFlags = D3D11_BIND_RENDER_TARGET | (sampledAfter ? D3D11_BIND_SHADER_RESOURCE : 0);
+            t->target = true;
             hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+            D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
             if(SUCCEEDED(hr) && sampledAfter) {
-                D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
                 vd.Format = td.Format;
                 vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
                 vd.Texture2D.MipLevels = 1;
@@ -6736,6 +7208,7 @@ namespace yr {
                 if(!t->defaultSampler) hr = E_OUTOFMEMORY;
             }
             if(FAILED(hr)) break;
+            if(detail::keepsForRestore()) t->recipe = makeUnique<TargetRecipe>(td, sampledAfter ? &vd : nullptr);
             t->generation = ctx->generation;
             ctx->live.link(t.get());
             c->results[a] = Texture(t.release());
@@ -6774,9 +7247,7 @@ namespace yr {
                     const bool resolveHere = ((layout.resolveMask >> a) & 1u) && lastWrite[a] == k;
                     ct.store = resolveHere || ((later >> a) & 1u) ? StoreOp::STORE : StoreOp::DISCARD;
                     if(resolveHere) {
-                        ID3D11Texture2D* body = static_cast<TextureObject*>(c->colors[a].get())->texture;
-                        body->AddRef();
-                        p->msaaColors[a] = body;
+                        p->msaaColors[a] = c->colors[a];
                         p->colors[a] = c->results[a];
                     }
                 }
@@ -6806,6 +7277,22 @@ namespace yr {
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
             return {};
+        }
+        // 되살린 사슬: 이어 그리는(LOAD) 첨부는 내용이 없으므로 지움 값으로(그것을 쓰는 서브패스의 뷰로)
+        for(uint32_t a = 0; revived && a <= MAX_COLOR; ++a) {
+            const bool isDepth = a == MAX_COLOR;
+            if((isDepth ? dt.format : o.color[a].format) == TextureFormat::NONE) continue;
+            for(uint32_t k = 0; (isDepth ? dt.load : o.color[a].load) == LoadOp::LOAD && k < layout.subpassCount; ++k) {
+                auto w = static_cast<const RenderPassObject*>(c->passes[k].get());
+                if(isDepth ? !w->dsv : !w->rtvs[a]) continue;
+                if(isDepth) {
+                    ctx->context->ClearDepthStencilView(w->dsv, D3D11_CLEAR_DEPTH | (hasStencil(dt.format) ? D3D11_CLEAR_STENCIL : 0),
+                        dt.clearDepth, static_cast<UINT8>(dt.clearStencil));
+                }
+                else ctx->context->ClearRenderTargetView(w->rtvs[a], o.color[a].clear);
+                break;
+            }
+            static_cast<TextureObject*>((isDepth ? c->depth : c->colors[a]).get())->noContent.clear();
         }
         c->generation = ctx->generation;
         ctx->live.link(c.get());
@@ -6954,8 +7441,8 @@ namespace yr {
         void RenderPassObject::applyDebugName(const char* n) {
             for(const Texture& t : colors) nameTarget(t, n);
             nameTarget(depth, n);
-            for(ID3D11Texture2D* t : msaaColors) nameObj(n, GpuDebugObjectType::TEXTURE, t);
-            nameObj(n, GpuDebugObjectType::TEXTURE, msaaDepth);
+            for(const Texture& t : msaaColors) nameTarget(t, n);
+            nameTarget(msaaDepth, n);
             for(ID3D11RenderTargetView* v : rtvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
             nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, dsv);
             for(ID3D11RenderTargetView* v : resultRtvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);

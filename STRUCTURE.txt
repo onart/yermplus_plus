@@ -515,7 +515,7 @@ node GFX_D3D12
 node GFX_D3D11
   what  D3D11 백엔드 핵심
   backend d3d11
-  needs GFX FRAME_STATS ALGORITHM GPU_PROFILE GPU_CAPTURE
+  needs GFX FRAME_STATS ALGORITHM GPU_PROFILE GPU_CAPTURE DEVICE_LOST
   file  src/gfx/d3d11/yr_gfx_d3d11.h src/gfx/d3d11/yr_gfx_d3d11.cpp
   work  G
 
