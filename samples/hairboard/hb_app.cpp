@@ -316,7 +316,7 @@ namespace yr::hb {
             { "strandPixels", "가닥/합치는 폭(픽셀)", 0.0f, 8.0f, 0.1f, &gSettings.view.strandPixels, Redo::NONE },
 
             { "length", "머리 모양/길이", 0.3f, 5.0f, 0.0f, &gSettings.grow.length, Redo::GROW },
-            { "frontLength", "머리 모양/앞머리 길이", 0.2f, 5.0f, 0.0f, &gSettings.grow.frontLength, Redo::GROW },
+            { "frontLength", "머리 모양/이마 쪽 길이", 0.2f, 5.0f, 0.0f, &gSettings.grow.frontLength, Redo::GROW },
             { "gravity", "머리 모양/중력(음수 = 위로)", -8.0f, 12.0f, 0.0f, &gSettings.grow.gravity, Redo::GROW },
             { "lift", "머리 모양/뿌리 섬", 0.0f, 3.0f, 0.0f, &gSettings.grow.lift, Redo::GROW },
             { "volume", "머리 모양/부피", 0.0f, 0.5f, 0.0f, &gSettings.grow.volume, Redo::GROW },
@@ -721,6 +721,22 @@ namespace yr::hb {
                     if (uint32_t(k.redo) > uint32_t(redo)) { redo = k.redo; }
                 }
                 syncing = false;
+                // 지금 듣지 않는 손잡이는 까닭을 보이며 잠금.
+                const bool own = gSettings.parts.bangs.enabled, tied = !gSettings.parts.ties.empty();
+                for (const Knob& k : KNOBS) {
+                    const float* const v = k.value;
+                    const HairBangs& b = gSettings.parts.bangs;
+                    const char* why = "";   // 까닭은 묶음마다 첫 줄에만
+                    bool idle = false;
+                    if (v == &gSettings.grow.frontLength) { idle = own; why = "이마 쪽은 앞머리가 덮음 — 앞머리/길이로"; }
+                    else if (v == &b.length) { idle = !own; why = "앞머리 꼴이 없음(NONE)"; }
+                    else if (v == &b.clumpDetail || v == &b.sweep || v == &b.width) { idle = !own; }
+                    else if (v == &gSettings.tieRadius) { idle = !tied; why = "묶음이 없음"; }
+                    else if (v == &gSettings.tieSpread) { idle = !tied; }
+                    else { continue; }
+                    if (idle) { DebugParam::lock(k.path, why); }
+                    else { DebugParam::unlock(k.path); }
+                }
                 if (editor.tie < gSettings.parts.ties.size()) {
                     HairTie& t = gSettings.parts.ties[editor.tie];
                     if (t.radius != gSettings.tieRadius || t.spread != gSettings.tieSpread) {
@@ -1097,6 +1113,28 @@ namespace yr::hb {
                     default: e.kind = InputEvent::Kind::MOUSE_UP; actStep = 0; ++actAt; actFrame = frame + 4; break;
                     }
                     w.injectInput(e);
+                    return;
+                }
+                // set:키=값(--set 과 같은 키), wait:프레임.
+                unsigned frames = 0;
+                if (std::sscanf(act.cStr(), "wait:%u", &frames) == 1) { ++actAt; actFrame = frame + frames; return; }
+                if (std::sscanf(act.cStr(), "set:%63[A-Za-z0-9]=%f", name, &x) == 2) {
+                    for (const Knob& k : KNOBS) {
+                        if (std::strcmp(k.key, name) != 0) { continue; }
+                        *k.value = x < k.low ? k.low : x > k.high ? k.high : x;
+                        if (uint32_t(k.redo) > uint32_t(redo)) { redo = k.redo; }
+                        syncPanel();
+                        ++actAt;
+                        actFrame = frame + 2;
+                        return;
+                    }
+                }
+                // tap:x,y — 창의 그 자리를 왼쪽 버튼으로 한 번.
+                if (std::sscanf(act.cStr(), "tap:%f,%f", &x, &y) == 2) {
+                    e.kind = actStep == 0 ? InputEvent::Kind::CURSOR : actStep == 1 ? InputEvent::Kind::MOUSE_DOWN : InputEvent::Kind::MOUSE_UP;
+                    e.pos = vec2(x, y);
+                    w.injectInput(e);
+                    if (++actStep == 3) { actStep = 0; ++actAt; actFrame = frame + 4; }
                     return;
                 }
                 // ctrl:Z — Ctrl 을 누른 채 글쇠 하나.
