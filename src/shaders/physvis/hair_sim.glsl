@@ -222,8 +222,9 @@ void moveGuide(uint guide, bool tail) {
 
         vec3 p = from + v * dt;
         // 정지 자세의 자리가 아니라 마디의 방향으로 당깁니다. 자리로 당기면 앞 마디가 옮겨 간 뒤 길이가 정해진 가닥이 쭈그러듭니다.
-        // 당겨 묶은 구간은 어디서나 세게(양 끝이 잡혀 있음).
-        float pull = hold.x * (k <= tied ? 2.0 : (1.0 - s) * (1.0 - s)) * dt * dt;
+        // 당겨 묶은 구간은 어디서나 세게(양 끝이 잡혀 있음). 묶음을 나온 꼬리는 그 세기에서 끝으로 가며 풀림 — 한데 조여진 머리는 묶음의 축을 따라 뻗어 나온 뒤에 처짐.
+        float loose = tied > 0u ? 1.0 - float(k - tied) / float(SEGMENTS - tied) : 1.0 - s;
+        float pull = hold.x * (k <= tied ? 2.0 : (tied > 0u ? 2.0 : 1.0) * loose * loose) * dt * dt;
         p = mix(p, parent + restStep, pull / (1.0 + pull));
         vec3 aim = k > 1u ? turn(restDirection, direction, restStep) : restStep;
         float bend = hold.z * dt * dt;

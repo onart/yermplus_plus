@@ -237,7 +237,9 @@ namespace yr {
                         g.points[k] = q;
                     }
                 }
-                g.shell[TIE_NODE] = 1.01f;
+                // 묶음은 한데 모인 머리의 굵기만큼 두피에서 떠 있음(시뮬이 두피까지 가라앉히지 않게). 두피에 붙여 놓은 묶음은 놓은 자리 그대로.
+                const float rise = headDepth(end), most = 1.01f + tie.radius;
+                g.shell[TIE_NODE] = rise < 1.01f ? 1.01f : rise > most ? most : rise;
                 came = 0.0f;
                 for (uint32_t k = 1; k <= TIE_NODE; ++k) { came += (g.points[k] - g.points[k - 1]).length(); }
                 if (g.length < came + 0.3f) { g.length = came + 0.3f; }
@@ -255,7 +257,8 @@ namespace yr {
                     v.y -= o.gravity * h;
                     vec3 q = p + v.normal() * h;
                     // 뿌리에서 온 길이만큼 뜬 타원체 밖으로 — 멀리서 온 가닥이 위에 놓임.
-                    shell = 1.01f + o.volume * (tied ? 0.0f : 1.0f - std::exp(-1.6f * h * float((k - 1) * FINE + f)));
+                    // 묶음을 나온 꼬리는 당겨 묶은 머리 위로 넘어가므로 묶음에서부터 곧 그 층 위로.
+                    shell = 1.01f + o.volume * (1.0f - std::exp(tied ? -6.0f * h * float((k - from) * FINE + f) : -1.6f * h * float((k - 1) * FINE + f)));
                     const float e = headDepth(q);
                     if (e < shell) { q = q * (shell / e); }
                     v = (q - p).normal();
