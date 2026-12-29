@@ -11,7 +11,7 @@ const uint TIE_NODE = 8u;             // HairGroom::TIE_NODE
 //   counts  다발 수, 가닥 수, 기준 가닥 수, 묶음 수
 //   cells   원본의 처음, 시뮬 상태의 처음, 가닥 점의 처음
 //   원본 uvec4   (스타일마다) 다발 뿌리(3 칸씩) | 가닥 뿌리(3 칸씩) | 기준 가닥의 정지 자세(float 비트, 기준 가닥마다 POINTS — 자리, 층)
-//              | 묶음(2 칸씩 — 정지 자세의 자리, 축 xyz 와 굵기 w)
+//              | 묶음(2 칸씩 — 정지 자세의 자리, 축 xyz 와 굵기 w) | 머리 겉면의 표(HEAD_CELLS² 칸, 칸마다 네 귀의 값 — HairGroom::headRatio)
 //              기준 가닥의 뿌리 점의 w 는 층 대신 (묶음 번호 + 1) << 8 | 묶인 마디, 안 묶이면 0.
 //   시뮬 vec4    (머리마다) 기준 가닥의 자리(기준 가닥마다 POINTS, w = 뿌리에서 여기까지 모자 안인가) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp 가 씀
 //   점 vec4      (이번 프레임에 그릴 머리마다) 다발 한가운데(다발마다 POINTS — 길이 줄이기 전)
@@ -21,6 +21,24 @@ uint clumpCell(uvec4 cells, uint clump) { return cells.x + clump * 3u; }
 uint strandCell(uvec4 counts, uvec4 cells, uint strand) { return cells.x + (counts.x + strand) * 3u; }
 uint guideCell(uvec4 counts, uvec4 cells, uint guide, uint k) { return cells.x + (counts.x + counts.y) * 3u + guide * POINTS + k; }
 uint tieCell(uvec4 counts, uvec4 cells, uint tie) { return guideCell(counts, cells, counts.z, 0u) + tie * 2u; }
+
+// 머리 겉면: 방향마다 타원체의 몇 배 거리인가. q = 자리 / 타원체 반지름(길이는 상관없음).
+//   vec2 f; uint cell = headAt(q, f);  float ratio = headMix(source[headCell(counts, cells) + cell], f);
+const uint HEAD_CELLS = 32u;          // HairGroom::HEAD_CELLS
+uint headCell(uvec4 counts, uvec4 cells) { return tieCell(counts, cells, counts.w); }
+uint headAt(vec3 q, out vec2 f) {
+    q /= max(abs(q.x) + abs(q.y) + abs(q.z), 1e-6);
+    vec2 o = q.y < 0.0 ? (1.0 - abs(q.zx)) * vec2(q.x < 0.0 ? -1.0 : 1.0, q.z < 0.0 ? -1.0 : 1.0) : q.xz;
+    o = (o * 0.5 + 0.5) * float(HEAD_CELLS);
+    vec2 cell = clamp(floor(o), vec2(0.0), vec2(float(HEAD_CELLS - 1u)));
+    f = o - cell;
+    return uint(cell.y) * HEAD_CELLS + uint(cell.x);
+}
+float headMix(uvec4 cell, vec2 f) {
+    vec4 c = uintBitsToFloat(cell);
+    vec2 row = mix(c.xz, c.yw, f.x);
+    return mix(row.x, row.y, f.y);
+}
 
 uint simPointCell(uvec4 cells, uint guide, uint k) { return cells.y + guide * POINTS + k; }
 uint simSpeedCell(uvec4 counts, uvec4 cells, uint guide, uint k) { return cells.y + (counts.z + guide) * POINTS + k; }

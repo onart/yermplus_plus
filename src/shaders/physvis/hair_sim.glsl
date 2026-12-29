@@ -11,7 +11,11 @@
 // 움직임 제한(HairLimit): 미는 것은 머리와 함께 점을 밖으로 밉니다. 가두는 것(모자)은 뿌리에서 이어서 그 안에 있는 마디만 가두고 정지 자세의 방향에 붙잡아
 // 모자와 함께 움직이게 합니다(자리의 w = 1, 챙 밑으로 나온 뒤 세 마디에 걸쳐 0 으로). 당겨 묶은 구간은
 // 챙 밑에서 나 올라가도 모자 안입니다(묶고 나서 쓴 것). 한번 챙 밑으로 나온 뒤의 마디에게 모자는 밖에서 부딪치는 것이라, 날려 올라가도 안으로 빨려 들지 않습니다.
+// 모자 안은 머리 좌표에서 늘 같으므로 모자를 쓰거나 바꾼 프레임에만 계산하고(뿌리에서 이어 몇 마디인지를 뿌리 속도의 w 에 적음), 그 뒤로는
+// (LIMIT_SETTLED) 그 다음 마디부터 움직입니다. 묶음이 모자 안이면 뿌리 ~ 묶음은 챙 밑에 드러난 마디까지 통째로 굳습니다(팽팽하게 당겨진 것).
 // 머리카락끼리의 충돌은 없습니다(겹침의 앞뒤는 그릴 때 뿌리 고도로 정함).
+// 셰이더는 셋: HAIR_LIMITS 0 = 제한 없음, 1 = 모자뿐, 2 = 미는 제한도. 폰(Adreno)은 마디마다의 되풀이 안에 제한을 도는 고리가 있기만 해도 시뮬이
+// 두 배로 느려집니다(붙잡기와 모자만으로는 거의 그대로).
 #include "hair_data.glsl"
 
 layout(local_size_x = 128) in;
@@ -36,11 +40,21 @@ float limitTime;                      // 이 단계의 끝이 프레임의 어�
 // 묶음마다 이어진 마디 자리의 합(고정 소수 — 더하는 차례와 상관없이 같은 값)과 수.
 const float FIXED = 1048576.0;
 shared int tieSum[MAX_TIES * 4u];
+#if HAIR_LIMITS == 2
+shared vec4 limits[MAX_LIMITS * 4u];   // 이 단계의 제한(되풀이 안에서 버퍼를 읽고 섞지 않게)
+#endif
 
 vec3 tieCenter(uint tie) {
     int members = tieSum[tie * 4u + 3u];
     if (members == 0) { return uintBitsToFloat(source[tieCell(counts, cells, tie)].xyz); }
     return vec3(tieSum[tie * 4u], tieSum[tie * 4u + 1u], tieSum[tie * 4u + 2u]) / (FIXED * float(members));
+}
+
+// p 쪽으로 머리 겉면이 타원체의 몇 배 거리인가.
+float headRatio(vec3 p) {
+    vec2 f;
+    uint cell = headAt(p / radii.xyz, f);
+    return headMix(source[headCell(counts, cells) + cell], f);
 }
 
 HairLimit limitAt(uint i) {
@@ -51,10 +65,10 @@ HairLimit limitAt(uint i) {
 // 첫 제한(모자)과의 사이: 안에 든 마디, 갓 챙 밑으로 나온 마디(바로 앞이 안), 밖의 마디.
 const uint INSIDE = 0u, LEAVING = 1u, OUTSIDE = 2u;
 vec3 limited(vec3 p, uint place) {
-    for (uint i = 0u; i < (limitBits & LIMIT_COUNT); ++i) {
-        if (i > 0u) { p = pushOut(limitAt(i), p); }
-        else { p = place == OUTSIDE ? pushOut(hat, p) : place == INSIDE ? pullIn(hat, p) : leaveBelow(hat, p); }
-    }
+    p = place == OUTSIDE ? pushOut(hat, p) : place == INSIDE ? pullIn(hat, p) : leaveBelow(hat, p);
+#if HAIR_LIMITS == 2
+    for (uint i = 1u; i < (limitBits & LIMIT_COUNT); ++i) { p = pushOut(HairLimit(limits[i * 4u], limits[i * 4u + 1u], limits[i * 4u + 2u], limits[i * 4u + 3u]), p); }
+#endif
     return p;
 }
 
@@ -65,6 +79,9 @@ vec3 turn(vec3 a, vec3 b, vec3 x) {
     vec3 v = cross(a, b);
     return x * c + cross(v, x) + v * (dot(v, x) / (1.0 + c));
 }
+
+// 뿌리에서 이어서 모자에 붙잡힌 마디의 수.
+uint stillOf(uint speed) { return (limitBits & LIMIT_KEEPS) != 0u ? uint(state[speed].w) : 0u; }
 
 // 묶인 마디를 묶음 안의 제 자리로 모음. 거꾸로(묶음 → 뿌리) 끌고 바로(뿌리 → 묶음) 맞추기를 번갈아 하고, 옮겨진 만큼 속도에 더함.
 void gather(uint rest, uint at, uint speed, uint link, float dt) {
@@ -80,23 +97,25 @@ void gather(uint rest, uint at, uint speed, uint link, float dt) {
         shell[k] = r.w;
         before = r.xyz;
     }
+    // 모자에 붙잡혀 굳은 마디는 그대로 두고 그 뒤만.
+    uint still = stillOf(speed), base = (limitBits & LIMIT_SETTLED) != 0u ? min(still, tied - 1u) : 0u;
     vec3 goal = tieCenter(tie) + before - uintBitsToFloat(source[tieCell(counts, cells, tie)].xyz);
     for (int n = 0; n < 6; ++n) {
         p[tied] = goal;
-        for (uint k = tied - 1u; k > 0u; --k) {
+        for (uint k = tied - 1u; k > base; --k) {
             vec3 d = p[k] - p[k + 1u];
             p[k] = p[k + 1u] + d * (len[k + 1u] / max(length(d), 1e-6));
-            float e = length(p[k] / (radii.xyz * shell[k]));
+            float e = length(p[k] / (radii.xyz * shell[k])) / headRatio(p[k]);
             if (e < 1.0) { p[k] /= max(e, 1e-3); }
             if (limitBits != 0u) { p[k] = limited(p[k], (limitBits & LIMIT_KEEPS) != 0u ? INSIDE : OUTSIDE); }
         }
-        for (uint k = 1u; k <= tied; ++k) {
+        for (uint k = base + 1u; k <= tied; ++k) {
             vec3 d = p[k] - p[k - 1u];
             p[k] = p[k - 1u] + d * (len[k] / max(length(d), 1e-6));
         }
     }
-    for (uint k = 1u; k <= tied; ++k) {
-        state[speed + k].xyz += (p[k] - state[at + k].xyz) / dt;
+    for (uint k = base + 1u; k <= tied; ++k) {
+        if (k > still) { state[speed + k].xyz += (p[k] - state[at + k].xyz) / dt; }
         state[at + k].xyz = p[k];
     }
 }
@@ -127,18 +146,20 @@ void moveGuide(uint guide, bool tail) {
     uint rest = guideCell(counts, cells, guide, 0u), at = simPointCell(cells, guide, 0u), speed = simSpeedCell(counts, cells, guide, 0u);
     float dt = now.gravity.w;
     uint link = source[rest].w, tied = link & 0xFFu, first = 1u, last = SEGMENTS;
-    vec3 parent = uintBitsToFloat(source[rest].xyz), restParent = parent;
+    bool settled = (limitBits & LIMIT_SETTLED) != 0u;
+    uint still = tail || settled ? stillOf(speed) : 0u;
     if (!tail) {
-        state[speed] = vec4(0.0);
+        state[speed] = vec4(0.0, 0.0, 0.0, float(still));
         if (tied > 0u) { last = tied; }
     }
     else {
         if (tied == 0u) { return; }
-        gather(rest, at, speed, link, dt);
+        if (!settled || still < tied) { gather(rest, at, speed, link, dt); }
         first = tied + 1u;
-        parent = state[at + tied].xyz;
-        restParent = uintBitsToFloat(source[rest + tied].xyz);
     }
+    if (settled && still >= first) { first = still + 1u; }
+    vec3 parent = state[at + first - 1u].xyz, restParent = uintBitsToFloat(source[rest + first - 1u].xyz);
+    if (first == 1u) { parent = restParent; }
     vec3 restDirection = vec3(0.0), direction = vec3(0.0);
     if (first > 1u) {
         restDirection = normalize(restParent - uintBitsToFloat(source[rest + first - 2u].xyz));
@@ -147,8 +168,11 @@ void moveGuide(uint guide, bool tail) {
     // 앞 마디까지 모자 안에서 이어져 왔는가.
     bool keeps = (limitBits & LIMIT_KEEPS) != 0u, held = keeps;
     float swell = 1.0e3;   // 눌렸던 머리가 부푼 층으로 돌아가는 상한 — 챙에서 멀어지며 서서히
+    bool bound = false;    // 묶음이 모자 안 — 뿌리 ~ 묶음이 통째로 붙잡힘
     if (keeps) {
         held = limitSpace(hat, parent).y > hat.center.w;
+        if (settled && still > 0u && still + 1u == first && (!tail || still > tied)) { swell = 1.01; }
+        bound = tied > 0u && limitSpace(hat, uintBitsToFloat(source[rest + tied].xyz)).y > hat.center.w;
     }
     float inHat = held ? 1.0 : 0.0;
     float windLength = length(now.wind.xyz), time = now.time.x;
@@ -188,23 +212,29 @@ void moveGuide(uint guide, bool tail) {
 
         // 모자 안의 마디: 정지 자세의 방향 그대로. 그 자리가 챙 밑이면 여기서부터 자유.
         uint place = held ? LEAVING : OUTSIDE;
-        held = (held || (keeps && k <= tied)) && limitSpace(hat, parent + restStep).y > hat.center.w;
-        if (held) { place = INSIDE; p = parent + restStep; }
+        bool before = held;
+        held = (bound && k <= tied) || (held && limitSpace(hat, parent + restStep).y > hat.center.w);
+        if (held) {
+            place = INSIDE;
+            p = parent + restStep;
+            if (still + 1u == k) { still = k; }
+        }
         swell = held ? 1.01 : swell + 0.012;
-        float layer = min(r.w, swell);
+        // 겉면의 표는 마디마다 한 번만 읽음(되풀이 안에서 방향은 거의 그대로).
+        vec3 wall = radii.xyz * (min(r.w, swell) * headRatio(p));
 
         // 밀기와 길이 맞추기를 번갈아. 길이로 끝나므로 길이는 정확하고, 파고든 만큼은 되풀이로 줄어듦.
         vec3 free = p;
         bool touches = false;   // 제한에 닿음
         for (int n = 0; n < 4; ++n) {
-            float e = length(p / (radii.xyz * layer));
+            float e = length(p / wall);
             bool pushed = e < 1.0;
             if (pushed) { p /= max(e, 1e-3); }
             if (limitBits != 0u) {
-                vec3 before = p;
+                vec3 was = p;
                 p = limited(p, place);
-                touches = touches || p != before;
-                pushed = pushed || p != before;
+                touches = touches || p != was;
+                pushed = pushed || p != was;
             }
             if (!pushed && n > 0) { break; }   // 밖에 있고 길이는 이미 맞음
             vec3 d = p - parent;
@@ -214,14 +244,17 @@ void moveGuide(uint guide, bool tail) {
         inHat = held ? 1.0 : max(inHat - 0.34, 0.0);
         state[at + k] = vec4(p, inHat);
         // 제한에 닿은 마디는 쓸려 느려지고, 밀린 만큼을 앞 마디로 되돌리지 않음 — 되돌리면 어깨에 얹힌 머리가 윗마디를 차올려 뭉침.
-        state[speed + k] = vec4((p - from) / dt * (touches ? 0.5 : 1.0), 0.0);
+        state[speed + k] = vec4(held ? vec3(0.0) : (p - from) / dt * (touches ? 0.5 : 1.0), 0.0);
         // 묶인 마디는 묶음 전체와 함께 버티므로 꼬리에 덜 끌림.
-        if (k > 1u && !held && !touches) { state[speed + k - 1u].xyz -= hold.w * (k == tied + 1u ? 0.3 : 1.0) * (p - free) / dt; }
+        if (k > 1u && !before && !held && !touches) { state[speed + k - 1u].xyz -= hold.w * (k == tied + 1u ? 0.3 : 1.0) * (p - free) / dt; }
         direction = (p - parent) / len;
         restDirection = restStep / len;
         parent = p;
         restParent = r.xyz;
     }
+#if HAIR_LIMITS
+    if (!settled) { state[speed].w = float(still); }
+#endif
 }
 
 void main() {
@@ -242,6 +275,15 @@ void main() {
         if (runs) { now = heads[head].steps[i]; limitTime = float(i + 1u) / float(run.x); }
 #if HAIR_LIMITS
         if (runs) { hat = limitAt(0u); }
+#endif
+#if HAIR_LIMITS == 2
+        if (runs && own < MAX_LIMITS) {
+            HairLimit l = limitAt(own);
+            limits[own * 4u] = l.row0;
+            limits[own * 4u + 1u] = l.row1;
+            limits[own * 4u + 2u] = l.row2;
+            limits[own * 4u + 3u] = l.center;
+        }
 #endif
         if (runs && own < MAX_TIES * 4u) { tieSum[own] = 0; }
         barrier();

@@ -6,6 +6,7 @@ const uint MAX_LIMITS = 6u;           // HairBatch::MAX_LIMITS
 // 제한의 수와 꼴(머리마다 uint 하나): 아래 8 비트 = 수, 그 위 비트가 서 있으면 첫 제한이 가두는 것(모자).
 const uint LIMIT_COUNT = 0xFFu;
 const uint LIMIT_KEEPS = 0x100u;
+const uint LIMIT_SETTLED = 0x200u;    // (시뮬만) 모자가 지난 단계와 같은 자리 — 안에 든 마디는 이미 계산돼 있음
 
 struct HairLimit {
     vec4 row0, row1, row2;   // 머리 좌표 → 단위 구(행)

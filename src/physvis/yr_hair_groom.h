@@ -12,6 +12,9 @@
 // 마디가 새로 붙지 않습니다. 자리는 머리 타원체와 상관없는 머리 좌표의 점이며, 정지 자세를 기를 때만 쓰입니다 — 시뮬에서는 이어진 마디들이
 // 움직인 결과가 묶음의 자리입니다(hair_sim.comp).
 //
+// 머리의 꼴: 타원체(headRadii)이거나, setHeadMesh 로 준 모델의 겉면입니다. 겉면은 방향마다 타원체의 몇 배 거리인가(HEAD_CELLS 칸의 표)로 들고
+// 있고, 뿌리의 자리·정지 자세·시뮬의 충돌·두피 칠이 모두 그것을 따릅니다. 스타일의 값(두피 끝, 묶음 자리, 길이)은 타원체 기준 그대로입니다.
+//
 // 좌표: 머리 중심이 원점, y 위, +z 얼굴 앞. 방향(단위 구)에 headRadii 를 곱하면 머리 타원체 위 점입니다. 길이 단위는 머리 반지름쯤이 1.
 // 층: 가닥은 뿌리에서 멀리 온 만큼 머리에서 뜹니다(volume). 위에서 온 가닥이 늘 아래에서 난 가닥 위에 놓이므로 다발의 뿌리가 비늘처럼
 // 드러나지 않습니다.
@@ -118,6 +121,21 @@ namespace yr {
 
         /// 머리 타원체 반지름.
         vec3 headRadii = vec3(0.88f, 1.05f, 1.0f);
+        /// 머리의 겉면을 모델에서 잽니다(머리 좌표, headRadii 를 먼저). 한가운데(원점)에서 뻗어 처음 만나는 면이고, 목처럼 타원체의 MAX_RATIO 배
+        /// 안에 면이 없는 쪽은 타원체 그대로입니다. 인덱스가 3 의 배수가 아니거나 정점을 벗어나면 알리고 false, 앞의 것 그대로. grow 를 다시 불러야 합니다.
+        bool setHeadMesh(const vec3* points, uint32_t pointCount, const uint32_t* indices, uint32_t indexCount);
+        /// 타원체로 되돌립니다.
+        void clearHeadMesh() { headNodes.clear(); }
+        static constexpr float MAX_RATIO = 1.25f;
+        /// 겉면 표의 한 변(팔면체로 편 정사각형, 칸마다 네 귀를 이어 섞음 — hair_data.glsl 의 headAt 과 같은 식).
+        static constexpr uint32_t HEAD_CELLS = 32;
+        /// 표의 귀 (x, y) 의 값, 0 ~ HEAD_CELLS.
+        float headNode(uint32_t x, uint32_t y) const { return headNodes.empty() ? 1.0f : headNodes[y * (HEAD_CELLS + 1) + x]; }
+        /// 방향 d(길이는 상관없음)로 겉면이 타원체의 몇 배 거리인가.
+        float headRatio(const vec3& d) const;
+        /// 점 p 가 머리 한가운데에서 겉면까지의 몇 배 거리인가(1 보다 작으면 머릿속).
+        float headDepth(const vec3& p) const;
+
         /// 두피의 아래 끝: 수평 방위의 z 성분(-1 뒤 ~ 1 앞)을 고르게 나눈 여덟 자리에서, 방향의 y 가 이 값보다 크면 두피. 사이는 직선으로 섞음.
         float hairline[HAIRLINE_KNOTS] = { -0.42f, -0.31f, -0.21f, -0.10f, -0.02f, 0.16f, 0.52f, 0.62f };
 
@@ -147,6 +165,7 @@ namespace yr {
         const Array<HairRoot>& clumps() const noexcept { return clumpList; }
 
     private:
+        Array<float> headNodes;   // (HEAD_CELLS + 1)², 비면 타원체
         Array<HairGuide> guideList;
         Array<HairRoot> strandList;
         Array<HairRoot> clumpList;

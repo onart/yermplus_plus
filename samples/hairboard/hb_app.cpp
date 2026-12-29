@@ -1,4 +1,5 @@
 #include "hb_app.h"
+#include "hb_model.h"
 #include "hairboard_yrpack.h"
 
 #include "../../src/core/yr_app.h"
@@ -85,7 +86,9 @@ namespace yr::hb {
             uint32_t motion = 0;
             uint32_t style = 0;
             uint32_t bangs = uint32_t(BangsStyle::CURTAIN);
-            uint32_t limits = 0;
+            uint32_t limits = LIMITS_COUNT;   // LIMITS_COUNT = 안 고름(사람 모델이 있으면 몸, 없으면 없음)
+            bool model = true;     // --head model|plain: 사람 모델 · 타원체
+            float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한을 이때부터·이때까지만(쓰고 벗기 확인)
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
@@ -114,7 +117,7 @@ namespace yr::hb {
             float bangsLength = HairBangs().length, bangsClumps = HairBangs().clumpDetail, part = 0.0f;
             float strandDensity = float(HairScatterOptions().strandDensity);
             float clumpDensity = float(HairScatterOptions().clumpDensity);
-            float hatSize = 1.12f, hatUp = 0.03f, hatBrim = 0.15f, hatTilt = 12.0f;
+            float hatSize = 1.12f, hatUp = 0.03f, hatBrim = 0.15f, hatTilt = 12.0f, showBody = 0.0f;
             float seed = float(HairScatterOptions().seed);
         };
         Settings gSettings;
@@ -232,6 +235,8 @@ namespace yr::hb {
             { "hatBrim", "제한/모자챙 높이", -0.9f, 0.9f, 0.0f, &gSettings.hatBrim, Redo::NONE },
             { "hatTilt", "제한/모자 뒤로 젖힘(도)", -40.0f, 60.0f, 0.0f, &gSettings.hatTilt, Redo::NONE },
 
+            { "showBody", "제한/몸 도형도(0·1)", 0.0f, 1.0f, 1.0f, &gSettings.showBody, Redo::NONE },
+
             { "clumpTone", "색/다발 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.clumpTone, Redo::NONE },
             { "strandTone", "색/가닥 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.strandTone, Redo::NONE },
             { "gloss", "색/반사", 0.0f, 1.0f, 0.0f, &gSettings.view.gloss, Redo::NONE },
@@ -276,7 +281,7 @@ namespace yr::hb {
                 BoardApp* app = nullptr;
                 void record(RenderPass& pass) override {
                     if (gArgs.panel) { app->recordAll(pass); }
-                    else { app->hair->draw(pass, gArgs.together ? 1 : 0); }
+                    else { app->drawModel(pass); app->hair->draw(pass, gArgs.together ? 1 : 0); }
                 }
             };
 
@@ -303,6 +308,10 @@ namespace yr::hb {
             ui::Element* panel = nullptr;
             bool panelVisible = true;
 
+            HeadModel model;
+            bool modelReady = false;                  // 사람 모델을 읽었고 쓰기로 함
+            vec3 headPosition;                        // 이번 프레임의 머리
+            quat headRotation;
             HairGroom groom;
             HairScatterOptions scatter;               // groom 을 뿌린 값
             UniquePtr<HairBatch> hair;
@@ -373,6 +382,7 @@ namespace yr::hb {
                 assets->addLoader<ui::Atlas>();
                 assets->addLoader<ui::StyleSheet>();
                 assets->addLoader<ui::Document>();
+                assets->addLoader<Blob>();
                 {
                     AssetReceipt<ui::Document> slot;
                     assets->order<ui::Document>("hb/ui/main", &slot);
@@ -402,6 +412,15 @@ namespace yr::hb {
                     if (!gArgs.shot.empty()) { fail("shot without hair"); return false; }
                     return true;
                 }
+                if (gArgs.model) {
+                    AssetReceipt<Blob> slot;
+                    assets->order<Blob>("hb/model", &slot);
+                    assets->wait(slot.order());
+                    modelReady = slot.status() == AssetReceipt<Blob>::Status::RECEIVED && model.load(slot.ref()->bytes) && model.fit(&groom);
+                    if (!modelReady) { fail("model"); return false; }
+                    gSettings.view.scalpOnly = gArgs.crowd == 0;
+                }
+                if (gArgs.limits == LIMITS_COUNT) { gArgs.limits = uint32_t(modelReady && gArgs.crowd == 0 ? Limits::BODY : Limits::NONE); }
                 hair = makeUnique<HairBatch>();
                 if (!hair->create()) { fail("hair renderer"); return false; }
                 present->setPredecessor(0, hair.get());
@@ -464,7 +483,10 @@ namespace yr::hb {
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
                 limits = DebugParam::get<Limits, UiDropdown>(P_LIMITS, Limits(gArgs.limits), 70);
-                gSettings.view.drawLimits = DebugParam::get<bool, UiCheck>(P_DRAW_LIMITS, true, 71);
+                // 몸은 사람 모델이 있으면 그 모델이 보임. showBody 가 1 이면 맞춰 보려고 도형도.
+                const bool shapes = DebugParam::get<bool, UiCheck>(P_DRAW_LIMITS, true, 71);
+                const bool bodyShown = modelReady && gSettings.view.scalpOnly && gSettings.showBody < 0.5f;
+                gSettings.view.drawLimits = !shapes ? 0u : !bodyShown ? ~0u : limits == Limits::BODY ? 0u : 1u;
                 headMotion = DebugParam::get<HeadMotion, UiDropdown>(P_MOTION, HeadMotion(gArgs.motion), 7);
                 int order = 10;
                 for (const Knob& k : KNOBS) {
@@ -676,10 +698,13 @@ namespace yr::hb {
                 }
                 const quat rotation = quat::rotationByUnit(vec3(0, 1, 0), headYaw) * quat::rotationByUnit(vec3(1, 0, 0), headPitch) *
                                       quat::rotationByUnit(vec3(0, 0, 1), headRoll);
+                headPosition = position;
+                headRotation = rotation;
                 HairMotion m = gSettings.motion;
                 m.step = 1.0f / gSettings.simRate;
                 m.gravity = vec3(0.0f, -gSettings.gravity, 0.0f);
                 m.wind = vec3(std::sin(gSettings.windYaw * DEG), 0.0f, std::cos(gSettings.windYaw * DEG)) * gSettings.windSpeed;
+                if (moved < gArgs.limitsOn || moved >= gArgs.limitsOff) { limits = Limits::NONE; }
                 HairLimit list[HairBatch::MAX_LIMITS];
                 uint32_t listCount = 0;
                 if (limits == Limits::HAT || limits == Limits::HAT_BODY) {
@@ -693,12 +718,18 @@ namespace yr::hb {
                 }
                 if (limits == Limits::BODY || limits == Limits::HAT_BODY) {
                     // 몸은 머리를 따라 옮겨지되 돌지 않음.
-                    HairLimit& neck = list[listCount++];
-                    neck.position = position + vec3(0.0f, -1.25f, -0.15f);
-                    neck.radii = vec3(0.42f, 0.70f, 0.42f);
-                    HairLimit& shoulders = list[listCount++];
-                    shoulders.position = position + vec3(0.0f, -2.25f, -0.15f);
-                    shoulders.radii = vec3(1.75f, 0.62f, 0.68f);
+                    if (modelReady) {
+                        model.body(position, list + listCount);
+                        listCount += HeadModel::BODY_LIMITS;
+                    }
+                    else {
+                        HairLimit& neck = list[listCount++];
+                        neck.position = position + vec3(0.0f, -1.25f, -0.15f);
+                        neck.radii = vec3(0.42f, 0.70f, 0.42f);
+                        HairLimit& shoulders = list[listCount++];
+                        shoulders.position = position + vec3(0.0f, -2.25f, -0.15f);
+                        shoulders.radii = vec3(1.75f, 0.62f, 0.68f);
+                    }
                 }
                 if (limits == Limits::HAND) {
                     HairLimit& hand = list[listCount++];
@@ -876,7 +907,13 @@ namespace yr::hb {
                 }
             }
 
+            /// 머리 여럿(--crowd)일 때는 모델 없이 헤어의 바탕(같은 겉면)만.
+            void drawModel(RenderPass& pass) {
+                if (modelReady && gSettings.view.scalpOnly) { model.draw(pass, gSettings.view, headPosition, headRotation); }
+            }
+
             void recordAll(RenderPass& pass) {
+                drawModel(pass);
                 if (hair) { hair->draw(pass); }
                 renderer.record(pass, list);
             }
@@ -939,7 +976,11 @@ namespace yr::hb {
             else if (s == "--limits") {
                 a.limits = 0;
                 while (a.limits < LIMITS_COUNT && std::strcmp(v, LIMITS_NAMES[a.limits]) != 0) { ++a.limits; }
-                if (a.limits == LIMITS_COUNT) { a.limits = 0; a.error = String("bad --limits ") + v; }
+                if (a.limits == LIMITS_COUNT) { a.limits = LIMITS_COUNT; a.error = String("bad --limits ") + v; }
+            }
+            else if (s == "--head") {
+                a.model = std::strcmp(v, "model") == 0;
+                if (!a.model && std::strcmp(v, "plain") != 0) { a.error = String("bad --head ") + v; }
             }
             else if (s == "--style") {
                 a.style = 0;
@@ -954,6 +995,10 @@ namespace yr::hb {
             else if (s == "--at") {
                 a.at = std::strtof(v, &end);
                 if (*end || !(a.at >= 0.0f && a.at <= 60.0f)) { a.at = 0.0f; a.error = String("bad --at ") + v; }
+            }
+            else if (s == "--limits-on" || s == "--limits-off") {
+                (s == "--limits-on" ? a.limitsOn : a.limitsOff) = std::strtof(v, &end);
+                if (*end) { a.error = "bad " + s + " " + v; }
             }
             else if (s == "--move") {
                 a.move = std::strtof(v, &end);

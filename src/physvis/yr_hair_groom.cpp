@@ -72,6 +72,64 @@ namespace yr {
         };
     }
 
+    bool HairGroom::setHeadMesh(const vec3* points, uint32_t pointCount, const uint32_t* indices, uint32_t indexCount) {
+        bool good = points && indices && indexCount > 0 && indexCount % 3 == 0;
+        for (uint32_t i = 0; good && i < indexCount; ++i) { good = indices[i] < pointCount; }
+        if (!good) { YR_DEBUG_ALERT("HairGroom::setHeadMesh: 메시", pointCount, indexCount); return false; }
+        constexpr uint32_t N = HEAD_CELLS + 1;
+        Array<float> nodes;
+        nodes.resize(N * N);
+        for (uint32_t i = 0; i < N * N; ++i) {
+            // 팔면체로 편 자리 → 방향.
+            const float u = float(i % N) * 2.0f / float(HEAD_CELLS) - 1.0f, v = float(i / N) * 2.0f / float(HEAD_CELLS) - 1.0f;
+            vec3 d(u, 1.0f - std::fabs(u) - std::fabs(v), v);
+            if (d.y < 0.0f) { d.x = (1.0f - std::fabs(v)) * (u < 0.0f ? -1.0f : 1.0f); d.z = (1.0f - std::fabs(u)) * (v < 0.0f ? -1.0f : 1.0f); }
+            d = d.normal();
+            const vec3 ray(d.x * headRadii.x, d.y * headRadii.y, d.z * headRadii.z);
+            float nearest = MAX_RATIO;
+            bool hit = false;
+            for (uint32_t t = 0; t < indexCount; t += 3) {
+                const vec3 a = points[indices[t]], e1 = points[indices[t + 1]] - a, e2 = points[indices[t + 2]] - a, h = ray.cross(e2);
+                const float area = e1.dot(h);
+                if (std::fabs(area) < 1e-12f) { continue; }
+                const vec3 s = a * -1.0f, q = s.cross(e1);
+                const float b = s.dot(h) / area, c = ray.dot(q) / area, at = e2.dot(q) / area;
+                // 이웃한 삼각형 사이의 금으로 새지 않게 조금 넉넉히.
+                if (b < -1e-5f || c < -1e-5f || b + c > 1.00001f || at < 0.1f || at >= nearest) { continue; }
+                nearest = at;
+                hit = true;
+            }
+            nodes[i] = hit ? nearest : 1.0f;
+        }
+        headNodes = static_cast<Array<float>&&>(nodes);
+        return true;
+    }
+
+    float HairGroom::headRatio(const vec3& d) const {
+        if (headNodes.empty()) { return 1.0f; }
+        const float sum = std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z);
+        if (!(sum > 1e-6f)) { return 1.0f; }
+        float u = d.x / sum, v = d.z / sum;
+        if (d.y < 0.0f) {
+            const float x = u;
+            u = (1.0f - std::fabs(v)) * (x < 0.0f ? -1.0f : 1.0f);
+            v = (1.0f - std::fabs(x)) * (v < 0.0f ? -1.0f : 1.0f);
+        }
+        u = (u * 0.5f + 0.5f) * float(HEAD_CELLS);
+        v = (v * 0.5f + 0.5f) * float(HEAD_CELLS);
+        uint32_t x = uint32_t(u), y = uint32_t(v);
+        if (x > HEAD_CELLS - 1) { x = HEAD_CELLS - 1; }
+        if (y > HEAD_CELLS - 1) { y = HEAD_CELLS - 1; }
+        u -= float(x);
+        v -= float(y);
+        return (headNode(x, y) * (1.0f - u) + headNode(x + 1, y) * u) * (1.0f - v) + (headNode(x, y + 1) * (1.0f - u) + headNode(x + 1, y + 1) * u) * v;
+    }
+
+    float HairGroom::headDepth(const vec3& p) const {
+        const vec3 q(p.x / headRadii.x, p.y / headRadii.y, p.z / headRadii.z);
+        return q.length() / headRatio(q);
+    }
+
     float HairGroom::scalpHeight(const vec3& d) const {
         const float r = std::sqrt(d.x * d.x + d.z * d.z);
         const float t = ((r > 1e-6f ? d.z / r : 0.0f) * 0.5f + 0.5f) * float(HAIRLINE_KNOTS - 1);
@@ -145,7 +203,7 @@ namespace yr {
             // 두피 면에 눕힘. 옆·아래 뿌리에서 빗는 방향은 두피 바깥을 향하므로, 그대로 두면 거기서 난 가닥이 위에서 온 가닥을 뚫고 나옵니다.
             comb = comb - n * comb.dot(n) + vec3(0.0f, -1e-3f, 0.0f);
             vec3 v = (n * o.lift + comb.normal()).normal();
-            vec3 p(d.x * R.x, d.y * R.y, d.z * R.z);
+            vec3 p = vec3(d.x * R.x, d.y * R.y, d.z * R.z) * headRatio(d);
             float h = g.length / float(HairGuide::SEGMENTS);
             g.points[0] = p;
             g.shell[0] = 1.0f;
@@ -169,7 +227,7 @@ namespace yr {
                         came += (g.points[k] - g.points[k - 1]).length();
                         // 묶음 가까이에서는 층이 서로 만남.
                         g.shell[k] = 1.01f + o.volume * (1.0f - std::exp(-1.6f * came)) * (1.0f - float(k) / float(TIE_NODE));
-                        const float e = vec3(q.x / R.x, q.y / R.y, q.z / R.z).length();
+                        const float e = headDepth(q);
                         if (e < g.shell[k]) { q = q * (g.shell[k] / (e > 1e-3f ? e : 1e-3f)); }
                         g.points[k] = q;
                     }
@@ -193,7 +251,7 @@ namespace yr {
                     vec3 q = p + v.normal() * h;
                     // 뿌리에서 온 길이만큼 뜬 타원체 밖으로 — 멀리서 온 가닥이 위에 놓임.
                     shell = 1.01f + o.volume * (tied ? 0.0f : 1.0f - std::exp(-1.6f * h * float((k - 1) * FINE + f)));
-                    const float e = vec3(q.x / R.x, q.y / R.y, q.z / R.z).length();
+                    const float e = headDepth(q);
                     if (e < shell) { q = q * (shell / e); }
                     v = (q - p).normal();
                     p = p + v * h;
@@ -232,7 +290,8 @@ namespace yr {
             const uint32_t region = regionOf(d);
             if (scalpHeight(d) <= 0.0f || (region == BANGS) != forBangs) { continue; }
             HairRoot r;
-            r.x = d.x * R.x; r.y = d.y * R.y; r.z = d.z * R.z;
+            const float ratio = headRatio(d);
+            r.x = d.x * R.x * ratio; r.y = d.y * R.y * ratio; r.z = d.z * R.z * ratio;
             r.random = random;
             picker.pick(d, region, &r);
             clumps.pushBack(r);
@@ -262,7 +321,8 @@ namespace yr {
                 if (g > best) { best = g; own = c; }
             }
             HairRoot r;
-            r.x = d.x * R.x; r.y = d.y * R.y; r.z = d.z * R.z;
+            const float ratio = headRatio(d);
+            r.x = d.x * R.x * ratio; r.y = d.y * R.y * ratio; r.z = d.z * R.z * ratio;
             r.random = random;
             r.first = own;
             picker.pick(d, region, &r);

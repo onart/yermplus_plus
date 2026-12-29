@@ -26,7 +26,13 @@ set(_hb_font_cfg ${CMAKE_BINARY_DIR}/hairboard_fontcfg)
 configure_file(${_hb_dir}/fonts/ui.fontbake.in ${_hb_font_cfg}/hb_ui.fontbake @ONLY)
 yr_add_fonts(hairboard_fonts ROOT ${_hb_font_cfg} SOURCES hb_ui.fontbake)
 
-# 팩 하나(EMBED): 글꼴·UI 문서·UI 스타일.
+# 사람 모델(hb_model.h)의 셰이더.
+yr_add_shaders(hairboard_shaders
+    ROOT    ${_hb_dir}/shaders
+    SOURCES hb_model.vert hb_model.frag
+)
+
+# 팩 하나(EMBED): 글꼴·UI 문서·UI 스타일·사람 모델.
 yr_add_pack(hairboard OUTPUT hairboard.yrpack EMBED
     ROOT ${_hb_dir}
     DEPENDS hairboard_fonts
@@ -34,6 +40,7 @@ yr_add_pack(hairboard OUTPUT hairboard.yrpack EMBED
         "hb none FONT hb/font ${hairboard_fonts_INCLUDE_DIR}/hb_ui.yrfont"
         "hb none UI_DOCUMENT hb/ui/main ui/main.xml"
         "hb none UI_STYLE hb/style ui/style.xml"
+        "hb none BLOB hb/model models/bald_base.glb"
 )
 
 foreach(b ${YR_BACKENDS})
@@ -59,6 +66,7 @@ foreach(b ${YR_BACKENDS})
     yr_target_shaders(${app} yr_scene_shaders ${b})
     yr_target_shaders(${app} yr_sprite_shaders ${b})
     yr_target_shaders(${app} yr_ui_shaders ${b})
+    yr_target_shaders(${app} hairboard_shaders ${b})
     yr_target_pack(${app} hairboard)
     if(YR_PLATFORM STREQUAL "web")
         yr_web_app(${app})

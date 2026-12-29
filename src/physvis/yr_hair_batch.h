@@ -171,11 +171,13 @@ namespace yr {
         float strandPixels = 2.0f;
         HairViewMode mode = HairViewMode::SHADED;
         bool drawHead = true;
+        /// drawHead 가 두피만 칠함(가닥 사이로 비치는 바탕). 얼굴·목은 앱이 제 모델로 그릴 때 — HairGroom::setHeadMesh 에 준 것과 같은 자리에.
+        bool scalpOnly = false;
         bool drawStrands = true;
         /// 묶음마다 머리끈.
         bool drawBands = true;
-        /// 움직임 제한의 도형(맞춰 보기용).
-        bool drawLimits = false;
+        /// 그릴 움직임 제한의 도형, 목록 차례로 비트 하나씩(맞춰 보기용).
+        uint32_t drawLimits = 0;
     };
 
     class HairBatch final : public ComputeGraph, ComputeRecorder {
@@ -229,7 +231,7 @@ namespace yr {
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들.
         struct Pipelines {
             TargetLayout layout;
-            Pipeline head, strand, band, limit;
+            Pipeline head, scalp, strand, band, limit;
         };
 
     private:
@@ -260,6 +262,7 @@ namespace yr {
             uint32_t limitCount = 0;
             LimitData simLimits[MAX_LIMITS];     // 시뮬이 마지막으로 본 것과 그 수(0 이면 다음 프레임은 지금 자리에서 시작)
             uint32_t simLimitCount = 0;
+            bool hatSettled = false, hatSettles = false;   // 모자 안의 마디가 simLimits[0] 으로 계산돼 있는가, 이번에 돌고 나면
             HairView view;
             vec3 position, simPosition;     // 지금 머리와, 시뮬이 마지막으로 본 머리
             quat rotation, simRotation;
@@ -270,7 +273,7 @@ namespace yr {
         struct Group {
             uint32_t id = 0, first = 0, count = 0;
             uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값
-            bool head = false, strand = false, band = false, limit = false;
+            bool head = false, scalp = false, strand = false, band = false, limit = false;
             float detail = 0.0f;                 // 마디 사이 길이 / 허용 길이, 타깃 높이 1 픽셀마다(가장 큰 머리의 것)
         };
 
@@ -281,10 +284,10 @@ namespace yr {
         /// 제한의 지금 자리를 머리 좌표로.
         static LimitData place(const Head& head, const HairLimit& limit);
 
-        ShaderModule simShader, simLimitShader, centerShader, strandShader, strandLimitShader, clumpShader;
-        // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈).
-        ComputePipeline simPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, clumpPipeline;
-        ShaderModule strandVertex, strandFragment, headVertex, headFragment, bandVertex, bandFragment, limitVertex, limitFragment;
+        ShaderModule simShader, simHatShader, simLimitShader, centerShader, strandShader, strandLimitShader, clumpShader;
+        // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈). Hat 은 그 제한이 모두 모자 하나일 때.
+        ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, clumpPipeline;
+        ShaderModule strandVertex, strandFragment, headVertex, headFragment, scalpFragment, bandVertex, bandFragment, limitVertex, limitFragment;
         Array<Pipelines> pipelines;
 
         Array<Style> styles;

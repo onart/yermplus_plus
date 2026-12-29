@@ -15,7 +15,7 @@ void main() {
     vKeeps = index == 0u && (bits & LIMIT_KEEPS) != 0u ? 1u : 0u;
     vNormal = vec3(0.0);
     vToEye = vec3(0.0);
-    if (view.limitBits.y == 0u || index >= (bits & LIMIT_COUNT)) { gl_Position = nowhere(); return; }
+    if ((view.limitBits.y >> index & 1u) == 0u || index >= (bits & LIMIT_COUNT)) { gl_Position = nowhere(); return; }
     HairLimit l = view.limits[index];
     uint v = uint(gl_VertexIndex), at = clamp(v % 132u, 1u, 130u) - 1u;
     uint x = at / 2u, y = v / 132u + 1u - at % 2u;

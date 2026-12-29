@@ -5,6 +5,14 @@
 shared uint parted;
 #endif
 
+// p 가 머리 겉면(조금 뜬 것 — radii.w)의 몇 배 거리인가.
+float headDepth(vec3 p, vec4 radii) {
+    vec2 f;
+    vec3 q = p / radii.xyz;
+    uint cell = headAt(q, f);
+    return length(q) / (radii.w * headMix(source[headCell(counts, cells) + cell], f));
+}
+
 void main() {
     loadHead();
     vec4 radii = heads[gl_WorkGroupID.y].radii, shape = heads[gl_WorkGroupID.y].shape, vary = heads[gl_WorkGroupID.y].vary;
@@ -38,7 +46,7 @@ void main() {
     apart *= widest / max(length(apart), widest);
     vec3 o = apart * (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
     p = c + o;
-    float e = length(p / (radii.xyz * radii.w));
+    float e = headDepth(p, radii);
 #if HAIR_LIMITS
     // 기준 가닥들이 머리의 양쪽으로 갈라지면 섞은 곡선이 머릿속을 지나고, 그대로 밀면 엉뚱한 쪽(얼굴)으로 나옴. 그런 가닥은 통째로 가장 무거운 기준
     // 가닥 하나를 따라감(마디마다 정하면 갈아타는 자리에서 가닥이 튐).
@@ -49,7 +57,7 @@ void main() {
     if (!used) { return; }
     if (parted != 0u) {
         p = mix(heaviestGuide(r, i), heaviestGuide(r, i + 1u), f);
-        e = length(p / (radii.xyz * radii.w));
+        e = headDepth(p, radii);
     }
 #endif
     if (e < 1.0 && k > 0u) { p /= max(e, 1e-3); }

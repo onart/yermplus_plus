@@ -3,7 +3,7 @@
 #include "hair_limit.glsl"
 struct HairView {
     uvec4 counts, cells;         // hair_data.glsl
-    uvec4 flags;                 // 그리는가: 바탕, 가닥, 머리끈. w = 가닥을 몇 개마다 하나만 그리는가
+    uvec4 flags;                 // 그리는가: 바탕(1 = 통째, 2 = 두피만), 가닥, 머리끈. w = 가닥을 몇 개마다 하나만 그리는가
     vec4 eye;           // 눈, w = 화면 가운데를 옮길 만큼(NDC x)
     vec4 forward;       // 앞, w = tan(세로 반각)
     vec4 right;         // 오른쪽, w = tan(가로 반각)
@@ -16,7 +16,7 @@ struct HairView {
     vec4 shade;         // 반사 세기, 반사 날카로움, 다발 입체감, 보기 꼴(0 = 그림, 1 = 합침 m, 2 = 다발, 3 = 뿌리 고도)
     vec4 bandColor;     // 머리끈 색
     vec4 order;         // x = 뿌리 고도로 앞뒤를 정하는 깊이 보정의 세기(세계 단위), y = 화면 가운데를 옮길 만큼(NDC y, 위가 양수)
-    uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 제한의 도형을 그리는가
+    uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 그릴 제한의 도형(차례로 비트 하나씩)
     HairLimit limits[MAX_LIMITS];
 };
 layout(set = 1, binding = 0, std430) readonly buffer Views { HairView views[]; };
@@ -25,7 +25,7 @@ uint viewIndex;
 
 layout(push_constant) uniform Push {
     vec4 target;        // x = 세로 부호, y = sRGB 로 쓰는 타깃이면 1, z = 화면 높이(픽셀), w = 덮인 만큼을 알파로(MSAA)
-    uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수, 가닥을 몇 마디마다 하나로 그리는가
+    uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수, 가닥을 몇 마디마다 하나로 그리는가, 머리 바탕의 꼴(flags.x 가 이 값인 머리만)
 } pc;
 
 vec4 project(vec3 world) {
@@ -53,6 +53,15 @@ float limitShift(vec3 p, vec3 toEye, float shift) {
         else if (leave > 0.0 && q.y + d.y * leave > cut) { shift = min(shift, leave * 0.7); }
     }
     return shift;
+}
+
+// 방향 d 가 두피 끝보다 얼마나 위인가(HairGroom::scalpHeight).
+float scalpHeight(vec3 d) {
+    float r = length(d.xz);
+    float t = ((r > 1e-6 ? d.z / r : 0.0) * 0.5 + 0.5) * 7.0;
+    int i = min(int(t), 6);
+    float line[8] = float[8](view.hairline0.x, view.hairline0.y, view.hairline0.z, view.hairline0.w, view.hairline1.x, view.hairline1.y, view.hairline1.z, view.hairline1.w);
+    return d.y - mix(line[i], line[i + 1], t - float(i));
 }
 
 // 그리지 않을 인스턴스: 넓이 없는 삼각형.
