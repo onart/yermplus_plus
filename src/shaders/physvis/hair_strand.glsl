@@ -30,8 +30,10 @@ void main() {
     // 다니므로 틈은 다발과 다발 사이에 나야 합니다.
     HairRoot own = loadRoot(clumpCell(cells, clump));
     vec3 restSelf = mix(blendGuides(r, i, true), blendGuides(r, i + 1u, true), f).xyz, restCenter = mix(blendGuides(own, i, true), blendGuides(own, i + 1u, true), f).xyz;
-    // 갈라져 한쪽 기준 가닥을 따라간 다발(center.w)은 제 가닥들의 섞은 자리를 믿을 수 없으므로 정지 자세의 벌어짐으로.
-    vec3 restApart = restSelf - restCenter, apart = mix(p - c, restApart, min(center.w * 4.0, 1.0));
+    // 갈라져 한쪽 기준 가닥을 따라간 다발(center.w)은 제 가닥들의 섞은 자리를 믿을 수 없으므로 그 가닥과 나란히 — 뿌리 사이의 간격 그대로.
+    // 정지 자세의 벌어짐을 쓰면, 정수리처럼 사방으로 퍼지며 난 다발은 한쪽으로 넘어간 뒤에도 그 부챗살이 허공에 남음.
+    vec3 restApart = restSelf - restCenter, beside = (r.root.xyz - own.root.xyz) * looseOf(r.rest.w >> 24u, i);
+    vec3 apart = mix(p - c, beside, min(center.w * 4.0, 1.0));
     float widest = 1.2 * length(restApart) + shape.w;
     apart *= widest / max(length(apart), widest);
     float gathered = (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
