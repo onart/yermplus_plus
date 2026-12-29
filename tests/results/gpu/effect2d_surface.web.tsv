@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/effect2d_surface	platform=web	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=43867d3cd8a5	own=cb0c689ce389	tree=fb34131ac61bd8156c6d35479da6a7f2dde4f6ff
+# commit=f73c4a47508cbf50cb93687005ee70c652d30a5c	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-29T16:14:14	build_s=msvc_vulkan:1,web_webgl:153,web_webgpu:73	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	effect2d_webgl_f10	pass	0,0	965,961	0	same	3e7c0c9aef463c89	vulkan:within	1	0	new	fb34131ac61b	f73c4a47508c	2026-12-29
+webgpu	effect2d_webgpu_f10	pass	0,0	1391,1397	0	same	977df6ab01162258	vulkan:within	1	0	new	fb34131ac61b	f73c4a47508c	2026-12-29
