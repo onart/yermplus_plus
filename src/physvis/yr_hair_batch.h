@@ -76,9 +76,9 @@ namespace yr {
         float clumpPower = 0.7f;
         /// 끝이 벌어지는 정도(0 이면 안 벌어짐).
         float splay = 0.0f;
-        /// 다발끼리·가닥끼리의 길이 차 비율.
-        float clumpLengthVary = 0.22f;
-        float strandLengthVary = 0.05f;
+        /// 다발끼리·가닥끼리의 길이 차 비율(0 이면 끝이 가지런함).
+        float clumpLengthVary = 0.0f;
+        float strandLengthVary = 0.0f;
         /// 가닥 반폭.
         float strandWidth = 0.006f;
 
