@@ -68,12 +68,13 @@ namespace yr {
             uint32_t indexWords = 0;         // 인덱스 영역 단어 수
             uint32_t sourceIndexWord = 0, outputIndexWord = 0;
             uint32_t jointCount = 0;
-            bool indicesCopied = false;
+            bool indicesCopied = false;      // 디바이스를 되살리면 다시 옮김
             bool used = false;
         };
         Array<Job> jobs;
         Array<uint32_t> freeJobs;
         uint32_t live = 0;
+        uint32_t restores = 0;   // 지난 실행 때의 detail::deviceRestoreCount
         ShaderModule shader;
         ComputePipeline pipeline;
         bool pipelineTried = false;

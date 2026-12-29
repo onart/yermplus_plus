@@ -94,6 +94,9 @@ namespace yr {
         bool moveIntoLost(GfxObject* lost, GfxObject* fresh);
         /// moveIntoLost 뒤, 되살리는 중이 아니면 reviveResourceSets 까지. 주인이 텍스처·메시를 다시 채울 때 씁니다(Texture·Mesh·StorageBuffer::recreate, 애셋 로더).
         bool refillLost(GfxObject* lost, GfxObject* fresh);
+        /// refillLost 가 채운 횟수. 메시는 디바이스를 되살린 뒤 몇 tick 늦게 채워질 수 있어(비동기 다시 읽기), 메시의 내용에서 만든 것(모양이 바뀌는
+        /// BLAS)을 다시 만들 때를 이것으로 압니다. tick 스레드 전용.
+        uint32_t lostRefillCount() noexcept;
 #ifndef NDEBUG
         /// 시험용: 디바이스를 잃게(또는 잃은 것처럼) 합니다. 못 하는 백엔드는 false.
         bool simulateDeviceLost();

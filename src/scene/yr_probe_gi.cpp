@@ -1,6 +1,7 @@
 #include "yr_probe_gi.h"
 #include "yr_lit.h"
 #include "yr_scene.h"
+#include "../core/yr_device_lost.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "scene/probe_border_comp_yrsh.h"
@@ -107,14 +108,12 @@ namespace yr {
         }
         Texture made[12];
         const uint32_t n = o.clipmapCells;
-        const Array<uint8_t> zeros(size_t(n) * n * n * 8, 0);   // 0 으로 시작(첫 부피 실행이 모든 칸에 첫 값을 씀 — 머리말 "부피")
         for (uint32_t i = 0; i < o.clipmapLevels * 3; ++i) {
             TextureCreationOptions t;
             t.type = TextureType::TEXTURE_3D;
             t.format = TextureFormat::RGBA16_FLOAT;
             t.width = t.height = t.depth = n;
-            t.storage = true;
-            t.data = zeros.data();
+            t.storage = true;   // 데이터 없이 0 으로 시작(첫 부피 실행이 모든 칸에 첫 값을 씀 — 머리말 "부피"). 디바이스를 되살려도 0
             made[i] = Graphics::createTexture(t);
             if (!made[i]) {
                 if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("ProbeGI::create: 클립맵 텍스처", static_cast<uint32_t>(Graphics::lastResult())); }
@@ -419,12 +418,10 @@ namespace yr {
             }
             StorageBuffer madeWords, madeStaging;
             if (volumeCap) {   // 칸 상태는 0(새로)으로 시작 — 값은 남고 고르기만 새로 시작
-                const Array<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap + VOLUME_ARGS_WORDS, 0u);   // 끝은 간접 인자(spec-34 IBe)
                 StorageBufferCreationOptions wo;
-                wo.size = uint32_t(zeros.size() * 4);
+                wo.size = uint32_t((size_t(YR_VOLUME_STATE) + cells + volumeCap + VOLUME_ARGS_WORDS) * 4);   // 끝은 간접 인자(spec-34 IBe)
                 wo.writable = true;
                 wo.indirect = true;
-                wo.initialData = zeros.data();
                 madeWords = Graphics::createStorageBuffer(wo);
                 StorageBufferCreationOptions to;
                 to.size = volumeCap * 48;
@@ -633,6 +630,29 @@ namespace yr {
         if (!isCreated()) { return; }
         ++frame;
         viewIndex = index;
+        const uint32_t restored = detail::deviceRestoreCount();
+        if (restores != restored) {
+            // 디바이스를 되살림(spec-62): 쌓은 것이 모두 0 이라 처음부터 다시 쌓음. 기록 둘만 처음 내용(무효)이 있어 다시 채움(윗단이 든 핸들은 그대로)
+            restores = restored;
+            if (detail::isLostObject(records.get()) || detail::isLostObject(work.get())) {
+                Array<ProbeRecordData> init(size_t(columns) * rows);
+                for (ProbeRecordData& r : init) {
+                    std::memset(&r, 0, sizeof(r));
+                    r.positionValid[3] = -1.0f;
+                }
+                StorageBufferCreationOptions bo;
+                bo.size = uint32_t(init.size() * sizeof(ProbeRecordData));
+                bo.writable = true;
+                bo.initialData = init.data();
+                for (StorageBuffer* b : { &records, &work }) {
+                    if (detail::isLostObject(b->get()) && !b->recreate(bo) && Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                        YR_DEBUG_ALERT("ProbeGI: 되살린 뒤 기록을 다시 채우지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    }
+                }
+            }
+            resurfaced = true;
+            volumeFresh = true;
+        }
         fitSurface();
         ProbeParamsData d{};
         d.grid[0] = columns;

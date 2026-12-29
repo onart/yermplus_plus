@@ -5,6 +5,8 @@
 namespace yr {
 
     namespace {
+        uint32_t restores = 0;
+
         /// 우선순위 순(같으면 만든 순서)으로 늘어놓은 받는 쪽. 알리는 중에는 자리를 옮기지 않습니다: 지운 것은 칸만 비우고, 새것은 added 에 모읍니다.
         /// 함수 안 정적이라 전역 객체로 만든 받는 쪽보다 먼저 생기고 나중에 사라집니다.
         struct DeviceListeners {
@@ -49,7 +51,11 @@ namespace yr {
     }
 
     void detail::notifyDeviceLost() { DeviceListeners::get().notify(&DeviceListener::onDeviceLost); }
-    void detail::notifyDeviceRestored() { DeviceListeners::get().notify(&DeviceListener::onDeviceRestored); }
+    void detail::notifyDeviceRestored() {
+        ++restores;
+        DeviceListeners::get().notify(&DeviceListener::onDeviceRestored);
+    }
+    uint32_t detail::deviceRestoreCount() noexcept { return restores; }
 
     namespace {
         thread_local uint32_t gfxCalls = 0;

@@ -1521,6 +1521,7 @@ namespace yr {
             Mesh mesh;
             MeshByteLayout layout;
             uint32_t offset;        // 풀 안 바이트 자리
+            bool dirty = true;      // 다음 실행에서 복사
         };
         SceneGeometryAccess geometryAccess = SceneGeometryAccess::NONE;
         Array<PoolMesh> poolMeshes;                   // 풀에 든 메시(자리 순)
@@ -1529,7 +1530,9 @@ namespace yr {
         Array<const Mesh*> instanceMesh;              // 모으는 중: instances 의 메시(bottoms 칸의 것)
         StorageBuffer pool, table;
         uint64_t poolBytes = 0, tableBytes = 0;
-        bool poolDirty = false;                             // 다음 실행에서 풀을 통째로 복사
+        bool poolDirty = false;                             // 복사할 메시가 있음(PoolMesh::dirty)
+        uint32_t restores = 0;                              // 지난 실행 때의 detail::deviceRestoreCount
+        uint32_t refills = 0;                               // 지난 실행 때의 detail::lostRefillCount
         bool poolAlerted = false;
     };
 

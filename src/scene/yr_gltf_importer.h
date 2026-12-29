@@ -18,6 +18,8 @@
 // 텍스처: PNG·JPEG 는 RGBA8(머티리얼 칸이 sRGB 면 RGBA8_SRGB) + 밉 생성(GB②, 장치가 못 하면 밉 1 + 알림), KTX2(KHR_texture_basisu)는
 // Ktx2File::createTexture(기본 포맷 순서), WebP 와 풀지 못한 이미지는 텍스처 없이(그 칸은 빈 자리) 알림만 남깁니다.
 // 실패: 굽기 실패(받지 않는 필수 확장·점·선 primitive·깨진 glb·없는 바깥 버퍼 등)·구운 꼴 열기·GPU 생성 실패는 결과 전체가 실패입니다.
+// 디바이스를 잃으면(spec-62): 결과의 메시·텍스처는 원본을 남기지 않아 엔진이 되살리지 못합니다(그것을 쓰는 그리기는 건너뜀). 앱이 onDeviceRestored 에서
+//   같은 파일을 다시 가져와 새로 펼칩니다.
 //
 // 수명: options 의 descriptor·lit·readUser 는 완료 콜백이 불리거나 cancel 할 때까지 살아 있어야 합니다(작업 스레드도 읽음). read 는 작업
 // 스레드에서 불리므로 앱 쪽에서 스레드 안전해야 합니다. 결과 핸들은 AssetRef(원자 아닌 카운터)라 관리자 스레드에서만 씁니다.

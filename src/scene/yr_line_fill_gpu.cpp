@@ -1,5 +1,6 @@
 // 선 입력 조화 채우기 GPU 판(SI-H2·H3) — yr_line_fill_gpu.h 머리말.
 #include "yr_line_fill_gpu.h"
+#include "../core/yr_device_lost.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "scene/line_fill_clear_comp_yrsh.h"
@@ -341,6 +342,11 @@ namespace yr {
 
     void LineFill::record(ComputePass& pass) {
         if (!running) { return; }
+        const uint32_t restored = detail::deviceRestoreCount();
+        if (restores != restored) {   // 디바이스를 되살림(spec-62): 앞 프레임 해가 없음
+            restores = restored;
+            previousValid = false;
+        }
         const float* dv = fillParams.defaultValue;
         // 단위마다 차례로(머리말 「단위」) — 앞 단위의 결과 칸 쓰기와 다음 단위의 열쇠 비우기 사이는 장벽.
         for (uint32_t unit = 0; unit < slots; ++unit) {

@@ -1,4 +1,5 @@
 #include "yr_temporal.h"
+#include "../core/yr_device_lost.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "yr_scene.h"
@@ -21,6 +22,9 @@ namespace yr {
         bool same = made && shape.width == options.width && shape.height == options.height && shape.sampleCount == options.sampleCount
             && shape.depth.format == options.depth.format;
         for (uint32_t i = 0; same && i < TargetLayout::MAX_COLOR_TARGETS; ++i) { same = shape.color[i].format == options.color[i].format; }
+        const uint32_t restored = detail::deviceRestoreCount();
+        const bool emptied = restores != restored;   // 디바이스를 되살림: 패스는 그대로지만 지난 프레임 내용이 없음
+        restores = restored;
         if (!same) {
             RenderPass a = Graphics::createRenderPass(options);
             RenderPass b = a ? Graphics::createRenderPass(options) : RenderPass();
@@ -41,7 +45,7 @@ namespace yr {
             return true;
         }
         index ^= 1u;
-        historyValid = !cut && !dropNext;
+        historyValid = !cut && !dropNext && !emptied;
         dropNext = false;
         return true;
     }

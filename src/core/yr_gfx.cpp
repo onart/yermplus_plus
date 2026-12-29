@@ -264,6 +264,7 @@ namespace yr {
         DeviceLostPolicy gLostPolicy = DeviceLostPolicy::NOTIFY;
         TimePoint gRestoredAt{};         // 마지막으로 되살린 때
         uint32_t gQuickLosses = 0;       // 되살린 지 얼마 안 되어 다시 잃은 횟수(이어진 것)
+        uint32_t gRefills = 0;           // refillLost 가 채운 횟수
         bool gRestoring = false;         // restoreDevice 안(세트는 끝에 한 번에 되살림)
         constexpr uint32_t MAX_QUICK_LOSSES = 3;
         constexpr Duration QUICK_LOSS = Duration::s(10);
@@ -325,9 +326,12 @@ namespace yr {
 
     bool detail::refillLost(GfxObject* lost, GfxObject* fresh) {
         if(!moveIntoLost(lost, fresh)) return false;
+        ++gRefills;
         if(!gRestoring) reviveResourceSets();
         return true;
     }
+
+    uint32_t detail::lostRefillCount() noexcept { return gRefills; }
 
     bool Texture::recreate(const TextureCreationOptions& opts) {
         YR_GFX_TICK_ONLY(false);

@@ -6,6 +6,7 @@
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "../core/yr_unique_ptr.h"
+#include "../core/yr_update_priority.h"
 
 namespace yr {
 
@@ -316,10 +317,31 @@ namespace yr {
 
     // ---------------------------------------------------------------- StageSceneContext
 
-    StageSceneContext::StageSceneContext(Scene3D<>* scene) : scene_(scene), pools(makeShared<detail::StageScenePools>()) {}
+    StageSceneContext::StageSceneContext(Scene3D<>* scene) : DeviceListener(PRIORITY_ASSET), scene_(scene), pools(makeShared<detail::StageScenePools>()) {}
 
     // 풀은 남은 컴포넌트가 쥐고 있으면 그것들이 떨어질 때 풀립니다.
     StageSceneContext::~StageSceneContext() = default;
+
+    void StageSceneContext::onDeviceRestored() {
+        for (auto& kv : shapes) {
+            Mesh& mesh = kv.second->mesh;
+            BuiltinShape shape;
+            if (!yr::detail::isLostObject(mesh.get()) || !BuiltinShape::parse(kv.first, &shape)) { continue; }
+            Array<BuiltinShape::Vertex> vertices;
+            Array<uint16_t> indices;
+            shape.build(&vertices, &indices);
+            MeshCreationOptions mo;
+            mo.vertices = vertices.data();
+            mo.vertexCount = uint32_t(vertices.size());
+            mo.vertexStride = sizeof(BuiltinShape::Vertex);
+            mo.indices = indices.data();
+            mo.indexCount = uint32_t(indices.size());
+            mo.indexSize = 2;
+            if (!mesh.recreate(mo) && Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("StageSceneContext: 되살린 뒤 기본 도형을 다시 채우지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+        }
+    }
 
     // 장 파일 EXPAND 의 아이 놓기(registerCommon 의 RenderItem expandBuild)와 같은 것을 장 노드 없이 엔티티로(spec-54 GL3).
     bool StageSceneContext::spawnData(const SharedPtr<detail::StageModelData>& data, const ModelSpawnOptions& options, Array<Entity>* out) {

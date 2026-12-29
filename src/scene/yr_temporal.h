@@ -6,7 +6,7 @@
 //   쓰는 법  노드(PassGraph) 하나를 두고 프레임마다 advance(옵션, 끊김) → node.setPass(history.current()) → 그 기록 콜백이 valid() 일 때만
 //            previous().colorTarget(i) 를 세트에 넣어 읽습니다. 색 타깃은 sampledAfter 여야 합니다(다음 프레임에 읽으므로).
 //   무효화  끊김(윗단이 View3D::cutHistory 를 부른 프레임에 cut = true), 크기·포맷·표본 수가 지난 advance 와 다름(패스를 다시 만듦), 처음,
-//            invalidate() — 그 프레임은 valid() 가 거짓입니다(읽는 쪽은 기록 없이 이번 값만 씀). 엔진은 끊김을 추측하지 않습니다.
+//            invalidate(), 디바이스를 되살린 뒤 첫 advance(spec-62, 내용이 사라짐) — 그 프레임은 valid() 가 거짓입니다(읽는 쪽은 기록 없이 이번 값만 씀). 엔진은 끊김을 추측하지 않습니다.
 //   메모리   패스 둘만큼(타깃 × 2). 지울 값·load 는 옵션 그대로입니다(보통 기록은 다 덮어 그리므로 DONT_CARE).
 // tick 스레드 전용입니다.
 //
@@ -49,7 +49,7 @@ namespace yr {
         const RenderPass& current() const noexcept { return passes[index]; }
         /// 지난 프레임에 그린 패스. valid() 일 때만 내용이 지난 프레임 결과입니다.
         const RenderPass& previous() const noexcept { return passes[index ^ 1u]; }
-        /// previous() 가 바로 앞 프레임의 결과인가(처음·끊김·다시 만듦·invalidate 뒤 첫 프레임은 거짓).
+        /// previous() 가 바로 앞 프레임의 결과인가(처음·끊김·다시 만듦·invalidate·디바이스를 되살린 뒤 첫 프레임은 거짓).
         bool valid() const noexcept { return historyValid; }
         /// 다음 advance 에서 기록을 버립니다(그 프레임 valid() 거짓).
         void invalidate() noexcept { dropNext = true; }
@@ -61,6 +61,7 @@ namespace yr {
         bool made = false;
         bool historyValid = false;
         bool dropNext = false;
+        uint32_t restores = 0;       // 지난 advance 때의 detail::deviceRestoreCount
     };
 
     /// TAA 가 모션을 읽을 칸(머리말 "TAA").

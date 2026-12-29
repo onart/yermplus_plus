@@ -690,17 +690,17 @@ node DEVICE_LISTENER
   what  디바이스 잃음·되살림 알림(DeviceListener, 우선순위 순)과 그래픽스 생성 호출 수. 백엔드에 기대지 않아 애셋 관리자가 그래픽스 없이도 링크됨(spec-62)
   needs ALGORITHM CONTAINERS
   file  src/core/yr_device_lost.h src/core/yr_device_lost.cpp
-  test  gpu/devicelost gpu/devicerecreate gpu/devicerevive
+  test  gpu/devicelost gpu/devicerecreate gpu/devicerevive gpu/devicescene
   work  AR
 
 node DEVICE_LOST
   what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기(옛 핸들을 제자리에 — 엔진이 되살리고, 처음 내용이 있던 텍스처·고정 메시·고정 저장 버퍼만 주인이 recreate 로), 정책(DeviceLostPolicy), 낡은 핸들 거르기. vulkan·d3d12·gles3, 나머지 백엔드는 빈 구현
   needs GFX CONTEXT GPU_PROFILE DEVICE_LISTENER
   file  src/gfx/yr_gfx_node_data.h src/gfx/yr_gfx_recipe.h
-  sym   src/core/yr_gfx.h DeviceLostPolicy reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost keepsForRestore isLostObject reviveGraphicsObjects reviveResourceSets moveIntoLost refillLost
-  sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle detail::keepsForRestore detail::refillLost Texture::recreate Mesh::recreate StorageBuffer::recreate
+  sym   src/core/yr_gfx.h DeviceLostPolicy reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost keepsForRestore isLostObject reviveGraphicsObjects reviveResourceSets moveIntoLost refillLost lostRefillCount
+  sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle detail::keepsForRestore detail::refillLost detail::lostRefillCount Texture::recreate Mesh::recreate StorageBuffer::recreate
   sym   src/gfx/*/yr_gfx_*.cpp detail::*GraphicsDevice detail::simulateDeviceLost detail::isLostObject detail::revive* detail::moveIntoLost
-  test  gpu/devicelost gpu/devicerecreate gpu/devicerevive
+  test  gpu/devicelost gpu/devicerecreate gpu/devicerevive gpu/devicescene
   work  AR
 
 node LIMITS
@@ -771,9 +771,9 @@ node ANIMATOR3D
   work  AN
 node SKINNING
   what  컴퓨트 스키닝(spec-58 AN4): Skinning 노드(스킨 원본 64 B → gpuWritable 출력 메시 Lit 48 B, 관절 행렬 저장 버퍼, 첫 디스패치가 인덱스도 옮김) — Animator3D 가 붙임, BLAS 는 SceneGeometry::deforming 으로 refit
-  needs COMPUTE GFX LOG CONTAINERS
+  needs COMPUTE GFX LOG CONTAINERS DEVICE_LISTENER DEVICE_LOST
   file  src/scene/yr_skinning.h src/scene/yr_skinning.cpp src/shaders/scene/skin.comp
-  test  gpu/skin gpu/skin_rt
+  test  gpu/skin gpu/skin_rt gpu/devicescene
   work  AN
 node TIMELINE_BEHAVIOR
   what  타임라인 ↔ 행동 트리(spec-41 TL3): 재생 잎 TimelineLeaf<&타임라인>·블랙보드 묶기 TimelineBoard(값 float·사건 세기 int32·클립 bool)
@@ -866,9 +866,9 @@ node LINE_FILL
 
 node LINE_FILL_GPU
   what  선 입력 조화 채우기 GPU 노드 LineFill(SI-H2·H3): 수준 0 선분 자르기(atomicMin 열쇠)·짜기 → BoxMG 넘김 무게·Galerkin 거친 연산자(정점 중심, 9 점) → 멀티그리드 V 사이클(수준 0 레드블랙·거친 수준 4 색 GS, 무게 내림·올림, 작은 수준은 작업 묶음 하나), 첫 추정 COARSE(FMG)·PREVIOUS
-  needs LINE_FILL GFX LOG
+  needs LINE_FILL GFX LOG DEVICE_LISTENER
   file  src/scene/yr_line_fill_gpu.h src/scene/yr_line_fill_gpu.cpp src/shaders/scene/line_fill_*
-  test  gpu/linefill gpu/linefillperf
+  test  gpu/linefill gpu/linefillperf gpu/devicescene
   work  SI
 
 node LINE_WARP_BLEND
@@ -964,7 +964,7 @@ node VIEW_RAY
 
 node SCENE_ACCEL
   what  SceneAccelBuilder(RT 셋이 쓰는 씬 가속 구조)
-  needs SCENE RAY_QUERY
+  needs SCENE RAY_QUERY DEVICE_LISTENER DEVICE_LOST
   file  src/scene/yr_scene_accel.cpp
   work  RT
 
@@ -986,21 +986,21 @@ node RAY_SHADOW_MASK
 
 node PROBE_GI
   what  프로브 GI(ProbeGI·ProbeIndirectLighting, RT3) — 추적은 SCENE_ACCEL, 합성은 COMPUTE (빌드 옵션 YERM_LIGHT3D_ADVANCED)
-  needs LIT DEFERRED COMPUTE STORAGE_TEXTURE SCENE_ACCEL VIEW_RAY ALGORITHM
+  needs LIT DEFERRED COMPUTE STORAGE_TEXTURE SCENE_ACCEL VIEW_RAY ALGORITHM DEVICE_LISTENER DEVICE_LOST
   file  src/scene/yr_probe_gi.h src/scene/yr_probe_gi.cpp src/shaders/scene/probe_* src/shaders/scene/lit_probe* src/shaders/scene/deferred_probe*
   sym   src/scene/yr_lit.h ProbeIndirectLighting
   sym   src/scene/yr_scene.cpp View3D::setProbeGI
-  test  gpu/probesynth gpu/probegi gpu/probeconv gpu/rtmaskgi gpu/probeperf
+  test  gpu/probesynth gpu/probegi gpu/probeconv gpu/rtmaskgi gpu/probeperf gpu/devicescene
   work  RT
 
 node TEMPORAL
   what  시간 기반 바탕(지터·모션 판·TemporalHistory, RT4a) (빌드 옵션 YERM_LIGHT3D_ADVANCED)
-  needs LIT VIEW_RAY
+  needs LIT VIEW_RAY DEVICE_LISTENER
   sym   src/scene/yr_temporal.h TemporalHistory
   sym   src/scene/yr_temporal.cpp TemporalHistory::*
   sym   src/scene/yr_scene.cpp View3D::setJitter
   file  src/shaders/scene/*motion* src/shaders/scene/lit_depth_surface*
-  test  gpu/temporal
+  test  gpu/temporal gpu/devicescene
   work  RT
 
 node TAA
@@ -1061,9 +1061,9 @@ node DATA_PIPELINE
 
 node STAGE_SCENE
   what  장 → 씬 부품(StageTransform·RenderItem·Light·Occluder·Camera, J2·J3)·기본 도형(yr:box·plane·quad·sphere, J4 의 꼭짓점 지정 quad4)·빛 rayShadow·contactShadow 칸(J4 G2)·장 파일 없이 모델 펼치기 spawnModel(GL3)
-  needs STAGE SCENE LIT MESH_ASSET MODEL_ASSET CONTAINERS
+  needs STAGE SCENE LIT MESH_ASSET MODEL_ASSET CONTAINERS DEVICE_LISTENER DEVICE_LOST
   file  src/scene/yr_stage_scene.h src/scene/yr_stage_scene.cpp
-  test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage gpu/motionvec gpu/ssr gpu/contactshadow gpu/rtmask gpu/mesh_gltf
+  test  gpu/stage gpu/mesh_flat gpu/mesh_expand unit/stage gpu/motionvec gpu/ssr gpu/contactshadow gpu/rtmask gpu/mesh_gltf gpu/devicescene
   work  J J4 GL
 
 node STAGE_SCENE_2D

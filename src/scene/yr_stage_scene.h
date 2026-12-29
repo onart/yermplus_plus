@@ -55,6 +55,7 @@
 //       핸들을 따로 쥡니다. 씬은 맥락·항목보다 먼저 사라져도 됩니다(씬이 남은 등록을 지움). 스레드: tick 전용.
 
 #include <cstdint>
+#include "../core/yr_device_lost.h"
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_array.h"
 #include "../core/yr_hash_map.h"
@@ -213,14 +214,14 @@ namespace yr {
     };
 
     /// 빌트인 부품의 놓기 맥락. 씬 하나와 고정 주소 풀·기본 도형 캐시를 듭니다. 복사·이동하지 않습니다.
-    class StageSceneContext {
+    class StageSceneContext : DeviceListener {
     public:
         /// Manager 인자(getComponent 에 같은 인자로 씀).
         static constexpr uint32_t PERIOD = NEVER;
 
         /// 놓을 씬(nullptr 이면 씬에 등록하지 않고 풀만 씀 — 시험·툴).
         explicit StageSceneContext(Scene3D<>* scene);
-        ~StageSceneContext();
+        ~StageSceneContext() override;
         StageSceneContext(const StageSceneContext&) = delete;
         StageSceneContext& operator=(const StageSceneContext&) = delete;
 
@@ -266,6 +267,9 @@ namespace yr {
         bool registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model);
         /// spawnModel 의 타입과 무관한 몸통(yr_stage_scene.cpp).
         bool spawnData(const SharedPtr<detail::StageModelData>& data, const ModelSpawnOptions& options, Array<Entity>* out);
+
+        /// 디바이스를 되살린 뒤(spec-62) 기본 도형 메시를 제자리에서 다시 채웁니다(앱의 onDeviceRestored 앞).
+        void onDeviceRestored() override;
 
         Scene3D<>* scene_;
         /// registerParts 때 등록표가 편집 표식이었는지.

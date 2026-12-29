@@ -109,10 +109,9 @@ namespace yr {
                 to.format = TextureFormat::R32_FLOAT;
                 to.width = LIT_JOINT_TEXTURE_WIDTH;
                 to.height = jointCount;
-                to.data = rest.data();
-                to.updatable = true;
+                to.updatable = true;   // 데이터 없이 만듦: 디바이스를 되살리면 엔진이 빈 채로 되살리고 다음 update 가 채움(spec-62)
                 Texture joints = jointCount ? Graphics::createTexture(to) : Texture();
-                if (!joints) { LOGWARN("Animator: 관절 행렬 텍스처를 만들지 못함", model.node(n).name, uint32_t(Graphics::lastResult())); continue; }
+                if (!joints || !joints.updateRegion(rest.data(), 0, 0, 0, 0, LIT_JOINT_TEXTURE_WIDTH, jointCount)) { LOGWARN("Animator: 관절 행렬 텍스처를 만들지 못함", model.node(n).name, uint32_t(Graphics::lastResult())); continue; }
                 const size_t mark = skinItems_.size();
                 bool ok = true;
                 for (size_t i = first; i < item && ok; ++i) {

@@ -33,6 +33,9 @@ namespace yr {
         /// 받는 쪽 모두에 onDeviceLost / onDeviceRestored(yr_gfx.cpp 가 부름).
         void notifyDeviceLost();
         void notifyDeviceRestored();
+        /// 지금까지 되살린 횟수(0 부터, 받는 쪽에 알리기 전에 늘어남). GPU 가 쓴 내용은 되살아나지 않으므로, 앞 프레임 것이나 한 번만 만든 것에 기대는
+        /// 빌트인이 실행 때 지난번 값과 견줘 버리거나 다시 만듭니다. tick 스레드 전용.
+        uint32_t deviceRestoreCount() noexcept;
         /// 이 스레드에서 그래픽스 생성 함수가 결과를 남긴 횟수. 애셋 관리자가 앞뒤 차이로 그 애셋이 GPU 자원을 만들었는지 봅니다.
         uint32_t gfxCallCount() noexcept;
         /// setGfxResult 가 부릅니다.

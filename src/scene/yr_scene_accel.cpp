@@ -1,6 +1,7 @@
 // SceneAccelBuilder(씬 가속 구조). 선언은 yr_scene.h.
 #include "yr_scene.h"
 #include "yr_material.h"
+#include "../core/yr_device_lost.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -237,14 +238,28 @@ namespace yr {
     }
 
     void SceneAccelBuilder::record(ComputePass& pass) {
+        const uint32_t restored = detail::deviceRestoreCount(), refilled = detail::lostRefillCount();
+        const bool rebuild = refills != refilled;
+        if (restores != restored || rebuild) {   // 디바이스를 되살림(spec-62): 풀이 0 이라 통째로 다시. 메시가 늦게 채워지면 그것에서 만든 스키닝 출력도 바뀜
+            restores = restored;
+            refills = refilled;
+            for (PoolMesh& p : poolMeshes) { p.dirty = true; }
+            poolDirty = !poolMeshes.empty();
+        }
         if (poolDirty && pool) {   // 기하 풀(머리말): 메시마다 버퍼 한 벌을 그 자리로
-            for (const PoolMesh& p : poolMeshes) { pass.copyMesh(p.mesh, pool, p.offset); }
             poolDirty = false;
+            for (PoolMesh& p : poolMeshes) {
+                if (!p.dirty) { continue; }
+                if (detail::isLostObject(p.mesh.get())) { poolDirty = true; continue; }   // 주인이 아직 다시 채우지 않음 → 채운 뒤에
+                pass.copyMesh(p.mesh, pool, p.offset);
+                p.dirty = false;
+            }
         }
         if (!tlas) { return; }
         for (const AccelerationStructure& b : fresh) { pass.build(b); }
         // 모양이 바뀌는 BLAS(스키닝 출력, spec-58 AN4): 앞 노드(Skinning)가 쓴 메시로 refit, 간격마다 처음부터
-        for (Bottom* d : deformingBottoms) { pass.refit(d->blas, ++d->refits % SCENE_DEFORM_REBUILD_FRAMES == 0); }
+        // 스키닝 원본이 되살린 뒤 늦게 채워지면 출력의 인덱스도 그때 바뀜 → refit 이 아니라 처음부터
+        for (Bottom* d : deformingBottoms) { pass.refit(d->blas, ++d->refits % SCENE_DEFORM_REBUILD_FRAMES == 0 || rebuild); }
         if (!fresh.empty() || !deformingBottoms.empty()) { pass.memoryBarrier(); }   // BLAS 쓰기 → TLAS 빌드의 읽기
         fresh.clear();
         deformingBottoms.clear();

@@ -1,5 +1,6 @@
 // 스키닝(spec-58 AN4) — yr_skinning.h 머리말.
 #include "yr_skinning.h"
+#include "../core/yr_device_lost.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "scene/skin_comp_yrsh.h"
@@ -119,9 +120,14 @@ namespace yr {
 
     void Skinning::record(ComputePass& pass) {
         if (!live) { return; }
+        const uint32_t restored = detail::deviceRestoreCount();
+        if (restores != restored) {   // 디바이스를 되살림(spec-62): 출력이 0 이라 인덱스도 다시
+            restores = restored;
+            for (Job& j : jobs) { j.indicesCopied = false; }
+        }
         pass.bindPipeline(pipeline);
         for (Job& j : jobs) {
-            if (!j.used) { continue; }
+            if (!j.used || detail::isLostObject(j.source.get())) { continue; }   // 원본을 주인이 아직 다시 채우지 않음 → 채운 뒤에
             const uint32_t copyWords = j.indicesCopied ? 0 : j.indexWords;
             const uint32_t push[8] = { j.vertexCount, j.sourceWords, copyWords, j.sourceIndexWord, j.outputIndexWord, j.jointCount, 0, 0 };
             pass.bindSet(0, j.sourceSet);

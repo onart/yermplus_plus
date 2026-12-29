@@ -33,11 +33,9 @@ namespace yr {
         sa.mipFilter = Filter::NEAREST;
         sa.addressU = sa.addressV = sa.addressW = AddressMode::CLAMP_TO_EDGE;
         Sampler linear = fs ? Graphics::createSampler(sa) : Sampler();
-        const uint32_t zero[4] = { 0, 0, 0, 0 };
-        StorageBufferCreationOptions eo;
-        eo.size = sizeof(zero);
+        StorageBufferCreationOptions eo;   // 처음 내용 없이(0) — 디바이스를 되살려도 엔진이 0 으로
+        eo.size = 16;
         eo.fixed = true;
-        eo.initialData = zero;
         StorageBuffer empty = linear ? Graphics::createStorageBuffer(eo) : StorageBuffer();
         if (!empty) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {

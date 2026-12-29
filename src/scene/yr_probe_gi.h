@@ -324,6 +324,7 @@ namespace yr {
         uint32_t slotCapacity = 0, rayCapacity = 0;   // 고르기·광선·맞음 버퍼의 슬롯 수와 그때의 R
         uint32_t frameSlots = 0;     // 이번 실행 슬롯 상한(기본 + 덧)
         bool tracing = false;        // 이번 실행이 추적함(update 가 정함)
+        uint32_t restores = 0;       // 지난 update 때의 detail::deviceRestoreCount
         bool resurfaced = false;     // 표면 자원을 새로 만듦 → 다음 실행은 끊긴 것으로
     };
 }

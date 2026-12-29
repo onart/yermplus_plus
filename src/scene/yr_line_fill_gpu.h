@@ -125,6 +125,7 @@ namespace yr {
         bool created = false;
         bool running = false;
         bool constrained[MAX_UNITS] = {};   // 단위마다 세기 > 0 인 잘림이 수준 0 에 있음
+        uint32_t restores = 0;       // 지난 실행 때의 detail::deviceRestoreCount
         bool previousValid = false;  // 수준 0 해가 앞 프레임 것(PREVIOUS 에 씀)
     };
 }
