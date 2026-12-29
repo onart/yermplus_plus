@@ -39,10 +39,13 @@ void main() {
     vec3 p = result[at + k * 2u].xyz, o = result[at + k * 2u + 1u].xyz;
     vec3 a = result[at + (k > 0u ? k - 1u : 0u) * 2u].xyz, b = result[at + min(k + 1u, SEGMENTS) * 2u].xyz;
     vec3 t = normalize(b - a + vec3(0.0, -1e-6, 0.0));
-    uint clump = source[strandCell(view.counts, view.cells, strand) + 2u].z;
+    uvec2 rest = source[strandCell(view.counts, view.cells, strand) + 2u].zw;
+    uint clump = rest.x;
     vec4 state = result[stateCell(view.counts, view.cells, clump, k)];
     float s = float(k) / float(SEGMENTS);
     float width = mix(view.headRadii.w, state.w, state.z) * clamp((1.0 - s) * 6.0, 0.12, 1.0);
+    // 두피 끝에 난 가닥은 뿌리에서 가늘게 — 뭉툭한 띠의 끝이 살 위에 줄지어 보이지 않게.
+    width *= 1.0 - 0.9 * min(float(rest.y & 0xFFu) / 128.0, 1.0) * max(1.0 - s * 5.0, 0.0);
     vec3 toEye = view.eye.xyz - p;
     vec3 side = cross(t, toEye);
     side /= max(length(side), 1e-6);

@@ -17,19 +17,26 @@ struct HairBase {
 
 vec3 baseColor(HairBase h);
 
+const float SCALP_INSET = 0.065;
+
 void main() {
     viewIndex = vHead;
     HairBase h;
     h.direction = normalize(vDirection);
-    float height = scalpHeight(h.direction);
+    // 칠은 두피 끝보다 안쪽에서 — 끝에서는 드물게 난 가닥(HairGroom::scatter)만 살 위에 보여 칠의 경계가 드러나지 않음.
+    float height = scalpHeight(h.direction) - SCALP_INSET;
 #if HAIR_BASE == 1
     // 틀을 나눈 까닭: discard 가 있기만 해도 폰이 그 그리기의 깊이 거르기를 끔.
-    if (height < 0.0) { discard; }
+    // 여러 샘플이면 끝을 엷게 풀고(alpha to coverage), 하나면 그 가운데에서 자름.
+    const float FADE = 0.05;
+    float cover = pc.target.w > 0.5 ? smoothstep(-FADE, FADE, height) : step(0.0, height);
+    if (cover <= 0.0) { discard; }
     h.scalp = 1.0;
 #else
+    float cover = 1.0;
     h.scalp = smoothstep(-0.03, 0.02, height);
 #endif
     h.normal = normalize(vNormal);
     h.toLight = view.light.xyz;
-    outColor = vec4(encode(baseColor(h)), 1.0);
+    outColor = vec4(encode(baseColor(h)), cover);
 }

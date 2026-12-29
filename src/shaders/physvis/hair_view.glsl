@@ -66,7 +66,8 @@ float scalpHeight(vec3 d) {
     float t = ((r > 1e-6 ? d.z / r : 0.0) * 0.5 + 0.5) * 7.0;
     int i = min(int(t), 6);
     float line[8] = float[8](view.hairline0.x, view.hairline0.y, view.hairline0.z, view.hairline0.w, view.hairline1.x, view.hairline1.y, view.hairline1.z, view.hairline1.w);
-    return d.y - mix(line[i], line[i + 1], t - float(i));
+    float a = line[max(i - 1, 0)], b = line[i], c = line[i + 1], e = line[min(i + 2, 7)], f = t - float(i);
+    return d.y - (b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - e + f * (3.0 * (b - c) + e - a))));
 }
 
 // 카툰 단계 색: 밝기 v 0 ~ 1 에서 그늘 → 기본 → 밝음.

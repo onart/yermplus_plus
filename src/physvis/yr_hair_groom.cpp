@@ -26,6 +26,8 @@ namespace yr {
 
         /// 가르마는 앞쪽 두피에만 있습니다.
         constexpr float PART_FRONT = 0.1f;
+        /// 두피 끝에서 이만큼 위까지 가닥이 차츰 촘촘해짐(hair_base_surface.glsl 의 SCALP_INSET 은 이 안).
+        constexpr float HAIRLINE_SOFT = 0.09f;
 
         /// 뿌리 하나의 기준 가닥 고르기: 가장 가까운 GUIDES 개, 무게는 가장 먼 것에서 0 이 되는 제곱.
         class GuidePicker {
@@ -136,7 +138,9 @@ namespace yr {
         uint32_t i = uint32_t(t);
         if (i > HAIRLINE_KNOTS - 2) { i = HAIRLINE_KNOTS - 2; }
         const float f = t - float(i);
-        return d.y - (hairline[i] * (1.0f - f) + hairline[i + 1] * f);
+        // 점들을 지나는 곡선(Catmull-Rom) — 직선으로 이으면 묶은 머리에서 모서리가 드러남.
+        const float a = hairline[i > 0 ? i - 1 : 0], b = hairline[i], c = hairline[i + 1], e = hairline[i + 2 < HAIRLINE_KNOTS ? i + 2 : HAIRLINE_KNOTS - 1];
+        return d.y - (b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - e + f * (3.0f * (b - c) + e - a))));
     }
 
     uint32_t HairGroom::regionOf(const vec3& d) const {
@@ -189,7 +193,8 @@ namespace yr {
             const vec3 parted(side * (0.55f + 0.5f * front), -0.25f, d.z > 0.35f && !bangs.enabled ? 0.35f : -0.35f);
             // 사방으로는 위쪽에서만 — 넓은 자리 아래에서는 그 방향이 위로 거슬러 오르므로 곧장 아래로.
             const float top = d.y < 0.0f ? 0.0f : (d.y > 0.5f ? 1.0f : d.y * 2.0f);
-            const vec3 around = vec3(d.x * top, top * 0.75f - 1.0f, d.z * top).normal();
+            // 그 정수리는 가르마의 끝에 — 한가운데에 두면 옮긴 가르마와 정수리 사이에서 빗는 방향이 서로 거슬러 엉킴.
+            const vec3 around = vec3((d.x - part) * top, top * 0.75f - 1.0f, d.z * top).normal();
             float b = (0.25f - d.z) / 0.4f;
             b = b < 0.0f ? 0.0f : (b > 1.0f ? 1.0f : b);
             vec3 comb = parted * (1.0f - b) + around * b;
@@ -309,7 +314,9 @@ namespace yr {
             for (uint32_t c = 0; c < 3; ++c) { d[c] += (float(rng.nextDouble01()) - 0.5f) * 2.0f * strandJitter; }
             d = d.normal();
             const float random = float(rng.nextDouble01());
-            if (scalpHeight(d) <= 0.0f) { continue; }
+            // 두피 끝에서는 드물게 나기 시작함(난수는 있던 것에서 — 나머지 가닥의 자리가 바뀌지 않게).
+            const float inside = scalpHeight(d) / HAIRLINE_SOFT;
+            if (inside <= std::fmod(random * 977.0f, 1.0f)) { continue; }
             const uint32_t region = regionOf(d);
             uint32_t own = 0;
             float best = -16.0f;
@@ -325,6 +332,7 @@ namespace yr {
             r.x = d.x * R.x * ratio; r.y = d.y * R.y * ratio; r.z = d.z * R.z * ratio;
             r.random = random;
             r.first = own;
+            r.count = inside < 1.5f ? uint32_t(255.0f * (1.0f - inside / 1.5f)) : 0;
             picker.pick(d, region, &r);
             ++clumps[own].count;
             loose.pushBack(r);

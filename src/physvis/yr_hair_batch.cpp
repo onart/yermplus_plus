@@ -841,7 +841,7 @@ namespace yr {
             pass.bindSet(2, simReadSet);
             pass.bindSet(3, pointSet);
             pass.bindPipeline(centerPipeline);
-            pass.dispatch((buildClumps * POINTS + BUILD_SIZE - 1) / BUILD_SIZE, builds);
+            pass.dispatch(buildClumps, builds);
             pass.memoryBarrier();
             pass.bindPipeline(covered ? strandCoverPipeline : limited ? strandLimitPipeline : strandPipeline);
             pass.dispatch(buildStrands, builds);
@@ -980,7 +980,7 @@ namespace yr {
                 if (!m.shaders[n.part] && n.part == HairMaterial::STRAND_SIDE) { YR_DEBUG_ALERT("HairBatch::draw: 머티리얼에 strandSide 가 없어 기본 음영으로 그림"); }
                 po.vertexShader = n.vertex;
                 po.fragmentShader = m.shaders[n.part] ? &m.shaders[n.part] : &plain.shaders[n.part];
-                po.alphaToCoverage = n.part == strandPart && layout.samples > 1;
+                po.alphaToCoverage = (n.part == strandPart || n.part == HairMaterial::SCALP) && layout.samples > 1;
                 pipe.parts[n.part] = Graphics::createPipeline(po);
                 if (!pipe.parts[n.part]) { YR_DEBUG_ALERT("HairBatch::draw: 색 파이프라인", unsigned(n.part), unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             }

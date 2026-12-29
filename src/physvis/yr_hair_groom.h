@@ -79,7 +79,7 @@ namespace yr {
         uint16_t weight[GUIDES] = {};
         /// 가닥: 다발 번호. 다발: 첫 가닥 번호.
         uint32_t first = 0;
-        /// 가닥: 0. 다발: 가닥 수.
+        /// 가닥: 두피 끝에 가까운 정도 0 ~ 255(뿌리를 가늘게 시작함). 다발: 가닥 수.
         uint32_t count : 24;
         /// 묶인 마디(0 = 안 묶임).
         uint32_t tieNode : 8;

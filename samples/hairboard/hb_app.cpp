@@ -266,7 +266,7 @@ namespace yr::hb {
 
             { "lookYaw", "머리 움직임/고개 좌우", -60.0f, 60.0f, 1.0f, &gSettings.lookYaw, Redo::NONE },
             { "lookPitch", "머리 움직임/고개 위아래", -30.0f, 30.0f, 1.0f, &gSettings.lookPitch, Redo::NONE },
-            { "lookRoll", "머리 움직임/고개 갸웃", -25.0f, 25.0f, 1.0f, &gSettings.lookRoll, Redo::NONE },
+            { "lookRoll", "머리 움직임/고개 갸웃", -45.0f, 45.0f, 1.0f, &gSettings.lookRoll, Redo::NONE },
 
             { "shadowEdge", "카툰/그늘 끝", 0.0f, 1.0f, 0.0f, &gSettings.view.toon.shadowEdge, Redo::NONE },
             { "lightEdge", "카툰/밝음 시작", 0.0f, 1.1f, 0.0f, &gSettings.view.toon.lightEdge, Redo::NONE },
@@ -860,8 +860,8 @@ namespace yr::hb {
                 default: YR_DEBUG_ALERT("hairboard: 모르는 머리 움직임", unsigned(playing)); return;
                 }
                 if (modelReady && gSettings.view.scalpOnly) {
-                    // 사람이 돌릴 만한 만큼. 갸웃은 더 기울면 얼굴로 쓸린 앞머리가 겉면에 걸려 꺾임. 끌어 돌린 값도 여기까지.
-                    const float most[3] = { 60.0f * DEG, 30.0f * DEG, 25.0f * DEG };
+                    // 사람이 돌릴 만한 만큼. 끌어 돌린 값도 여기까지.
+                    const float most[3] = { 60.0f * DEG, 30.0f * DEG, 45.0f * DEG };
                     float* const turned[3] = { &headYaw, &headPitch, &headRoll };
                     for (uint32_t i = 0; i < 3; ++i) { *turned[i] = *turned[i] < -most[i] ? -most[i] : *turned[i] > most[i] ? most[i] : *turned[i]; }
                     dragYaw = dragYaw < -most[0] ? -most[0] : dragYaw > most[0] ? most[0] : dragYaw;

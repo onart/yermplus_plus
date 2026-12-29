@@ -31,6 +31,6 @@ void main() {
     vec3 side = normalize(cross(abs(vDirection.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vDirection)), up = cross(vDirection, side);
     const float NEAR = 0.05;
     vNormal = normalize(cross(surface(normalize(vDirection + side * NEAR)) - p, surface(normalize(vDirection + up * NEAR)) - p));
-    // 두피만 칠할 때는 그 밑의 모델이 뚫고 나오지 않게 조금 띄움.
-    gl_Position = project(p * (view.flags.x == 2u ? 1.008 : 1.0));
+    // 두피만 칠할 때는 그 밑의 모델이 뚫고 나오지 않게 띄움 — 겉면 표(32 × 32)와 이 띠가 메시보다 안으로 드는 만큼(보드의 모델에서 1.2%)보다 크게.
+    gl_Position = project(p * (view.flags.x == 2u ? 1.014 : 1.0));
 }

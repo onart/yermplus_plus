@@ -21,14 +21,16 @@ HairRoot loadRoot(uint cell) { return HairRoot(uintBitsToFloat(source[cell]), so
 uint guideOf(HairRoot r, uint i) { return ((i < 2u ? r.guides.x : i < 4u ? r.guides.y : r.guides.z) >> (16u * (i & 1u))) & 0xFFFFu; }
 uint weightOf(HairRoot r, uint i) { return ((i < 2u ? r.guides.w : i < 4u ? r.rest.x : r.rest.y) >> (16u * (i & 1u))) & 0xFFFFu; }
 
-// 뿌리 r 의 가닥에서 k 번째 점: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음. rest 면 정지 자세. w = 모자 안에서 이어져 온 정도(rest 가 아닐 때만 뜻이 있음).
 // 묶인 가닥은 기준 가닥이 모두 같은 번째 마디에서 만나므로, 뿌리가 벗어난 만큼을 그 마디까지 줄여 묶음에 모입니다. 0 까지 줄이면 기준 가닥
 // 사이가 비므로 묶음의 굵기에 맞는 만큼(TIED)은 남기고, 묶음을 나와 끝으로 가며 조금 풉니다.
-vec4 blendGuides(HairRoot r, uint k, bool rest) {
-    uint tied = r.rest.w >> 24u;
+float looseOf(uint tied, uint k) {
     const float TIED = 0.22;
-    float loose = 1.0;
-    if (tied > 0u) { loose = k < tied ? mix(1.0, TIED, float(k) / float(tied)) : TIED + 0.35 * float(k - tied) / float(SEGMENTS - tied); }
+    if (tied == 0u) { return 1.0; }
+    return k < tied ? mix(1.0, TIED, float(k) / float(tied)) : TIED + 0.35 * float(k - tied) / float(SEGMENTS - tied);
+}
+
+// 뿌리 r 의 가닥에서 k 번째 점: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음. rest 면 정지 자세. w = 모자 안에서 이어져 온 정도(rest 가 아닐 때만 뜻이 있음).
+vec4 blendGuides(HairRoot r, uint k, bool rest) {
     vec4 sum = vec4(0.0);
     vec3 base = vec3(0.0);
     float total = 0.0;
@@ -40,13 +42,5 @@ vec4 blendGuides(HairRoot r, uint k, bool rest) {
         total += w;
     }
     total = max(total, 1.0);
-    return vec4(sum.xyz / total + (r.root.xyz - base / total) * loose, sum.w / total);
-}
-
-// 뿌리 r 에 가장 무거운 기준 가닥의 k 번째 점(뿌리가 벗어난 만큼 옮김). 무게는 뿌리마다 큰 것부터가 아니라서 찾음.
-vec3 heaviestGuide(HairRoot r, uint k) {
-    uint best = 0u;
-    for (uint i = 1u; i < 6u; ++i) { if (weightOf(r, i) > weightOf(r, best)) { best = i; } }
-    uint guide = guideOf(r, best);
-    return state[simPointCell(cells, guide, k)].xyz + r.root.xyz - uintBitsToFloat(source[guideCell(counts, cells, guide, 0u)].xyz);
+    return vec4(sum.xyz / total + (r.root.xyz - base / total) * looseOf(r.rest.w >> 24u, k), sum.w / total);
 }
