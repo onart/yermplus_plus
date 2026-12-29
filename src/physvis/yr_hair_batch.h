@@ -26,7 +26,7 @@
 // 머리를 더하다 자리가 모자라거나 더 큰 머리 모양이 오면 상태 버퍼를 새로 만들어 모든 머리가 정지 자세로 돌아갑니다 — 수를 알면 reserveHeads 를 먼저.
 //
 // 시뮬: 움직이는 것은 기준 가닥뿐이고(백 개쯤) 가닥은 그것을 섞어 따라갑니다. 상태는 머리 좌표에 있고 머리가 움직인 만큼 거꾸로 옮겨 관성을
-// 줍니다 — 뿌리는 늘 두피에 붙습니다. 묶음은 기준 가닥의 마디들을 잇고 그 자리는 마디들에서 나옵니다. 식은 hair_sim.comp.
+// 줍니다 — 뿌리는 늘 두피에 붙습니다. 묶음은 기준 가닥의 마디들을 잇고 그 자리는 마디들에서 나옵니다. 식은 hair_sim.glsl.
 // 한 단계는 HairMotion::step 초, 한 번에 여덟 단계까지(그보다 긴 시간은 버림 — 느린 프레임에서 터지지 않게).
 //
 // 합침(정책): 다발 마디에서 가닥 폭의 합이 다발 폭의 mergeLow 배보다 작으면 가닥으로, mergeHigh 배보다 크면 한 덩어리로 그립니다(사이는 이어짐).
@@ -34,6 +34,11 @@
 //
 // 앞뒤: 머리카락끼리는 부딪치게 하지 않으므로 겹치는 자리는 깊이를 뿌리 고도로 보정해 순서를 정합니다(사용자 2026-12-27). 내려앉은 가닥은 위에서
 // 난 것이 앞(머리 바깥쪽), 위로 날리는 가닥은 위에서 난 것이 뒤. 자리마다 가닥의 방향으로 부호가 이어지며 바뀝니다.
+//
+// 움직임 제한(HairLimit): 머리 말고도 머리카락이 못 들어가거나 못 나오는 도형을 머리마다 MAX_LIMITS 개까지 줍니다(setLimits). 모자는 가두는 것(KEEP_IN)
+// 하나로, 뿌리에서 이어서 그 안에 든 마디를 눌러 붙잡고 챙(cut) 밑으로 나온 뒤는 자유롭게 둡니다. 목·어깨·손은 미는 것(KEEP_OUT). 시간을 보낼
+// 때(advance) 먹습니다. 뿌리 고도의 깊이 보정도 제한의 면을 넘지 않습니다 — 도형을 실제로 그려지는 모자·손보다 크지 않게 두십시오.
+// 도형은 그리지 않습니다(HairView::drawLimits 는 맞춰 보기용).
 //
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
 // 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
@@ -98,6 +103,28 @@ namespace yr {
         float step = 1.0f / 120.0f;
     };
 
+    /// 움직임 제한 하나: 잘린 타원체(머리말 「움직임 제한」).
+    struct HairLimit {
+        enum class Kind : uint32_t {
+            /// 머리카락을 밖으로 밂.
+            KEEP_OUT,
+            /// 안에서 난 머리카락을 안에 가둠(모자). 머리마다 하나, 목록의 맨 앞에.
+            KEEP_IN,
+        };
+        Kind kind = Kind::KEEP_OUT;
+        /// true 면 자리·회전이 머리 좌표(머리와 함께 움직임), false 면 세계.
+        bool onHead = false;
+        vec3 position = vec3(0.0f, 0.0f, 0.0f);
+        quat rotation;
+        vec3 radii = vec3(1.0f, 1.0f, 1.0f);
+        /// 도형의 y 축에서 이 높이(-1 ~ 1, 반지름에 대한 비)보다 위만 있음. 모자는 챙의 높이, -1 이면 통째.
+        float cut = -1.0f;
+
+        bool operator==(const HairLimit& o) const {
+            return kind == o.kind && onHead == o.onHead && position == o.position && rotation == o.rotation && radii == o.radii && cut == o.cut;
+        }
+    };
+
     enum class HairViewMode : uint32_t {
         SHADED,
         /// 합침 정도(파랑 = 가닥, 주황 = 덩어리).
@@ -147,11 +174,14 @@ namespace yr {
         bool drawStrands = true;
         /// 묶음마다 머리끈.
         bool drawBands = true;
+        /// 움직임 제한의 도형(맞춰 보기용).
+        bool drawLimits = false;
     };
 
     class HairBatch final : public ComputeGraph, ComputeRecorder {
     public:
         static constexpr uint32_t NONE = 0xFFFFFFFFu;
+        static constexpr uint32_t MAX_LIMITS = 6;
 
         HairBatch();
         ~HairBatch() override;
@@ -178,6 +208,9 @@ namespace yr {
 
         void setShape(uint32_t head, const HairShape& shape);
         void setMotion(uint32_t head, const HairMotion& motion);
+        /// 움직임 제한을 모두 바꿈(count 0 이면 없앰). 움직이는 도형은 프레임마다 새 자리로 — 수와 꼴이 그대로면 그 사이를 이어서 움직입니다.
+        /// 너무 많거나 KEEP_IN 이 맨 앞이 아니거나 값이 틀리면 알리고 앞의 것 그대로.
+        void setLimits(uint32_t head, const HairLimit* limits, uint32_t count);
         /// 머리의 자리와 회전(단위 사원수). 움직임은 시간을 보낼 때 관성이 됩니다. 순간 이동이면 뒤에 resetMotion 을 부릅니다.
         void setHeadPose(uint32_t head, const vec3& position, const quat& rotation);
         /// 시간을 보냅니다(초). 계산은 이 프레임의 컴퓨트 노드가 합니다.
@@ -196,7 +229,7 @@ namespace yr {
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들.
         struct Pipelines {
             TargetLayout layout;
-            Pipeline head, strand, band;
+            Pipeline head, strand, band, limit;
         };
 
     private:
@@ -210,6 +243,8 @@ namespace yr {
             float hairline[8] = {};
             float spacing = 0.0f;      // 가장 긴 기준 가닥의 고른 마디 사이
         };
+        /// 제한 하나를 머리 좌표로(hair_limit.glsl 의 HairLimit).
+        struct LimitData { vec4 row[3], center; };
         struct Head {
             bool used = false;
             bool shown = false;             // 이번 commit 에 그림
@@ -221,6 +256,10 @@ namespace yr {
             uint32_t group = 0;
             HairShape shape;
             HairMotion motion;
+            HairLimit limits[MAX_LIMITS];
+            uint32_t limitCount = 0;
+            LimitData simLimits[MAX_LIMITS];     // 시뮬이 마지막으로 본 것과 그 수(0 이면 다음 프레임은 지금 자리에서 시작)
+            uint32_t simLimitCount = 0;
             HairView view;
             vec3 position, simPosition;     // 지금 머리와, 시뮬이 마지막으로 본 머리
             quat rotation, simRotation;
@@ -230,8 +269,8 @@ namespace yr {
         /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간.
         struct Group {
             uint32_t id = 0, first = 0, count = 0;
-            uint32_t strands = 0, ties = 0;      // 머리 하나의 최댓값
-            bool head = false, strand = false, band = false;
+            uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값
+            bool head = false, strand = false, band = false, limit = false;
             float detail = 0.0f;                 // 마디 사이 길이 / 허용 길이, 타깃 높이 1 픽셀마다(가장 큰 머리의 것)
         };
 
@@ -239,10 +278,13 @@ namespace yr {
         Head* at(uint32_t head, const char* what);
         bool pack(const HairGroom& groom, Style* out);
         void rest(Head* head);
+        /// 제한의 지금 자리를 머리 좌표로.
+        static LimitData place(const Head& head, const HairLimit& limit);
 
-        ShaderModule simShader, centerShader, strandShader, clumpShader;
-        ComputePipeline simPipeline, centerPipeline, strandPipeline, clumpPipeline;
-        ShaderModule strandVertex, strandFragment, headVertex, headFragment, bandVertex, bandFragment;
+        ShaderModule simShader, simLimitShader, centerShader, strandShader, strandLimitShader, clumpShader;
+        // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈).
+        ComputePipeline simPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, clumpPipeline;
+        ShaderModule strandVertex, strandFragment, headVertex, headFragment, bandVertex, bandFragment, limitVertex, limitFragment;
         Array<Pipelines> pipelines;
 
         Array<Style> styles;

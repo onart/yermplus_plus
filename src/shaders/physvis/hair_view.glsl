@@ -1,5 +1,6 @@
 // 헤어 그리기의 공용 자리: 머리마다의 보기·머티리얼(세트 1)과 콜마다의 push.
 // 한 콜이 같은 타깃의 머리 전부를 그립니다. 정점 셰이더는 인스턴스 번호로 머리를 찾아 viewIndex 에 두고 vHead 로 넘깁니다.
+#include "hair_limit.glsl"
 struct HairView {
     uvec4 counts, cells;         // hair_data.glsl
     uvec4 flags;                 // 그리는가: 바탕, 가닥, 머리끈. w = 가닥을 몇 개마다 하나만 그리는가
@@ -15,6 +16,8 @@ struct HairView {
     vec4 shade;         // 반사 세기, 반사 날카로움, 다발 입체감, 보기 꼴(0 = 그림, 1 = 합침 m, 2 = 다발, 3 = 뿌리 고도)
     vec4 bandColor;     // 머리끈 색
     vec4 order;         // x = 뿌리 고도로 앞뒤를 정하는 깊이 보정의 세기(세계 단위), y = 화면 가운데를 옮길 만큼(NDC y, 위가 양수)
+    uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 제한의 도형을 그리는가
+    HairLimit limits[MAX_LIMITS];
 };
 layout(set = 1, binding = 0, std430) readonly buffer Views { HairView views[]; };
 uint viewIndex;
@@ -30,6 +33,26 @@ vec4 project(vec3 world) {
     float z = dot(v, view.forward.xyz);
     // 역 Z(가까운 평면 1, 무한대 0).
     return vec4(dot(v, view.right.xyz) / view.right.w + view.eye.w * z, pc.target.x * (dot(v, view.up.xyz) / view.forward.w + view.order.y * z), view.up.w, z);
+}
+
+// p 에서 눈 쪽(단위 방향)으로 깊이를 당길 수 있는 만큼: 그 사이에 제한의 면(모자의 안쪽, 손의 뒤쪽)이 있으면 거기까지만 — 뿌리 고도 보정이
+// 머리카락을 모자 밖으로 꺼내지 않게.
+float limitShift(vec3 p, vec3 toEye, float shift) {
+    uint count = view.limitBits.x & LIMIT_COUNT;
+    for (uint i = 0u; i < count; ++i) {
+        HairLimit l = view.limits[i];
+        vec3 q = limitSpace(l, p), d = vec3(dot(l.row0.xyz, toEye), dot(l.row1.xyz, toEye), dot(l.row2.xyz, toEye));
+        float a = dot(d, d), b = dot(q, d), c = dot(q, q) - 1.0, root = b * b - a * c;
+        if (root <= 0.0) { continue; }
+        root = sqrt(root);
+        // 정점 사이에서 깊이가 섞이므로 한 마디 남짓 밑에서부터 막음 — 챙 바로 밑 정점이 다 당겨지면 그 위의 픽셀이 모자 앞으로 나옴.
+        float cut = l.center.w - 0.18;
+        // 가까운 면이 앞에 있으면 그것, 이미 안이면 나가는 면. 잘려 없는 쪽이면 지나침.
+        float enter = (-b - root) / a, leave = (-b + root) / a;
+        if (enter > 0.0 && q.y + d.y * enter > cut) { shift = min(shift, enter * 0.7); }
+        else if (leave > 0.0 && q.y + d.y * leave > cut) { shift = min(shift, leave * 0.7); }
+    }
+    return shift;
 }
 
 // 그리지 않을 인스턴스: 넓이 없는 삼각형.

@@ -62,6 +62,11 @@ namespace yr::hb {
         const char* const BANGS_NAMES[] = { "none", "curtain", "full", "side" };
         constexpr uint32_t BANGS_COUNT = 4;
 
+        /// 움직임 제한(판과 --limits). BODY = 목·어깨, HAND = 옆머리를 앞뒤로 쓸고 다니는 공.
+        enum class Limits : uint32_t { NONE, HAT, BODY, HAT_BODY, HAND };
+        const char* const LIMITS_NAMES[] = { "none", "hat", "body", "hatbody", "hand" };
+        constexpr uint32_t LIMITS_COUNT = 5;
+
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
         const char* const MOTION_NAMES[] = { "still", "turn", "nod", "tilt", "walk", "jump" };
@@ -80,6 +85,7 @@ namespace yr::hb {
             uint32_t motion = 0;
             uint32_t style = 0;
             uint32_t bangs = uint32_t(BangsStyle::CURTAIN);
+            uint32_t limits = 0;
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
@@ -108,6 +114,7 @@ namespace yr::hb {
             float bangsLength = HairBangs().length, bangsClumps = HairBangs().clumpDetail, part = 0.0f;
             float strandDensity = float(HairScatterOptions().strandDensity);
             float clumpDensity = float(HairScatterOptions().clumpDensity);
+            float hatSize = 1.12f, hatUp = 0.03f, hatBrim = 0.15f, hatTilt = 12.0f;
             float seed = float(HairScatterOptions().seed);
         };
         Settings gSettings;
@@ -220,6 +227,11 @@ namespace yr::hb {
             { "follow", "시뮬/앞 점 되돌림", 0.0f, 1.0f, 0.0f, &gSettings.motion.follow, Redo::NONE },
             { "inertia", "시뮬/머리 관성", 0.0f, 1.0f, 0.0f, &gSettings.motion.inertia, Redo::NONE },
 
+            { "hatSize", "제한/모자 크기(머리의 배)", 0.9f, 1.6f, 0.0f, &gSettings.hatSize, Redo::NONE },
+            { "hatUp", "제한/모자 위로", -0.5f, 0.8f, 0.0f, &gSettings.hatUp, Redo::NONE },
+            { "hatBrim", "제한/모자챙 높이", -0.9f, 0.9f, 0.0f, &gSettings.hatBrim, Redo::NONE },
+            { "hatTilt", "제한/모자 뒤로 젖힘(도)", -40.0f, 60.0f, 0.0f, &gSettings.hatTilt, Redo::NONE },
+
             { "clumpTone", "색/다발 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.clumpTone, Redo::NONE },
             { "strandTone", "색/가닥 색 차", 0.0f, 1.0f, 0.0f, &gSettings.view.strandTone, Redo::NONE },
             { "gloss", "색/반사", 0.0f, 1.0f, 0.0f, &gSettings.view.gloss, Redo::NONE },
@@ -232,6 +244,8 @@ namespace yr::hb {
         const char* const P_BANDS = "보기/머리끈";
         const char* const P_STYLE = "묶음/꼴";
         const char* const P_BANGS = "앞머리/꼴";
+        const char* const P_LIMITS = "제한/꼴";
+        const char* const P_DRAW_LIMITS = "제한/도형 보기";
         const char* const P_HAIR_COLOR = "색/머리색";
         const char* const P_BAND_COLOR = "색/머리끈 색";
         const char* const P_FILE = "파일/경로";
@@ -316,6 +330,7 @@ namespace yr::hb {
             vec4 hairPick, bandPick;                // 판의 색 칸에서 마지막으로 본 값
             String fileResult;
             HeadMotion headMotion = HeadMotion::STILL;
+            Limits limits = Limits::NONE;
             float moved = 0.0f;                     // 지금까지 보낸 시간(초)
             float motionPhase = 0.0f;               // 움직임의 때(바퀴)
             float dragYaw = 0.0f, dragPitch = 0.0f; // 가운데 끌기로 돌린 머리
@@ -448,6 +463,8 @@ namespace yr::hb {
                 if (!(hairNow == hairPick)) { hairPick = hairNow; gSettings.view.hairColor = toScreen(hairNow); }
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
+                limits = DebugParam::get<Limits, UiDropdown>(P_LIMITS, Limits(gArgs.limits), 70);
+                gSettings.view.drawLimits = DebugParam::get<bool, UiCheck>(P_DRAW_LIMITS, true, 71);
                 headMotion = DebugParam::get<HeadMotion, UiDropdown>(P_MOTION, HeadMotion(gArgs.motion), 7);
                 int order = 10;
                 for (const Knob& k : KNOBS) {
@@ -663,7 +680,33 @@ namespace yr::hb {
                 m.step = 1.0f / gSettings.simRate;
                 m.gravity = vec3(0.0f, -gSettings.gravity, 0.0f);
                 m.wind = vec3(std::sin(gSettings.windYaw * DEG), 0.0f, std::cos(gSettings.windYaw * DEG)) * gSettings.windSpeed;
+                HairLimit list[HairBatch::MAX_LIMITS];
+                uint32_t listCount = 0;
+                if (limits == Limits::HAT || limits == Limits::HAT_BODY) {
+                    HairLimit& hat = list[listCount++];
+                    hat.kind = HairLimit::Kind::KEEP_IN;
+                    hat.onHead = true;
+                    hat.radii = groom.headRadii * gSettings.hatSize;
+                    hat.position = vec3(0.0f, gSettings.hatUp, 0.0f);
+                    hat.rotation = quat::rotationByUnit(vec3(1, 0, 0), -gSettings.hatTilt * DEG);
+                    hat.cut = gSettings.hatBrim;
+                }
+                if (limits == Limits::BODY || limits == Limits::HAT_BODY) {
+                    // 몸은 머리를 따라 옮겨지되 돌지 않음.
+                    HairLimit& neck = list[listCount++];
+                    neck.position = position + vec3(0.0f, -1.25f, -0.15f);
+                    neck.radii = vec3(0.42f, 0.70f, 0.42f);
+                    HairLimit& shoulders = list[listCount++];
+                    shoulders.position = position + vec3(0.0f, -2.25f, -0.15f);
+                    shoulders.radii = vec3(1.75f, 0.62f, 0.68f);
+                }
+                if (limits == Limits::HAND) {
+                    HairLimit& hand = list[listCount++];
+                    hand.position = vec3(0.95f, -0.9f, 1.1f * std::sin(2.0f * moved));
+                    hand.radii = vec3(0.3f, 0.3f, 0.3f);
+                }
                 if (head != HairBatch::NONE) {
+                    hair->setLimits(head, list, listCount);
                     hair->setHeadPose(head, position, rotation);
                     hair->setMotion(head, m);
                     if (simulate) { hair->advance(head, seconds); }
@@ -673,6 +716,7 @@ namespace yr::hb {
                     // 저마다 다른 쪽을 봄.
                     hair->setHeadPose(crowd[i], position, quat::rotationByUnit(vec3(0, 1, 0), 0.7f * float(i)) * rotation);
                     hair->setMotion(crowd[i], m);
+                    hair->setLimits(crowd[i], list, listCount);
                     hair->advance(crowd[i], SHOT_TICK * float(gArgs.simEvery));
                 }
             }
@@ -891,6 +935,11 @@ namespace yr::hb {
                 a.motion = 0;
                 while (a.motion < MOTION_COUNT && std::strcmp(v, MOTION_NAMES[a.motion]) != 0) { ++a.motion; }
                 if (a.motion == MOTION_COUNT) { a.motion = 0; a.error = String("bad --motion ") + v; }
+            }
+            else if (s == "--limits") {
+                a.limits = 0;
+                while (a.limits < LIMITS_COUNT && std::strcmp(v, LIMITS_NAMES[a.limits]) != 0) { ++a.limits; }
+                if (a.limits == LIMITS_COUNT) { a.limits = 0; a.error = String("bad --limits ") + v; }
             }
             else if (s == "--style") {
                 a.style = 0;

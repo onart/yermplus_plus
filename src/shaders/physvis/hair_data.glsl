@@ -1,6 +1,7 @@
 // 헤어 셰이더 공용(HairBatch, spec-33 H1): 뿌리 배치(yr_hair_groom.h 의 HairRoot)와 push.
 #ifndef HAIR_DATA_GLSL_
 #define HAIR_DATA_GLSL_
+#include "hair_limit.glsl"
 
 const uint SEGMENTS = 24u;            // HairGuide::SEGMENTS
 const uint POINTS = SEGMENTS + 1u;
@@ -12,7 +13,7 @@ const uint TIE_NODE = 8u;             // HairGroom::TIE_NODE
 //   원본 uvec4   (스타일마다) 다발 뿌리(3 칸씩) | 가닥 뿌리(3 칸씩) | 기준 가닥의 정지 자세(float 비트, 기준 가닥마다 POINTS — 자리, 층)
 //              | 묶음(2 칸씩 — 정지 자세의 자리, 축 xyz 와 굵기 w)
 //              기준 가닥의 뿌리 점의 w 는 층 대신 (묶음 번호 + 1) << 8 | 묶인 마디, 안 묶이면 0.
-//   시뮬 vec4    (머리마다) 기준 가닥의 자리(기준 가닥마다 POINTS) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp 가 씀
+//   시뮬 vec4    (머리마다) 기준 가닥의 자리(기준 가닥마다 POINTS, w = 뿌리에서 여기까지 모자 안인가) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp 가 씀
 //   점 vec4      (이번 프레임에 그릴 머리마다) 다발 한가운데(다발마다 POINTS — 길이 줄이기 전)
 //              | 다발 상태(다발마다 POINTS — 굵기(반지름), 촘촘함, 합침 m, 합친 띠의 반폭)
 //              | 가닥 점(가닥마다 POINTS × 2 — 자리, 다발 한가운데에서 벗어난 만큼) | 묶음 자리(그리기용 사본)
@@ -40,12 +41,14 @@ struct HairStep {
 // 이번 프레임에 계산할 머리 하나(HairBatch 의 HeadData).
 struct HairHead {
     uvec4 counts, cells;
-    uvec4 run;                  // 단계 수, 먼저 정지 자세로 되돌리는가, 가닥을 몇 개마다 하나만 쓰는가(가닥 합치기)
+    uvec4 run;                  // 단계 수, 먼저 정지 자세로 되돌리는가, 가닥을 몇 개마다 하나만 쓰는가(가닥 합치기), 제한의 수와 꼴(LIMIT_*)
     vec4 radii;                 // 머리 타원체 반지름 xyz, 가닥이 들어가지 못하는 비율 w
     vec4 hold;                  // 정지 자세의 방향으로 당김(1/s²), 바람의 흔들림, 굽힘(1/s²), DFTL
     vec4 shape;                 // 모음, 모음 지수, 끝 벌어짐, 가닥 반폭
     vec4 merge;                 // 합침 세기, 촘촘함 문턱 아래·위, 합친 띠 굵기 배율
     vec4 vary;                  // 다발 길이 차, 가닥 길이 차
+    HairLimit limitFrom[MAX_LIMITS];   // 이번 프레임의 처음(그때의 머리 좌표)과 끝
+    HairLimit limitTo[MAX_LIMITS];
     HairStep steps[MAX_STEPS];
 };
 

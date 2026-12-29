@@ -24,8 +24,14 @@ void main() {
     vNormal = ring * cos(b) + axis.xyz * sin(b);
     vec3 p = result[tiePointCell(view.counts, view.cells, tie)].xyz + ring * axis.w + vNormal * vec3(0.03 + axis.w * 0.12);
     gl_Position = project(p);
+    // 모자 안의 머리끈은 보이지 않음(고리가 모자보다 굵어 삐져나옴).
+    if ((view.limitBits.x & LIMIT_KEEPS) != 0u) {
+        vec3 inHat = limitSpace(view.limits[0], result[tiePointCell(view.counts, view.cells, tie)].xyz);
+        if (inHat.y > view.limits[0].center.w && length(inHat) < 1.0) { gl_Position = nowhere(); return; }
+    }
     // 가닥이 뿌리 고도 보정으로 눈 쪽에 당겨지는 만큼(hair_strand.vert) 머리끈도 당겨, 묶은 머리에 파묻히지 않게.
     vec3 outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
     float z = gl_Position.w, shift = view.order.x * 1.2 * max(dot(outward, normalize(view.eye.xyz - p)), 0.0);
+    shift = limitShift(p, normalize(view.eye.xyz - p), shift);
     gl_Position.z = view.up.w * z / max(z - shift, view.up.w);
 }

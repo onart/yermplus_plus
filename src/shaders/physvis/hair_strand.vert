@@ -37,7 +37,10 @@ void main() {
     // 한 픽셀보다 가는 띠는 한 픽셀 폭으로 그리고 그만큼 덜 덮음.
     float pixel = dot(-toEye, view.forward.xyz) * view.forward.w / max(pc.target.z, 1.0);
     float drawn = max(width, pixel * 0.6);
+    vec3 middle = p;
     p += side * (drawn * u);
+    // 모자 안의 띠는 폭도 모자를 벗어나지 않게.
+    if ((view.limitBits.x & LIMIT_KEEPS) != 0u && length(limitSpace(view.limits[0], middle)) < 0.98) { p = pullIn(view.limits[0], p); }
     gl_Position = project(p);
     // 앞뒤 순서: 머리카락끼리는 부딪치지 않으므로 겹치는 자리의 깊이를 뿌리 고도로 보정합니다. 가닥이 그 자리에서 내려앉아 있으면 위 뿌리가
     // 머리 바깥쪽(정면에서 앞), 위로 날리면 위 뿌리가 안쪽(뒤)입니다. 바깥쪽이 눈에서 먼 자리(머리 너머)는 부호가 저절로 뒤집히고, 앞면에서는
@@ -49,6 +52,7 @@ void main() {
     float lying = clamp(-t.y * 1.5, -1.0, 1.0);
     float layer = 0.5 + 0.5 * lying * (height * 2.0 - 1.0) + 0.2 * root.w;
     float z = gl_Position.w, shift = view.order.x * layer * dot(outward, normalize(toEye));
+    shift = limitShift(p, normalize(toEye), shift);
     gl_Position.z = view.up.w * z / max(z - shift, view.up.w);
     vPosition = p;
     vTangent = t;
