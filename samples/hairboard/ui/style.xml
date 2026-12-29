@@ -14,4 +14,12 @@
   <rule select=".dropdown-item" padding="2 6"/>
   <rule select=".dropdown-item.hover" background="#30343c"/>
   <rule select=".dp-button" background="#4a4030" padding="0 8"/>
+  <rule select=".title" text-color="#ffffff"/>
+  <rule select=".hint" text-color="#9aa0a8"/>
+  <rule select=".status" text-color="#ffd080"/>
+  <rule select=".btn" background="#30384a" padding="3 8" radius="3"/>
+  <rule select=".btn.hover" background="#3d475c"/>
+  <rule select=".btn.on" background="#3d7fd9"/>
+  <rule select="tree" background="#16181c" row-height="20" indent="8" selection-color="#2f5f9f"/>
+  <rule select="input" background="#2a2d33" padding="2 6" caret-color="#ffffff"/>
 </style>

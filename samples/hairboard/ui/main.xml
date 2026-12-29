@@ -1,8 +1,40 @@
-<!-- 헤어 보드 UI(spec-33 H1): 왼쪽 Debug Parameter 판. Tab 으로 판을 숨김/보임. -->
+<!-- 헤어 보드 UI(spec-33 H1·C1): 왼쪽 Debug Parameter 판, 오른쪽 스타일 저작 판. Tab 으로 둘을 숨김/보임. -->
 <ui style="hb/style" font="hb/font" font-mode="bitmap" font-size="14">
   <panel width="fill" height="fill" layout="row" align="start" hit="pass">
     <panel id="panel" class="panel" width="340" height="fill" padding="6" layout="column" clip="true">
       <scroll id="debug" width="fill" height="fill" gap="2" drag-threshold="100000"/>
+    </panel>
+    <panel width="fill" height="fill" hit="none"/>
+    <panel id="maker" class="panel" width="250" height="fill" padding="8" gap="6" layout="column" clip="true">
+      <text class="title">스타일</text>
+      <tree id="styles" width="fill" height="fill" focusable="true"/>
+      <input id="style-name" width="fill" focusable="true"/>
+      <panel width="fill" layout="row" gap="4">
+        <button id="style-save" class="btn">저장</button>
+        <button id="style-new" class="btn">새로</button>
+        <button id="style-delete" class="btn">지우기</button>
+      </panel>
+      <panel width="fill" layout="row" gap="4">
+        <button id="undo" class="btn">되돌리기</button>
+        <button id="redo" class="btn">다시</button>
+      </panel>
+      <text class="title">화면에서 고치기</text>
+      <panel width="fill" layout="row" gap="4">
+        <button id="mode-ties" class="btn">묶음</button>
+        <button id="mode-part" class="btn">가르마</button>
+        <button id="mode-line" class="btn">두피 끝</button>
+      </panel>
+      <panel width="fill" layout="row" gap="4">
+        <button id="tie-add" class="btn">묶음 추가</button>
+        <button id="tie-remove" class="btn">빼기</button>
+        <button id="tie-cap" class="btn">범위</button>
+      </panel>
+      <panel width="fill" layout="row" gap="6" align="center">
+        <check id="mirror" class="dp-check" width="18" height="18" checked="true"/>
+        <text>좌우 같이</text>
+      </panel>
+      <text id="hint" class="hint" width="fill" height="70"/>
+      <text id="status" class="status" width="fill" height="36"/>
     </panel>
   </panel>
 </ui>

@@ -64,7 +64,8 @@ foreach(b ${YR_BACKENDS})
     if(_app_link_options)
         target_link_options(${app} PRIVATE ${_app_link_options})
     endif()
-    target_compile_definitions(${app} PRIVATE YR_HAIRBOARD YR_DEBUG_PARAM=1)
+    target_compile_definitions(${app} PRIVATE YR_HAIRBOARD YR_DEBUG_PARAM=1
+        "YR_APP_ID=\"yerm_hairboard\"")   # 백엔드가 달라도 같은 스타일 폴더
     target_include_directories(${app} PRIVATE ${_hb_dir}/../../externals/stb)
     set_target_properties(${app} PROPERTIES FOLDER "samples")
     # 엔진 소스 전체(YR_CORE_SOURCES)가 들어가므로 엔진 셰이더 묶음은 모두

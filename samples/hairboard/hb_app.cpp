@@ -1,7 +1,9 @@
 #include "hb_app.h"
 #include "hb_dye.h"
+#include "hb_edit.h"
 #include "hb_hat.h"
 #include "hb_model.h"
+#include "hb_shelf.h"
 #include "hairboard_yrpack.h"
 
 #include "../../src/core/yr_app.h"
@@ -30,6 +32,7 @@
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_debug_param.h"
 #include "../../src/ui/yr_ui_draw_list.h"
+#include "../../src/ui/yr_ui_drive.h"
 #include "../../src/ui/yr_ui_input.h"
 #include "../../src/ui/yr_ui_registry.h"
 #include "../../src/ui/yr_ui_renderer.h"
@@ -56,14 +59,13 @@ namespace yr::hb {
         constexpr float START_YAW = 0.5f, START_PITCH = 0.1f, START_DIST = 6.0f;
         constexpr float START_TARGET_Y = -0.45f;
 
-        /// 머리 모양의 묶음 꼴(판과 --style).
-        /// LOADED 는 불러온 파일의 묶음 그대로(--style 로는 못 고름).
-        enum class HairStyle : uint32_t { DOWN, PONY, LOW, HALF_UP, TWIN, LOADED };
+        /// 머리 모양의 묶음 꼴(판과 --style). 고르면 묶음들을 그 꼴로 바꿈. CUSTOM 은 고친 것·불러온 것(--style 로는 못 고름).
+        enum class HairStyle : uint32_t { DOWN, PONY, LOW, HALF_UP, TWIN, CUSTOM };
         const char* const STYLE_NAMES[] = { "down", "pony", "low", "halfup", "twin" };
         constexpr uint32_t STYLE_COUNT = 5;
 
-        /// 앞머리 꼴(판과 --bangs). NONE 은 부위를 떼지 않고 나머지와 함께 기름.
-        enum class BangsStyle : uint32_t { NONE, CURTAIN, FULL, SIDE, LOADED };
+        /// 앞머리 꼴(판과 --bangs). 고르면 앞머리와 가르마를 그 꼴로 바꿈. NONE 은 부위를 떼지 않고 나머지와 함께 기름.
+        enum class BangsStyle : uint32_t { NONE, CURTAIN, FULL, SIDE, CUSTOM };
         const char* const BANGS_NAMES[] = { "none", "curtain", "full", "side" };
         constexpr uint32_t BANGS_COUNT = 4;
 
@@ -120,6 +122,8 @@ namespace yr::hb {
             uint32_t simEvery = 1;     // --sim-every: 머리마다 몇 프레임에 한 번 시간을 보내는가(모인 만큼 한꺼번에)
             bool together = false;     // --together: 한 타깃에 모두(콜 하나씩). 없으면 머리마다 타깃 하나
             bool panel = false;    // --panel: --shot 그림에 판도
+            bool resume = false;   // --resume: 지난번 마지막 작업을 이어서(인자가 하나도 없을 때도)
+            Array<String> acts;    // --act: 시험용 — 저작 판과 손잡이의 조작을 차례로(doAct)
             String error;
         };
         Args gArgs;
@@ -134,8 +138,10 @@ namespace yr::hb {
             float motionSize = 1.0f, motionSpeed = 1.0f;
             float simRate = 120.0f;
             float windSpeed = 0.0f, windYaw = 90.0f, gravity = 60.0f;
-            float tieUp = 0.0f, tieBack = 0.0f, tieRadius = 1.0f, tieSpread = HairTie().spread;
-            float bangsLength = HairBangs().length, bangsClumps = HairBangs().clumpDetail, part = 0.0f;
+            StyleParts parts;
+            bool ownHairline = false;      // parts.hairline 이 파일의 것(아니면 처음에 모델의 것으로)
+            vec3 headRadii = HairGroom().headRadii;
+            float tieRadius = HairTie().radius, tieSpread = HairTie().spread;   // 고른 묶음의 것
             float dyeFrom = 0.55f, dyeStreaks = 0.12f;
             float strandDensity = float(HairScatterOptions().strandDensity);
             float clumpDensity = float(HairScatterOptions().clumpDensity);
@@ -146,21 +152,8 @@ namespace yr::hb {
         };
         Settings gSettings;
 
-        /// 불러온 스타일의 묶음·앞머리(꼴이 LOADED 일 때의 바탕).
-        HairStyleAsset gLoaded;
-
-        /// path 의 스타일을 설정에. 장면의 것(바람·중력·시뮬 빈도·보기)은 그대로 둠. 실패하면 아무것도 바꾸지 않고 까닭을 돌려줌(성공은 빈 글).
-        String loadStyle(const char* path) {
-            Array<uint8_t> bytes;
-            if (!readFile(path, &bytes)) { return String("cannot read ") + path; }
-            HairStyleAsset a;
-            uint32_t line = 0;
-            const HairStyleAsset::Result result = HairStyleAsset::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &a, &line);
-            if (result != HairStyleAsset::Result::OK) {
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "bad style: result %u line %u", unsigned(result), unsigned(line));
-                return String(buf);
-            }
+        /// 스타일의 값을 설정에. 장면의 것(바람·중력·시뮬 빈도·보기)은 그대로 둠.
+        void applyStyle(const HairStyleAsset& a) {
             Settings& s = gSettings;
             s.grow = a.grow;
             s.shape = a.shape;
@@ -172,14 +165,107 @@ namespace yr::hb {
             s.view.clumpRound = a.view.clumpRound; s.view.rootOrder = a.view.rootOrder;
             s.view.toon = a.view.toon; s.view.outlineColor = a.view.outlineColor;
             s.view.outlineWidth = a.view.outlineWidth; s.view.outlineDepth = a.view.outlineDepth;
-            gArgs.toon = a.view.toon.enabled;
-            // 묶음 손잡이는 파일의 묶음에 더하는 값이라 처음으로.
-            const Settings fresh;
-            s.tieUp = fresh.tieUp; s.tieBack = fresh.tieBack; s.tieRadius = fresh.tieRadius; s.tieSpread = fresh.tieSpread;
-            s.bangsLength = a.groom.bangs.length; s.bangsClumps = a.groom.bangs.clumpDetail; s.part = a.groom.part;
+            s.headRadii = a.groom.headRadii;
+            s.parts.ties.clear();
+            for (const HairTie& t : a.groom.ties) { s.parts.ties.pushBack(t); }
+            if (!s.parts.ties.empty()) { s.tieRadius = s.parts.ties[0].radius; s.tieSpread = s.parts.ties[0].spread; }
+            s.parts.bangs = a.groom.bangs;
+            s.parts.part = a.groom.part;
+            for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { s.parts.hairline[i] = a.groom.hairline[i]; }
+            s.ownHairline = true;
             s.strandDensity = float(a.scatter.strandDensity); s.clumpDensity = float(a.scatter.clumpDensity); s.seed = float(a.scatter.seed);
-            gLoaded = std::move(a);
+        }
+
+        /// 지금 설정의 스타일.
+        void collectStyle(HairStyleAsset* a) {
+            const Settings& s = gSettings;
+            a->groom.headRadii = s.headRadii;
+            for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { a->groom.hairline[i] = s.parts.hairline[i]; }
+            a->groom.ties.clear();
+            for (const HairTie& t : s.parts.ties) { a->groom.ties.pushBack(t); }
+            a->groom.bangs = s.parts.bangs;
+            a->groom.part = s.parts.part;
+            a->grow = s.grow;
+            a->scatter.strandDensity = uint32_t(s.strandDensity + 0.5f);
+            a->scatter.clumpDensity = uint32_t(s.clumpDensity + 0.5f);
+            a->scatter.seed = uint64_t(s.seed + 0.5f);
+            a->shape = s.shape;
+            a->motion = s.motion;
+            a->view = s.view;
+        }
+
+        /// path 의 스타일을 설정에. 실패하면 아무것도 바꾸지 않고 까닭을 돌려줌(성공은 빈 글).
+        String loadStyle(const char* path) {
+            Array<uint8_t> bytes;
+            if (!readFile(path, &bytes)) { return String("cannot read ") + path; }
+            HairStyleAsset a;
+            uint32_t line = 0;
+            const HairStyleAsset::Result result = HairStyleAsset::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &a, &line);
+            if (result != HairStyleAsset::Result::OK) {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "bad style: result %u line %u", unsigned(result), unsigned(line));
+                return String(buf);
+            }
+            applyStyle(a);
             return String();
+        }
+
+        /// 묶음들을 고른 꼴로.
+        void applyTies(HairStyle style) {
+            Array<HairTie>& ties = gSettings.parts.ties;
+            HairTie t;
+            const vec4 notFront(0.0f, 0.0f, -1.0f, -0.62f);   // 앞머리는 안 묶음
+            t.region[0] = notFront;
+            switch (style) {
+            case HairStyle::CUSTOM: return;
+            case HairStyle::DOWN: ties.clear(); return;
+            case HairStyle::PONY:
+                t.position = vec3(0.0f, 0.55f, -1.12f);
+                t.axis = vec3(0.0f, 0.35f, -1.0f);
+                t.radius = 0.17f;
+                break;
+            case HairStyle::LOW:
+                t.position = vec3(0.0f, -1.15f, -0.95f);
+                t.axis = vec3(0.0f, -1.0f, -0.15f);
+                t.radius = 0.17f;
+                break;
+            case HairStyle::HALF_UP:
+                t.region[1] = vec4(0.0f, 1.0f, 0.0f, 0.38f);
+                t.position = vec3(0.0f, 0.35f, -1.15f);
+                t.axis = vec3(0.0f, -0.5f, -1.0f);
+                t.radius = 0.12f;
+                break;
+            case HairStyle::TWIN:
+                t.region[1] = vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                t.position = vec3(0.98f, 0.35f, -0.45f);
+                t.axis = vec3(1.0f, 0.2f, -0.25f);
+                t.radius = 0.14f;
+                break;
+            default: YR_DEBUG_ALERT("hairboard: 모르는 꼴", unsigned(style)); return;
+            }
+            ties.clear();
+            ties.pushBack(t);
+            if (style == HairStyle::TWIN) {
+                ties.pushBack(t);
+                StyleEditor::copyMirrored(&gSettings.parts, 0, 1);
+            }
+            gSettings.tieRadius = t.radius;
+            gSettings.tieSpread = t.spread;
+        }
+
+        /// 앞머리와 가르마를 고른 꼴로.
+        void applyBangs(BangsStyle style) {
+            StyleParts& p = gSettings.parts;
+            if (style == BangsStyle::CUSTOM) { return; }
+            p.bangs = HairBangs();
+            p.part = 0.0f;
+            switch (style) {
+            case BangsStyle::NONE: p.bangs.enabled = false; break;
+            case BangsStyle::CURTAIN: break;
+            case BangsStyle::FULL: p.bangs.sweep = 0.0f; p.bangs.length *= 0.75f; break;
+            case BangsStyle::SIDE: p.bangs.sweep = 0.5f; p.part = 0.35f; break;
+            case BangsStyle::CUSTOM: default: YR_DEBUG_ALERT("hairboard: 모르는 앞머리 꼴", unsigned(style)); return;
+            }
         }
 
         /// 화면(sRGB) 색 ↔ 판의 색 칸(선형).
@@ -235,14 +321,14 @@ namespace yr::hb {
             { "lift", "머리 모양/뿌리 섬", 0.0f, 3.0f, 0.0f, &gSettings.grow.lift, Redo::GROW },
             { "volume", "머리 모양/부피", 0.0f, 0.5f, 0.0f, &gSettings.grow.volume, Redo::GROW },
 
-            { "bangsLength", "앞머리/길이", 0.1f, 3.0f, 0.0f, &gSettings.bangsLength, Redo::GROW },
-            { "bangsClumps", "앞머리/다발 잘게(배)", 0.5f, 10.0f, 0.0f, &gSettings.bangsClumps, Redo::GROW },
-            { "part", "앞머리/가르마 자리", -0.5f, 0.5f, 0.0f, &gSettings.part, Redo::GROW },
+            { "bangsLength", "앞머리/길이", 0.1f, 3.0f, 0.0f, &gSettings.parts.bangs.length, Redo::GROW },
+            { "bangsClumps", "앞머리/다발 잘게(배)", 0.5f, 10.0f, 0.0f, &gSettings.parts.bangs.clumpDetail, Redo::GROW },
+            { "bangsSweep", "앞머리/양옆으로 넘김", 0.0f, 1.0f, 0.0f, &gSettings.parts.bangs.sweep, Redo::GROW },
+            { "bangsWidth", "앞머리/너비", 0.1f, 1.0f, 0.0f, &gSettings.parts.bangs.width, Redo::GROW },
+            { "part", "앞머리/가르마 자리", -0.5f, 0.5f, 0.0f, &gSettings.parts.part, Redo::GROW },
 
-            { "tieUp", "묶음/자리 위로", -1.5f, 1.5f, 0.0f, &gSettings.tieUp, Redo::GROW },
-            { "tieBack", "묶음/자리 멀리", -0.5f, 1.5f, 0.0f, &gSettings.tieBack, Redo::GROW },
-            { "tieRadius", "묶음/굵기 배율", 0.3f, 3.0f, 0.0f, &gSettings.tieRadius, Redo::GROW },
-            { "tieSpread", "묶음/꼬리 퍼짐", 0.0f, 2.0f, 0.0f, &gSettings.tieSpread, Redo::GROW },
+            { "tieRadius", "묶음/고른 것의 굵기", 0.03f, 0.5f, 0.0f, &gSettings.tieRadius, Redo::GROW },
+            { "tieSpread", "묶음/고른 것의 꼬리 퍼짐", 0.0f, 2.0f, 0.0f, &gSettings.tieSpread, Redo::GROW },
 
             { "motionSize", "머리 움직임/크기", 0.0f, 3.0f, 0.0f, &gSettings.motionSize, Redo::NONE },
             { "motionSpeed", "머리 움직임/빠르기", 0.1f, 4.0f, 0.0f, &gSettings.motionSpeed, Redo::NONE },
@@ -371,10 +457,31 @@ namespace yr::hb {
             ui::Root root;
             ui::Input input;
             ui::Renderer renderer;
-            ui::DrawList list;
+            ui::DrawList list, overlay;
             DebugParamView paramView;
             ui::Element* panel = nullptr;
             bool panelVisible = true;
+
+            /// 저작 판(오른쪽)의 단추가 시킨 일. 이벤트 안에서 트리를 바꾸지 않게 모아 두었다가 updateMaker 에서.
+            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP };
+            ui::Element* maker = nullptr;            // 저작을 하지 않으면(폰, 재기) nullptr
+            ui::TreeView* styleList = nullptr;
+            ui::TextField* nameField = nullptr;
+            ui::Element* statusText = nullptr;
+            Order order = Order::NONE;
+            Order asked = Order::NONE;               // 한 번 더 눌러야 하는 일
+            StyleEditor editor;
+            StyleShelf shelf;
+            String openName;                         // 지금 연 파일의 이름(없으면 빈 글)
+            String savedText;                        // 마지막으로 저장한 글
+            float modelLine[HairGroom::HAIRLINE_KNOTS] = {};
+            /// 되돌리기: 스타일 글의 줄. 저장·불러오기와 같은 길이라 빠지는 칸이 없음.
+            static constexpr size_t MAX_HISTORY = 200;
+            Array<String> history;
+            size_t historyAt = 0;
+            size_t actAt = 0;
+            uint32_t actStep = 0, actFrame = 0;
+            vec2 actFrom, actBy;
 
             HeadModel model;
             PictureHat hat;
@@ -410,7 +517,7 @@ namespace yr::hb {
 
             float yaw = START_YAW, pitch = START_PITCH, dist = START_DIST;
             vec3 target = vec3(0.0f, START_TARGET_Y, 0.0f);
-            enum class Drag { NONE, ORBIT, PAN, HEAD };
+            enum class Drag { NONE, ORBIT, PAN, HEAD, HANDLE };
             Drag drag = Drag::NONE;
             vec2 lastCursor;
 
@@ -427,6 +534,7 @@ namespace yr::hb {
             float motionEase = 0.0f;                // 움직임의 크기 0 ~ 1(시작·끝에 갑자기 돌지 않게)
             float dragYaw = 0.0f, dragPitch = 0.0f; // 가운데 끌기로 돌린 머리
             bool simulate = true;
+            bool syncing = false;                     // 판이 아직 옛 값(syncPanel)
             TimePoint lastTime;
             enum class ShotState { WARM, COPY, READ, WAIT };
             ShotState shotState = ShotState::WARM;
@@ -481,6 +589,10 @@ namespace yr::hb {
                     if (!panel || !box) { fail("ui elements"); return false; }
                     if (!paramView.attach(box)) { fail("debug param view (YR_DEBUG_PARAM 0?)"); return false; }
                 }
+                if (!setupMaker()) { return false; }
+                style = HairStyle(gArgs.style);
+                bangs = BangsStyle(gArgs.bangs);
+                if (!gArgs.acts.empty()) { ui::setDriveEnabled(true); }
                 yaw = gArgs.yaw; pitch = gArgs.pitch; dist = gArgs.dist;
                 lastCursor = Window::getMainWindow().cursorPos();
 
@@ -504,6 +616,10 @@ namespace yr::hb {
                     modelReady = slot.status() == AssetReceipt<Blob>::Status::RECEIVED && model.load(slot.ref()->bytes) && model.fit(&groom);
                     if (!modelReady) { fail("model"); return false; }
                     gSettings.view.scalpOnly = gArgs.crowd == 0;
+                }
+                for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) {
+                    modelLine[i] = groom.hairline[i];
+                    if (!gSettings.ownHairline) { gSettings.parts.hairline[i] = groom.hairline[i]; }
                 }
                 if (gArgs.limits == LIMITS_COUNT) { gArgs.limits = uint32_t(modelReady && gArgs.crowd == 0 ? Limits::BODY : Limits::NONE); }
                 hair = makeUnique<HairBatch>();
@@ -562,9 +678,9 @@ namespace yr::hb {
                 gSettings.view.drawStrands = DebugParam::get<bool, UiCheck>(P_STRANDS, true, 3);
                 gSettings.view.drawBands = DebugParam::get<bool, UiCheck>(P_BANDS, true, 4);
                 const HairStyle nextStyle = DebugParam::get<HairStyle, UiDropdown>(P_STYLE, HairStyle(gArgs.style), 8);
-                if (nextStyle != style) { style = nextStyle; redo = Redo::GROW; }
+                if (nextStyle != style) { style = nextStyle; applyTies(style); editor.tie = 0; redo = Redo::GROW; syncPanel(); }
                 const BangsStyle nextBangs = DebugParam::get<BangsStyle, UiDropdown>(P_BANGS, BangsStyle(gArgs.bangs), 9);
-                if (nextBangs != bangs) { bangs = nextBangs; redo = Redo::GROW; }
+                if (nextBangs != bangs) { bangs = nextBangs; applyBangs(bangs); redo = Redo::GROW; syncPanel(); }
                 const bool wasSimulating = simulate;
                 simulate = DebugParam::get<bool, UiCheck>(P_SIM, true, 5);
                 if (DebugParam::popTrigger(P_SIM_RESET, 6) || wasSimulating != simulate) {
@@ -596,28 +712,56 @@ namespace yr::hb {
                 const bool bodyShown = modelReady && gSettings.view.scalpOnly && gSettings.showBody < 0.5f;
                 gSettings.view.drawLimits = !shapes ? 0u : !bodyShown ? ~0u : limits == Limits::BODY || (limits == Limits::HAT_BODY && cover != Cover::NONE) ? 0u : 1u;
                 headMotion = DebugParam::get<HeadMotion, UiDropdown>(P_MOTION, HeadMotion(gArgs.motion), 7);
-                int order = 10;
+                int place = 10;
                 for (const Knob& k : KNOBS) {
-                    const float v = DebugParam::get<Ranged<float>, UiSlider>(k.path, { k.low, k.high, *k.value, k.step }, order++).val;
-                    if (v == *k.value) { continue; }
+                    const float v = DebugParam::get<Ranged<float>, UiSlider>(k.path, { k.low, k.high, *k.value, k.step }, place++).val;
+                    // 판의 값을 바꾸도록 부탁한 프레임에는 옛 값이 남아 있음.
+                    if (v == *k.value || syncing) { continue; }
                     *k.value = v;
                     if (uint32_t(k.redo) > uint32_t(redo)) { redo = k.redo; }
                 }
+                syncing = false;
+                if (editor.tie < gSettings.parts.ties.size()) {
+                    HairTie& t = gSettings.parts.ties[editor.tie];
+                    if (t.radius != gSettings.tieRadius || t.spread != gSettings.tieSpread) {
+                        t.radius = gSettings.tieRadius;
+                        t.spread = gSettings.tieSpread;
+                        const uint32_t partner = editor.mirror ? StyleEditor::partnerOf(gSettings.parts, editor.tie) : StyleEditor::NONE;
+                        if (partner != StyleEditor::NONE) { StyleEditor::copyMirrored(&gSettings.parts, editor.tie, partner); }
+                        redo = Redo::GROW;
+                    }
+                }
             }
 
-            /// 지금 머리를 path 에. 기른 뒤에 부름. 까닭은 fileResult 에.
+            /// 설정이 판 밖에서 바뀐 뒤: 판의 손잡이도 그 값으로(다음 프레임에 반영).
+            void syncPanel() {
+                syncing = true;
+                if (frame == 0) { return; }   // 아직 등록 전이라 처음 값으로 들어감
+                DebugParam::request<bool>(P_TOON, gSettings.view.toon.enabled);
+                for (const Knob& k : KNOBS) { DebugParam::request<Ranged<float>>(k.path, { k.low, k.high, *k.value, k.step }); }
+                DebugParam::request<HairStyle>(P_STYLE, style);
+                DebugParam::request<BangsStyle>(P_BANGS, bangs);
+                DebugParam::request<vec4>(P_HAIR_COLOR, hairPick = toLinear(gSettings.view.hairColor));
+                DebugParam::request<vec4>(P_BAND_COLOR, bandPick = toLinear(gSettings.view.bandColor));
+                const HairView& v = gSettings.view;
+                const vec3 colors[4] = { v.toon.shadow, v.toon.light, v.toon.gloss, v.outlineColor };
+                for (uint32_t i = 0; i < 4; ++i) { DebugParam::request<vec4>(P_TOON_COLORS[i], toonPicks[i] = toLinear(colors[i].x < 0.0f ? v.hairColor : colors[i])); }
+            }
+
+            /// 고른 묶음이 바뀌었거나 값이 끌려 바뀐 뒤.
+            void followTie() {
+                if (editor.tie >= gSettings.parts.ties.size()) { editor.tie = 0; }
+                if (!gSettings.parts.ties.empty()) {
+                    gSettings.tieRadius = gSettings.parts.ties[editor.tie].radius;
+                    gSettings.tieSpread = gSettings.parts.ties[editor.tie].spread;
+                }
+                syncPanel();
+            }
+
+            /// 지금 스타일을 path 에.
             bool saveStyle(const char* path) {
                 HairStyleAsset a;
-                a.groom.headRadii = groom.headRadii;
-                for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { a.groom.hairline[i] = groom.hairline[i]; }
-                for (const HairTie& t : groom.ties) { a.groom.ties.pushBack(t); }
-                a.groom.bangs = groom.bangs;
-                a.groom.part = groom.part;
-                a.grow = gSettings.grow;
-                a.scatter = scatter;
-                a.shape = gSettings.shape;
-                a.motion = gSettings.motion;
-                a.view = gSettings.view;
+                collectStyle(&a);
                 const String text = a.write();
                 const bool ok = writeFileAtomic(path, text.data(), text.size()) && flushStorage();
                 fileResult = ok ? "저장함" : "저장하지 못함";
@@ -625,111 +769,366 @@ namespace yr::hb {
                 return ok;
             }
 
-            /// 판의 파일 묶음.
+            /// 불러오거나 되돌려 설정이 통째로 바뀐 뒤.
+            void restyled() {
+                style = HairStyle::CUSTOM;
+                bangs = BangsStyle::CUSTOM;
+                editor.release();
+                followTie();
+                redo = Redo::GROW;
+            }
+
+            /// 판의 파일 묶음(저작 판이 없을 때).
             void updateFiles() {
                 const String path = DebugParam::get<String, UiText>(P_FILE, gArgs.load.empty() ? storageFolder(StorageKind::DATA) + "style.yrhair" : String(gArgs.load.view()), 100);
                 if (DebugParam::popTrigger(P_SAVE, 101)) { saveStyle(path.cStr()); }
                 if (DebugParam::popTrigger(P_LOAD, 102)) {
                     String error = loadStyle(path.cStr());
                     LOGWITH("[hairboard] load", path.cStr(), error.empty() ? "ok" : error.cStr());
-                    if (error.empty()) {
-                        // 판의 손잡이도 읽은 값으로(다음 프레임에 반영).
-                        DebugParam::request<bool>(P_TOON, gSettings.view.toon.enabled);
-                        for (const Knob& k : KNOBS) { DebugParam::request<Ranged<float>>(k.path, { k.low, k.high, *k.value, k.step }); }
-                        DebugParam::request<HairStyle>(P_STYLE, HairStyle::LOADED);
-                        DebugParam::request<BangsStyle>(P_BANGS, BangsStyle::LOADED);
-                        DebugParam::request<vec4>(P_HAIR_COLOR, hairPick = toLinear(gSettings.view.hairColor));
-                        DebugParam::request<vec4>(P_BAND_COLOR, bandPick = toLinear(gSettings.view.bandColor));
-                        style = HairStyle::LOADED;
-                        bangs = BangsStyle::LOADED;
-                        redo = Redo::GROW;
-                        error = "불러옴";
-                    }
+                    if (error.empty()) { restyled(); error = "불러옴"; }
                     fileResult = std::move(error);
                 }
                 showValue(P_FILE_RESULT, fileResult.cStr(), 103);
             }
 
-            /// 고른 꼴의 앞머리·묶음들을 머리 모양에.
-            void setStyle() {
-                groom.bangs = bangs == BangsStyle::LOADED ? gLoaded.groom.bangs : HairBangs();
-                groom.bangs.length = gSettings.bangsLength;
-                groom.bangs.clumpDetail = gSettings.bangsClumps;
-                groom.part = gSettings.part;
-                switch (bangs) {
-                case BangsStyle::NONE: groom.bangs.enabled = false; break;
-                case BangsStyle::CURTAIN: case BangsStyle::LOADED: break;
-                case BangsStyle::FULL: groom.bangs.sweep = 0.0f; groom.bangs.length *= 0.75f; break;
-                case BangsStyle::SIDE: groom.bangs.sweep = 0.5f; groom.part += 0.35f; break;
-                default: YR_DEBUG_ALERT("hairboard: 모르는 앞머리 꼴", unsigned(bangs)); return;
+            void bindOrder(const char* id, Order what) {
+                ui::Element* const e = root.find(id);
+                if (!e) { fail(id); return; }
+                e->setEventHandler([this, what](ui::Element&, const ui::Event& event) {
+                    if (event.type != ui::EventType::CLICK) { return false; }
+                    order = what;
+                    return true;
+                });
+            }
+            void bindMode(const char* id, EditMode mode) {
+                ui::Element* const e = root.find(id);
+                if (!e) { fail(id); return; }
+                e->setEventHandler([this, mode](ui::Element&, const ui::Event& event) {
+                    if (event.type != ui::EventType::CLICK) { return false; }
+                    setMode(editor.mode == mode ? EditMode::NONE : mode);
+                    return true;
+                });
+            }
+
+            void setMode(EditMode mode) {
+                editor.release();
+                editor.mode = mode;
+                const struct { const char* id; EditMode mode; } buttons[] = { { "mode-ties", EditMode::TIES }, { "mode-part", EditMode::PART }, { "mode-line", EditMode::HAIRLINE } };
+                for (const auto& b : buttons) {
+                    ui::Element* const e = root.find(b.id);
+                    if (b.mode == mode) { e->addClass("on"); }
+                    else { e->removeClass("on"); }
                 }
-                groom.ties.clear();
-                HairTie t;
-                const vec4 notFront(0.0f, 0.0f, -1.0f, -0.62f);   // 앞머리는 안 묶음
-                switch (style) {
-                case HairStyle::DOWN: return;
-                case HairStyle::LOADED:
-                    for (const HairTie& loaded : gLoaded.groom.ties) {
-                        t = loaded;
-                        t.position = t.position + vec3(0.0f, gSettings.tieUp, 0.0f) + t.axis.normal() * gSettings.tieBack;
-                        t.radius *= gSettings.tieRadius;
-                        t.spread += gSettings.tieSpread - HairTie().spread;
-                        if (t.spread < 0.0f) { t.spread = 0.0f; }
-                        groom.ties.pushBack(t);
+                const char* hint = "";
+                switch (mode) {
+                case EditMode::NONE: break;
+                case EditMode::TIES: hint = "파랑: 묶는 자리\n초록: 꼬리가 뻗는 쪽\n주황: 묶을 범위(가운데와 가장자리)"; break;
+                case EditMode::PART: hint = "점을 옆으로 끌어 가르마를 옮김"; break;
+                case EditMode::HAIRLINE: hint = "점을 위아래로 끌어 두피가 끝나는 선을 고침(좌우 같음)"; break;
+                default: YR_DEBUG_ALERT("hairboard: 모르는 고치기 모드", unsigned(mode)); return;
+                }
+                root.find("hint")->setProperty("text", hint);
+            }
+
+            /// 저작 판. PC 에서 머리 하나를 볼 때만.
+            bool setupMaker() {
+                maker = root.find("maker");
+                if (!maker) { fail("maker panel"); return false; }
+#if defined(__ANDROID__)
+                const bool wanted = false;
+#else
+                const bool wanted = gArgs.crowd == 0 && HairBatch::supported();
+#endif
+                if (!wanted) {
+                    maker->setProperty("visible", "false");
+                    maker = nullptr;
+                    return true;
+                }
+                styleList = dynamic_cast<ui::TreeView*>(root.find("styles"));
+                nameField = dynamic_cast<ui::TextField*>(root.find("style-name"));
+                statusText = root.find("status");
+                ui::Element* const mirror = root.find("mirror");
+                if (!styleList || !nameField || !statusText || !mirror || !root.find("hint")) { fail("maker elements"); return false; }
+                bindOrder("style-save", Order::SAVE);
+                bindOrder("style-new", Order::FRESH);
+                bindOrder("style-delete", Order::REMOVE);
+                bindOrder("undo", Order::UNDO);
+                bindOrder("redo", Order::REDO);
+                bindOrder("tie-add", Order::ADD_TIE);
+                bindOrder("tie-remove", Order::REMOVE_TIE);
+                bindOrder("tie-cap", Order::CAP);
+                bindMode("mode-ties", EditMode::TIES);
+                bindMode("mode-part", EditMode::PART);
+                bindMode("mode-line", EditMode::HAIRLINE);
+                if (failed) { return false; }
+                styleList->setEventHandler([this](ui::Element&, const ui::Event& event) {
+                    if (event.type != ui::EventType::CHANGE) { return false; }
+                    order = Order::OPEN;
+                    return true;
+                });
+                mirror->setEventHandler([this](ui::Element&, const ui::Event& event) {
+                    if (event.type != ui::EventType::CHANGE) { return false; }
+                    editor.mirror = event.value > 0.5f;
+                    return true;
+                });
+                if (gArgs.resume) {
+                    Array<uint8_t> bytes;
+                    if (readFile(resumePath().cStr(), &bytes)) {
+                        const String error = loadStyle(resumePath().cStr());
+                        if (error.empty()) { gArgs.style = uint32_t(HairStyle::CUSTOM); gArgs.bangs = uint32_t(BangsStyle::CUSTOM); gArgs.toon = gSettings.view.toon.enabled; say("지난번 작업을 이어서 엽니다"); }
+                        else { LOGERROR("[hairboard] resume", error); }
                     }
+                }
+                listStyles();
+                return true;
+            }
+
+            /// 저장하지 않고 닫아도 남는 마지막 작업.
+            static String resumePath() { return storageFolder(StorageKind::DATA) + "last.yrhair"; }
+
+            void say(const char* text) { statusText->setProperty("text", text); }
+
+            void listStyles() {
+                if (!shelf.refresh()) { say("스타일 폴더를 열지 못함"); }
+                styleList->clear();
+                for (const String& n : shelf.names()) {
+                    const uint32_t item = styleList->addItem(ui::TreeView::NONE, n.view());
+                    if (n.view() == openName.view()) { styleList->setSelected(item); }
+                }
+            }
+
+            /// 지금 값이 되돌리기 줄의 끝과 다르면 이어 씀.
+            void remember() {
+                HairStyleAsset a;
+                collectStyle(&a);
+                String text = a.write();
+                if (!history.empty() && history[historyAt].view() == text.view()) { return; }
+                if (history.empty()) { savedText = text.clone(); }
+                else {
+                    while (history.size() > historyAt + 1) { history.popBack(); }
+                    if (gArgs.resume && !writeFileAtomic(resumePath().cStr(), text.data(), text.size())) { LOGERROR("[hairboard] cannot keep last work"); }
+                }
+                if (history.size() == MAX_HISTORY) { history.erase(history.begin()); }
+                history.pushBack(std::move(text));
+                historyAt = history.size() - 1;
+            }
+
+            void recall(size_t at) {
+                HairStyleAsset a;
+                if (HairStyleAsset::parse(history[at].data(), history[at].size(), &a, nullptr) != HairStyleAsset::Result::OK) { YR_DEBUG_ALERT("hairboard: 되돌리기 글", at); return; }
+                historyAt = at;
+                applyStyle(a);
+                restyled();
+                if (gArgs.resume && !writeFileAtomic(resumePath().cStr(), history[at].data(), history[at].size())) { LOGERROR("[hairboard] cannot keep last work"); }
+            }
+
+            /// 새 묶음: 보고 있는 쪽의 머리를 모음. 앞의 묶음이 먼저 가져가지 않게 맨 앞에.
+            void addTie() {
+                StyleParts& p = gSettings.parts;
+                vec3 d = headRotation.conjugate().rotate(gSettings.view.eye - headPosition).normal();
+                if (d.z > 0.2f) { d = vec3(d.x, d.y > 0.5f ? d.y : 0.5f, -0.4f).normal(); }   // 앞에서 보고 있으면 뒤로
+                const bool pair = editor.mirror && std::fabs(d.x) > 0.25f;
+                if (editor.mirror && !pair) { d.x = 0.0f; d = d.normal(); }
+                const uint32_t added = pair ? 2 : 1;
+                if (p.ties.size() + added > HairGroom::MAX_TIES) { say("묶음은 여덟까지"); return; }
+                HairTie t;
+                t.region[0] = vec4(0.0f, 0.0f, -1.0f, -0.62f);
+                t.region[1] = vec4(d, 0.5f);
+                t.position = vec3(d.x * groom.headRadii.x, d.y * groom.headRadii.y, d.z * groom.headRadii.z) * (groom.headRatio(d) + 0.12f);
+                t.axis = (d + vec3(0.0f, -0.4f, 0.0f)).normal();
+                t.radius = 0.11f;
+                Array<HairTie> ties;
+                for (uint32_t i = 0; i < added; ++i) { ties.pushBack(t); }
+                for (const HairTie& old : p.ties) { ties.pushBack(old); }
+                p.ties = std::move(ties);
+                if (pair) { StyleEditor::copyMirrored(&p, 0, 1); }
+                editor.tie = 0;
+                setMode(EditMode::TIES);
+            }
+
+            void removeTie() {
+                StyleParts& p = gSettings.parts;
+                if (editor.tie >= p.ties.size()) { say("뺄 묶음이 없음"); return; }
+                const uint32_t partner = editor.mirror ? StyleEditor::partnerOf(p, editor.tie) : StyleEditor::NONE;
+                Array<HairTie> ties;
+                for (uint32_t i = 0; i < uint32_t(p.ties.size()); ++i) { if (i != editor.tie && i != partner) { ties.pushBack(p.ties[i]); } }
+                p.ties = std::move(ties);
+            }
+
+            /// 고른 묶음을 머리 한쪽에서만(둥근 범위) ↔ 앞머리 말고 모두에서.
+            void toggleCap() {
+                StyleParts& p = gSettings.parts;
+                if (editor.tie >= p.ties.size()) { say("묶음이 없음"); return; }
+                HairTie& t = p.ties[editor.tie];
+                const uint32_t partner = editor.mirror ? StyleEditor::partnerOf(p, editor.tie) : StyleEditor::NONE;
+                if (vec3(t.region[1]).length() > 1e-6f) { t.region[1] = HairTie().region[1]; }
+                else { t.region[1] = vec4(t.position.normal(), 0.3f); }
+                if (partner != StyleEditor::NONE) { StyleEditor::copyMirrored(&p, editor.tie, partner); }
+                setMode(EditMode::TIES);
+            }
+
+            /// 저작 판이 시킨 일과 단축키, 되돌리기 줄.
+            void updateMaker(Window& w) {
+                if (!maker) { return; }
+                const bool control = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL), shift = w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT);
+                if (control && !typing()) {
+                    if (w.isKeyDownNow(Key::Z)) { order = shift ? Order::REDO : Order::UNDO; }
+                    if (w.isKeyDownNow(Key::Y)) { order = Order::REDO; }
+                }
+                if (control && w.isKeyDownNow(Key::S)) { order = Order::SAVE; }
+                const Order now = order;
+                order = Order::NONE;
+                if (now != Order::NONE) {
+                    say("");
+                    remember();   // 아직 줄에 안 든 값을 잃지 않게
+                }
+                const Order before = asked;
+                if (now != Order::NONE) { asked = Order::NONE; }
+                switch (now) {
+                case Order::NONE: break;
+                case Order::SAVE: {
+                    const String name(nameField->text());
+                    if (!StyleShelf::isName(name.view())) { say("이름을 적은 뒤 저장(\\ / : * ? 등은 못 씀)"); break; }
+                    if (name.view() != openName.view() && shelf.has(name.view()) && before != Order::SAVE) { asked = Order::SAVE; say("같은 이름이 있음 — 한 번 더 누르면 덮어씀"); break; }
+                    if (!saveStyle(shelf.pathOf(name.view()).cStr())) { say("저장하지 못함"); break; }
+                    openName = name.clone();
+                    savedText = history[historyAt].clone();
+                    listStyles();
+                    say("저장함");
+                    break;
+                }
+                case Order::FRESH: {
+                    HairStyleAsset a;
+                    a.groom.headRadii = gSettings.headRadii;
+                    for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { a.groom.hairline[i] = modelLine[i]; }
+                    applyStyle(a);
+                    openName = String();
+                    nameField->setProperty("text", "");
+                    styleList->setSelected(ui::TreeView::NONE);
+                    restyled();
+                    style = HairStyle::DOWN;
+                    bangs = BangsStyle::CURTAIN;
+                    syncPanel();
+                    remember();
+                    savedText = history[historyAt].clone();
+                    say("새 스타일(되돌리기로 앞의 것을 되살릴 수 있음)");
+                    break;
+                }
+                case Order::OPEN: {
+                    const uint32_t item = styleList->selected();
+                    if (item >= shelf.names().size()) { break; }
+                    const String name = shelf.names()[item].clone();
+                    const String error = loadStyle(shelf.pathOf(name.view()).cStr());
+                    if (!error.empty()) { LOGWITH("[hairboard] open", name, error); say("읽지 못하는 파일"); listStyles(); break; }
+                    openName = name.clone();
+                    nameField->setProperty("text", "");   // 같은 글이면 따르지 않으므로
+                    nameField->setProperty("text", name.view());
+                    restyled();
+                    remember();
+                    savedText = history[historyAt].clone();
+                    say("열었음");
+                    break;
+                }
+                case Order::REMOVE:
+                    if (openName.empty()) { say("목록에서 지울 스타일을 먼저 여십시오"); break; }
+                    if (before != Order::REMOVE) { asked = Order::REMOVE; say("한 번 더 누르면 파일을 지움"); break; }
+                    if (!removeFile(shelf.pathOf(openName.view()).cStr())) { say("지우지 못함"); break; }
+                    openName = String();
+                    savedText = String();
+                    listStyles();
+                    say("파일을 지움. 화면의 머리는 그대로라 다시 저장할 수 있음");
+                    break;
+                case Order::UNDO: if (historyAt > 0) { recall(historyAt - 1); } else { say("더 되돌릴 것이 없음"); } break;
+                case Order::REDO: if (historyAt + 1 < history.size()) { recall(historyAt + 1); } else { say("다시 할 것이 없음"); } break;
+                case Order::ADD_TIE: addTie(); tiesChanged(); break;
+                case Order::REMOVE_TIE: removeTie(); tiesChanged(); break;
+                case Order::CAP: toggleCap(); tiesChanged(); break;
+                default: YR_DEBUG_ALERT("hairboard: 모르는 일", unsigned(now)); return;
+                }
+                // 끄는 동안은 모으고, 손을 떼면 한 번에.
+                if (!w.isKeyDown(MouseButton::LEFT) && (frame % 10 == 0 || w.isKeyUpNow(MouseButton::LEFT))) { remember(); }
+                if (!history.empty()) {
+                    const bool unsaved = history[historyAt].view() != savedText.view();
+                    if (unsaved != shownUnsaved) {
+                        shownUnsaved = unsaved;
+                        root.find("style-save")->setProperty("text", unsaved ? "저장 *" : "저장");
+                    }
+                }
+            }
+            bool shownUnsaved = false;
+
+            void tiesChanged() {
+                style = HairStyle::CUSTOM;
+                followTie();
+                redo = Redo::GROW;
+            }
+
+            bool typing() const { return dynamic_cast<const ui::TextField*>(root.focus()) != nullptr; }
+
+            /// 손잡이를 끌어 값이 바뀐 뒤.
+            void dragged() {
+                if (editor.mode == EditMode::TIES) { style = HairStyle::CUSTOM; }
+                if (editor.mode == EditMode::PART) { bangs = BangsStyle::CUSTOM; }
+                syncPanel();
+                redo = Redo::GROW;
+            }
+
+            /// --act 하나씩: 단추는 UI 조작으로, 끌기는 창에 넣은 마우스로 — 손으로 하는 것과 같은 길.
+            void doAct(Window& w) {
+                if (actAt >= gArgs.acts.size() || frame < 4 || frame < actFrame) { return; }
+                const String& act = gArgs.acts[actAt];
+                char name[64] = {};
+                float x = 0.0f, y = 0.0f;
+                InputEvent e;
+                // head:x,y — 창 가운데에서 가운데 버튼으로 끌어 고개를 돌림. 나머지는 pull 과 같음.
+                const bool turning = std::sscanf(act.cStr(), "head:%f,%f", &x, &y) == 2;
+                if (turning || std::sscanf(act.cStr(), "pull:%63[a-z0-9],%f,%f", name, &x, &y) == 3) {
+                    if (turning) { e.button = MouseButton::MIDDLE; }
+                    e.kind = InputEvent::Kind::CURSOR;
+                    switch (actStep++) {
+                    case 0:
+                        if (turning) { actFrom = vec2(float(gArgs.width) * 0.5f, float(gArgs.height) * 0.5f); }
+                        else if (!editor.find(name, gSettings.parts, &actFrom)) { LOGERROR("[hairboard] act: no handle", name); fail("act"); return; }
+                        actBy = vec2(x, y);
+                        e.pos = actFrom;
+                        break;
+                    case 1: e.kind = InputEvent::Kind::MOUSE_DOWN; break;
+                    case 2: case 3: case 4: case 5: e.pos = actFrom + actBy * (float(actStep - 2) * 0.25f); break;
+                    default: e.kind = InputEvent::Kind::MOUSE_UP; actStep = 0; ++actAt; actFrame = frame + 4; break;
+                    }
+                    w.injectInput(e);
                     return;
-                case HairStyle::PONY:
-                    t.region[0] = notFront;
-                    t.position = vec3(0.0f, 0.55f, -1.12f);
-                    t.axis = vec3(0.0f, 0.35f, -1.0f);
-                    t.radius = 0.17f;
-                    break;
-                case HairStyle::LOW:
-                    t.region[0] = notFront;
-                    t.position = vec3(0.0f, -1.15f, -0.95f);
-                    t.axis = vec3(0.0f, -1.0f, -0.15f);
-                    t.radius = 0.17f;
-                    break;
-                case HairStyle::HALF_UP:
-                    t.region[0] = notFront;
-                    t.region[1] = vec4(0.0f, 1.0f, 0.0f, 0.38f);
-                    t.position = vec3(0.0f, 0.35f, -1.15f);
-                    t.axis = vec3(0.0f, -0.5f, -1.0f);
-                    t.radius = 0.12f;
-                    break;
-                case HairStyle::TWIN:
-                    t.region[0] = notFront;
-                    t.region[1] = vec4(1.0f, 0.0f, 0.0f, 0.0f);
-                    t.position = vec3(0.98f, 0.35f, -0.45f);
-                    t.axis = vec3(1.0f, 0.2f, -0.25f);
-                    t.radius = 0.14f;
-                    break;
-                default: YR_DEBUG_ALERT("hairboard: 모르는 꼴", unsigned(style)); return;
                 }
-                t.position = t.position + vec3(0.0f, gSettings.tieUp, 0.0f) + t.axis.normal() * gSettings.tieBack;
-                t.radius *= gSettings.tieRadius;
-                t.spread = gSettings.tieSpread;
-                groom.ties.pushBack(t);
-                if (style == HairStyle::TWIN) {
-                    t.region[1] = vec4(-1.0f, 0.0f, 0.0f, -1e-6f);
-                    t.position.x = -t.position.x;
-                    t.axis.x = -t.axis.x;
-                    groom.ties.pushBack(t);
+                // ctrl:Z — Ctrl 을 누른 채 글쇠 하나.
+                if (std::strncmp(act.cStr(), "ctrl:", 5) == 0 && act.size() == 6 && act.cStr()[5] >= 'A' && act.cStr()[5] <= 'Z') {
+                    const Key key = Key(uint32_t(Key::A) + uint32_t(act.cStr()[5] - 'A'));
+                    e.kind = actStep < 2 ? InputEvent::Kind::KEY_DOWN : InputEvent::Kind::KEY_UP;
+                    e.key = actStep == 0 || actStep == 3 ? Key::LEFT_CONTROL : key;
+                    w.injectInput(e);
+                    if (++actStep == 4) { actStep = 0; ++actAt; actFrame = frame + 4; }
+                    return;
                 }
+                ui::DriveResult result = ui::DriveResult::NOT_FOUND;
+                if (std::sscanf(act.cStr(), "click:%63s", name) == 1) { result = input.drive(StringView(name), ui::DriveCommand::press()); }
+                else if (std::strncmp(act.cStr(), "name:", 5) == 0) { result = input.drive("style-name", ui::DriveCommand::setText(StringView(act.cStr() + 5))); }
+                else if (std::strncmp(act.cStr(), "open:", 5) == 0) { result = input.drive("styles", ui::DriveCommand::select(uint32_t(std::strtoul(act.cStr() + 5, nullptr, 10)))); }
+                if (result != ui::DriveResult::OK) { LOGERROR("[hairboard] act failed:", act, unsigned(result)); fail("act"); return; }
+                ++actAt;
+                actFrame = frame + 4;
             }
 
             void refresh() {
                 if (!hair) { return; }
                 if (redo != Redo::NONE) {
                     const TimePoint t0 = TimePoint::now();
-                    scatter.strandDensity = uint32_t(gSettings.strandDensity + 0.5f);
-                    scatter.clumpDensity = uint32_t(gSettings.clumpDensity + 0.5f);
-                    scatter.seed = uint64_t(gSettings.seed + 0.5f);
-                    if (style == HairStyle::LOADED || bangs == BangsStyle::LOADED) {
-                        groom.headRadii = gLoaded.groom.headRadii;
-                        for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { groom.hairline[i] = gLoaded.groom.hairline[i]; }
-                    }
-                    setStyle();
+                    HairStyleAsset a;
+                    collectStyle(&a);
+                    scatter = a.scatter;
+                    groom.headRadii = a.groom.headRadii;
+                    groom.ties = std::move(a.groom.ties);
+                    groom.bangs = a.groom.bangs;
+                    groom.part = a.groom.part;
+                    for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { groom.hairline[i] = a.groom.hairline[i]; }
                     const bool ok = (redo != Redo::GROW || groom.grow(gSettings.grow)) && groom.scatter(scatter);
                     redo = Redo::NONE;
                     if (!ok) { fail("groom"); return; }
@@ -788,7 +1187,7 @@ namespace yr::hb {
                 v.tanY = std::tan(0.3f);
                 v.tanX = v.tanY * W / H;
                 v.targetHeight = H;
-                v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / float(recordWidth ? recordWidth : uint32_t(gArgs.width)) : 0.0f;
+                v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? (panel->rect().width - (maker ? maker->rect().width : 0.0f)) / float(recordWidth ? recordWidth : uint32_t(gArgs.width)) : 0.0f;
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
                 v.covers = cover == Cover::NONE ? ~0u : 1u << hat.sideOf(v, headRotation);
                 v.material = nullptr;
@@ -941,16 +1340,24 @@ namespace yr::hb {
             void handleInput(Window& w) {
                 const vec2 cursor = w.cursorPos();
                 bool overPanel = false;
-                if (panelVisible && panel) {
-                    const ui::Rect r = panel->rect();
-                    overPanel = cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height;
+                for (const ui::Element* const e : { panel, maker }) {
+                    if (!panelVisible || !e) { continue; }
+                    const ui::Rect r = e->rect();
+                    overPanel = overPanel || (cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height);
                 }
                 const vec2 move = cursor - lastCursor;
                 lastCursor = cursor;
                 if (drag == Drag::NONE && !overPanel) {
-                    if (w.isKeyDownNow(MouseButton::LEFT)) { drag = Drag::ORBIT; }
+                    if (w.isKeyDownNow(MouseButton::LEFT)) {
+                        drag = maker && panelVisible && editor.press(cursor, gSettings.parts) ? Drag::HANDLE : Drag::ORBIT;
+                        if (drag == Drag::HANDLE && editor.mode == EditMode::TIES) { followTie(); }
+                    }
                     else if (w.isKeyDownNow(MouseButton::RIGHT)) { drag = Drag::PAN; }
                     else if (w.isKeyDownNow(MouseButton::MIDDLE)) { drag = Drag::HEAD; }
+                }
+                if (drag == Drag::HANDLE) {
+                    if (editor.drag(cursor, &gSettings.parts)) { dragged(); }
+                    if (!w.isKeyDown(MouseButton::LEFT)) { editor.release(); drag = Drag::NONE; }
                 }
                 if ((drag == Drag::ORBIT && !w.isKeyDown(MouseButton::LEFT)) || (drag == Drag::PAN && !w.isKeyDown(MouseButton::RIGHT)) ||
                     (drag == Drag::HEAD && !w.isKeyDown(MouseButton::MIDDLE))) { drag = Drag::NONE; }
@@ -961,8 +1368,8 @@ namespace yr::hb {
                     if (pitch > 1.45f) { pitch = 1.45f; }
                 }
                 if (drag == Drag::HEAD) {
-                    dragYaw += move.x * 0.01f;
-                    dragPitch += move.y * 0.01f;
+                    dragYaw -= move.x * 0.007f;
+                    dragPitch += move.y * 0.007f;
                     if (dragPitch < -1.2f) { dragPitch = -1.2f; }
                     if (dragPitch > 1.2f) { dragPitch = 1.2f; }
                 }
@@ -976,13 +1383,14 @@ namespace yr::hb {
                     if (dist < 1.6f) { dist = 1.6f; }
                     if (dist > 30.0f) { dist = 30.0f; }
                 }
-                if (w.isKeyDownNow(Key::F) || DebugParam::popTrigger(P_RESET, 4)) {
+                if ((w.isKeyDownNow(Key::F) && !typing()) || DebugParam::popTrigger(P_RESET, 4)) {
                     yaw = START_YAW; pitch = START_PITCH; dist = START_DIST; target = vec3(0.0f, START_TARGET_Y, 0.0f);
                     dragYaw = 0.0f; dragPitch = 0.0f;
                 }
                 if (w.isKeyDownNow(Key::TAB) && panel) {
                     panelVisible = !panelVisible;
                     panel->setProperty("visible", panelVisible ? "true" : "false");
+                    if (maker) { maker->setProperty("visible", panelVisible ? "true" : "false"); }
                 }
             }
 
@@ -1025,8 +1433,11 @@ namespace yr::hb {
                     ph = uint32_t(ih > 0 ? ih : 0);
                 }
                 if (pw == 0 || ph == 0) { return; }
+                doAct(w);
+                if (failed) { return; }
                 readPanel();
-                updateFiles();
+                if (!maker) { updateFiles(); }
+                updateMaker(w);
                 handleInput(w);
                 ++frame;
                 // --shot 은 시간을 프레임마다 똑같이 보내고, 찍어 읽는 동안은 멈춤 — 같은 인자면 같은 그림.
@@ -1054,7 +1465,7 @@ namespace yr::hb {
                 moveHead(seconds);
                 refresh();
                 if (failed) { return; }
-                if (frame == 1 && !gArgs.save.empty() && hair && !saveStyle(gArgs.save.cStr())) { fail("save"); return; }
+                if (frame == (gArgs.acts.empty() ? 1u : gArgs.frames) && !gArgs.save.empty() && hair && !saveStyle(gArgs.save.cStr())) { fail("save"); return; }
                 {
                     char buf[96];
                     std::snprintf(buf, sizeof(buf), "%u · %u · %u", unsigned(groom.guides().size()), unsigned(groom.clumps().size()), unsigned(groom.strands().size()));
@@ -1069,6 +1480,16 @@ namespace yr::hb {
                 input.feed(w);
                 root.update();
                 root.buildDrawList(&list);
+                overlay.clear();
+                if (maker && panelVisible) {
+                    editor.view = &gSettings.view;
+                    editor.groom = &groom;
+                    editor.headPosition = headPosition;
+                    editor.headRotation = headRotation;
+                    editor.width = float(shotNode ? uint32_t(gArgs.width) : pw);
+                    editor.height = float(shotNode ? uint32_t(gArgs.height) : ph);
+                    editor.draw(&overlay, gSettings.parts);
+                }
                 if (copyShot) { shotNode->copyColorAfter(0, shotCopy); }
                 if (gArgs.frames > 0 && frame >= gArgs.frames && (!shotNode || shotDone)) {
                     const FrameStats fs = Context::frameStats();
@@ -1133,6 +1554,7 @@ namespace yr::hb {
 
             void recordAll(RenderPass& pass) {
                 drawScene(pass, 0);
+                if (overlay.itemCount() > 0) { renderer.record(pass, overlay); }
                 renderer.record(pass, list);
             }
 
@@ -1147,10 +1569,12 @@ namespace yr::hb {
     WindowCreationOptions HairBoard::windowOptions(int argc, char** argv) {
         WindowCreationOptions o;
         Args& a = gArgs;
+        a.resume = argc < 2;
         for (int i = 1; i < argc && a.error.empty(); ++i) {
             const String s = argv[i];
             if (s == "--hidden") { a.hidden = true; continue; }
             if (s == "--panel") { a.panel = true; continue; }
+            if (s == "--resume") { a.resume = true; continue; }
             if (s == "--toon") { a.toon = true; continue; }
             if (s == "--gpu") { a.gpu = true; continue; }
             if (s == "--together") { a.together = true; continue; }
@@ -1220,11 +1644,13 @@ namespace yr::hb {
                 a.style = 0;
                 while (a.style < STYLE_COUNT && std::strcmp(v, STYLE_NAMES[a.style]) != 0) { ++a.style; }
                 if (a.style == STYLE_COUNT) { a.style = 0; a.error = String("bad --style ") + v; }
+                else { applyTies(HairStyle(a.style)); }
             }
             else if (s == "--bangs") {
                 a.bangs = 0;
                 while (a.bangs < BANGS_COUNT && std::strcmp(v, BANGS_NAMES[a.bangs]) != 0) { ++a.bangs; }
                 if (a.bangs == BANGS_COUNT) { a.bangs = 0; a.error = String("bad --bangs ") + v; }
+                else { applyBangs(BangsStyle(a.bangs)); }
             }
             else if (s == "--at") {
                 a.at = std::strtof(v, &end);
@@ -1247,12 +1673,14 @@ namespace yr::hb {
             else if (s == "--dist") { a.dist = std::strtof(v, &end); }
             else if (s == "--shot") { a.shot = v; }
             else if (s == "--save") { a.save = v; }
+            else if (s == "--act") { a.acts.pushBack(String(v)); }
             else if (s == "--load") {
                 // 뒤에 오는 --set·--style·--bangs 가 읽은 값을 덮음.
                 a.load = v;
                 a.error = loadStyle(v);
-                a.style = uint32_t(HairStyle::LOADED);
-                a.bangs = uint32_t(BangsStyle::LOADED);
+                a.toon = gSettings.view.toon.enabled;
+                a.style = uint32_t(HairStyle::CUSTOM);
+                a.bangs = uint32_t(BangsStyle::CUSTOM);
             }
             else if (s == "--set") {
                 const char* eq = std::strchr(v, '=');

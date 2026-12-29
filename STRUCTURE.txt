@@ -1531,6 +1531,7 @@ node ROOM3D_APP
 
 node HAIRBOARD_APP
   what  헤어 보드(spec-33 H1~H3 — samples/hairboard): 헤어를 돌려 보며 뭉침·합침·가닥·머리 모양·묶음·시뮬·바람·머리 움직임·제한(3D 도형·2D 모자)·카툰·외곽선·픽셀아트·색 셰이더(보드의 물들인 머리 — HairMaterial 의 예)를 조절 판(Debug Parameter)으로 바꿈. --shot 으로 PNG(--clip 이면 이어서 여러 장). PC·웹
+  what  스타일 저작(C1, PC): 오른쪽 판의 스타일 목록(storageFolder(DATA)/styles/<이름>.yrhair — hb_shelf)·저장·되돌리기, 묶음(자리·방향·범위)·가르마·두피 끝선을 화면에서 끌기(hb_edit). 마지막 작업은 data/last.yrhair. --act 로 판과 손잡이를 스스로 조작(시험)
   needs APP CONTEXT WINDOW GFX UPDATE HAIR_GROOM HAIR_BATCH HAIR_STYLE_ASSET PIXEL_ART STORAGE DEBUG_PARAM UI_DEBUG_PARAM ASSET_MANAGER FONT_ASSET FILE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG TIME PACK_TOOL FONTBAKE SHADERC STB GLTF_IMPORTER ANIM_CLIP SKINNING MESH_ASSET MODEL_ASSET
   file  samples/hairboard/*.h samples/hairboard/*.cpp samples/hairboard/ui/* samples/hairboard/shaders/* samples/hairboard/models/*
   work  PV
