@@ -184,6 +184,13 @@ namespace yr {
         }
 
         void makeLeaf(ui::Element* parent, Leaf& l, StringView name) {
+            // 색은 한 줄에 다 안 들어감(채널 넷·미리보기·16진) — 세로 묶음 안에 이름 줄, 채널 두 줄.
+            ui::Element* color = nullptr;
+            if (l.kind == UiHintKind::COLOR) {
+                color = parent = make(parent, "panel", "dp-color");
+                fallback(color, "layout", "column");
+                fallback(color, "width", "fill");
+            }
             l.row = make(parent, "panel", "dp-row");
             fallback(l.row, "layout", "row");
             fallback(l.row, "gap", "8");
@@ -265,11 +272,21 @@ namespace yr {
                 l.widgets = 1;
             }
             else if (l.kind == UiHintKind::COLOR) {
-                // 채널은 0~1 선형(표에 담기는 값, 소수 3 자리 — slider 기본), 값 글은 오른쪽 끝 칸(slider 기본).
+                // 채널은 0~1 선형(표에 담기는 값, 소수 3 자리 — slider 기본), 값 글은 오른쪽 끝 칸(slider 기본). 한 줄에 둘씩, 너비는 줄을 나눠 가짐.
+                const char* const channels[4] = { "dp-color-r", "dp-color-g", "dp-color-b", "dp-color-a" };
+                ui::Element* pair = nullptr;
                 for (uint32_t i = 0; i < 4; ++i) {
-                    ui::Element* w = make(l.row, "slider", "dp-slider");
+                    if (i % 2 == 0) {
+                        pair = make(color, "panel", "dp-row");
+                        fallback(pair, "layout", "row");
+                        fallback(pair, "gap", "8");
+                        fallback(pair, "align", "center");
+                        fallback(pair, "width", "fill");
+                    }
+                    ui::Element* w = make(pair, "slider", "dp-slider");
+                    w->addClass(channels[i]);
                     w->setProperty("focusable", "true");
-                    fallback(w, "width", "110");
+                    w->setProperty("width", "fill");
                     fallback(w, "height", "16");
                     w->setProperty("min", "0");
                     w->setProperty("max", "1");

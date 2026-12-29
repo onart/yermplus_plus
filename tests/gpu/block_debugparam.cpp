@@ -180,7 +180,7 @@ namespace yr {
 
             /// 묶음(dp-group) 또는 잎(dp-row)의 이름: 묶음은 머리 글("+ x"/"- x"), 잎은 이름 글(트리거는 버튼 글).
             static StringView nameOf(const ui::Element* e) {
-                const ui::Element* t = e->child(0);
+                const ui::Element* t = e->hasClass("dp-color") ? e->child(0)->child(0) : e->child(0);
                 return static_cast<const ui::Text*>(t)->shownText();
             }
 
@@ -387,8 +387,12 @@ namespace yr {
                 // 색 16진 줄(spec-28 축 5): 선형 (0.5, 0.25, 1, 1) → "#BC89FFFF", 입력 "#C08000C0"(sRGB 192·128·0) → 선형 (0.527, 0.216, 0, 192/255),
                 // 못 읽는 글은 표를 바꾸지 않고 포커스를 잃은 뒤 지금 값의 글로 되돌림.
                 ui::Element* tintRow = item(labBody, 8);
-                ui::TextField* hex = static_cast<ui::TextField*>(tintRow->child(6));
-                if (tintRow->childCount() != 7 || hex->text() != "#BC89FFFF" || static_cast<ui::Text*>(tintRow->child(1))->shownText() != "0.500") {
+                if (!tintRow->hasClass("dp-color") || tintRow->childCount() != 3 || tintRow->child(0)->childCount() != 3 || tintRow->child(1)->childCount() != 2 || tintRow->child(2)->childCount() != 2) {
+                    YR_LOG("[debugparam] color rows: %u\n", unsigned(tintRow->childCount()));
+                    return false;
+                }
+                ui::TextField* hex = static_cast<ui::TextField*>(const_cast<ui::Element*>(tintRow->child(0)->child(2)));
+                if (hex->text() != "#BC89FFFF" || static_cast<const ui::Text*>(tintRow->child(1)->child(0))->shownText() != "0.500") {
                     YR_LOG("[debugparam] color row: %u children hex '%s'\n", unsigned(tintRow->childCount()), String(hex->text()).cStr());
                     return false;
                 }
@@ -477,11 +481,11 @@ namespace yr {
                 root.update();
                 const ui::Rect cr = check->rect();
                 markAt = vec2(cr.x + cr.width * 0.5f, cr.y + cr.height * 0.5f);
-                previewAt = centerOf(tintRow->child(5));
+                previewAt = centerOf(tintRow->child(0)->child(1));
                 const ui::Rect sr = slider->rect();
                 fillAt = vec2(sr.x + 3, sr.y + sr.height * 0.5f);   // 값 4(끝) → 거의 다 채움
                 // 비어 있는 슬라이더 자리: 색의 R 채널(값 0.5)의 막대 오른쪽 끝 근처(막대 = 너비 − 값 칸 48).
-                const ui::Rect rr = tintRow->child(1)->rect();
+                const ui::Rect rr = tintRow->child(1)->child(0)->rect();
                 emptyAt = vec2(rr.x + rr.width - 48 - 2, rr.y + rr.height * 0.5f);
                 YR_LOG("[debugparam] checks ok: radius %.2f, check (%.0f,%.0f), preview (%.0f,%.0f)\n", double(rv), double(markAt.x), double(markAt.y),
                        double(previewAt.x), double(previewAt.y));

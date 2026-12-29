@@ -364,7 +364,7 @@ namespace yr::hb {
             { "lineDepth", "카툰/선이 생기는 깊이 차", 0.0f, 0.5f, 0.0f, &gSettings.view.outlineDepth, Redo::NONE },
             { "pixel", "픽셀아트/픽셀 크기(0 = 끔)", 0.0f, 16.0f, 1.0f, &gSettings.pixel, Redo::NONE },
             { "pixelSamples", "픽셀아트/표본(한 변)", 1.0f, 4.0f, 1.0f, &gSettings.pixelSamples, Redo::NONE },
-            { "pixelLevels", "픽셀아트/성분마다 단계(0 = 없음)", 0.0f, 32.0f, 1.0f, &gSettings.pixelLevels, Redo::NONE },
+            { "pixelLevels", "픽셀아트/색 단계(0 = 없음)", 0.0f, 32.0f, 1.0f, &gSettings.pixelLevels, Redo::NONE },
             { "pixelStability", "픽셀아트/깜빡임 줄이기", 0.0f, 1.0f, 0.0f, &gSettings.pixelStability, Redo::NONE },
             { "pixelPalette", "픽셀아트/팔레트(0·1)", 0.0f, 1.0f, 1.0f, &gSettings.pixelPalette, Redo::NONE },
 
