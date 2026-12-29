@@ -1,0 +1,6 @@
+# 견본 이펙트의 기본 그림(흰색 + 알파)
+inputs = basic.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

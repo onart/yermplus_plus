@@ -1,7 +1,7 @@
 # testrec=1	test=gpu/effect2d	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=81582b216dca	own=58f1d09b7b2a	tree=b61afc5f3d44b853a65cda75156a27112859cd82
-# commit=1493c026369979ff13bbaa9a7133e6a394c6f66a	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-29T13:20:04	build_s=msvc_vulkan:0	mut=-
+# allow=0	suite=cf85a3968e01	own=75c72a4cee5f	tree=527bcc88ae765d173484c8d9fb92865e6b987c87
+# commit=bea858e558f820271e6d9363eb49d6712b877a00	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-29T13:41:33	build_s=msvc_vulkan:4	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	effect2d_vulkan_f10	pass	0,0	602,595	0	same	fa1072e115be7417	ref	-	-	new	b61afc5f3d44	1493c0263699+	2026-12-29
+vulkan	effect2d_vulkan_f10	pass	0,0	546,522	0	same	25457ce9e5a0b69a	ref	-	-	changed	527bcc88ae76	bea858e558f8+	2026-12-29

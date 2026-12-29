@@ -1,5 +1,6 @@
 #include "yr_effect.h"
 
+#include <atomic>
 #include <cmath>
 
 #include "../core/yr_log.h"
@@ -7,6 +8,9 @@
 namespace yr {
 
     namespace {
+        /// Effect::stamp() 의 다음 번호. 애셋은 작업 스레드에서 짓습니다.
+        std::atomic<uint64_t> nextStamp{ 1 };
+
         constexpr float TAU = 6.28318530717958647692f;
         /// 초당 뿌리기에서 한 개(0.001 개 단위 × ns).
         constexpr uint64_t RATE_ONE = 1000000000000ull;
@@ -227,6 +231,17 @@ namespace yr {
         list.insert(list.begin() + at, b);
     }
 
+    void EffectBuilder::signal(uint64_t timeNs, uint32_t id) {
+        Array<EffectSignal>& list = effect.signals_;
+        if (list.size() >= MAX_SIGNALS || timeNs > 3600000000000ull) { fail(Result::SIGNAL); return; }
+        size_t at = list.size();
+        while (at > 0 && list[at - 1].timeNs > timeNs) { --at; }
+        EffectSignal s;
+        s.timeNs = timeNs;
+        s.id = id;
+        list.insert(list.begin() + at, s);
+    }
+
     void EffectBuilder::add(uint32_t emitter, const EffectModule& m) {
         if (emitter >= pending.size()) { fail(Result::NO_EMITTER); return; }
         if (!Finite::all(m.p, 12)) { fail(Result::MODULE); return; }
@@ -365,6 +380,8 @@ namespace yr {
 
     EffectBuilder::Result EffectBuilder::build(Effect* out) {
         if (effect.emitters_.empty()) { fail(Result::EMITTERS); }
+        for (const EffectEmitter& e : effect.emitters_) { if (e.loop && e.durationNs > effect.signalPeriod_) { effect.signalPeriod_ = e.durationNs; } }
+        if (effect.signalPeriod_ && !effect.signals_.empty() && effect.signals_.back().timeNs > effect.signalPeriod_) { fail(Result::SIGNAL); }
         const Result result = error;
         if (result == Result::OK) {
             for (size_t i = 0; i < pending.size(); ++i) {
@@ -376,6 +393,7 @@ namespace yr {
                 e.burstCount = uint32_t(pending[i].bursts.size());
                 for (const EffectBurst& b : pending[i].bursts) { effect.bursts_.pushBack(b); }
             }
+            effect.stamp_ = nextStamp.fetch_add(1, std::memory_order_relaxed);
             *out = static_cast<Effect&&>(effect);
         }
         effect = Effect();
@@ -391,7 +409,13 @@ namespace yr {
         states.clear();
         playing = started = done = false;
         timeNs = speedCarry = 0;
+        hits.clear();
+        signalling = stopped = false;
+        lost = 0;
+        stamp = 0;
         if (!def) { return; }
+        stamp = def->stamp();
+        hits.reserve(def->signals().size() * 2);
         states.resize(def->emitters().size());
         for (size_t i = 0; i < states.size(); ++i) {
             const EffectEmitter& e = def->emitters()[i];
@@ -408,8 +432,10 @@ namespace yr {
         }
     }
 
-    bool EffectPlayer::play(uint64_t seed) {
+    bool EffectPlayer::play(uint64_t seed_) {
         if (!def) { return false; }
+        if (stamp != def->stamp()) { setEffect(def); }
+        seed = seed_;
         const Rng root(seed);
         for (size_t i = 0; i < states.size(); ++i) {
             State& s = states[i];
@@ -421,14 +447,19 @@ namespace yr {
             s.active = s.fresh = true;
             s.killed = false;
         }
-        timeNs = speedCarry = 0;
+        timeNs = speedCarry = signalNs = lost = 0;
+        nextSignal = 0;
+        hits.clear();
+        signalling = !def->signals().empty();
         playing = true;
-        started = done = false;
+        started = done = stopped = false;
         return true;
     }
 
     void EffectPlayer::stop() noexcept {
         for (State& s : states) { s.active = s.fresh = false; }
+        signalling = false;
+        stopped = true;
     }
 
     void EffectPlayer::clear() noexcept {
@@ -489,7 +520,37 @@ namespace yr {
         return n;
     }
 
+    void EffectPlayer::stepSignals(uint64_t ns) {
+        const Array<EffectSignal>& list = def->signals();
+        const uint64_t period = def->signalPeriod();
+        while (signalling) {
+            for (; nextSignal < list.size() && list[nextSignal].timeNs <= signalNs; ++nextSignal) {
+                if (hits.size() < MAX_HITS) { hits.pushBack(list[nextSignal]); }
+                else { ++lost; }
+            }
+            if (period == 0 && nextSignal == list.size()) { signalling = false; }
+            else if (period != 0 && signalNs == period) {   // 끝 = 다음 바퀴의 0
+                signalNs = 0;
+                nextSignal = 0;
+            }
+            else if (ns == 0) { return; }
+            else {
+                const uint64_t segment = period != 0 && period - signalNs < ns ? period - signalNs : ns;
+                signalNs += segment;
+                ns -= segment;
+            }
+        }
+    }
+
     void EffectPlayer::update(uint64_t dtNs) {
+        hits.clear();
+        if (def && stamp != def->stamp()) {
+            const bool restart = playing && !stopped, ended = done || playing;
+            const uint64_t again = seed;
+            setEffect(def);
+            if (restart) { play(again); }
+            else { done = ended; }
+        }
         if (!playing || paused) {
             previous = target;
             return;
@@ -527,8 +588,9 @@ namespace yr {
         }
         previous = target;
         timeNs += ns;
+        stepSignals(ns);
 
-        done = true;
+        done = !signalling;
         for (const State& s : states) { if (s.active || s.particles.count_ > 0) { done = false; } }
         if (done) { playing = false; }
     }

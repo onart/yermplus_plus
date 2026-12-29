@@ -76,12 +76,11 @@ if(YERM_PHYSICS2D OR YERM_PHYSICS3D)
 endif()
 
 # 이펙트(spec-68 FX, YERM_EFFECT). 셰이더는 아래 yr_sprite_shaders 에 같이 넣습니다.
-set(_effect_sources "")
-set(_effect_headers "")
+# 끈 판에서 무엇이 남는지는 effect/sources.cmake 가 정합니다.
+yr_read_sources(_effect_sources effect)
+yr_glob_headers(_effect_headers effect)
 set(_effect_shaders "")
 if(YERM_EFFECT)
-    yr_read_sources(_effect_sources effect)
-    yr_glob_headers(_effect_headers effect)
     set(_effect_shaders effect/effect2d.vert effect/effect2d.frag)
 endif()
 
@@ -447,6 +446,18 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "s none SPRITE_ANIM s/hero.anim ${_gputest_dir}/sprites/hero.anim.json"
             "s none SPRITE_ANIM s/walk.anim ${_gputest_dir}/sprites/walk.anim.json"
     )
+    # effect2d 블록(spec-68 FX1c): 견본 이펙트(samples/effects)의 애셋을 그대로 씁니다.
+    if(YERM_EFFECT)
+        set(_effect_assets ${CMAKE_CURRENT_LIST_DIR}/../samples/effects/assets)
+        yr_add_textures(yr_gputest_effect_textures ROOT ${_effect_assets} SOURCES basic.texbake)
+        yr_add_pack(yr_gputest_effects OUTPUT gputest_effects.yrpack EMBED
+            ROOT ${yr_gputest_effect_textures_OUTPUT_DIR} DEPENDS yr_gputest_effect_textures
+            ENTRIES
+                "fx none TEXTURE fx/basic.tex basic.ktx2"
+                "fx none SPRITE_SHEET fx/basic.sheet ${_effect_assets}/basic.sheet.json"
+                "fx none EFFECT fx/flame.yreffect ${_effect_assets}/flame.yreffect"
+        )
+    endif()
     # tileasset 블록(spec-31 OS2b): 아틀라스 텍스처 + 타일셋 JSON 둘 + 타일맵 JSON(굽지 않고 그대로 — 새 종류 TILE_SET·TILE_MAP, 칸은 base64).
     yr_add_pack(yr_gputest_tilemap OUTPUT gputest_tilemap.yrpack EMBED
         ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
@@ -612,6 +623,9 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         yr_target_pack(${app} yr_gputest_ui)
         yr_target_pack(${app} yr_gputest_textarea)
         yr_target_pack(${app} yr_gputest_spriteanim)
+        if(YERM_EFFECT)
+            yr_target_pack(${app} yr_gputest_effects)
+        endif()
         yr_target_pack(${app} yr_gputest_tilemap)
         yr_target_pack(${app} yr_gputest_mesh)
         yr_target_pack(${app} yr_gputest_stages)

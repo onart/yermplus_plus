@@ -1,0 +1,26 @@
+// 불꽃(계속 타오름).
+{
+  "emitters": [{
+    "name": "flame",
+    "max": 64,
+    "space": "world",
+    "duration_ms": 1000,
+    "loop": true,
+    "spawn": { "rate": 60, "shape": { "type": "circle", "radius": 10 } },
+    "start": {
+      "life_ms": { "range": [500, 900] },
+      "direction_deg": { "range": [-100, -80] },
+      "speed": { "range": [60, 110] },
+      "size": { "range": [28, 44] },
+      "rotation_deg": { "range": [0, 360] }
+    },
+    "modules": [
+      { "type": "drag", "amount": 1.2 },
+      { "type": "noise_wind", "strength": 40, "scale": 64 },
+      { "type": "size_over_life", "scale": { "curve": [[0, 0.4], [0.2, 1], [1, 0]] } },
+      { "type": "color_over_life", "color": { "curve": [
+        [0, [1, 0.9, 0.5, 1]], [0.5, [1, 0.4, 0.1, 0.8]], [1, [0.4, 0.1, 0.1, 0]] ] } }
+    ],
+    "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "sort": "none" }
+  }]
+}

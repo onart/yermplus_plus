@@ -137,6 +137,7 @@ option(YERM_LIGHT3D_ADVANCED "고급 3D 조명 모듈(광선 그림자·프로�
 option(YERM_SCRIPT_RUNTIME "스크립트 해석 실행 모듈(src/script)과 monocypher 를 짓습니다." ON)
 # 이펙트 모듈(spec-68 FX, src/effect): 파티클 본체와 2D 그리기, 그 셰이더. OFF 면 짓지도 링크하지도 않습니다.
 # 끈 판에서 EffectPlayer·EffectBatch2D 등을 부르는 코드는 링크되지 않습니다(나눠 쓰려면 코드 정의 YR_EFFECT).
+# 끈 판의 거절: 이펙트 애셋(.yreffect)은 이유 NOT_BUILT, 장 파일의 Effect2D 부품은 등록하는 코드가 없으므로 UNKNOWN_PART.
 option(YERM_EFFECT "이펙트 모듈(src/effect)을 짓습니다." ON)
 set(_modules "")
 foreach(m ${YR_MODULES})

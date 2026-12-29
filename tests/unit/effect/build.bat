@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Effect body (spec-68 FX1a; src/effect/yr_effect.cpp) CPU unit test, no GPU. Calls MSVC directly, separate from the engine targets.
+rem Effect body (spec-68 FX1a; src/effect/yr_effect.cpp) and JSON asset (FX1c) CPU unit tests, no GPU. Calls MSVC directly, separate from the engine targets.
 rem   build.bat           MSVC /O2 /MT, NDEBUG off (alerts are counted), logs off; then run
 rem   build.bat asan      same with /fsanitize=address
 
@@ -23,5 +23,13 @@ set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
 cl %FLAGS% /MP /Fe:"%OUT%\test_effect.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_effect.cpp" "%ROOT%\src\effect\yr_effect.cpp" "%ROOT%\src\math\yr_random.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
-"%OUT%\test_effect.exe"
+"%OUT%\test_effect.exe" || exit /b 1
+rem FX1c: signals and the JSON asset (yr_effect_asset.cpp); sheets are attached by hand (no pack).
+if not exist "%OUT%\asset\" mkdir "%OUT%\asset"
+cl %FLAGS% /wd4324 /DYR_EFFECT /MP /Fe:"%OUT%\test_effect_asset.exe" /Fo:"%OUT%\asset\\" /Fd:"%OUT%\asset\\" "%~dp0test_effect_asset.cpp" "%ROOT%\src\effect\yr_effect.cpp" "%ROOT%\src\effect\yr_effect_asset.cpp" "%ROOT%\src\scene\yr_sprite_sheet.cpp" "%ROOT%\src\math\yr_random.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+"%OUT%\test_effect_asset.exe" || exit /b 1
+rem The same file without YR_EFFECT (module option off): the asset is refused with NOT_BUILT.
+if not exist "%OUT%\off\" mkdir "%OUT%\off"
+cl %FLAGS% /MP /Fe:"%OUT%\test_effect_off.exe" /Fo:"%OUT%\off\\" /Fd:"%OUT%\off\\" "%~dp0test_effect_asset.cpp" "%ROOT%\src\effect\yr_effect_asset.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+"%OUT%\test_effect_off.exe"
 exit /b %ERRORLEVEL%

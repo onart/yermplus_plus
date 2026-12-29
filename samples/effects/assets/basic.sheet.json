@@ -1,0 +1,7 @@
+// 견본 이펙트의 기본 그림: soft = 부드러운 둥근 점.
+{
+  "texture": "fx/basic.tex",
+  "sprites": {
+    "soft": { "rect": [0, 0, 64, 64] }
+  }
+}

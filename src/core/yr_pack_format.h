@@ -72,8 +72,10 @@ namespace yr {
         SCRIPT,
         /// 3D 애니메이션 클립(.yranim, yr_anim_format.h — 노드 TRS 채널·사건, AnimClipAsset). spec-58 AN1.
         ANIM_CLIP,
+        /// 이펙트(.yreffect, JSON 텍스트, EffectAsset — 이미터·모듈·그리기·신호, 시트를 참조). spec-68 FX1c.
+        EFFECT,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 22;
+    constexpr uint32_t ASSET_TYPE_COUNT = 23;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

@@ -5,7 +5,8 @@
 //
 // 정의(Effect): EffectBuilder 로 만드는 읽기 전용 배열입니다. 이미터 여럿이고, 이미터마다 뿌리는 규칙·태어날 때 값·모듈 목록이 있습니다.
 //   여러 재생기가 나눠 씁니다(재생기가 쓰는 동안 살아 있어야 함 — 감지하지 않음).
-// 재생기(EffectPlayer): setEffect 때 최대 개수만큼 한 번 할당하고, update 는 할당도 로그도 하지 않습니다. tick 스레드 전용.
+// 재생기(EffectPlayer): setEffect 때 최대 개수만큼 한 번 할당하고, update 는 할당도 로그도 하지 않습니다(신호 목록이 잡아 둔 것보다 길어질
+//   때만 늘림). tick 스레드 전용.
 //
 //   시간    ns 정수, 속도는 16.16 고정소수. 이미터의 시계는 1 µs 단위로도 읽어 파티클의 태어난 때·수명(u32 µs)과 견줍니다. 나이를 더해 가지
 //           않으므로 프레임을 어떻게 쪼개도 같은 때에 죽습니다. 긴 dt 는 STEP_NS 이하로 나눠 돌리고(최대 MAX_STEPS 번, 넘으면 걸음이
@@ -16,6 +17,12 @@
 //   개수    차 있으면 뿌리지 않고 dropped 로 셉니다. emitted 는 못 뿌린 것까지 센 수라 최대 개수·프레임 나눔과 무관합니다(초당·burst).
 //   무작위  (시드, 이미터 번호, 태어난 순번, 쓰임 번호)에서 바로 뽑습니다. 다른 파티클·최대 개수에 기대지 않습니다.
 //   결정성  같은 시드·같은 자리 열·같은 dt 열이면 같은 빌드·같은 기계에서 비트까지 같습니다.
+//   신호    정의에 적은 때(play 뒤 이펙트의 시간)가 되면 번호를 냅니다. 콜백은 없고 그 update 에 난 것을 signals() 가 시각 순으로 줍니다
+//           (다음 update·play 까지). 구간은 (이전, 지금] 이고 시각 0 은 play 뒤 첫 update 에서(update(0) 도 됨) — 프레임을 어떻게 쪼개도
+//           빠지거나 겹치지 않습니다. loop 이미터가 있으면 그 가운데 가장 긴 duration 마다 되풀이하고(끝과 다음 처음이 같은 순간),
+//           없으면 한 번입니다. stop·clear 뒤에는 나지 않습니다. 한 update 에 MAX_HITS 를 넘으면 뒤의 것은 lostSignals() 로 셉니다.
+//   바뀐 정의  재생기가 쓰는 정의에 다른 것을 옮겨 담으면(애셋 다시 읽기) 다음 update 가 알아채고 다시 할당한 뒤, 재생 중이었으면 같은
+//           시드로 처음부터 재생합니다(자리·속도·멈춤은 그대로, 뿌리기를 그친 뒤였으면 끝난 것으로).
 //   순서    파티클은 늘 태어난 순서로 놓입니다(죽은 칸은 순서를 지키며 뺌).
 //   한 걸음 죽은 것 빼기 → 크기·색을 태어날 때 값으로 → 모듈(적은 순서) → 자리·회전 옮기기 → 부딪힘 모듈(적은 순서).
 //   좌표    1 단위 = 픽셀, y 아래, 각은 라디안(0 = +x, 양의 각은 x 축이 y 축 쪽으로 — 화면에서 시계 방향). 자리는 vec3 이고, flat(2D, 기본)이면
@@ -156,6 +163,13 @@ namespace yr {
         uint32_t count = 0;
     };
 
+    /// 이펙트가 내는 신호(머리말 "신호"). id 는 이름의 timelineId(scene/yr_timeline.h) 등 앱이 정한 번호.
+    struct EffectSignal {
+        /// 바퀴 안의 때.
+        uint64_t timeNs = 0;
+        uint32_t id = 0;
+    };
+
     /// 부딪힘 모듈이 나눠 쓰는 값.
     struct EffectBounce {
         /// 법선 속도가 되돌아오는 비율(0~1).
@@ -242,6 +256,12 @@ namespace yr {
         /// 이미터 안에서 시각 순(같은 시각은 넣은 순서).
         const Array<EffectBurst>& bursts() const noexcept { return bursts_; }
         const Array<float>& curves() const noexcept { return curves_; }
+        /// 시각 순(같은 시각은 넣은 순서).
+        const Array<EffectSignal>& signals() const noexcept { return signals_; }
+        /// 신호가 되풀이하는 길이(ns). 0 이면 한 번.
+        uint64_t signalPeriod() const noexcept { return signalPeriod_; }
+        /// build 마다 다른 번호(옮기면 내용과 함께 옮겨 감). 빈 정의는 0. 정의가 다른 것으로 바뀌었는지 볼 때 씁니다.
+        uint64_t stamp() const noexcept { return stamp_; }
 
     private:
         friend class EffectBuilder;
@@ -249,6 +269,9 @@ namespace yr {
         Array<EffectModule> modules_;
         Array<EffectBurst> bursts_;
         Array<float> curves_;
+        Array<EffectSignal> signals_;
+        uint64_t signalPeriod_ = 0;
+        uint64_t stamp_ = 0;
     };
 
     /// 정의를 쌓아 build 로 Effect 를 만듭니다. 처음 난 잘못을 기억했다가 build 가 돌려줍니다(그 뒤 넣는 것은 무시).
@@ -280,7 +303,10 @@ namespace yr {
             MODULE,
             /// 공간·틀을 모름.
             SPACE,
+            /// 신호가 MAX_SIGNALS 를 넘거나, 시각이 1 시간 또는 되풀이하는 길이(머리말 "신호")를 넘음.
+            SIGNAL,
         };
+        static constexpr uint32_t MAX_SIGNALS = 256;
         static constexpr uint32_t MAX_EMITTERS = 64;
         static constexpr uint32_t MAX_PARTICLES = 1u << 20;
         static constexpr float MAX_RATE = 100000.0f;
@@ -290,6 +316,8 @@ namespace yr {
         /// 이미터를 더하고 번호를 돌려줍니다.
         uint32_t emitter(const EffectEmitterDesc& desc);
         void burst(uint32_t emitter, uint64_t timeNs, uint32_t count);
+        /// 이펙트 전체의 신호.
+        void signal(uint64_t timeNs, uint32_t id);
 
         // ---- 모듈(넣은 순서로 돎, 칸 뜻은 EffectModuleKind) ----
         /// 일정한 힘·중력. 기본 틀이 WORLD 라 이미터가 돌아도 아래는 아래입니다.
@@ -310,6 +338,8 @@ namespace yr {
         void frameOverLife(uint32_t emitter, const EffectValue& frame);
         void dissolveOverLife(uint32_t emitter, const EffectValue& amount);
 
+        /// 지금까지의 첫 잘못(없으면 OK). 신호와 이미터를 맞대는 것처럼 build 가 보는 것은 아직 모릅니다.
+        Result result() const noexcept { return error; }
         /// 만듭니다(한 번만 — 만든 뒤 빌더는 비어 있음). 실패하면 out 은 그대로.
         Result build(Effect* out);
 
@@ -380,6 +410,8 @@ namespace yr {
         static constexpr uint32_t MAX_STEPS = 200;
         /// 한 update 가 세는 시간의 상한(1 시간).
         static constexpr uint64_t MAX_UPDATE_NS = 3600000000000ull;
+        /// 한 update 의 signals() 상한.
+        static constexpr uint32_t MAX_HITS = 4096;
 
         EffectPlayer() = default;
         EffectPlayer(EffectPlayer&&) noexcept = default;
@@ -421,7 +453,12 @@ namespace yr {
         /// dt(ns)만큼 진행합니다. 재생 중이 아니거나 멈춤이면 아무것도 하지 않습니다(그동안 움직인 길은 버림).
         void update(uint64_t dtNs);
 
-        /// play 뒤 뿌리기가 모두 끝나고 살아 있는 파티클이 없음.
+        /// 지난 update 에 난 신호(머리말 "신호").
+        const Array<EffectSignal>& signals() const noexcept { return hits; }
+        /// play 뒤 MAX_HITS 를 넘어 싣지 못한 신호 수.
+        uint64_t lostSignals() const noexcept { return lost; }
+
+        /// play 뒤 뿌리기와 신호가 모두 끝나고 살아 있는 파티클이 없음.
         bool finished() const noexcept { return done; }
         bool isPlaying() const noexcept { return playing; }
         /// play 뒤 지난 시간(ns, 속도를 곱한 것. 미리 돌려 둔 시간은 빼고).
@@ -466,6 +503,8 @@ namespace yr {
         void spawn(uint32_t i, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to);
         /// 파티클 [first, first + count) 를 dt(초)만큼.
         void simulate(uint32_t i, uint32_t first, uint32_t count, float dt, const vec3& origin);
+        /// 신호 시계를 ns 만큼 옮기며 hits 에 싣습니다.
+        void stepSignals(uint64_t ns);
         /// 수명이 다한 칸을 순서를 지키며 뺍니다.
         void compact(State& s);
 
@@ -475,6 +514,14 @@ namespace yr {
         vec3 previous, target;
         uint64_t timeNs = 0;
         uint64_t speedCarry = 0;
+        uint64_t stamp = 0;                 // 할당할 때 본 def 의 것
+        uint64_t seed = 0;                  // 지난 play 의 것
+        Array<EffectSignal> hits;
+        uint64_t signalNs = 0;              // 이번 바퀴 안의 신호 시계
+        uint64_t lost = 0;
+        uint32_t nextSignal = 0;
+        bool signalling = false;            // 낼 신호가 남음
+        bool stopped = false;               // play 뒤 stop 을 부름
         int32_t speedFixed = SPEED_ONE;
         bool playing = false, paused = false, started = false, done = false;
     };
