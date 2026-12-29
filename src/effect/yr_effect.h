@@ -413,6 +413,10 @@ namespace yr {
         void setAngle(float radians);
         /// 지나온 길 없이 옮깁니다(거리당 뿌리기·사이 자리 나누기 없음).
         void warp(const vec3& p);
+        /// 이미터 회전의 세 축(월드 방향). LOCAL 파티클의 월드 자리 = position() + axisX()·x + axisY()·y + axisZ()·z.
+        const vec3& axisX() const noexcept { return rotation.x; }
+        const vec3& axisY() const noexcept { return rotation.y; }
+        const vec3& axisZ() const noexcept { return rotation.z; }
 
         /// dt(ns)만큼 진행합니다. 재생 중이 아니거나 멈춤이면 아무것도 하지 않습니다(그동안 움직인 길은 버림).
         void update(uint64_t dtNs);

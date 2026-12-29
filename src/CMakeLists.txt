@@ -75,10 +75,20 @@ if(YERM_PHYSICS2D OR YERM_PHYSICS3D)
     yr_glob_headers(_physics_headers physics)
 endif()
 
+# 이펙트(spec-68 FX, YERM_EFFECT). 셰이더는 아래 yr_sprite_shaders 에 같이 넣습니다.
+set(_effect_sources "")
+set(_effect_headers "")
+set(_effect_shaders "")
+if(YERM_EFFECT)
+    yr_read_sources(_effect_sources effect)
+    yr_glob_headers(_effect_headers effect)
+    set(_effect_shaders effect/effect2d.vert effect/effect2d.frag)
+endif()
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
     ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
     ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers} ${_script_sources} ${_script_headers}
-    ${_physics_sources} ${_physics_headers})
+    ${_physics_sources} ${_physics_headers} ${_effect_sources} ${_effect_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -120,7 +130,7 @@ else()
 endif()
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D·YR_EFFECT)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
 # 오디오(spec-61 Z, YERM_AUDIO)의 miniaudio. 부르는 엔진 코드는 core/yr_app.cpp.
 if(YERM_AUDIO)
@@ -164,6 +174,10 @@ endif()
 if(YERM_PHYSICS3D)
     list(APPEND YR_PLATFORM_LINK yr::jolt)
     target_compile_definitions(yr_common INTERFACE YR_PHYSICS3D)
+endif()
+# 이펙트(spec-68 FX, YERM_EFFECT).
+if(YERM_EFFECT)
+    target_compile_definitions(yr_common INTERFACE YR_EFFECT)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
@@ -301,6 +315,7 @@ yr_add_shaders(yr_sprite_shaders
             sprite/lighting2d_reference.frag sprite/lighting2d_tiles_reference.frag
             sprite/lighting2d_tiles_horizon.frag sprite/shadow2d_scan.comp
             sprite/lighting2d_horizon.frag sprite/lighting2d_tiles_horizon_texture.frag sprite/shadow2d_seed.frag sprite/shadow2d_step.frag
+            ${_effect_shaders}
 )
 # UI 빌트인 셰이더(ui/yr_ui_renderer.cpp 가 임베드 헤더를 넣음, spec-08a P3).
 yr_add_shaders(yr_ui_shaders

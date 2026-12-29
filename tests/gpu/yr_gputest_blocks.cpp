@@ -47,6 +47,9 @@ namespace yr {
 #if defined(YR_LIGHT2D)
     GpuTestBlock* createStage2DFxBlock();
 #endif
+#if defined(YR_EFFECT)
+    GpuTestBlock* createEffect2DBlock();
+#endif
     GpuTestBlock* createScriptBlock();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
@@ -282,6 +285,9 @@ namespace yr {
 #if defined(YR_PHYSICS3D)
         { "physics3d", "PJ2 3D physics debug draw (DebugDraw3D: faces, bounds, contact manifolds) after 150 steps: stage file of RigidBody3D + the five colliders + a compound body vs the same scene built with the Jolt API directly, halves byte-identical", createPhysics3DBlock },
         { "physics3dreplay", "PJ5 3D room sample (samples/room3d) driven by its demo input script through real pollEvents and recorded, then replayed into a fresh game with the recorded dt: pose hash equal every frame (CPU check)", createPhysics3DReplayBlock },
+#endif
+#if defined(YR_EFFECT)
+        { "effect2d", "FX1b 2D effect drawing (EffectBatch2D/EffectMaterial2D): additive amounts 0/0.2/0.6/1 in one blend state, premultiplied texture, sheet cuts (clamped, flipped), velocity stretch, birth and back-to-front order, LOCAL emitter pose with a pivot; checks every pixel (YR_EFFECT2D_SHOW=flame draws the flame sample)", createEffect2DBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
 #if defined(YR_LIGHT3D_ADVANCED)

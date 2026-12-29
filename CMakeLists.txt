@@ -86,7 +86,7 @@ option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(
 #   모듈    아래 옵션 이름에서 YERM_ 을 뺀 것. 예: -DYERM_MODULES="MIN2D;AUDIO;PHYSICS2D"
 # 툴 내보내기는 project.yrproject 의 "export".modules 를 이리로 넘깁니다(이름 표는 tool/ouroboros/yr_tool_project.h 의 MODULES 와 같게).
 set(YERM_MODULES "" CACHE STRING "켤 모듈 목록(MIN2D·BASE3D·ALL·모듈 이름). 비우면 모듈 옵션마다 정합니다.")
-set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED SCRIPT_RUNTIME)
+set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED SCRIPT_RUNTIME EFFECT)
 if(YERM_MODULES)
     string(REPLACE "," ";" _modules "${YERM_MODULES}")
     # 캐시가 아니라 보통 변수로 켜고 끔(option() 이 그대로 둠 — CMP0077). 목록을 비우면 옵션 값으로 돌아갑니다.
@@ -135,6 +135,9 @@ option(YERM_LIGHT3D_ADVANCED "고급 3D 조명 모듈(광선 그림자·프로�
 # .yrs 를 C++ 로 굽는 스크립트(spec-37)는 그대로 됩니다. 끈 판에서 ScriptRuntime 을 부르는 코드는 링크되지 않고(나눠 쓰려면 코드 정의
 # YR_SCRIPT_RUNTIME), 해석 단위(mode "interpreted")가 있는 프로젝트의 내보내기는 구성 오류입니다. 저작도구는 이 모듈을 쓰므로 끈 구성은 툴을 만들지 않습니다.
 option(YERM_SCRIPT_RUNTIME "스크립트 해석 실행 모듈(src/script)과 monocypher 를 짓습니다." ON)
+# 이펙트 모듈(spec-68 FX, src/effect): 파티클 본체와 2D 그리기, 그 셰이더. OFF 면 짓지도 링크하지도 않습니다.
+# 끈 판에서 EffectPlayer·EffectBatch2D 등을 부르는 코드는 링크되지 않습니다(나눠 쓰려면 코드 정의 YR_EFFECT).
+option(YERM_EFFECT "이펙트 모듈(src/effect)을 짓습니다." ON)
 set(_modules "")
 foreach(m ${YR_MODULES})
     if(YERM_${m})
