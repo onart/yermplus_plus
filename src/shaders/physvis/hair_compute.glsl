@@ -4,7 +4,7 @@
 
 layout(local_size_x = 32) in;         // POINTS 이상(hair_strand 는 묶음 하나 = 가닥 하나)
 
-layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
+readonly YR_DYNAMIC_SSBO(0, 0, Source) { uvec4 source[]; };
 layout(set = 1, binding = 0, std430) readonly buffer Heads { HairHead heads[]; };
 layout(set = 2, binding = 0, std430) readonly buffer Sim { vec4 state[]; };
 layout(set = 3, binding = 0, std430) buffer Points { vec4 result[]; };

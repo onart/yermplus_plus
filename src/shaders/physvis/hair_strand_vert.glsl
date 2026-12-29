@@ -2,15 +2,15 @@
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
-layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
-layout(set = 2, binding = 0, std430) readonly buffer Points { vec4 result[]; };
+layout(set = 0, binding = 0, std430) readonly buffer Points { vec4 result[]; };
+readonly YR_DYNAMIC_SSBO(0, 1, Source) { uvec4 source[]; };
 
 #if HAIR_PASS == 0
 layout(location = 0) out vec3 vPosition;
 layout(location = 1) out vec3 vTangent;
 layout(location = 2) out vec3 vOffset;      // 다발 한가운데에서 벗어난 만큼 / 다발 굵기(띠 안에서도 바뀜)
 layout(location = 3) out vec4 vVary;        // 뿌리 0 ~ 끝 1, 합침 m, 다발 난수, 가닥 난수
-layout(location = 4) out vec3 vCover;       // 띠가 픽셀을 덮는 만큼, 뿌리 고도 0 ~ 1, 마디가 덮개의 뒤인가 0·1(hair_strand_side.frag)
+layout(location = 4) out vec4 vCover;       // 띠가 픽셀을 덮는 만큼, 뿌리 고도 0 ~ 1, 마디가 덮개의 뒤인가 0·1(HAIR_SIDE), 띠의 가로 -1 ~ 1
 
 layout(location = 5) flat out uint vHead;
 #elif HAIR_PASS == 1
@@ -94,6 +94,6 @@ void main() {
     vTangent = t;
     vOffset = (o + side * (width * u)) / state.x;
     vVary = vec4(s, state.z, uintBitsToFloat(source[clumpCell(view.cells, clump)].w), root.w);
-    vCover = vec3(width / max(drawn, 1e-6), height, behind);
+    vCover = vec4(width / max(drawn, 1e-6), height, behind, u);
 #endif
 }

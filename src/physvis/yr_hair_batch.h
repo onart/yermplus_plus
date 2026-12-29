@@ -51,6 +51,8 @@
 //   SHELL   draw 가 가닥을 굵혀 뒤에 한 번 더 그림. 따로 할 일이 없고 덮개 사이에도 그대로 되지만 가닥 그리기가 두 번.
 //   SCREEN  HairLines(yr_hair_lines.h)가 다발 번호를 따로 그린 뒤 화면에서 경계를 찾음. 굵기가 고르지만 화면 크기의 타깃과 패스가 하나씩 더 듦.
 //
+// 색을 응용의 셰이더로: HairMaterial(yr_hair_material.h)을 만들어 HairView::material 에 둡니다. 기본 음영과 카툰도 같은 꼴의 엔진 것입니다.
+//
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
 // 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
 // tick 스레드 전용.
@@ -59,6 +61,7 @@
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
 #include "../math/yr_math.h"
+#include "yr_hair_material.h"
 
 #include <cstdint>
 
@@ -211,6 +214,11 @@ namespace yr {
         /// 덩어리의 둥근 입체감.
         float clumpRound = 1.0f;
         HairToon toon;
+        /// 색을 정하는 응용의 셰이더. nullptr 이면 엔진 것(toon.enabled 면 카툰). 위의 색·음영 칸들은 그 셰이더가 읽는 만큼만 먹음.
+        /// mode 가 SHADED 가 아니면 쓰지 않음.
+        HairMaterial* material = nullptr;
+        /// 응용의 셰이더가 머리마다 읽는 값(셰이더의 view.custom0·custom1). 뜻은 응용이 정함.
+        vec4 custom[2];
         HairOutline outline = HairOutline::NONE;
         /// 외곽선의 색(HairToon::automatic() 이면 머리색을 아주 어둡게), 굵기(픽셀 — targetHeight 와 상관없이 그리는 타깃의 것),
         /// 겹친 다발 사이에도 선이 생기는 깊이 차(길이 단위, 클수록 바깥 윤곽만).
@@ -300,12 +308,11 @@ namespace yr {
         /// 자동 색을 채운 외곽선 색.
         static vec3 outlineColor(const HairView& view);
 
-        /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들.
+        /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들(색은 HairMaterial 의 것).
         struct Pipelines {
             TargetLayout layout;
-            Pipeline head, scalp, strand, strandSide, band, limit;
-            Pipeline shell, shellSide, bandShell;   // 처음 쓸 때 만듦
-            bool shellMade = false;
+            Pipeline limit, shell, shellSide, bandShell;   // 처음 쓸 때 만듦
+            bool limitMade = false, shellMade = false;
         };
 
     private:
@@ -334,7 +341,7 @@ namespace yr {
             uint32_t style = 0;
             uint32_t slot = NONE;           // 가닥 점 칸
             uint32_t strandStep = 1;        // 가닥을 몇 개마다 하나만 쓰는가
-            uint32_t group = 0;
+            uint32_t group = 0, order = 0;   // order = 이번 commit 에서 머티리얼의 차례
             HairShape shape;
             HairMotion motion;
             HairLimit limits[MAX_LIMITS];
@@ -351,8 +358,9 @@ namespace yr {
             float pending = 0.0f;           // 아직 계산하지 않은 시간
             float windTime = 0.0f, nextWindTime = 0.0f;   // 지금까지, 올린 단계를 다 돌고 나서
         };
-        /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간.
+        /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간. 같은 id 라도 머티리얼마다 하나.
         struct Group {
+            HairMaterial* material = nullptr;
             uint32_t id = 0, first = 0, count = 0;
             uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값
             bool head = false, scalp = false, shell = false, strand = false, band = false, limit = false;
@@ -371,8 +379,9 @@ namespace yr {
         ShaderModule simShader, simHatShader, simLimitShader, centerShader, strandShader, strandLimitShader, strandCoverShader, clumpShader;
         // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈). Hat 은 그 제한이 모두 모자 하나일 때.
         ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, strandCoverPipeline, clumpPipeline;
-        ShaderModule strandVertex, strandFragment, strandSideFragment, headVertex, headFragment, scalpFragment, bandVertex, bandFragment, limitVertex, limitFragment;
+        ShaderModule strandVertex, headVertex, bandVertex, limitVertex, limitFragment;
         ShaderModule strandShellVertex, bandShellVertex, shellFragment, shellSideFragment, strandIdVertex, bandIdVertex, idFragment;
+        HairMaterial plain, toon, debug;               // 엔진의 음영
         Array<Pipelines> pipelines;
         struct IdPipelines {
             TargetLayout layout;
@@ -391,8 +400,8 @@ namespace yr {
 
         // 버퍼는 세트가 쥠(머리 값만 매 프레임 갱신).
         ShaderResourceSet sourceSet, headSet, simSet, simReadSet, pointSet;
-        ShaderResourceSet drawSourceSet, viewSet, drawPointSet;
-        StorageBuffer headBuffer, viewBuffer;
+        ShaderResourceSet drawSet, drawHeadSet, viewSet;   // 가닥 점 + 원본, 원본만(머리 바탕), 보기
+        StorageBuffer sourceBuffer, pointBuffer, headBuffer, viewBuffer;
         uint32_t headCapacity = 0;                    // headBuffer 의 머리 수
         uint32_t simCapacity = 0, simCells = 0;       // 상태 버퍼의 머리 수, 머리 하나의 칸 수
         uint32_t pointCapacity = 0, pointCells = 0;   // 가닥 점 버퍼의 칸

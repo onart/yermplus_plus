@@ -17,9 +17,10 @@ struct HairView {
     vec4 bandColor;     // 머리끈 색
     vec4 order;         // x = 뿌리 고도로 앞뒤를 정하는 깊이 보정의 세기(세계 단위), y = 화면 가운데를 옮길 만큼(NDC y, 위가 양수)
     vec4 toonShadow, toonLight, toonGloss;   // 카툰 단계 색(머리색 = 기본), w = 경계(HairToon)
-    vec4 toon;          // x = 1 이면 카툰 음영, y = 경계의 부드러움
+    vec4 toon;          // y = 경계의 부드러움
     vec4 line;          // 외곽선 색, w = 굵기(픽셀 — 굵힌 띠로 그리지 않는 머리는 0)
     vec4 lineDepth;     // x = 겹친 다발 사이에 선이 생기는 깊이 차
+    vec4 custom0, custom1;       // 응용 셰이더의 것(HairView::custom)
     uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 그릴 제한의 도형(차례로 비트 하나씩), z = 앞뒤에 치는 덮개(비트들)
     HairLimit limits[MAX_LIMITS];
 };

@@ -1,13 +1,14 @@
 // 헤어 셰이더 공용(HairBatch, spec-33 H1): 뿌리 배치(yr_hair_groom.h 의 HairRoot)와 push.
 #ifndef HAIR_DATA_GLSL_
 #define HAIR_DATA_GLSL_
+#include "yr_shader.glsl"
 #include "hair_limit.glsl"
 
 const uint SEGMENTS = 24u;            // HairGuide::SEGMENTS
 const uint POINTS = SEGMENTS + 1u;
 const uint TIE_NODE = 8u;             // HairGroom::TIE_NODE
 
-// 버퍼(셰이더 규칙: 세트마다 저장 버퍼 하나). 한 묶음(HairBatch)의 머리들이 함께 쓰고, 머리마다의 처음 칸은 cells, 수는 counts 에 있습니다.
+// 버퍼(셰이더 규칙: 세트마다 저장 버퍼는 정적·동적 하나씩). 한 묶음(HairBatch)의 머리들이 함께 쓰고, 머리마다의 처음 칸은 cells, 수는 counts 에 있습니다.
 //   counts  다발 수, 가닥 수, 기준 가닥 수, 묶음 수
 //   cells   원본의 처음, 시뮬 상태의 처음, 가닥 점의 처음
 //   원본 uvec4   (스타일마다) 다발 뿌리(3 칸씩) | 가닥 뿌리(3 칸씩) | 기준 가닥의 정지 자세(float 비트, 기준 가닥마다 POINTS — 자리, 층)

@@ -1,0 +1,5 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 두피만 칠하는 머리 바탕의 색(카툰).
+#define HAIR_BASE 1
+#include "hair_base_toon.glsl"

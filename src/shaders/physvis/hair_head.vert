@@ -4,7 +4,7 @@
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
-layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
+readonly YR_DYNAMIC_SSBO(0, 0, Source) { uvec4 source[]; };
 
 layout(location = 0) out vec3 vDirection;
 

@@ -2,8 +2,8 @@
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
-layout(set = 0, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
-layout(set = 2, binding = 0, std430) readonly buffer Points { vec4 result[]; };
+layout(set = 0, binding = 0, std430) readonly buffer Points { vec4 result[]; };
+readonly YR_DYNAMIC_SSBO(0, 1, Source) { uvec4 source[]; };
 
 #if HAIR_PASS == 0
 layout(location = 0) out vec3 vNormal;

@@ -1,4 +1,5 @@
 #include "hb_app.h"
+#include "hb_dye.h"
 #include "hb_hat.h"
 #include "hb_model.h"
 #include "hairboard_yrpack.h"
@@ -79,6 +80,11 @@ namespace yr::hb {
         const char* const OUTLINE_NAMES[] = { "none", "shell", "screen" };
         constexpr uint32_t OUTLINE_COUNT = 3;
 
+        /// 색을 정하는 셰이더(판과 --look). ENGINE = 엔진의 것(기본·카툰), DYE = 보드의 것(hb_dye.h), MIX = --crowd 의 머리마다 돌아가며 기본·카툰·보드.
+        enum class Look : uint32_t { ENGINE, DYE, MIX };
+        const char* const LOOK_NAMES[] = { "engine", "dye", "mix" };
+        constexpr uint32_t LOOK_COUNT = 3;
+
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
         const char* const MOTION_NAMES[] = { "still", "turn", "nod", "tilt", "walk", "jump" };
@@ -101,6 +107,7 @@ namespace yr::hb {
             uint32_t cover = 0;
             bool toon = false;
             uint32_t outline = 0;
+            uint32_t look = 0;
             bool model = true;     // --head model|plain: 사람 모델 · 타원체
             float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
@@ -129,6 +136,7 @@ namespace yr::hb {
             float windSpeed = 0.0f, windYaw = 90.0f, gravity = 60.0f;
             float tieUp = 0.0f, tieBack = 0.0f, tieRadius = 1.0f, tieSpread = HairTie().spread;
             float bangsLength = HairBangs().length, bangsClumps = HairBangs().clumpDetail, part = 0.0f;
+            float dyeFrom = 0.55f, dyeStreaks = 0.12f;
             float strandDensity = float(HairScatterOptions().strandDensity);
             float clumpDensity = float(HairScatterOptions().clumpDensity);
             float hatSize = 1.12f, hatUp = 0.03f, hatBrim = 0.15f, hatTilt = 12.0f, showBody = 0.0f;
@@ -263,6 +271,8 @@ namespace yr::hb {
             { "shadowEdge", "카툰/그늘 끝", 0.0f, 1.0f, 0.0f, &gSettings.view.toon.shadowEdge, Redo::NONE },
             { "lightEdge", "카툰/밝음 시작", 0.0f, 1.1f, 0.0f, &gSettings.view.toon.lightEdge, Redo::NONE },
             { "glossEdge", "카툰/반사 시작", 0.8f, 1.1f, 0.0f, &gSettings.view.toon.glossEdge, Redo::NONE },
+            { "dyeFrom", "색/물드는 자리", 0.0f, 1.2f, 0.0f, &gSettings.dyeFrom, Redo::NONE },
+            { "dyeStreaks", "색/브리지 비율", 0.0f, 1.0f, 0.0f, &gSettings.dyeStreaks, Redo::NONE },
             { "softness", "카툰/경계 부드러움", 0.0f, 0.3f, 0.0f, &gSettings.view.toon.softness, Redo::NONE },
             { "lineWidth", "카툰/선 굵기(픽셀)", 0.0f, 12.0f, 0.0f, &gSettings.view.outlineWidth, Redo::NONE },
             { "lineDepth", "카툰/선이 생기는 깊이 차", 0.0f, 0.5f, 0.0f, &gSettings.view.outlineDepth, Redo::NONE },
@@ -289,6 +299,8 @@ namespace yr::hb {
         const char* const P_DRAW_LIMITS = "제한/도형 보기";
         const char* const P_HAIR_COLOR = "색/머리색";
         const char* const P_BAND_COLOR = "색/머리끈 색";
+        const char* const P_LOOK = "색/셰이더";
+        const char* const P_DYE_COLOR = "색/물들일 색";
         const char* const P_TOON = "카툰/음영";
         const char* const P_OUTLINE = "카툰/외곽선";
         const char* const P_TOON_COLORS[4] = { "카툰/그늘 색", "카툰/밝음 색", "카툰/반사 색", "카툰/선 색" };
@@ -366,6 +378,9 @@ namespace yr::hb {
 
             HeadModel model;
             PictureHat hat;
+            Dye dye;
+            Look hairLook = Look::ENGINE;
+            vec4 dyePick = toLinear(vec3(0.20f, 0.62f, 0.78f));
             HairLines lines;
             PixelArt art;
             SceneRecorder sceneRecorder;
@@ -494,6 +509,7 @@ namespace yr::hb {
                 hair = makeUnique<HairBatch>();
                 if (!hair->create()) { fail("hair renderer"); return false; }
                 if (!hat.create()) { fail("hat"); return false; }
+                if (!dye.create()) { fail("dye"); return false; }
                 if (!lines.create() || !art.create()) { fail("lines or pixel art"); return false; }
                 sceneRecorder.app = this;
                 for (uint32_t i = 0; i < 2; ++i) {
@@ -559,6 +575,8 @@ namespace yr::hb {
                 if (!(hairNow == hairPick)) { hairPick = hairNow; gSettings.view.hairColor = toScreen(hairNow); }
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
+                hairLook = DebugParam::get<Look, UiDropdown>(P_LOOK, Look(gArgs.look), 82);
+                dyePick = DebugParam::get<vec4, UiColor>(P_DYE_COLOR, dyePick, 83);
                 gSettings.view.toon.enabled = DebugParam::get<bool, UiCheck>(P_TOON, gArgs.toon, 60);
                 gSettings.view.outline = DebugParam::get<HairOutline, UiDropdown>(P_OUTLINE, HairOutline(gArgs.outline), 61);
                 {
@@ -773,6 +791,8 @@ namespace yr::hb {
                 v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / float(recordWidth ? recordWidth : uint32_t(gArgs.width)) : 0.0f;
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
                 v.covers = cover == Cover::NONE ? ~0u : 1u << hat.sideOf(v, headRotation);
+                v.material = nullptr;
+                if (hairLook == Look::DYE) { dye.apply(&v, toScreen(dyePick), gSettings.dyeFrom, gSettings.dyeStreaks); }
                 if (head != HairBatch::NONE) {
                     hair->setShape(head, gSettings.shape);
                     hair->show(head, v);
@@ -787,6 +807,12 @@ namespace yr::hb {
                     tile.shiftX = (float(cell % crowdColumns) * 2.0f + 1.0f) / float(crowdColumns) - 1.0f;
                     tile.shiftY = 1.0f - (float(cell / crowdColumns) * 2.0f + 1.0f) / float(crowdColumns);
                     hair->setShape(crowd[i], gSettings.shape);
+                    if (hairLook == Look::MIX) {
+                        // 물들인 머리는 하나 걸러 다른 색 — 셰이더 값은 머리마다라 같은 콜.
+                        tile.material = nullptr;
+                        tile.toon.enabled = i % 3 == 1;
+                        if (i % 3 == 2) { dye.apply(&tile, i % 2 ? vec3(0.85f, 0.30f, 0.45f) : toScreen(dyePick), gSettings.dyeFrom, gSettings.dyeStreaks); }
+                    }
                     hair->show(crowd[i], tile, gArgs.together ? 1 : drawn + 1);
                     ++drawn;
                 }
@@ -1180,6 +1206,11 @@ namespace yr::hb {
                 a.outline = 0;
                 while (a.outline < OUTLINE_COUNT && std::strcmp(v, OUTLINE_NAMES[a.outline]) != 0) { ++a.outline; }
                 if (a.outline == OUTLINE_COUNT) { a.outline = 0; a.error = String("bad --outline ") + v; }
+            }
+            else if (s == "--look") {
+                a.look = 0;
+                while (a.look < LOOK_COUNT && std::strcmp(v, LOOK_NAMES[a.look]) != 0) { ++a.look; }
+                if (a.look == LOOK_COUNT) { a.look = 0; a.error = String("bad --look ") + v; }
             }
             else if (s == "--head") {
                 a.model = std::strcmp(v, "model") == 0;

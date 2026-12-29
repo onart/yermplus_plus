@@ -31,10 +31,11 @@ set(_hb_font_cfg ${CMAKE_BINARY_DIR}/hairboard_fontcfg)
 configure_file(${_hb_dir}/fonts/ui.fontbake.in ${_hb_font_cfg}/hb_ui.fontbake @ONLY)
 yr_add_fonts(hairboard_fonts ROOT ${_hb_font_cfg} SOURCES hb_ui.fontbake)
 
-# 사람 모델(hb_model.h)과 2D 모자(hb_hat.h)의 셰이더.
+# 사람 모델(hb_model.h)·2D 모자(hb_hat.h)·물들인 머리(hb_dye.h, 엔진의 헤어 틀을 include)의 셰이더.
 yr_add_shaders(hairboard_shaders
     ROOT    ${_hb_dir}/shaders
-    SOURCES hb_model.vert hb_model.frag hb_hat.vert hb_hat.frag
+    INCLUDE ${_hb_dir}/../../src/shaders/physvis ${_hb_dir}/../../src/shaders/include
+    SOURCES hb_model.vert hb_model.frag hb_hat.vert hb_hat.frag hb_dye.frag hb_dye_side.frag hb_dye_band.frag
 )
 
 # 팩 하나(EMBED): 글꼴·UI 문서·UI 스타일·사람 모델.
