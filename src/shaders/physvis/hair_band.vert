@@ -16,6 +16,8 @@ void main() {
     vHead = viewIndex;
     uint tie = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex), at = clamp(v % 68u, 1u, 66u) - 1u;
     if (view.flags.z == 0u || tie >= view.counts.w) { gl_Position = nowhere(); return; }
+    // 나눠 그리기: 묶음의 정지 자세 자리로 앞뒤를 봄.
+    if (pc.draw.w != 0u && ((view.cells.w >> (tie * 4u) & 15u & view.limitBits.z) != 0u) != (pc.draw.w == 1u)) { gl_Position = nowhere(); return; }
     float a = float(at / 2u) * 6.2831853 / 32.0;
     float b = float(v / 68u + 1u - at % 2u) * 6.2831853 / 8.0;
     vec4 axis = uintBitsToFloat(source[tieCell(view.counts, view.cells, tie) + 1u]);

@@ -41,10 +41,12 @@ void main() {
     // 다발 안에서는 정지 자세보다 크게 벌어지지 않게. 움직이다 기준 가닥끼리 갈라지면 그 사이의 가닥이 얇은 부채처럼 펴지는데, 다발은 뭉쳐
     // 다니므로 틈은 다발과 다발 사이에 나야 합니다.
     HairRoot own = loadRoot(clumpCell(cells, clump));
-    vec3 apart = p - c, restApart = mix(blendGuides(r, i, true) - blendGuides(own, i, true), blendGuides(r, i + 1u, true) - blendGuides(own, i + 1u, true), f).xyz;
+    vec3 restSelf = mix(blendGuides(r, i, true), blendGuides(r, i + 1u, true), f).xyz, restCenter = mix(blendGuides(own, i, true), blendGuides(own, i + 1u, true), f).xyz;
+    vec3 apart = p - c, restApart = restSelf - restCenter;
     float widest = 1.2 * length(restApart) + shape.w;
     apart *= widest / max(length(apart), widest);
-    vec3 o = apart * (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
+    float gathered = (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
+    vec3 o = apart * gathered;
     p = c + o;
     float e = headDepth(p, radii);
 #if HAIR_LIMITS
@@ -76,5 +78,13 @@ void main() {
     }
 #endif
     result[pointCell(counts, cells, strand, k)] = vec4(p, 0.0);
-    result[pointCell(counts, cells, strand, k) + 1u] = vec4(o, 0.0);
+    uint behind = 0u;
+#if HAIR_COVERS
+    // 정지 자세의 이 점을 덮는 덮개들.
+    for (uint n = 0u; n < cells.w; ++n) {
+        uvec3 bit = coverAt(heads[gl_WorkGroupID.y].covers[n], restCenter + restApart * gathered);
+        if (bit.x != 0xFFFFFFFFu && (source[bit.x][bit.y] >> bit.z & 1u) != 0u) { behind |= 1u << n; }
+    }
+#endif
+    result[pointCell(counts, cells, strand, k) + 1u] = vec4(o, float(behind));
 }

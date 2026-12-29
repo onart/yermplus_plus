@@ -2,4 +2,5 @@
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
 // 가닥 펴기, 움직임 제한이 없는 판. 본문은 hair_strand.glsl.
 #define HAIR_LIMITS 0
+#define HAIR_COVERS 0
 #include "hair_strand.glsl"

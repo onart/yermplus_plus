@@ -11,13 +11,14 @@ layout(location = 0) out vec3 vPosition;
 layout(location = 1) out vec3 vTangent;
 layout(location = 2) out vec3 vOffset;      // 다발 한가운데에서 벗어난 만큼 / 다발 굵기(띠 안에서도 바뀜)
 layout(location = 3) out vec4 vVary;        // 뿌리 0 ~ 끝 1, 합침 m, 다발 난수, 가닥 난수
-layout(location = 4) out vec2 vCover;       // 띠가 픽셀을 덮는 만큼, 뿌리 고도 0 ~ 1
+layout(location = 4) out vec3 vCover;       // 띠가 픽셀을 덮는 만큼, 뿌리 고도 0 ~ 1, 마디가 덮개의 뒤인가 0·1(hair_strand_side.frag)
 
 layout(location = 5) flat out uint vHead;
 
 void main() {
     viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
     vHead = viewIndex;
+    float behind = 0.0;
     uint strand = uint(gl_InstanceIndex) % pc.draw.y * view.flags.w, v = uint(gl_VertexIndex);
     if (view.flags.y == 0u || strand >= view.counts.y) { gl_Position = nowhere(); return; }
     uint k = v / 2u * pc.draw.z;
@@ -38,6 +39,16 @@ void main() {
     float pixel = dot(-toEye, view.forward.xyz) * view.forward.w / max(pc.target.z, 1.0);
     float drawn = max(width, pixel * 0.6);
     vec3 middle = p;
+    if (pc.draw.w != 0u) {
+        // 나눠 그리기: 마디 사이 한 칸은 두 끝 중 하나라도 뒤면 뒤 — 그림 밖으로 나온 몫은 그림이 덮지 않으므로 거기서 끊기지 않음.
+        // 이쪽이 아닌 칸은 조각에서 버리고, 양옆이 모두 이쪽이 아닌 마디는 폭을 없애 조각도 내지 않음.
+        uint covers = view.limitBits.z, step = pc.draw.z;
+        bool here = (uint(result[at + k * 2u + 1u].w) & covers) != 0u;
+        bool before = here || (uint(result[at + (k >= step ? k - step : 0u) * 2u + 1u].w) & covers) != 0u;
+        bool after = here || (uint(result[at + min(k + step, SEGMENTS) * 2u + 1u].w) & covers) != 0u;
+        if (pc.draw.w == 1u ? !before && !after : before && after) { drawn = 0.0; }
+        behind = here ? 1.0 : 0.0;
+    }
     p += side * (drawn * u);
     // 모자 안의 띠는 폭도 모자를 벗어나지 않게.
     if ((view.limitBits.x & LIMIT_KEEPS) != 0u && length(limitSpace(view.limits[0], middle)) < 0.98) { p = pullIn(view.limits[0], p); }
@@ -58,5 +69,5 @@ void main() {
     vTangent = t;
     vOffset = (o + side * (width * u)) / state.x;
     vVary = vec4(s, state.z, uintBitsToFloat(source[clumpCell(view.cells, clump)].w), root.w);
-    vCover = vec2(width / drawn, height);
+    vCover = vec3(width / max(drawn, 1e-6), height, behind);
 }

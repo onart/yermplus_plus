@@ -9,9 +9,11 @@
 #include "physvis/hair_center_comp_yrsh.h"
 #include "physvis/hair_strand_comp_yrsh.h"
 #include "physvis/hair_strand_limit_comp_yrsh.h"
+#include "physvis/hair_strand_cover_comp_yrsh.h"
 #include "physvis/hair_clump_comp_yrsh.h"
 #include "physvis/hair_strand_vert_yrsh.h"
 #include "physvis/hair_strand_frag_yrsh.h"
+#include "physvis/hair_strand_side_frag_yrsh.h"
 #include "physvis/hair_band_vert_yrsh.h"
 #include "physvis/hair_band_frag_yrsh.h"
 #include "physvis/hair_head_vert_yrsh.h"
@@ -46,9 +48,10 @@ namespace yr {
             uint32_t counts[4], cells[4], run[4];
             vec4 radii, hold, shape, merge, vary;
             vec4 limits[2][HairBatch::MAX_LIMITS][4];   // 처음과 끝
+            struct { vec4 u, v; uint32_t mask[4]; } covers[HairBatch::MAX_COVERS];
             struct { vec4 move[3], gravity, wind, time; } steps[MAX_SIM_STEPS];
         };
-        static_assert(sizeof(HeadData) == 128 + 128 * HairBatch::MAX_LIMITS + 96 * MAX_SIM_STEPS);
+        static_assert(sizeof(HeadData) == 128 + 128 * HairBatch::MAX_LIMITS + 48 * HairBatch::MAX_COVERS + 96 * MAX_SIM_STEPS);
         /// hair_view.glsl 의 HairView.
         struct ViewData {
             uint32_t counts[4], cells[4], flags[4];
@@ -59,6 +62,7 @@ namespace yr {
         static_assert(sizeof(ViewData) == 272 + 64 * HairBatch::MAX_LIMITS);
         static_assert(HairGroom::MAX_TIES == 8 && MAX_SIM_STEPS == 8, "hair_sim.glsl");
         static_assert(HairGroom::TIE_NODE > 1 && HairGroom::TIE_NODE < HairGuide::SEGMENTS, "hair_sim.glsl");
+        static_assert(HairBatch::MAX_COVERS * HairGroom::MAX_TIES <= 32, "HairView 의 cells.w");
         static_assert(HairGroom::HAIRLINE_KNOTS == 8, "hair_head.frag");
         static_assert(HairGroom::HEAD_CELLS == 32, "hair_data.glsl");
         static_assert(HairGuide::SEGMENTS % 8 == 0 && HairGroom::TIE_NODE % 8 == 0, "HairBatch::draw 의 마디 건너뛰기");
@@ -80,11 +84,13 @@ namespace yr {
         ShaderModule simHat = Graphics::createShaderModule({ hair_sim_hat_comp_yrsh, hair_sim_hat_comp_yrsh_size });
         ShaderModule simLimit = Graphics::createShaderModule({ hair_sim_limit_comp_yrsh, hair_sim_limit_comp_yrsh_size });
         ShaderModule strandLimit = Graphics::createShaderModule({ hair_strand_limit_comp_yrsh, hair_strand_limit_comp_yrsh_size });
+        ShaderModule strandCover = Graphics::createShaderModule({ hair_strand_cover_comp_yrsh, hair_strand_cover_comp_yrsh_size });
         ShaderModule center = Graphics::createShaderModule({ hair_center_comp_yrsh, hair_center_comp_yrsh_size });
         ShaderModule strand = Graphics::createShaderModule({ hair_strand_comp_yrsh, hair_strand_comp_yrsh_size });
         ShaderModule clump = Graphics::createShaderModule({ hair_clump_comp_yrsh, hair_clump_comp_yrsh_size });
         ShaderModule sv = Graphics::createShaderModule({ hair_strand_vert_yrsh, hair_strand_vert_yrsh_size });
         ShaderModule sf = Graphics::createShaderModule({ hair_strand_frag_yrsh, hair_strand_frag_yrsh_size });
+        ShaderModule ss = Graphics::createShaderModule({ hair_strand_side_frag_yrsh, hair_strand_side_frag_yrsh_size });
         ShaderModule hv = Graphics::createShaderModule({ hair_head_vert_yrsh, hair_head_vert_yrsh_size });
         ShaderModule hf = Graphics::createShaderModule({ hair_head_frag_yrsh, hair_head_frag_yrsh_size });
         ShaderModule cf = Graphics::createShaderModule({ hair_scalp_frag_yrsh, hair_scalp_frag_yrsh_size });
@@ -92,7 +98,7 @@ namespace yr {
         ShaderModule bf = Graphics::createShaderModule({ hair_band_frag_yrsh, hair_band_frag_yrsh_size });
         ShaderModule lv = Graphics::createShaderModule({ hair_limit_vert_yrsh, hair_limit_vert_yrsh_size });
         ShaderModule lf = Graphics::createShaderModule({ hair_limit_frag_yrsh, hair_limit_frag_yrsh_size });
-        if (!sim || !simHat || !simLimit || !strandLimit || !lv || !lf || !bv || !bf || !center || !strand || !clump || !sv || !sf || !hv || !hf || !cf) {
+        if (!sim || !simHat || !simLimit || !strandLimit || !strandCover || !ss || !lv || !lf || !bv || !bf || !center || !strand || !clump || !sv || !sf || !hv || !hf || !cf) {
             YR_DEBUG_ALERT("HairBatch::create: 셰이더", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
         }
@@ -105,13 +111,15 @@ namespace yr {
         ComputePipeline simLimitPipe = Graphics::createComputePipeline(co);
         co.computeShader = &strandLimit;
         ComputePipeline strandLimitPipe = Graphics::createComputePipeline(co);
+        co.computeShader = &strandCover;
+        ComputePipeline strandCoverPipe = Graphics::createComputePipeline(co);
         co.computeShader = &center;
         ComputePipeline centerPipe = Graphics::createComputePipeline(co);
         co.computeShader = &strand;
         ComputePipeline strandPipe = Graphics::createComputePipeline(co);
         co.computeShader = &clump;
         ComputePipeline clumpPipe = Graphics::createComputePipeline(co);
-        if (!simPipe || !simHatPipe || !simLimitPipe || !strandLimitPipe || !centerPipe || !strandPipe || !clumpPipe) {
+        if (!simPipe || !simHatPipe || !simLimitPipe || !strandLimitPipe || !strandCoverPipe || !centerPipe || !strandPipe || !clumpPipe) {
             YR_DEBUG_ALERT("HairBatch::create: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
             return false;
         }
@@ -123,6 +131,8 @@ namespace yr {
         simLimitPipeline = std::move(simLimitPipe);
         strandLimitShader = std::move(strandLimit);
         strandLimitPipeline = std::move(strandLimitPipe);
+        strandCoverShader = std::move(strandCover);
+        strandCoverPipeline = std::move(strandCoverPipe);
         bandVertex = std::move(bv);
         bandFragment = std::move(bf);
         centerShader = std::move(center);
@@ -133,6 +143,7 @@ namespace yr {
         clumpPipeline = std::move(clumpPipe);
         strandVertex = std::move(sv);
         strandFragment = std::move(sf);
+        strandSideFragment = std::move(ss);
         headVertex = std::move(hv);
         headFragment = std::move(hf);
         scalpFragment = std::move(cf);
@@ -258,6 +269,7 @@ namespace yr {
                 YR_DEBUG_ALERT("HairBatch::setLimits: 반지름이 틀리거나 KEEP_IN 이 맨 앞이 아님", i);
                 return;
             }
+            if (l.kind == HairLimit::Kind::KEEP_IN && h->coverCount > 0) { YR_DEBUG_ALERT("HairBatch::setLimits: 덮개가 있는 머리에 KEEP_IN", head); return; }
         }
         bool same = count == h->limitCount;
         // 수나 꼴이 바뀌면 앞의 것과 이을 수 없음.
@@ -269,6 +281,73 @@ namespace yr {
         }
         h->limitCount = count;
         h->dirty = h->dirty || !same;
+    }
+
+    uint32_t HairBatch::addCover(const HairCover& c) {
+        const uint32_t row = c.rowBytes ? c.rowBytes : c.width * c.pixelBytes;
+        const float across = c.right.dot(c.right), along = c.up.dot(c.up);
+        if (!c.mask || !c.width || !c.height || c.width > 8192 || c.height > 8192 || !c.pixelBytes || row < (c.width - 1) * c.pixelBytes + 1 || !(across > 0.0f) || !(along > 0.0f)) {
+            YR_DEBUG_ALERT("HairBatch::addCover: 마스크·크기·축", c.width, c.height, across, along);
+            return NONE;
+        }
+        Cover made;
+        made.width = c.width;
+        made.height = c.height;
+        made.packed.resize((size_t(c.width) * c.height + 127) / 128);
+        Array<uint32_t> bits;
+        bits.resize(made.packed.size() * 4);
+        for (uint32_t& b : bits) { b = 0; }
+        for (uint32_t y = 0; y < c.height; ++y) {
+            for (uint32_t x = 0; x < c.width; ++x) {
+                const uint32_t bit = y * c.width + x;
+                if (c.mask[size_t(y) * row + size_t(x) * c.pixelBytes] >= c.threshold) { bits[bit / 32] |= 1u << (bit % 32); }
+            }
+        }
+        std::memcpy(made.packed.data(), bits.data(), bits.size() * sizeof(uint32_t));
+        const vec3 u = c.right * (0.5f / across), v = c.up * (-0.5f / along);
+        made.u = vec4(u, 0.5f - u.dot(c.center));
+        made.v = vec4(v, 0.5f - v.dot(c.center));
+        covers.pushBack(std::move(made));
+        sourceDirty = true;
+        committed = false;
+        return uint32_t(covers.size()) - 1;
+    }
+
+    void HairBatch::setCovers(uint32_t head, const uint32_t* list, uint32_t count) {
+        Head* h = at(head, "setCovers");
+        if (!h) { return; }
+        bool same = count == h->coverCount;
+        if (count > MAX_COVERS || (count > 0 && h->limitCount > 0 && h->limits[0].kind == HairLimit::Kind::KEEP_IN)) {
+            YR_DEBUG_ALERT("HairBatch::setCovers: 너무 많거나 KEEP_IN 제한이 있음", count);
+            return;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (list[i] >= covers.size()) { YR_DEBUG_ALERT("HairBatch::setCovers: 없는 덮개", list[i]); return; }
+            same = same && list[i] == h->covers[i];
+        }
+        if (same) { return; }
+        for (uint32_t i = 0; i < count; ++i) { h->covers[i] = list[i]; }
+        h->coverCount = count;
+        h->judgePending = true;
+        h->dirty = true;
+    }
+
+    uint32_t HairBatch::coversOver(const Head& h, const vec3& p) const {
+        uint32_t over = 0;
+        for (uint32_t i = 0; i < h.coverCount; ++i) {
+            // hair_data.glsl 의 coverAt 과 같은 식.
+            const Cover& c = covers[h.covers[i]];
+            const float x = c.u.dot(vec4(p, 1.0f)), y = c.v.dot(vec4(p, 1.0f));
+            if (!(x >= 0.0f && y >= 0.0f && x < 1.0f && y < 1.0f)) { continue; }
+            uint32_t column = uint32_t(x * float(c.width)), row = uint32_t(y * float(c.height));
+            column = column < c.width ? column : c.width - 1;
+            row = row < c.height ? row : c.height - 1;
+            const uint32_t bit = row * c.width + column;
+            uint32_t word = 0;
+            std::memcpy(&word, reinterpret_cast<const char*>(c.packed.data()) + bit / 32 * sizeof(word), sizeof(word));
+            if (word >> (bit % 32) & 1u) { over |= 1u << i; }
+        }
+        return over;
     }
 
     HairBatch::LimitData HairBatch::place(const Head& h, const HairLimit& l) {
@@ -340,12 +419,18 @@ namespace yr {
             Array<vec4> all;
             size_t cells = 0;
             for (const Style& s : styles) { cells += s.packed.size(); }
+            for (const Cover& c : covers) { cells += c.packed.size(); }
             all.resize(cells);
             cells = 0;
             for (Style& s : styles) {
                 s.cell = uint32_t(cells);
                 std::memcpy(all.data() + cells, s.packed.data(), s.packed.size() * sizeof(vec4));
                 cells += s.packed.size();
+            }
+            for (Cover& c : covers) {
+                c.cell = uint32_t(cells);
+                std::memcpy(all.data() + cells, c.packed.data(), c.packed.size() * sizeof(vec4));
+                cells += c.packed.size();
             }
             bo.size = uint32_t(all.size() * sizeof(vec4));
             bo.initialData = all.data();
@@ -468,7 +553,7 @@ namespace yr {
         builds = uint32_t(running.size());
         for (uint32_t i = 0; i < heads.size(); ++i) {
             const Head& h = heads[i];
-            if (h.used && (h.resetPending || h.pending > 0.0f) && !(h.shown && h.dirty)) { running.pushBack(i); }
+            if (h.used && (h.resetPending || h.judgePending || h.pending > 0.0f) && !(h.shown && h.dirty)) { running.pushBack(i); }
         }
 
         Array<HeadData> data;
@@ -482,7 +567,12 @@ namespace yr {
             d.cells[0] = s.cell;
             d.cells[1] = running[n] * simCells;
             d.cells[2] = h.slot != NONE ? h.slot * pointCells : 0;
-            d.run[1] = h.resetPending ? 1 : 0;
+            d.cells[3] = h.coverCount;
+            for (uint32_t i = 0; i < h.coverCount; ++i) {
+                const Cover& c = covers[h.covers[i]];
+                d.covers[i] = { c.u, c.v, { c.cell, c.width, c.height, 0 } };
+            }
+            d.run[1] = (h.resetPending ? 1u : 0u) | (h.coverCount > 0 && (h.resetPending || h.judgePending) ? 2u : 0u);
             d.run[2] = h.strandStep;
             d.radii = vec4(s.radii, 1.01f);
             // 당김·굽힘은 마디마다의 것이라 같은 세기라도 마디가 적으면 뻣뻣해짐. 마디 40 에서 맞춘 값을 옮겨 씀(한 방향으로 당기는 것은 마디 수에,
@@ -584,7 +674,12 @@ namespace yr {
             g.limit = g.limit || (v.drawLimits != 0 && h.limitCount > 0);
             g.limits = h.limitCount > g.limits ? h.limitCount : g.limits;
             g.band = g.band || (v.drawStrands && v.drawBands && s.counts[3] > 0);
-            views[n] = { { s.counts[0], s.counts[1], s.counts[2], s.counts[3] }, { s.cell, 0, h.slot * pointCells, 0 },
+            uint32_t tieCovers = 0;
+            for (uint32_t i = 0; h.coverCount > 0 && i < s.counts[3]; ++i) {
+                const vec4& tie = s.packed[s.packed.size() - size_t(HairGroom::HEAD_CELLS) * HairGroom::HEAD_CELLS - size_t(s.counts[3] - i) * 2];
+                tieCovers |= coversOver(h, vec3(tie.x, tie.y, tie.z)) << (i * 4);
+            }
+            views[n] = { { s.counts[0], s.counts[1], s.counts[2], s.counts[3] }, { s.cell, 0, h.slot * pointCells, tieCovers },
                          { v.drawHead ? v.scalpOnly ? 2u : 1u : 0u, v.drawStrands ? 1u : 0u, v.drawStrands && v.drawBands ? 1u : 0u, h.strandStep }, {
                 { eye.x, eye.y, eye.z, v.shiftX },
                 { forward.x, forward.y, forward.z, v.tanY },
@@ -599,7 +694,7 @@ namespace yr {
                 { v.gloss, v.glossPower, v.clumpRound, float(uint32_t(v.mode)) },
                 { v.bandColor.x, v.bandColor.y, v.bandColor.z, 0.0f },
                 { v.rootOrder, v.shiftY, 0.0f, 0.0f },
-            }, { h.limitCount | (h.limitCount > 0 && h.limits[0].kind == HairLimit::Kind::KEEP_IN ? 0x100u : 0u), v.drawLimits, 0, 0 }, {} };
+            }, { h.limitCount | (h.limitCount > 0 && h.limits[0].kind == HairLimit::Kind::KEEP_IN ? 0x100u : 0u), v.drawLimits, v.covers, 0 }, {} };
             for (uint32_t i = 0; i < h.limitCount; ++i) {
                 const LimitData now = place(h, h.limits[i]);
                 std::memcpy(views[n].limits[i], &now, sizeof(now));
@@ -615,11 +710,14 @@ namespace yr {
         if (!committed || running.empty()) { return; }
         pass.bindSet(0, sourceSet);
         pass.bindSet(1, headSet);
-        bool moving = false, limited = false, pushed = false;   // pushed = 모자 말고도 있음
+        bool moving = false, limited = false, pushed = false, covered = false;   // pushed = 모자 말고도 있음
         for (uint32_t i : running) {
             Head& h = heads[i];
             limited = limited || h.limitCount > 0;
             pushed = pushed || h.limitCount > 1 || (h.limitCount == 1 && h.limits[0].kind == HairLimit::Kind::KEEP_OUT);
+            covered = covered || h.coverCount > 0;
+            moving = moving || h.judgePending;
+            h.judgePending = false;
             if (!h.resetPending && !(h.pending > 0.0f)) { continue; }
             moving = true;
             h.resetPending = false;
@@ -644,7 +742,7 @@ namespace yr {
             pass.bindPipeline(centerPipeline);
             pass.dispatch((buildClumps * POINTS + BUILD_SIZE - 1) / BUILD_SIZE, builds);
             pass.memoryBarrier();
-            pass.bindPipeline(limited ? strandLimitPipeline : strandPipeline);
+            pass.bindPipeline(covered ? strandCoverPipeline : limited ? strandLimitPipeline : strandPipeline);
             pass.dispatch(buildStrands, builds);
             pass.memoryBarrier();
             pass.bindPipeline(clumpPipeline);
@@ -653,7 +751,7 @@ namespace yr {
         running.clear();   // 다음 commit 없이 다시 돌면 할 일 없음
     }
 
-    void HairBatch::draw(RenderPass& pass, uint32_t group) {
+    void HairBatch::draw(RenderPass& pass, uint32_t group, HairSide side) {
         if (!committed) { return; }
         size_t which = 0;
         while (which < groups.size() && groups[which].id != group) { ++which; }
@@ -687,7 +785,9 @@ namespace yr {
             po.fragmentShader = &strandFragment;
             po.alphaToCoverage = layout.samples > 1;
             made.strand = Graphics::createPipeline(po);
-            if (!made.head || !made.scalp || !made.band || !made.strand || !made.limit) { YR_DEBUG_ALERT("HairBatch::draw: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+            po.fragmentShader = &strandSideFragment;
+            made.strandSide = Graphics::createPipeline(po);
+            if (!made.head || !made.scalp || !made.band || !made.strand || !made.strandSide || !made.limit) { YR_DEBUG_ALERT("HairBatch::draw: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             pipelines.pushBack(std::move(made));   // 실패해도 넣어 매 프레임 다시 만들지 않음
         }
         const Pipelines& pipe = pipelines[at];
@@ -700,16 +800,18 @@ namespace yr {
         };
         uint32_t step = 1;   // 몇 마디마다 하나를 그리는가
         while (step < 8 && g.detail * float(pass.height()) * float(step * 2) <= 1.0f) { step *= 2; }
+        const bool behind = side != HairSide::FRONT;   // 바탕은 뒤와 함께
+        const uint32_t half = uint32_t(side);           // hair_view.glsl 의 pc.draw.w
         const struct {
             bool on, sourceSet, pointSet;
             const Pipeline* pipeline;
-            uint32_t vertices, perHead, form;   // form = 머리 바탕의 꼴(ViewData::flags[0])
+            uint32_t vertices, perHead, form;   // form = hair_view.glsl 의 pc.draw.w
         } calls[5] = {
-            { g.head, true, false, &pipe.head, HEAD_VERTICES, 1, 1 },
-            { g.scalp, true, false, &pipe.scalp, HEAD_VERTICES, 1, 2 },
-            { g.strand, true, true, &pipe.strand, (HairGuide::SEGMENTS / step + 1) * 2, g.strands, 0 },
-            { g.band, true, true, &pipe.band, BAND_VERTICES, g.ties, 0 },
-            { g.limit, false, false, &pipe.limit, HEAD_VERTICES, g.limits, 0 },
+            { behind && g.head, true, false, &pipe.head, HEAD_VERTICES, 1, 1 },
+            { behind && g.scalp, true, false, &pipe.scalp, HEAD_VERTICES, 1, 2 },
+            { g.strand, true, true, half ? &pipe.strandSide : &pipe.strand, (HairGuide::SEGMENTS / step + 1) * 2, g.strands, half },
+            { g.band, true, true, &pipe.band, BAND_VERTICES, g.ties, half },
+            { behind && g.limit, false, false, &pipe.limit, HEAD_VERTICES, g.limits, 0 },
         };
         for (const auto& c : calls) {
             if (!c.on || !*c.pipeline) { continue; }

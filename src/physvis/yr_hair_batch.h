@@ -40,6 +40,13 @@
 // 때(advance) 먹습니다. 뿌리 고도의 깊이 보정도 제한의 면을 넘지 않습니다 — 도형을 실제로 그려지는 모자·손보다 크지 않게 두십시오.
 // 도형은 그리지 않습니다(HairView::drawLimits 는 맞춰 보기용).
 //
+// 깊이 제한(HairCover): 깊이가 없는 2D 그림(모자 등)을 머리카락 사이에 끼웁니다. 정지 자세의 머리카락을 마스크에 비추어 덮이는 마디는 그림의 뒤, 아니면
+// 앞이고, 한 번 정하면 움직여도 바뀌지 않습니다. 뒤로 판정된 마디는 머리에 굳습니다. 마스크는 화면에 나오는 그림과 달라도 됩니다(장식을 빼거나 넓힌 것).
+//   cover = hair.addCover(c);  hair.setCovers(head, &cover, 1);
+//   record 안   hair.draw(pass, 0, HairSide::BEHIND);  그림을 그림(깊이 시험 없이);  hair.draw(pass, 0, HairSide::FRONT);
+// 그림이 여럿이면(앞모습·뒷모습) 판정도 저마다이고, HairView::covers 로 이번 보기에서 앞뒤에 칠 것을 고릅니다. 굳는 것은 어느 하나에라도 덮이면입니다.
+// 비추는 것은 직교라, 원근이 센 보기에서는 그림 가장자리에서 조금 어긋납니다. 3D 모자는 움직임 제한만으로 됩니다(KEEP_IN 과 함께는 못 씀).
+//
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
 // 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
 // tick 스레드 전용.
@@ -125,6 +132,30 @@ namespace yr {
         }
     };
 
+    /// 깊이 제한 하나: 2D 그림이 머리카락을 덮는 자리(머리말 「깊이 제한」).
+    struct HairCover {
+        /// 픽셀마다의 덮는 정도(알파) — 위 줄부터. pixelBytes 바이트마다 하나, 줄은 rowBytes(0 이면 빈틈 없음). addCover 동안만 읽음.
+        /// RGBA8 그림의 알파를 바로 쓰려면 mask = 픽셀 + 3, pixelBytes = 4.
+        const uint8_t* mask = nullptr;
+        uint32_t width = 0, height = 0;
+        uint32_t pixelBytes = 1, rowBytes = 0;
+        /// 이 값부터 덮은 것.
+        uint8_t threshold = 128;
+        /// 그림의 한가운데와, 거기서 오른쪽·위 가장자리까지(머리 좌표, 서로 곧게). 비추는 방향은 이 둘에 곧은 쪽.
+        vec3 center = vec3(0.0f, 0.0f, 0.0f);
+        vec3 right = vec3(1.0f, 0.0f, 0.0f);
+        vec3 up = vec3(0.0f, 1.0f, 0.0f);
+    };
+
+    /// 무엇을 그리는가. 덮개가 없는 머리의 가닥은 모두 앞입니다.
+    enum class HairSide : uint32_t {
+        BOTH,
+        /// 머리 바탕과, 그림 뒤의 가닥·머리끈.
+        BEHIND,
+        /// 그림 앞의 가닥·머리끈.
+        FRONT,
+    };
+
     enum class HairViewMode : uint32_t {
         SHADED,
         /// 합침 정도(파랑 = 가닥, 주황 = 덩어리).
@@ -169,6 +200,8 @@ namespace yr {
         /// 가닥 합치기: 가닥이 이 폭(픽셀)보다 가늘게 보이면 여럿 가운데 하나만 그만큼 굵게 그림(폭이 이 값을 넘지 않는 만큼). 작게 그리는 머리의
         /// 정점·가닥 펴기·겹쳐 칠하기가 줄어듦. 다발마다 가닥이 넉넉할 때만.
         float strandPixels = 2.0f;
+        /// 나눠 그릴 때 앞뒤에 치는 덮개, setCovers 의 차례로 비트 하나씩.
+        uint32_t covers = ~0u;
         HairViewMode mode = HairViewMode::SHADED;
         bool drawHead = true;
         /// drawHead 가 두피만 칠함(가닥 사이로 비치는 바탕). 얼굴·목은 앱이 제 모델로 그릴 때 — HairGroom::setHeadMesh 에 준 것과 같은 자리에.
@@ -184,6 +217,7 @@ namespace yr {
     public:
         static constexpr uint32_t NONE = 0xFFFFFFFFu;
         static constexpr uint32_t MAX_LIMITS = 6;
+        static constexpr uint32_t MAX_COVERS = 4;
 
         HairBatch();
         ~HairBatch() override;
@@ -213,6 +247,11 @@ namespace yr {
         /// 움직임 제한을 모두 바꿈(count 0 이면 없앰). 움직이는 도형은 프레임마다 새 자리로 — 수와 꼴이 그대로면 그 사이를 이어서 움직입니다.
         /// 너무 많거나 KEEP_IN 이 맨 앞이 아니거나 값이 틀리면 알리고 앞의 것 그대로.
         void setLimits(uint32_t head, const HairLimit* limits, uint32_t count);
+        /// 덮개를 등록합니다(마스크를 베껴 둠). 여러 머리가 함께 씁니다. 틀린 값이면 알리고 NONE.
+        uint32_t addCover(const HairCover& cover);
+        /// 머리의 덮개를 모두 바꿈(count 0 이면 없앰). 바뀌었을 때만 다시 판정하고, 뒤 마디는 그 자리에서 정지 자세로 굳습니다.
+        /// 너무 많거나 없는 번호거나 KEEP_IN 제한이 있으면 알리고 앞의 것 그대로.
+        void setCovers(uint32_t head, const uint32_t* covers, uint32_t count);
         /// 머리의 자리와 회전(단위 사원수). 움직임은 시간을 보낼 때 관성이 됩니다. 순간 이동이면 뒤에 resetMotion 을 부릅니다.
         void setHeadPose(uint32_t head, const vec3& position, const quat& rotation);
         /// 시간을 보냅니다(초). 계산은 이 프레임의 컴퓨트 노드가 합니다.
@@ -226,12 +265,13 @@ namespace yr {
 
         /// 화면 패스·오프스크린 패스의 기록 콜백 안에서 부릅니다. 그리는 패스 노드는 이 노드를 선행으로 두어야 합니다. 이번 commit 전에 그
         /// group 으로 show 한 머리가 없으면 아무것도 하지 않습니다.
-        void draw(RenderPass& pass, uint32_t group = 0);
+        /// side 를 나누어 두 번 부르면 그 사이에 2D 그림을 끼울 수 있습니다(머리말 「깊이 제한」).
+        void draw(RenderPass& pass, uint32_t group = 0, HairSide side = HairSide::BOTH);
 
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들.
         struct Pipelines {
             TargetLayout layout;
-            Pipeline head, scalp, strand, band, limit;
+            Pipeline head, scalp, strand, strandSide, band, limit;
         };
 
     private:
@@ -244,6 +284,11 @@ namespace yr {
             vec3 radii;
             float hairline[8] = {};
             float spacing = 0.0f;      // 가장 긴 기준 가닥의 고른 마디 사이
+        };
+        struct Cover {
+            Array<vec4> packed;        // 비트들(hair_data.glsl 의 coverAt)
+            uint32_t width = 0, height = 0, cell = 0;
+            vec4 u, v;                 // 머리 좌표 → 0 ~ 1
         };
         /// 제한 하나를 머리 좌표로(hair_limit.glsl 의 HairLimit).
         struct LimitData { vec4 row[3], center; };
@@ -263,6 +308,9 @@ namespace yr {
             LimitData simLimits[MAX_LIMITS];     // 시뮬이 마지막으로 본 것과 그 수(0 이면 다음 프레임은 지금 자리에서 시작)
             uint32_t simLimitCount = 0;
             bool hatSettled = false, hatSettles = false;   // 모자 안의 마디가 simLimits[0] 으로 계산돼 있는가, 이번에 돌고 나면
+            uint32_t covers[MAX_COVERS] = {};
+            uint32_t coverCount = 0;
+            bool judgePending = false;      // 덮개의 뒤를 다시 판정해야 함
             HairView view;
             vec3 position, simPosition;     // 지금 머리와, 시뮬이 마지막으로 본 머리
             quat rotation, simRotation;
@@ -281,16 +329,19 @@ namespace yr {
         Head* at(uint32_t head, const char* what);
         bool pack(const HairGroom& groom, Style* out);
         void rest(Head* head);
+        /// 머리 좌표의 점을 덮는 덮개들(비트).
+        uint32_t coversOver(const Head& head, const vec3& point) const;
         /// 제한의 지금 자리를 머리 좌표로.
         static LimitData place(const Head& head, const HairLimit& limit);
 
-        ShaderModule simShader, simHatShader, simLimitShader, centerShader, strandShader, strandLimitShader, clumpShader;
+        ShaderModule simShader, simHatShader, simLimitShader, centerShader, strandShader, strandLimitShader, strandCoverShader, clumpShader;
         // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈). Hat 은 그 제한이 모두 모자 하나일 때.
-        ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, clumpPipeline;
-        ShaderModule strandVertex, strandFragment, headVertex, headFragment, scalpFragment, bandVertex, bandFragment, limitVertex, limitFragment;
+        ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, strandCoverPipeline, clumpPipeline;
+        ShaderModule strandVertex, strandFragment, strandSideFragment, headVertex, headFragment, scalpFragment, bandVertex, bandFragment, limitVertex, limitFragment;
         Array<Pipelines> pipelines;
 
         Array<Style> styles;
+        Array<Cover> covers;
         Array<Head> heads;
         Array<uint32_t> slots;                        // 가닥 점 칸마다 쓰는 머리(NONE = 빔)
         Array<Group> groups;

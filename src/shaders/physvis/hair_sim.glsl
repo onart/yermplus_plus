@@ -13,6 +13,8 @@
 // 챙 밑에서 나 올라가도 모자 안입니다(묶고 나서 쓴 것). 한번 챙 밑으로 나온 뒤의 마디에게 모자는 밖에서 부딪치는 것이라, 날려 올라가도 안으로 빨려 들지 않습니다.
 // 모자 안은 머리 좌표에서 늘 같으므로 모자를 쓰거나 바꾼 프레임에만 계산하고(뿌리에서 이어 몇 마디인지를 뿌리 속도의 w 에 적음), 그 뒤로는
 // (LIMIT_SETTLED) 그 다음 마디부터 움직입니다. 묶음이 모자 안이면 뿌리 ~ 묶음은 챙 밑에 드러난 마디까지 통째로 굳습니다(팽팽하게 당겨진 것).
+// 깊이 제한(HairCover): 정지 자세가 마스크에 덮인 마디는 모두 굳힙니다 — 뿌리에서 마지막 뒤 마디까지 통째로(그 사이에 낀 앞 마디는 양 끝이 잡혀 있음). 덮개를
+// 바꾸거나 되돌린 프레임에만 판정해 그 수를 뿌리 속도의 w 에 적고, 그 뒤로는 모자 안(LIMIT_SETTLED)처럼 다음 마디부터 움직입니다.
 // 머리카락끼리의 충돌은 없습니다(겹침의 앞뒤는 그릴 때 뿌리 고도로 정함).
 // 셰이더는 셋: HAIR_LIMITS 0 = 제한 없음, 1 = 모자뿐, 2 = 미는 제한도. 폰(Adreno)은 마디마다의 되풀이 안에 제한을 도는 고리가 있기만 해도 시뮬이
 // 두 배로 느려집니다(붙잡기와 모자만으로는 거의 그대로).
@@ -34,6 +36,7 @@ uint limitBits;
 const uint limitBits = 0u;
 #endif
 uint headIndex;
+bool covered;                         // 덮개가 있음(가두는 제한과는 함께 못 씀)
 HairLimit hat;                        // 첫 제한, 이 단계의 자리(되풀이마다 다시 읽지 않게)
 float limitTime;                      // 이 단계의 끝이 프레임의 어디인가 0 ~ 1
 
@@ -80,8 +83,8 @@ vec3 turn(vec3 a, vec3 b, vec3 x) {
     return x * c + cross(v, x) + v * (dot(v, x) / (1.0 + c));
 }
 
-// 뿌리에서 이어서 모자에 붙잡힌 마디의 수.
-uint stillOf(uint speed) { return (limitBits & LIMIT_KEEPS) != 0u ? uint(state[speed].w) : 0u; }
+// 뿌리에서 이어서 모자나 덮개에 붙잡힌 마디의 수.
+uint stillOf(uint speed) { return covered || (limitBits & LIMIT_KEEPS) != 0u ? uint(state[speed].w) : 0u; }
 
 // 묶인 마디를 묶음 안의 제 자리로 모음. 거꾸로(묶음 → 뿌리) 끌고 바로(뿌리 → 묶음) 맞추기를 번갈아 하고, 옮겨진 만큼 속도에 더함.
 void gather(uint rest, uint at, uint speed, uint link, float dt) {
@@ -98,7 +101,7 @@ void gather(uint rest, uint at, uint speed, uint link, float dt) {
         before = r.xyz;
     }
     // 모자에 붙잡혀 굳은 마디는 그대로 두고 그 뒤만.
-    uint still = stillOf(speed), base = (limitBits & LIMIT_SETTLED) != 0u ? min(still, tied - 1u) : 0u;
+    uint still = stillOf(speed), base = covered || (limitBits & LIMIT_SETTLED) != 0u ? min(still, tied - 1u) : 0u;
     vec3 goal = tieCenter(tie) + before - uintBitsToFloat(source[tieCell(counts, cells, tie)].xyz);
     for (int n = 0; n < 6; ++n) {
         p[tied] = goal;
@@ -128,6 +131,22 @@ void toRest(uint guide) {
     }
 }
 
+// 덮개의 뒤를 판정해 그 마디까지 정지 자세로 굳힘.
+void judge(uint guide) {
+    uint rest = guideCell(counts, cells, guide, 0u), at = simPointCell(cells, guide, 0u), speed = simSpeedCell(counts, cells, guide, 0u), still = 0u;
+    for (uint k = 1u; k <= SEGMENTS; ++k) {
+        for (uint i = 0u; i < cells.w; ++i) {
+            uvec3 bit = coverAt(heads[headIndex].covers[i], uintBitsToFloat(source[rest + k].xyz));
+            if (bit.x != 0xFFFFFFFFu && (source[bit.x][bit.y] >> bit.z & 1u) != 0u) { still = k; }
+        }
+    }
+    for (uint k = 1u; k <= still; ++k) {
+        state[at + k] = vec4(uintBitsToFloat(source[rest + k].xyz), 1.0);
+        state[speed + k] = vec4(0.0);
+    }
+    state[speed] = vec4(0.0, 0.0, 0.0, float(still));
+}
+
 // 묶인 마디를 묶음의 합에 더함. 묶음 안에서 제 몫의 자리(정지 자세에서 묶음 가운데로부터 벗어난 만큼)는 뺌.
 void addToTie(uint guide) {
     uint rest = guideCell(counts, cells, guide, 0u), link = source[rest].w, k = link & 0xFFu;
@@ -146,7 +165,7 @@ void moveGuide(uint guide, bool tail) {
     uint rest = guideCell(counts, cells, guide, 0u), at = simPointCell(cells, guide, 0u), speed = simSpeedCell(counts, cells, guide, 0u);
     float dt = now.gravity.w;
     uint link = source[rest].w, tied = link & 0xFFu, first = 1u, last = SEGMENTS;
-    bool settled = (limitBits & LIMIT_SETTLED) != 0u;
+    bool settled = covered || (limitBits & LIMIT_SETTLED) != 0u;
     uint still = tail || settled ? stillOf(speed) : 0u;
     if (!tail) {
         state[speed] = vec4(0.0, 0.0, 0.0, float(still));
@@ -268,7 +287,9 @@ void main() {
 #if HAIR_LIMITS
     limitBits = run.w;
 #endif
-    if (run.y != 0u) { for (uint g = own; g < counts.z; g += size) { toRest(g); } }
+    covered = cells.w > 0u;
+    if ((run.y & 1u) != 0u) { for (uint g = own; g < counts.z; g += size) { toRest(g); } }
+    if ((run.y & 2u) != 0u) { for (uint g = own; g < counts.z; g += size) { judge(g); } }
     // 되풀이 수가 상수인 것은 barrier 가 있는 반복은 모든 호출이 똑같이 돌아야 하기 때문(버퍼에서 읽은 수로는 컴파일러가 확인하지 못함).
     for (uint i = 0u; i < MAX_STEPS; ++i) {
         bool runs = i < run.x;

@@ -1,4 +1,5 @@
 #include "hb_app.h"
+#include "hb_hat.h"
 #include "hb_model.h"
 #include "hairboard_yrpack.h"
 
@@ -68,6 +69,11 @@ namespace yr::hb {
         const char* const LIMITS_NAMES[] = { "none", "hat", "body", "hatbody", "hand" };
         constexpr uint32_t LIMITS_COUNT = 5;
 
+        /// 2D 모자(판과 --cover). PICTURE = 화면 그림의 알파로 앞뒤를 판정, MASK = 마스크 전용 그림으로. 켜면 3D 모자 제한은 빠짐.
+        enum class Cover : uint32_t { NONE, PICTURE, MASK };
+        const char* const COVER_NAMES[] = { "none", "picture", "mask" };
+        constexpr uint32_t COVER_COUNT = 3;
+
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
         const char* const MOTION_NAMES[] = { "still", "turn", "nod", "tilt", "walk", "jump" };
@@ -87,8 +93,9 @@ namespace yr::hb {
             uint32_t style = 0;
             uint32_t bangs = uint32_t(BangsStyle::CURTAIN);
             uint32_t limits = LIMITS_COUNT;   // LIMITS_COUNT = 안 고름(사람 모델이 있으면 몸, 없으면 없음)
+            uint32_t cover = 0;
             bool model = true;     // --head model|plain: 사람 모델 · 타원체
-            float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한을 이때부터·이때까지만(쓰고 벗기 확인)
+            float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
@@ -250,6 +257,7 @@ namespace yr::hb {
         const char* const P_STYLE = "묶음/꼴";
         const char* const P_BANGS = "앞머리/꼴";
         const char* const P_LIMITS = "제한/꼴";
+        const char* const P_COVER = "제한/2D 모자";
         const char* const P_DRAW_LIMITS = "제한/도형 보기";
         const char* const P_HAIR_COLOR = "색/머리색";
         const char* const P_BAND_COLOR = "색/머리끈 색";
@@ -281,7 +289,7 @@ namespace yr::hb {
                 BoardApp* app = nullptr;
                 void record(RenderPass& pass) override {
                     if (gArgs.panel) { app->recordAll(pass); }
-                    else { app->drawModel(pass); app->hair->draw(pass, gArgs.together ? 1 : 0); }
+                    else { app->drawHead(pass, gArgs.together ? 1 : 0); }
                 }
             };
 
@@ -290,7 +298,12 @@ namespace yr::hb {
             public:
                 HairBatch* hair = nullptr;
                 uint32_t group = 0;
-                void record(RenderPass& pass) override { hair->draw(pass, group); }
+                void record(RenderPass& pass) override {
+                    // 재기용이라 그림은 끼우지 않고 나눠 그리기만.
+                    if (gArgs.cover == 0) { hair->draw(pass, group); return; }
+                    hair->draw(pass, group, HairSide::BEHIND);
+                    hair->draw(pass, group, HairSide::FRONT);
+                }
             };
             struct CrowdTarget {
                 CrowdRecorder recorder;
@@ -309,6 +322,9 @@ namespace yr::hb {
             bool panelVisible = true;
 
             HeadModel model;
+            PictureHat hat;
+            uint32_t hatCovers[2][PictureHat::SIDES] = {};   // 화면 그림의 알파, 마스크 전용
+            Cover cover = Cover::NONE;
             bool modelReady = false;                  // 사람 모델을 읽었고 쓰기로 함
             vec3 headPosition;                        // 이번 프레임의 머리
             quat headRotation;
@@ -342,6 +358,8 @@ namespace yr::hb {
             Limits limits = Limits::NONE;
             float moved = 0.0f;                     // 지금까지 보낸 시간(초)
             float motionPhase = 0.0f;               // 움직임의 때(바퀴)
+            HeadMotion playing = HeadMotion::STILL; // 지금 하는 움직임. 바꾸거나 멈출 때는 서서히 줄인 뒤에
+            float motionEase = 0.0f;                // 움직임의 크기 0 ~ 1(시작·끝에 갑자기 돌지 않게)
             float dragYaw = 0.0f, dragPitch = 0.0f; // 가운데 끌기로 돌린 머리
             bool simulate = true;
             TimePoint lastTime;
@@ -423,6 +441,10 @@ namespace yr::hb {
                 if (gArgs.limits == LIMITS_COUNT) { gArgs.limits = uint32_t(modelReady && gArgs.crowd == 0 ? Limits::BODY : Limits::NONE); }
                 hair = makeUnique<HairBatch>();
                 if (!hair->create()) { fail("hair renderer"); return false; }
+                if (!hat.create()) { fail("hat"); return false; }
+                for (uint32_t i = 0; i < 2; ++i) {
+                    for (uint32_t side = 0; side < PictureHat::SIDES; ++side) { hatCovers[i][side] = hair->addCover(hat.cover(side, i == 1)); }
+                }
                 present->setPredecessor(0, hair.get());
                 if (!gArgs.shot.empty()) {
                     po.width = uint32_t(gArgs.width);
@@ -483,10 +505,11 @@ namespace yr::hb {
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
                 limits = DebugParam::get<Limits, UiDropdown>(P_LIMITS, Limits(gArgs.limits), 70);
+                cover = DebugParam::get<Cover, UiDropdown>(P_COVER, Cover(gArgs.cover), 72);
                 // 몸은 사람 모델이 있으면 그 모델이 보임. showBody 가 1 이면 맞춰 보려고 도형도.
                 const bool shapes = DebugParam::get<bool, UiCheck>(P_DRAW_LIMITS, true, 71);
                 const bool bodyShown = modelReady && gSettings.view.scalpOnly && gSettings.showBody < 0.5f;
-                gSettings.view.drawLimits = !shapes ? 0u : !bodyShown ? ~0u : limits == Limits::BODY ? 0u : 1u;
+                gSettings.view.drawLimits = !shapes ? 0u : !bodyShown ? ~0u : limits == Limits::BODY || (limits == Limits::HAT_BODY && cover != Cover::NONE) ? 0u : 1u;
                 headMotion = DebugParam::get<HeadMotion, UiDropdown>(P_MOTION, HeadMotion(gArgs.motion), 7);
                 int order = 10;
                 for (const Knob& k : KNOBS) {
@@ -648,6 +671,7 @@ namespace yr::hb {
                 v.targetHeight = H;
                 v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? panel->rect().width / W : 0.0f;
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
+                v.covers = cover == Cover::NONE ? ~0u : 1u << hat.sideOf(v, headRotation);
                 if (head != HairBatch::NONE) {
                     hair->setShape(head, gSettings.shape);
                     hair->show(head, v);
@@ -673,16 +697,22 @@ namespace yr::hb {
                 if (!hair) { return; }
                 moved += seconds;
                 if (gArgs.move > 0.0f && moved > gArgs.move) { headMotion = HeadMotion::STILL; }
-                const float phase = motionPhase + seconds * gSettings.motionSpeed;
+                constexpr float EASE_SECONDS = 1.0f;
+                motionEase += (playing == headMotion ? seconds : -seconds) / EASE_SECONDS;
+                if (motionEase > 1.0f) { motionEase = 1.0f; }
+                if (motionEase <= 0.0f) { motionEase = 0.0f; motionPhase = 0.0f; playing = headMotion; }
+                // 고개만 돌리는 것은 한 바퀴 2.5 초.
+                const bool slow = playing == HeadMotion::TURN || playing == HeadMotion::NOD || playing == HeadMotion::TILT;
+                const float phase = motionPhase + seconds * gSettings.motionSpeed * (slow ? 0.4f : 1.0f);
                 motionPhase = phase - std::floor(phase);
-                const float turn = 2.0f * 180.0f * DEG, size = gSettings.motionSize, wave = std::sin(turn * motionPhase);
+                const float turn = 2.0f * 180.0f * DEG, size = gSettings.motionSize * motionEase * motionEase * (3.0f - 2.0f * motionEase), wave = std::sin(turn * motionPhase);
                 vec3 position(0.0f, 0.0f, 0.0f);
                 float headYaw = dragYaw, headPitch = dragPitch, headRoll = 0.0f;
-                switch (headMotion) {
+                switch (playing) {
                 case HeadMotion::STILL: motionPhase = 0.0f; break;
-                case HeadMotion::TURN: headYaw += 45.0f * DEG * size * wave; break;
-                case HeadMotion::NOD: headPitch += 25.0f * DEG * size * wave; break;
-                case HeadMotion::TILT: headRoll += 30.0f * DEG * size * wave; break;
+                case HeadMotion::TURN: headYaw += 30.0f * DEG * size * wave; break;
+                case HeadMotion::NOD: headPitch += 15.0f * DEG * size * wave; break;
+                case HeadMotion::TILT: headRoll += 15.0f * DEG * size * wave; break;
                 case HeadMotion::WALK:
                     // 한 바퀴 = 두 걸음.
                     position = vec3(0.12f * wave, 0.12f * std::cos(2.0f * turn * motionPhase), 0.0f) * size;
@@ -694,7 +724,15 @@ namespace yr::hb {
                     if (t < 1.0f) { position.y = 1.5f * size * 4.0f * t * (1.0f - t); }
                     break;
                 }
-                default: YR_DEBUG_ALERT("hairboard: 모르는 머리 움직임", unsigned(headMotion)); return;
+                default: YR_DEBUG_ALERT("hairboard: 모르는 머리 움직임", unsigned(playing)); return;
+                }
+                if (modelReady && gSettings.view.scalpOnly) {
+                    // 사람 모델은 뼈대가 없어(목에서 머리와 몸의 자리를 섞을 뿐) 더 돌리면 목이 일그러짐. 끌어 돌린 값도 여기까지.
+                    const float most[3] = { 30.0f * DEG, 15.0f * DEG, 15.0f * DEG };
+                    float* const turned[3] = { &headYaw, &headPitch, &headRoll };
+                    for (uint32_t i = 0; i < 3; ++i) { *turned[i] = *turned[i] < -most[i] ? -most[i] : *turned[i] > most[i] ? most[i] : *turned[i]; }
+                    dragYaw = dragYaw < -most[0] ? -most[0] : dragYaw > most[0] ? most[0] : dragYaw;
+                    dragPitch = dragPitch < -most[1] ? -most[1] : dragPitch > most[1] ? most[1] : dragPitch;
                 }
                 const quat rotation = quat::rotationByUnit(vec3(0, 1, 0), headYaw) * quat::rotationByUnit(vec3(1, 0, 0), headPitch) *
                                       quat::rotationByUnit(vec3(0, 0, 1), headRoll);
@@ -704,10 +742,10 @@ namespace yr::hb {
                 m.step = 1.0f / gSettings.simRate;
                 m.gravity = vec3(0.0f, -gSettings.gravity, 0.0f);
                 m.wind = vec3(std::sin(gSettings.windYaw * DEG), 0.0f, std::cos(gSettings.windYaw * DEG)) * gSettings.windSpeed;
-                if (moved < gArgs.limitsOn || moved >= gArgs.limitsOff) { limits = Limits::NONE; }
+                if (moved < gArgs.limitsOn || moved >= gArgs.limitsOff) { limits = Limits::NONE; cover = Cover::NONE; }
                 HairLimit list[HairBatch::MAX_LIMITS];
                 uint32_t listCount = 0;
-                if (limits == Limits::HAT || limits == Limits::HAT_BODY) {
+                if (cover == Cover::NONE && (limits == Limits::HAT || limits == Limits::HAT_BODY)) {
                     HairLimit& hat = list[listCount++];
                     hat.kind = HairLimit::Kind::KEEP_IN;
                     hat.onHead = true;
@@ -737,7 +775,7 @@ namespace yr::hb {
                     hand.radii = vec3(0.3f, 0.3f, 0.3f);
                 }
                 if (head != HairBatch::NONE) {
-                    hair->setLimits(head, list, listCount);
+                    setLimits(head, list, listCount);
                     hair->setHeadPose(head, position, rotation);
                     hair->setMotion(head, m);
                     if (simulate) { hair->advance(head, seconds); }
@@ -747,9 +785,16 @@ namespace yr::hb {
                     // 저마다 다른 쪽을 봄.
                     hair->setHeadPose(crowd[i], position, quat::rotationByUnit(vec3(0, 1, 0), 0.7f * float(i)) * rotation);
                     hair->setMotion(crowd[i], m);
-                    hair->setLimits(crowd[i], list, listCount);
+                    setLimits(crowd[i], list, listCount);
                     hair->advance(crowd[i], SHOT_TICK * float(gArgs.simEvery));
                 }
+            }
+
+            /// 가두는 제한과 덮개는 함께 못 쓰므로 없앨 것부터.
+            void setLimits(uint32_t to, const HairLimit* list, uint32_t count) {
+                if (cover == Cover::NONE) { hair->setCovers(to, nullptr, 0); }
+                hair->setLimits(to, list, count);
+                if (cover != Cover::NONE) { hair->setCovers(to, hatCovers[cover == Cover::MASK ? 1 : 0], PictureHat::SIDES); }
             }
 
             void showValue(const char* path, const char* text, int order) {
@@ -912,9 +957,18 @@ namespace yr::hb {
                 if (modelReady && gSettings.view.scalpOnly) { model.draw(pass, gSettings.view, headPosition, headRotation); }
             }
 
-            void recordAll(RenderPass& pass) {
+            /// 머리 하나 전부. 2D 모자는 헤어의 뒤와 앞 사이에.
+            void drawHead(RenderPass& pass, uint32_t group) {
                 drawModel(pass);
-                if (hair) { hair->draw(pass); }
+                if (!hair) { return; }
+                if (cover == Cover::NONE) { hair->draw(pass, group); return; }
+                hair->draw(pass, group, HairSide::BEHIND);
+                hat.draw(pass, gSettings.view, headPosition, headRotation);
+                hair->draw(pass, group, HairSide::FRONT);
+            }
+
+            void recordAll(RenderPass& pass) {
+                drawHead(pass, 0);
                 renderer.record(pass, list);
             }
 
@@ -977,6 +1031,11 @@ namespace yr::hb {
                 a.limits = 0;
                 while (a.limits < LIMITS_COUNT && std::strcmp(v, LIMITS_NAMES[a.limits]) != 0) { ++a.limits; }
                 if (a.limits == LIMITS_COUNT) { a.limits = LIMITS_COUNT; a.error = String("bad --limits ") + v; }
+            }
+            else if (s == "--cover") {
+                a.cover = 0;
+                while (a.cover < COVER_COUNT && std::strcmp(v, COVER_NAMES[a.cover]) != 0) { ++a.cover; }
+                if (a.cover == COVER_COUNT) { a.cover = 0; a.error = String("bad --cover ") + v; }
             }
             else if (s == "--head") {
                 a.model = std::strcmp(v, "model") == 0;
