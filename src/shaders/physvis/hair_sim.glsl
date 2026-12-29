@@ -27,6 +27,10 @@ layout(set = 1, binding = 0, std430) readonly buffer Heads { HairHead heads[]; }
 layout(set = 2, binding = 0, std430) buffer Sim { vec4 state[]; };
 
 const uint MAX_TIES = 8u;             // HairGroom::MAX_TIES
+// 당겨 묶은 구간(뿌리 ~ 묶음)의 마찰(길이 단위/초²): 두피와 서로에게 눌린 머리라, 머리에 대해 미끄러지는 속도가 한 단계에 이만큼씩 줄고 그보다 느리면
+// 멈춥니다. 양 끝이 잡힌 구간은 길이 맞추기와 묶음에 모으기가 서로를 밀어, 이것이 없으면 가만히 있는 머리에서도 떨림이 가라앉지 않습니다.
+// 속도에 비례하는 감쇠로 하면 정지 자세로 당기지 않는(hold 0) 머리가 몇십 초에 걸쳐 흘러내립니다.
+const float TIED_FRICTION = 60.0;
 uvec4 counts, cells;
 vec4 radii, hold;
 HairStep now;
@@ -219,6 +223,10 @@ void moveGuide(uint guide, bool tail) {
         // 묶음까지 당겨 묶은 구간은 팽팽하게 균형이 잡힌 것이라 무게 전부를 버팀.
         v += (now.gravity.xyz - stand * (sag - (k <= tied ? 0.0 : 1.0) * lie * dot(sag, lie))) * dt;
         v += (air - v) * now.wind.w;
+        if (k <= tied) {
+            vec3 rigid = (old - from) / dt, slip = v - rigid;   // rigid = 머리와 한 덩어리일 때의 속도
+            v = rigid + slip * max(1.0 - TIED_FRICTION * dt / max(length(slip), 1e-6), 0.0);
+        }
 
         vec3 p = from + v * dt;
         // 정지 자세의 자리가 아니라 마디의 방향으로 당깁니다. 자리로 당기면 앞 마디가 옮겨 간 뒤 길이가 정해진 가닥이 쭈그러듭니다.
