@@ -31,7 +31,7 @@ namespace yr {
         constexpr uint32_t CELL = 16, CELLS = 6, W = CELL * CELLS, H = CELL;
         constexpr uint32_t SLOTS = 8, STENCIL = 7;
         constexpr uint32_t LOSE_AT = 6;        // 틀이 찍기를 끝내고(--frames 3) 그 읽기도 받은 뒤
-        constexpr uint32_t WAIT_LIMIT = 600;   // 다음 일을 기다리는 tick 한도
+        constexpr Duration WAIT_LIMIT = Duration::s(5);   // 다음 일을 기다리는 한도. 화면 노드가 없어 tick 이 헛돌므로 tick 수가 아니라 시각으로
         constexpr uint8_t BASE[4] = { 64, 32, 16, 255 };   // LOAD 패스들의 지움 값
         constexpr uint32_t ADD[4] = { 1, 10, 100, 1000 };
         constexpr uint8_t TEXEL[3][4] = { { 255, 0, 0, 255 }, { 0, 255, 0, 255 }, { 0, 0, 255, 255 } };
@@ -87,6 +87,7 @@ namespace yr {
                     return false;
                 }
                 alertsBefore = debugAlertCount();
+                waitStart = TimePoint::now();
                 return true;
 #endif
             }
@@ -120,7 +121,7 @@ namespace yr {
 #ifdef NDEBUG
                 (void)frame;
 #else
-                if (step != Step::DONE && ++waited > WAIT_LIMIT) {
+                if (step != Step::DONE && TimePoint::now() - waitStart > WAIT_LIMIT) {
                     YR_LOG("[devicerevive] step %u lost %u restored %u pending %u\n", unsigned(step), lost, restored, pending);
                     expect(false, "the next step arrived in time");
                     step = Step::DONE;
@@ -152,7 +153,7 @@ namespace yr {
                         return;
                     }
                     step = step == Step::BEFORE ? Step::FIRST : Step::SECOND;
-                    waited = 0;
+                    waitStart = TimePoint::now();
                     return;
                 }
                 if (step != Step::BEFORE && restored != uint32_t(step)) { return; }
@@ -203,7 +204,7 @@ namespace yr {
                 return true;
             }
 
-            bool busy() const override { return step != Step::DONE; }
+            bool busy() const override { return step != Step::DONE || pending != 0; }   // 걸어 둔 읽기가 이 블록을 부르므로 다 온 뒤에
 
             bool passed() const override {
                 YR_LOG("[devicerevive] checks %u, failed %u\n", checks, failed);
@@ -224,7 +225,7 @@ namespace yr {
             void draw() {
                 drawing = true;
                 ++runs;
-                waited = 0;
+                waitStart = TimePoint::now();
                 for (Array<uint8_t>& r : read) { r.clear(); }
                 msaaNode->copyColorAfter(0, snapshot);
                 showNode->copyColorAfter(0, image);
@@ -589,7 +590,8 @@ namespace yr {
             }
 
             Step step = Step::BEFORE;
-            uint32_t waited = 0, lost = 0, restored = 0, runs = 0, pending = 0, checks = 0, failed = 0, alertsBefore = 0;
+            TimePoint waitStart;
+            uint32_t lost = 0, restored = 0, runs = 0, pending = 0, checks = 0, failed = 0, alertsBefore = 0;
             bool captured = false, drawing = false, ready = false, blasBuilt = false;
             bool compute = false, table = false, rays = false, stencil = false;
             Array<uint8_t> read[READS], first;

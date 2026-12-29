@@ -49,7 +49,7 @@ namespace yr {
         constexpr uint32_t CELL = 64, CELLS = 4, W = CELL * CELLS, H = CELL;
         constexpr uint32_t BIG = 32;           // 앱이 다시 채우는 텍스처 한 변(256 바이트보다 큼)
         constexpr uint32_t LOSE_AT = 6;        // 틀이 찍기를 끝내고(--frames 3) 그 읽기도 받은 뒤
-        constexpr uint32_t WAIT_LIMIT = 600;   // 다음 일을 기다리는 tick 한도
+        constexpr Duration WAIT_LIMIT = Duration::s(5);   // 다음 일을 기다리는 한도. 화면 노드가 없어 tick 이 헛돌므로 tick 수가 아니라 시각으로
         const char* const PATHS[2] = { "k/uastc", "k/raw" };
 
         // icon 은 (8, 8) 16×16(왼쪽 반 자홍), label 은 (200, 8) 48×24 검은 바탕에 흰 비트맵 글자
@@ -113,6 +113,7 @@ namespace yr {
                 cells->setRecorder(this);
                 screen.reset(new PresentGraph(Window::getMainWindow()));
                 alertsBefore = debugAlertCount();
+                waitStart = TimePoint::now();
                 return true;
 #endif
             }
@@ -166,7 +167,8 @@ namespace yr {
 #ifdef NDEBUG
                 (void)frame;
 #else
-                if (step != Step::DONE && ++waited > WAIT_LIMIT) {
+                ++waited;
+                if (step != Step::DONE && TimePoint::now() - waitStart > WAIT_LIMIT) {
                     YR_LOG("[devicerecreate] step %u lost %u restored %u\n", unsigned(step), lost, restored);
                     expect(false, "the next step arrived in time");
                     step = Step::DONE;
@@ -289,6 +291,7 @@ namespace yr {
             void next(Step s) {
                 step = s;
                 waited = 0;
+                waitStart = TimePoint::now();
             }
 
             static bool lose() {
@@ -572,6 +575,7 @@ namespace yr {
             }
 
             Step step = Step::BEFORE;
+            TimePoint waitStart;
             uint32_t waited = 0, checks = 0, failed = 0;
             uint32_t lost = 0, restored = 0, seen = 1;
             int64_t lostFrame = -1;

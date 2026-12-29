@@ -24,7 +24,7 @@ namespace yr {
         constexpr uint32_t SIZE = 24, CELL = SIZE / 3;
         constexpr uint32_t RED = 0xFF0000FFu, GREEN = 0xFF00FF00u, CLEARED = 0xFFFF0000u;   // 작은 끝: 낮은 바이트가 r
         constexpr uint32_t LOSE_AT = 6;      // 틀이 찍기를 끝내고(--frames 3) 그 읽기도 받은 뒤
-        constexpr uint32_t WAIT_LIMIT = 600; // 알림을 기다리는 tick 한도
+        constexpr Duration WAIT_LIMIT = Duration::s(5);   // 알림을 기다리는 한도. 화면 노드가 없어 tick 이 헛돌므로 tick 수가 아니라 시각으로
 
         std::atomic<uint32_t> g_lostLines{ 0 }, g_staleLines{ 0 };
         LogSink g_previousSink = nullptr;
@@ -143,10 +143,11 @@ namespace yr {
                         }
                         step = Step::LOSING;
                         waited = 0;
+                        waitStart = TimePoint::now();
                         return;
                     case Step::LOSING:
                         if (!lostOrder[0]) {
-                            if (++waited > WAIT_LIMIT) { expect(false, "onDeviceLost arrived"); step = Step::DONE; }
+                            if (TimePoint::now() - waitStart > WAIT_LIMIT) { expect(false, "onDeviceLost arrived"); step = Step::DONE; }
                             return;
                         }
                         expect(std::strcmp(lostOrder, "abc") == 0, "onDeviceLost once each, in priority order");
@@ -307,6 +308,7 @@ namespace yr {
             }
 
             Step step = Step::BEFORE;
+            TimePoint waitStart;
             uint32_t ticks = 0, waited = 0;
             uint32_t checks = 0, failed = 0;
             uint32_t pendingReads = 0;
