@@ -1,0 +1,41 @@
+// 맞은 자국: 번쩍임, 튀는 불똥, 퍼지는 고리.
+{
+  "signals": [{ "name": "hit", "ms": 0 }],
+  "emitters": [
+    {
+      "name": "ring", "max": 1, "duration_ms": 100,
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 260, "size": 120 },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.2], [0.4, 0.8], [1, 1]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 0.8, 0.5, 0.8]], [1, [1, 0.4, 0.2, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/aura.sheet", "sprite": "ring", "additive": 1 }
+    },
+    {
+      "name": "sparks", "max": 16, "duration_ms": 100,
+      "spawn": { "bursts": [{ "ms": 0, "count": 14 }] },
+      "start": {
+        "life_ms": { "range": [160, 380] },
+        "direction_deg": { "range": [0, 360] },
+        "speed": { "range": [160, 420] },
+        "size": [8, 7]
+      },
+      "modules": [
+        { "type": "drag", "amount": 5 },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 0.8, 1]], [0.5, [1, 0.7, 0.2, 1]], [1, [1, 0.2, 0.1, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/star.sheet", "sprite": "spark", "additive": 1, "stretch": 0.08, "priority": 1 }
+    },
+    {
+      "name": "flash", "max": 1, "duration_ms": 100,
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 170, "size": 130, "rotation_deg": { "range": [-20, 20] } },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.5], [0.25, 1], [1, 0.3]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [1, [1, 0.6, 0.2, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/star.sheet", "sprite": "star", "additive": 1, "priority": 2 }
+    }
+  ]
+}

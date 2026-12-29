@@ -1,0 +1,11 @@
+{
+  "sheet": "fx/runner.sheet",
+  "clips": [ { "name": "run", "loop": "repeat", "cuts": [
+    { "sprite": "run0", "ms": 80 },
+    { "sprite": "run1", "ms": 80 },
+    { "sprite": "run2", "ms": 80 },
+    { "sprite": "run3", "ms": 80 },
+    { "sprite": "run4", "ms": 80 },
+    { "sprite": "run5", "ms": 80 }
+  ] } ]
+}

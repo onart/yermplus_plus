@@ -1,0 +1,4 @@
+{
+  "texture": "fx/star.tex",
+  "sprites": { "star": { "rect": [0, 0, 64, 64] }, "spark": { "rect": [64, 0, 128, 64] } }
+}

@@ -1,0 +1,8 @@
+# 이펙트 견본의 안내 글: Noto Sans Mono(OFL) ASCII, 비트맵 16.
+font = ../../../externals/fonts/notosansmono/NotoSansMono-Regular.otf
+ranges = 0x20-0x7E
+bitmap = 16
+padding = 1
+page_size = 512
+encode = raw
+kerning = off

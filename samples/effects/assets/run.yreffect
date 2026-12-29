@@ -1,0 +1,27 @@
+// 달리기: 지나온 자리에 파란 실루엣 잔상, 발밑의 흙먼지. 찍을 모습은 앱이 줍니다(StageEffect2D::setLook).
+{
+  "emitters": [
+    {
+      "name": "ghost", "max": 16, "duration_ms": 1000, "loop": true,
+      "spawn": { "per_distance": 0.05 },
+      "start": { "life_ms": 380 },
+      "modules": [
+        { "type": "color_over_life", "color": { "curve": [[0, [0.35, 0.75, 1, 0.55]], [1, [0.3, 0.25, 1, 0]]] } }
+      ],
+      "draw": { "type": "afterimage", "silhouette": true, "additive": 0.6 }
+    },
+    {
+      "name": "dust", "max": 32, "duration_ms": 1000, "loop": true,
+      "spawn": { "per_distance": 0.06, "shape": { "type": "box", "half": [6, 1] } },
+      "start": {
+        "life_ms": { "range": [250, 450] }, "direction_deg": { "range": [-150, -30] }, "speed": { "range": [5, 25] },
+        "size": { "range": [10, 20] }, "color": [0.75, 0.68, 0.55, 0.45]
+      },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.5], [1, 1.4]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [1, [1, 1, 1, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "priority": 1 }
+    }
+  ]
+}

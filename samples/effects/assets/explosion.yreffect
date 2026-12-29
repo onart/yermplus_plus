@@ -1,0 +1,62 @@
+// 폭발: 번쩍임, 불덩이, 고리, 떨어지는 불똥, 뒤에 남는 연기(흐름 플립북).
+{
+  "signals": [{ "name": "boom", "ms": 0 }, { "name": "smoke", "ms": 250 }],
+  "emitters": [
+    {
+      "name": "smoke", "max": 10, "duration_ms": 200,
+      "spawn": { "bursts": [{ "ms": 60, "count": 7 }], "shape": { "type": "circle", "radius": 26, "outward": true } },
+      "start": {
+        "life_ms": { "range": [700, 1100] }, "speed": { "range": [15, 45] }, "size": { "range": [70, 110] },
+        "rotation_deg": { "range": [0, 360] }, "color": [0.42, 0.38, 0.36, 0.7]
+      },
+      "modules": [
+        { "type": "gravity", "force": [0, -40] },
+        { "type": "drag", "amount": 1.5 },
+        { "type": "frame_over_life", "frame": { "curve": [[0, 3], [1, 15]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/puff.sheet", "sprite": "00", "frames": 16, "sort": "birth",
+                "flow": { "type": "flipbook", "texture": "fx/puff_motion.tex", "strength": 0.12 } }
+    },
+    {
+      "name": "fire", "max": 24, "duration_ms": 150,
+      "spawn": { "bursts": [{ "ms": 0, "count": 20 }], "shape": { "type": "circle", "radius": 14, "outward": true } },
+      "start": { "life_ms": { "range": [250, 520] }, "speed": { "range": [40, 170] }, "size": { "range": [40, 72] } },
+      "modules": [
+        { "type": "drag", "amount": 4 },
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.4], [0.3, 1], [1, 0.3]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 0.9, 0.6, 0.9]], [0.4, [1, 0.45, 0.12, 0.7]], [1, [0.4, 0.08, 0.04, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "priority": 1 }
+    },
+    {
+      "name": "ring", "max": 1, "duration_ms": 100,
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 380, "size": 230 },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.1], [0.35, 0.75], [1, 1]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 0.8, 0.5, 0.9]], [1, [1, 0.3, 0.1, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/aura.sheet", "sprite": "ring", "additive": 1, "priority": 2 }
+    },
+    {
+      "name": "sparks", "max": 32, "duration_ms": 100,
+      "spawn": { "bursts": [{ "ms": 0, "count": 26 }] },
+      "start": {
+        "life_ms": { "range": [350, 800] }, "direction_deg": { "range": [-170, -10] }, "speed": { "range": [120, 380] }, "size": [6, 5]
+      },
+      "modules": [
+        { "type": "gravity", "force": [0, 620] },
+        { "type": "drag", "amount": 0.8 },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 0.7, 1]], [0.6, [1, 0.6, 0.15, 1]], [1, [1, 0.2, 0.05, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/star.sheet", "sprite": "spark", "additive": 1, "stretch": 0.05, "priority": 3 }
+    },
+    {
+      "name": "flash", "max": 1, "duration_ms": 100,
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 140, "size": 260, "color": [1, 0.95, 0.8, 1] },
+      "modules": [{ "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [1, [1, 0.7, 0.4, 0]]] } }],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "priority": 4 }
+    }
+  ]
+}

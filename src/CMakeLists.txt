@@ -356,6 +356,11 @@ if(YERM_PHYSICS3D AND YERM_ENGINE_TARGETS AND NOT YR_ENGINE_DYNAMIC)
     include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d_pack.cmake)
 endif()
 
+# 이펙트 견본 팩(spec-68 FX1): 견본 앱과 GPU 시험 블록 effect2d 가 같이 씀(같은 까닭으로 먼저).
+if(YERM_EFFECT AND YERM_ENGINE_TARGETS AND NOT YR_ENGINE_DYNAMIC)
+    include(${CMAKE_CURRENT_LIST_DIR}/../samples/effects/effects_pack.cmake)
+endif()
+
 # ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c·G8d)
 # 백엔드마다 시험 앱 yerm_gputest_<b>: 엔진 소스 + tests/gpu(틀·블록). YR_GPU_TEST 는 yr_app.cpp·yr_entry_mobile.cpp 의 진입 걸이만 켭니다.
 # 엔진 소스를 다시 컴파일하므로(진입 걸이만 다름) scripts/build.bat 의 yerm_<b> 빌드에는 들어가지 않습니다.
@@ -447,30 +452,6 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "s none SPRITE_ANIM s/hero.anim ${_gputest_dir}/sprites/hero.anim.json"
             "s none SPRITE_ANIM s/walk.anim ${_gputest_dir}/sprites/walk.anim.json"
     )
-    # effect2d 블록(spec-68 FX1c): 견본 이펙트(samples/effects)의 애셋을 그대로 씁니다.
-    if(YERM_EFFECT)
-        set(_effect_assets ${CMAKE_CURRENT_LIST_DIR}/../samples/effects/assets)
-        yr_add_textures(yr_gputest_effect_textures ROOT ${_effect_assets} SOURCES basic.texbake puff.texbake puff_motion.texbake
-                        aura.texbake swirl.texbake card.texbake)
-        yr_add_pack(yr_gputest_effects OUTPUT gputest_effects.yrpack EMBED
-            ROOT ${yr_gputest_effect_textures_OUTPUT_DIR} DEPENDS yr_gputest_effect_textures
-            ENTRIES
-                "fx none TEXTURE fx/basic.tex basic.ktx2"
-                "fx none SPRITE_SHEET fx/basic.sheet ${_effect_assets}/basic.sheet.json"
-                "fx none TEXTURE fx/puff.tex puff.ktx2"
-                "fx none TEXTURE fx/puff_motion.tex puff_motion.ktx2"
-                "fx none TEXTURE fx/aura.tex aura.ktx2"
-                "fx none TEXTURE fx/swirl.tex swirl.ktx2"
-                "fx none TEXTURE fx/card.tex card.ktx2"
-                "fx none SPRITE_SHEET fx/puff.sheet ${_effect_assets}/puff.sheet.json"
-                "fx none SPRITE_SHEET fx/aura.sheet ${_effect_assets}/aura.sheet.json"
-                "fx none SPRITE_SHEET fx/card.sheet ${_effect_assets}/card.sheet.json"
-                "fx none EFFECT fx/flame.yreffect ${_effect_assets}/flame.yreffect"
-                "fx none EFFECT fx/puff.yreffect ${_effect_assets}/puff.yreffect"
-                "fx none EFFECT fx/aura.yreffect ${_effect_assets}/aura.yreffect"
-                "fx none EFFECT fx/burn.yreffect ${_effect_assets}/burn.yreffect"
-        )
-    endif()
     # tileasset 블록(spec-31 OS2b): 아틀라스 텍스처 + 타일셋 JSON 둘 + 타일맵 JSON(굽지 않고 그대로 — 새 종류 TILE_SET·TILE_MAP, 칸은 base64).
     yr_add_pack(yr_gputest_tilemap OUTPUT gputest_tilemap.yrpack EMBED
         ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
@@ -637,7 +618,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         yr_target_pack(${app} yr_gputest_textarea)
         yr_target_pack(${app} yr_gputest_spriteanim)
         if(YERM_EFFECT)
-            yr_target_pack(${app} yr_gputest_effects)
+            yr_target_pack(${app} effects_pack)
         endif()
         yr_target_pack(${app} yr_gputest_tilemap)
         yr_target_pack(${app} yr_gputest_mesh)
@@ -807,6 +788,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../samples/waitclock/waitclock.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/platformer/platformer.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/room3d/room3d.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../samples/min2d/min2d.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../samples/effects/effects.cmake)
 
 # ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
 # 툴 화면이 장의 LIT 항목을 그리므로 2D 라이트 모듈이, 해석 단위를 싣고 묶어 서명하므로 스크립트 해석 실행 모듈이 있어야 함(spec-61). 게임 내보내기(YERM_EXPORT_CODE)는 툴 대상 없이

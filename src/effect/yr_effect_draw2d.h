@@ -70,6 +70,8 @@ namespace yr {
         float dissolveEdge = 0.0f;
         /// 테두리 색(파티클 색을 곱하지 않음, 알파는 섞는 정도).
         vec4 dissolveEdgeColor{ 1, 1, 1, 1 };
+        /// 텍스처의 색을 버리고 알파만 씀(파티클 색 하나로 칠한 실루엣).
+        bool silhouette = false;
     };
 
     /// 이펙트 머티리얼: 텍스처 × 색(세트 2 의 UBO) × 파티클 색.
@@ -107,7 +109,7 @@ namespace yr {
         Texture flowTexture, dissolveTexture;
         Sampler linear, repeat;
         EffectFlow flow = EffectFlow::NONE;
-        bool dissolves = false;
+        bool dissolves = false, silhouette = false;
         UniformBuffer buffer;
         Block block;
     };

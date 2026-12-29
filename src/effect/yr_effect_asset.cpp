@@ -430,15 +430,16 @@ namespace yr {
 
         /// textures: [0] 흐름, [1] 녹음.
         bool readDraw(EffectReader& r, const Json& o, const At& at, EffectEmitterDesc* d, EffectAsset::Draw* out, StringView* sheet, StringView* textures) {
-            static const char* const TYPES[] = { "sprite" };
+            static const char* const TYPES[] = { "sprite", "afterimage" };
             static const char* const SORTS[] = { "none", "birth", "back_to_front" };
             static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority", "flow", "dissolve" };
+            static const char* const AFTERIMAGE[] = { "type", "silhouette", "additive", "priority", "dissolve" };
             if (!o.isObject()) { return r.fail(R::BAD_VALUE, at); }
             uint32_t type = 0, sort = 0;
             int64_t frames = 1, priority = 0;
             vec3 pivot(0.5f, 0.5f, 0);
             StringView sprite;
-            if (!r.choice(o, at, "type", TYPES, &type, true, R::UNKNOWN_DRAW) || !r.only(o, at, KEYS) || !r.text(o, at, "sheet", sheet) ||
+            if (!r.choice(o, at, "type", TYPES, &type, true, R::UNKNOWN_DRAW) || !(type == 1 ? r.only(o, at, AFTERIMAGE) : r.only(o, at, KEYS)) || !r.text(o, at, "sheet", sheet) ||
                 !r.text(o, at, "sprite", &sprite, sheet->size() != 0) || !r.integer(o, at, "frames", 1, 65536, &frames) ||
                 !r.value(o, at, "additive", NUMBER, &d->additive) || !r.choice(o, at, "sort", SORTS, &sort) ||
                 !r.number(o, at, "stretch", &out->draw.stretch) || !r.vector(o, at, "pivot", 2, &pivot) ||
@@ -446,6 +447,8 @@ namespace yr {
             if (out->draw.stretch < 0.0f) { return r.fail(R::BAD_VALUE, at, "stretch"); }
             if (sheet->size() == 0 && (sprite.size() || frames != 1)) { return r.fail(R::MISSING, at, "sheet"); }
             EffectSurface2D& s = out->surface;
+            out->afterimage = type == 1;
+            if (out->afterimage && !r.flag(o, at, "silhouette", &s.silhouette)) { return false; }
             if (const Json* flow = o.find("flow")) {
                 static const char* const FLOWS[] = { "flipbook", "map" };
                 const At f{ &at, "flow", 0 };
@@ -540,6 +543,13 @@ namespace yr {
                         !r.list(*spawn, spawnAt, "bursts", &bursts)) { return false; }
                     if (const Json* shape = spawn->find("shape")) { if (!readShape(r, *shape, At{ &spawnAt, "shape", 0 }, &d)) { return false; } }
                 }
+                const Json* draw = o.find("draw");
+                if (const Json* type = draw && draw->isObject() ? draw->find("type") : nullptr) {   // 잔상의 크기는 배율
+                    if (type->isString() && !std::strcmp(type->asString(), "afterimage")) {
+                        if (d.space != EffectSpace::WORLD) { return r.fail(R::BAD_VALUE, at, "space"); }
+                        d.size = 1.0f;
+                    }
+                }
                 if (const Json* start = o.find("start")) {
                     const At s{ &at, "start", 0 };
                     if (!r.only(*start, s, START) || !r.value(*start, s, "life_ms", MILLISECONDS, &d.life) || !r.value(*start, s, "direction_deg", DEGREES, &d.direction) ||
@@ -547,7 +557,6 @@ namespace yr {
                         !r.value(*start, s, "rotation_deg", DEGREES, &d.rotation) || !r.value(*start, s, "spin_deg", DEGREES, &d.spin) ||
                         !r.value(*start, s, "color", FOUR, &d.color) || !r.value(*start, s, "user", FOUR, &d.user)) { return false; }
                 }
-                const Json* draw = o.find("draw");
                 if (!draw) { return r.fail(R::MISSING, at, "draw"); }
                 Draw one;
                 StringView sheet, textures[2];

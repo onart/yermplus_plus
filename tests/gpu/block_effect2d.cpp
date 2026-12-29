@@ -16,6 +16,11 @@
 // YR_EFFECT2D_SHOW=surface 이면 흐름·녹음의 셰이더 판을 봅니다(suite 의 effect2d_surface): 파티클 하나씩을 놓고 여기 적은 식(선형 표본까지
 //   CPU 로 셈)과 모든 픽셀을 비교합니다. 선형 표본의 정밀도(하드웨어는 8 비트 비율)와 컷 비율의 8 비트 반올림 때문에 4 까지 봐줍니다.
 //   내장 잡음을 쓰는 넷은 성질만 봅니다: 정도 0 은 녹음 없는 그림과 같음, 1 은 바탕 그대로, 0.5 는 넓이의 절반쯤, 흐름은 그림이 달라짐.
+// YR_EFFECT2D_SHOW=afterimage 이면 2D 잔상을 봅니다(FX1e, suite 의 effect2d_afterimage). 모든 픽셀을 CPU 기준과 비교:
+//   y 60   시트 둘(텍스처 둘)을 번갈아 찍으며 지나간 겹친 잔상 — 겹치는 순서가 찍은 순서. 둘째 텍스처의 핸들은 찍은 뒤 놓습니다.
+//   y 160  한 색 실루엣(더하기 0.4, 나이 따라 커지고 옅어짐), 역시 시트 둘.
+//   y 290  컷 애니 렌더러에서 바로 찍은 것(뒤집힘·회전·배율): 왼쪽 렌더러 자신의 그림과 320 px 오른쪽의 잔상이 같은지.
+// YR_EFFECT2D_SHOW=gallery 이면 검사 없이 맞은 자국·폭발·달리기 잔상 견본을 그립니다.
 #if defined(YR_EFFECT)   // YERM_EFFECT 를 끄면 블록이 없음
 #include "yr_gputest.h"
 #include "../../src/core/yr_algorithm.h"
@@ -27,16 +32,18 @@
 #include "../../src/core/yr_stage.h"
 #include "../../src/core/yr_system.h"
 #include "../../src/core/yr_texture_asset.h"
+#include "../../src/effect/yr_afterimage2d.h"
 #include "../../src/effect/yr_effect.h"
 #include "../../src/effect/yr_effect_asset.h"
 #include "../../src/effect/yr_effect_draw2d.h"
 #include "../../src/effect/yr_stage_effect2d.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_sprite.h"
+#include "../../src/scene/yr_sprite_anim.h"
 #include "../../src/scene/yr_sprite_sheet.h"
 #include "../../src/scene/yr_stage_scene2d.h"
 #include "../../src/scene/yr_timeline.h"
-#include "yr_gputest_effects_yrpack.h"
+#include "effects_pack_yrpack.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -78,6 +85,13 @@ namespace yr {
   { "key": "aura", "parts": [ { "type": "Transform2D", "position": [400, 180] }, { "type": "Effect2D", "effect": "fx/aura.yreffect", "seed": 1 } ] },
   { "key": "burn", "parts": [ { "type": "Transform2D", "position": [560, 180] }, { "type": "Effect2D", "effect": "fx/burn.yreffect", "seed": 1 } ] }
 ] })";
+        const char* const STAGE_GALLERY = R"({ "stage": 1, "nodes": [
+  { "key": "hit", "parts": [ { "type": "Transform2D", "position": [110, 180] }, { "type": "Effect2D", "effect": "fx/hit.yreffect", "seed": 1 } ] },
+  { "key": "explosion", "parts": [ { "type": "Transform2D", "position": [310, 190] }, { "type": "Effect2D", "effect": "fx/explosion.yreffect", "seed": 1 } ] },
+  { "key": "runner", "parts": [ { "type": "Transform2D", "position": [530, 200] },
+      { "type": "SpriteAnim", "animation": "fx/runner.anim", "clip": "run", "sortPriority": 10 },
+      { "type": "Effect2D", "effect": "fx/run.yreffect", "seed": 1 } ] }
+] })";
         const char* const EFFECT_PUFF_CUT = R"({ "emitters": [
   { "name": "puff", "duration_ms": 1800, "loop": true, "spawn": { "bursts": [ { "ms": 0, "count": 1 } ] }, "start": { "life_ms": 1700, "size": 150 },
     "modules": [ { "type": "frame_over_life", "frame": { "curve": [[0, 0], [1, 15]] } } ],
@@ -98,7 +112,7 @@ namespace yr {
             RenderPassCreationOptions passOptions() const override {
                 RenderPassCreationOptions po;
                 po.color[0].format = TextureFormat::RGBA8_UNORM;
-                const bool dark = showing("flame") || showing("flow");
+                const bool dark = showing("flame") || showing("flow") || showing("gallery");
                 for (int i = 0; i < 3; ++i) { po.color[0].clear[i] = dark ? 0.03f + 0.01f * float(i) : CLEAR[i]; }
                 po.color[0].clear[3] = 1.0f;
                 return po;
@@ -113,6 +127,7 @@ namespace yr {
                 target = &node;
                 if (!pipe.create()) { YR_LOG("[effect2d] pipeline\n"); return false; }
                 const bool ok = showing("flame") ? setupFlame() : showing("flow") ? placeStage("t/flow.yrstage") : showing("surface") ? setupSurface()
+                                                     : showing("gallery") ? placeStage("t/gallery.yrstage") : showing("afterimage") ? setupAfterimage()
                                                      : setupCases() && setupStage();
                 if (!ok || !view.addScene(&scene) || !view.addTarget(&node, 0, &pipe.pass(), 1)) { YR_LOG("[effect2d] setup\n"); return false; }
                 return true;
@@ -120,6 +135,8 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 if (showing("flow")) { for (const char* key : { "cut", "puff", "aura", "burn" }) { step(key, 1000000000ull / 60); } }
+                if (showing("gallery")) { updateGallery(frame); }
+                if (dummy && frame == 3) { dummy.reset(); }   // 앞서 넣은 항목이 빠지며 씬 안의 번호가 바뀜
                 if (!showing("flame")) { return; }
                 const float t = float(frame) / 60.0f;
                 const auto right = stage.find(StageKey("right")).getComponent<StageTransform2D>();
@@ -133,10 +150,11 @@ namespace yr {
 
             bool check(uint32_t frame, const ReadbackResult& img) override {
                 if (img.result != GfxResult::OK || img.format != TextureFormat::RGBA8_UNORM) { YR_LOG("[effect2d] f%u readback %u\n", frame, unsigned(img.result)); return false; }
-                if (showing("flame") || showing("flow")) { return true; }
+                if (showing("flame") || showing("flow") || showing("gallery")) { return true; }
                 if (img.width != 640 || img.height != 360) { YR_LOG("[effect2d] 640x360 only\n"); return false; }
                 const uint8_t* px = static_cast<const uint8_t*>(img.data);
                 if (showing("surface")) { return checkSurface(frame, px, img.rowBytes); }
+                if (showing("afterimage")) { return checkQuads(frame, px, img.rowBytes, 640, 640, 220) && checkCapture(frame, px, img.rowBytes); }
                 // 장 부품과 코드.
                 int apart = 0;
                 uint32_t drawn[2] = {};
@@ -150,10 +168,29 @@ namespace yr {
                 }
                 YR_LOG("[effect2d] f%u stage: max diff %d drawn %u %u\n", frame, apart, drawn[0], drawn[1]);
                 const bool stageOk = apart <= 4 && drawn[0] > 500 && drawn[1] > 1500;
+                return checkQuads(frame, px, img.rowBytes, 440, 640, 360) && stageOk && quads.size() == CASES - 3 + 3 * CROWD;
+            }
+
+        private:
+            static constexpr uint32_t CROWD = 24;
+
+            /// CPU 기준의 사각형 하나(그린 순서로). cell 은 텍셀 좌표의 (왼쪽, 위, 오른쪽, 아래).
+            struct Quad {
+                vec2 at, size, pivot{ 0.5f, 0.5f };
+                float angle = 0.0f;
+                vec4 cell{ 0, 0, 8, 8 };
+                vec4 tint = TINT;
+                float additive = 0.0f;
+                /// 둘째 텍스처(첫째의 r·b 를 바꾼 것), 알파만.
+                bool other = false, silhouette = false;
+            };
+
+            /// quads 와 비교합니다(y 200 위는 x < above, 아래는 x < below, y < height).
+            bool checkQuads(uint32_t frame, const uint8_t* px, uint32_t rowBytes, uint32_t above, uint32_t below, uint32_t height) const {
                 uint32_t fails = 0, checked = 0, skipped = 0;
                 int worst = 0;
-                for (uint32_t y = 0; y < 360; ++y) {
-                    for (uint32_t x = 0; x < (y < 200 ? 440u : 640u); ++x) {
+                for (uint32_t y = 0; y < height; ++y) {
+                    for (uint32_t x = 0; x < (y < 200 ? above : below); ++x) {
                         float c[3] = { CLEAR[0] * 255.0f, CLEAR[1] * 255.0f, CLEAR[2] * 255.0f };
                         bool skip = false;
                         uint32_t covered = 0;
@@ -170,6 +207,12 @@ namespace yr {
                                 std::fabs(v - std::round(v)) * q.size.y / std::fabs(q.cell.w - q.cell.y) < 0.02f) { skip = true; break; }
                             uint8_t t[4];
                             texel(uint32_t(u), uint32_t(v), t);
+                            if (q.other) {
+                                const uint8_t r = t[0];
+                                t[0] = t[2];
+                                t[2] = r;
+                            }
+                            if (q.silhouette) { t[0] = t[1] = t[2] = 255; }
                             const float a = float(t[3]) / 255.0f * q.tint.w;
                             for (int k = 0; k < 3; ++k) {
                                 const float s = float(t[k]) * a * (&q.tint.x)[k];
@@ -179,7 +222,7 @@ namespace yr {
                         }
                         if (skip) { ++skipped; continue; }
                         ++checked;
-                        const uint8_t* p = px + size_t(y) * img.rowBytes + size_t(x) * 4;
+                        const uint8_t* p = px + size_t(y) * rowBytes + size_t(x) * 4;
                         // 겹마다의 반올림은 백엔드가 달리할 수 있어 겹 수만큼 봐줍니다.
                         const int allow = TOLERANCE * yr::max(int(covered), 1);
                         for (int k = 0; k < 3; ++k) {
@@ -190,20 +233,8 @@ namespace yr {
                     }
                 }
                 YR_LOG("[effect2d] f%u quads %u checked %u skipped %u max diff %d failed %u\n", frame, uint32_t(quads.size()), checked, skipped, worst, fails);
-                return stageOk && fails == 0 && skipped < 4000 && quads.size() == CASES - 3 + 3 * CROWD;
+                return fails == 0 && skipped < 4000;
             }
-
-        private:
-            static constexpr uint32_t CROWD = 24;
-
-            /// CPU 기준의 사각형 하나(그린 순서로). cell 은 텍셀 좌표의 (왼쪽, 위, 오른쪽, 아래).
-            struct Quad {
-                vec2 at, size, pivot{ 0.5f, 0.5f };
-                float angle = 0.0f;
-                vec4 cell{ 0, 0, 8, 8 };
-                vec4 tint = TINT;
-                float additive = 0.0f;
-            };
 
             static bool showing(const char* what) {
                 const char* v = std::getenv("YR_EFFECT2D_SHOW");
@@ -370,6 +401,209 @@ namespace yr {
                     for (int k = 0; k < 4; ++k) { (&q.tint.x)[k] = std::floor(p.column(COLOR[k])[i] * 255.0f + 0.5f) / 255.0f; }
                     q.additive = std::floor(p.column(EffectColumn::ADDITIVE)[i] * 255.0f + 0.5f) / 255.0f;
                     quads.pushBack(q);
+                }
+            }
+
+            // ── 잔상(FX1e) ─────────────────────────────────────────────────────────
+            static constexpr uint32_t SHOTS = 14;
+
+            /// f 번째 프레임의 모습: 텍스처 둘을 번갈아(가끔 이어서), 컷·각·색을 바꿔 가며.
+            static Quad shot(uint32_t f) {
+                const vec4 CELL[4] = { vec4(0, 0, 4, 4), vec4(4, 0, 8, 4), vec4(4, 4, 0, 8), vec4(4, 4, 8, 8) };
+                Quad q;
+                q.other = f % 5 == 1 || f % 5 == 3;
+                q.cell = CELL[f % 4];
+                q.size = vec2(56, 40.0f + 8.0f * float(f % 3));
+                q.pivot = vec2(0.5f, 0.75f);
+                q.angle = 0.1f * float(f % 7) - 0.3f;
+                q.tint = vec4(1.0f, 204.0f / 255.0f, f % 2 ? 0.2f : 0.6f, 0.8f);
+                return q;
+            }
+
+            bool setupAfterimage() {
+                uint8_t first[TEX * TEX * 4], second[TEX * TEX * 4];
+                for (uint32_t i = 0; i < TEX * TEX; ++i) {
+                    texel(i % TEX, i / TEX, first + i * 4);
+                    const uint8_t* t = first + i * 4;
+                    const uint8_t swapped[4] = { t[2], t[1], t[0], t[3] };
+                    std::memcpy(second + i * 4, swapped, 4);
+                }
+                TextureCreationOptions to;
+                to.format = TextureFormat::RGBA8_UNORM;
+                to.width = to.height = TEX;
+                to.data = first;
+                textures[0] = Graphics::createTexture(to);
+                to.data = second;
+                textures[1] = Graphics::createTexture(to);
+                SamplerCreationOptions so;
+                so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
+                nearest = Graphics::createSampler(so);
+                if (!textures[0] || !textures[1] || !nearest) { YR_LOG("[effect2d] textures\n"); return false; }
+                // 먼저 넣고 나중에 빼는 항목(씬이 마지막 것을 그 자리로 옮김).
+                dummy = makeUnique<RenderItem2D<>>();
+                dummy->setLocalAABB(AABB2D(vec2(0, 0), vec2(1, 1)));
+                if (!scene.add(dummy.get())) { return false; }
+
+                for (uint32_t row = 0; row < 2; ++row) {
+                    EffectBuilder b;
+                    EffectEmitterDesc d;
+                    d.maxParticles = 32;
+                    d.loop = true;
+                    d.rate = 50.0f;   // 20 ms 마다 하나
+                    d.life = 1.0f;
+                    d.size = 1.0f;
+                    d.additive = row ? 102.0f / 255.0f : 0.0f;
+                    if (row) { d.color = vec4(0.2f, 0.6f, 1.0f, 1.0f); }
+                    const uint32_t e = b.emitter(d);
+                    const EffectKey grow[2] = { { 0.0f, vec4(0.5f, 0.5f, 0, 0) }, { 1.0f, vec4(2.0f, 2.0f, 0, 0) } };
+                    const EffectKey fade[2] = { { 0.0f, vec4(1, 1, 1, 1) }, { 1.0f, vec4(1, 1, 1, 0) } };
+                    if (row) {
+                        b.sizeOverLife(e, EffectValue::curve(grow, 2));
+                        b.colorOverLife(e, EffectValue::curve(fade, 2));
+                    }
+                    if (b.build(&effects[row]) != EffectBuilder::Result::OK) { YR_LOG("[effect2d] afterimage build\n"); return false; }
+                    AfterimageDraw2D draw;
+                    draw.surface.silhouette = row == 1;
+                    draw.sortPriority = int16_t(row);
+                    EffectPlayer& p = players[row];
+                    p.setEffect(&effects[row]);
+                    if (!afterimages[row].create(pipe, scene, draw) || !p.play(1)) { return false; }
+                    // 한 프레임 20 ms: 프레임마다 하나씩 태어남.
+                    Array<uint32_t> shots;
+                    for (uint32_t f = 0; f < SHOTS; ++f) {
+                        const vec2 at(70.0f + 34.0f * float(f), row ? 165.0f : 70.0f);
+                        if (f == 0) { p.warp(vec3(at.x, at.y, 0)); }
+                        p.setPosition(vec3(at.x, at.y, 0));
+                        p.setAngle(row ? 0.7f : 0.0f);   // 재생기의 각은 그림에 겹쳐 들지 않음
+                        p.update(20 * MS);
+                        while (shots.size() < p.emitted(0)) { shots.pushBack(f); }
+                        const Quad q = shot(f);
+                        AfterimageLook2D look;
+                        look.texture = textures[q.other ? 1 : 0];
+                        look.sampler = nearest;
+                        look.sprite.position = vec2(1000, 1000);   // 보지 않음
+                        look.sprite.size = q.size;
+                        look.sprite.pivot = q.pivot;
+                        look.sprite.angle = q.angle;
+                        look.sprite.uv = vec4(q.cell.x, q.cell.y, q.cell.z, q.cell.w) * (1.0f / float(TEX));
+                        for (uint32_t k = 0; k < 4; ++k) { reinterpret_cast<uint8_t*>(&look.sprite.color)[k] = uint8_t((&q.tint.x)[k] * 255.0f + 0.5f); }
+                        if (!afterimages[row].setLook(look) || !afterimages[row].update(p, 0)) { YR_LOG("[effect2d] afterimage %u %u\n", row, f); return false; }
+                    }
+                    // 기준: 자리·배율·색은 재생기의 열, 모습은 태어난 프레임의 것.
+                    const EffectParticles& q = p.particles(0);
+                    if (q.count() < SHOTS - 1 || shots.size() < q.count() || q.ordinal()[0] != 0) { YR_LOG("[effect2d] afterimage count %u\n", q.count()); return false; }
+                    uint32_t changes = 1;
+                    for (uint32_t i = 0; i < q.count(); ++i) {
+                        Quad one = shot(shots[i]);
+                        if (i && one.other != shot(shots[i - 1]).other) { ++changes; }
+                        one.at = vec2(q.column(EffectColumn::POSITION_X)[i], q.column(EffectColumn::POSITION_Y)[i]);
+                        one.size = one.size * q.column(EffectColumn::SIZE_X)[i];
+                        const vec4 c(q.column(EffectColumn::COLOR_R)[i], q.column(EffectColumn::COLOR_G)[i], q.column(EffectColumn::COLOR_B)[i], q.column(EffectColumn::COLOR_A)[i]);
+                        one.tint = row ? vec4(c.x, c.y, c.z, c.w * one.tint.w) : c * one.tint;
+                        for (uint32_t k = 0; k < 4; ++k) { (&one.tint.x)[k] = std::floor((&one.tint.x)[k] * 255.0f + 0.5f) / 255.0f; }
+                        one.additive = row ? 102.0f / 255.0f : 0.0f;
+                        one.silhouette = row == 1;
+                        quads.pushBack(one);
+                    }
+                    YR_LOG("[effect2d] afterimage row %u: %u shots, %u draws\n", row, afterimages[row].count(), afterimages[row].drawCount());
+                    if (afterimages[row].count() != q.count() || afterimages[row].drawCount() != changes || changes < 5) { return false; }
+                }
+
+                // 파티클이 다 죽은 묶음은 아무것도 그리지 않음(메시에 남은 옛 인스턴스가 나오면 오른쪽 위에서 checkQuads 가 잡음).
+                {
+                    EffectBuilder b;
+                    EffectEmitterDesc d = still(600, 110, 4);
+                    d.life = 0.05f;
+                    b.burst(b.emitter(d), 0, 4);
+                    if (b.build(&effects[4]) != EffectBuilder::Result::OK || !materials[0].create(pipe)) { return false; }
+                    players[4].setEffect(&effects[4]);
+                    players[4].play(1);
+                    items[4].setMaterial(&materials[0]);
+                    for (uint32_t k = 0; k < 2; ++k) {
+                        players[4].update(k ? 100 * MS : MS);
+                        if (!batches[4].update(players[4], 0) || batches[4].count() != (k ? 0u : 4u)) { YR_LOG("[effect2d] emptied batch %u\n", k); return false; }
+                        batches[4].apply(&items[4]);
+                    }
+                    if (!scene.add(&items[4])) { return false; }
+                }
+
+                // 렌더러에서 바로 찍기: 왼쪽은 렌더러 자신, 오른쪽 320 px 에 잔상.
+                static const char SHEET[] = R"({"texture":"grid","sprites":{"a":{"rect":[0,0,4,8],"origin":[1,6]},"b":{"rect":[4,0,8,8],"origin":[2,4]}}})";
+                static const char ANIM[] = R"({"sheet":"s","clips":[{"name":"x","cuts":[{"sprite":"a","ms":20},{"sprite":"b","ms":20}]}]})";
+                uint32_t line = 0;
+                if (SpriteSheet::parse(SHEET, sizeof(SHEET) - 1, &sheet, &line) != SpriteSheet::Result::OK ||
+                    sheet.attachTexture(&textures[0], TEX, TEX) != SpriteSheet::Result::OK) { YR_LOG("[effect2d] capture sheet\n"); return false; }
+                animation = makeShared<SpriteAnimation, true>();
+                const SpriteSheet* sheets[1] = { &sheet };
+                if (SpriteAnimation::parse(ANIM, sizeof(ANIM) - 1, animation.get(), &line) != SpriteAnimation::Result::OK ||
+                    animation->attachSheets(sheets, 1) != SpriteAnimation::Result::OK) { YR_LOG("[effect2d] capture anim\n"); return false; }
+                EffectBuilder b;
+                EffectEmitterDesc d;
+                d.life = 10.0f;
+                d.size = 1.0f;
+                b.burst(b.emitter(d), 0, 1);
+                if (b.build(&effects[2]) != EffectBuilder::Result::OK) { return false; }
+                for (uint32_t i = 0; i < 2; ++i) {
+                    SpriteAnimRenderer& r = renderers[i];
+                    Transform2D<>& t = poses[i];
+                    t.setLocalPosition(vec2(90.0f + 130.0f * float(i), 290));
+                    t.setLocalRotation(complex::rotation(i ? 0.5f : -0.35f));
+                    t.setLocalScale(i ? vec2(-14, 9) : vec2(12, 10));
+                    r.item.source.attachTo(&t);
+                    if (!r.setAnimation(animation, pipe, SpriteMode::BLENDED, &nearest)) { return false; }
+                    r.setColor(0xC0FF80FFu);
+                    r.animator.play("x");
+                    if (!r.tick(i * 20 * MS) || !scene.add(&r.item)) { return false; }
+                    AfterimageLook2D look;
+                    look.sampler = nearest;
+                    EffectPlayer& p = players[2 + i];
+                    Afterimage2D& a = afterimages[2 + i];
+                    p.setEffect(&effects[2]);
+                    p.setPosition(vec3(t.getGlobalPosition().x + 320.0f, 290, 0));
+                    if (!look.capture(r) || !a.create(pipe, scene) || !a.setLook(look) || !p.play(1)) { YR_LOG("[effect2d] capture %u\n", i); return false; }
+                    p.update(MS);
+                    if (!a.update(p, 0) || a.count() != 1) { YR_LOG("[effect2d] capture update %u\n", i); return false; }
+                }
+                textures[1] = Texture();   // 찍은 뒤 놓음
+                return true;
+            }
+
+            bool checkCapture(uint32_t frame, const uint8_t* px, uint32_t rowBytes) const {
+                int apart = 0;
+                uint32_t drawn[2] = {}, off = 0;
+                for (uint32_t y = 220; y < 360; ++y) {
+                    for (uint32_t x = 0; x < 320; ++x) {
+                        const uint8_t* a = px + size_t(y) * rowBytes + size_t(x) * 4;
+                        const uint8_t* b = a + 1280;
+                        int d = 0;
+                        for (int k = 0; k < 3; ++k) { d = yr::max(d, std::abs(int(a[k]) - int(b[k]))); }
+                        apart = yr::max(apart, d);
+                        off += d > 4 ? 1u : 0u;
+                        if (a[0] != 32 || a[1] != 64 || a[2] != 96) { ++drawn[x / 160]; }
+                    }
+                }
+                YR_LOG("[effect2d] f%u capture: max diff %d off %u drawn %u %u\n", frame, apart, off, drawn[0], drawn[1]);
+                return off <= 8 && drawn[0] > 2000 && drawn[1] > 2000;   // 320 px 떨어진 float 반올림으로 모서리 몇 점은 다를 수 있음
+            }
+
+            void updateGallery(uint32_t frame) {
+                const uint64_t dt = 1000000000ull / 60;
+                const auto runner = stage.find(StageKey("runner"));
+                const auto t = runner.getComponent<StageTransform2D>();
+                const auto anim = runner.getComponent<StageSpriteAnim2D>();
+                const auto fx = runner.getComponent<StageEffect2D>();
+                if (!t || !anim || !fx) { failed = true; return; }
+                const float phase = float(frame) / 60.0f * 2.4f;
+                t->transform->setLocalPosition(vec2(530.0f - 75.0f * std::cos(phase), 200));
+                t->transform->setLocalScale(vec2(std::sin(phase) < 0.0f ? -1.0f : 1.0f, 1));
+                AfterimageLook2D look;
+                if (look.capture(*anim->renderer) && !fx->setLook(look)) { failed = true; }
+                for (const char* key : { "hit", "explosion", "runner" }) {
+                    if (key[0] != 'r' && frame % 72 == 1) {
+                        const auto x = stage.find(StageKey(key)).getComponent<StageEffect2D>();
+                        if (x) { x->play(); }
+                    }
+                    step(key, dt);
                 }
             }
 
@@ -660,10 +894,10 @@ namespace yr {
                 static bool attached = false;
                 if (!attached) {
                     const File files[] = { { AssetType::STAGE, "t/cases.yrstage", STAGE }, { AssetType::STAGE, "t/flame.yrstage", STAGE_FLAME },
-                                           { AssetType::STAGE, "t/flow.yrstage", STAGE_FLOW },
+                                           { AssetType::STAGE, "t/flow.yrstage", STAGE_FLOW }, { AssetType::STAGE, "t/gallery.yrstage", STAGE_GALLERY },
                                            { AssetType::EFFECT, "t/a.yreffect", EFFECT_A }, { AssetType::EFFECT, "t/after.yreffect", EFFECT_AFTER },
                                            { AssetType::EFFECT, "t/b.yreffect", EFFECT_BEFORE }, { AssetType::EFFECT, "t/puff_cut.yreffect", EFFECT_PUFF_CUT } };
-                    if (!attachAssetPack(yr_gputest_effects_yrpack, yr_gputest_effects_yrpack_size) || !attach(files, 7, &packBytes())) {
+                    if (!attachAssetPack(effects_pack_yrpack, effects_pack_yrpack_size) || !attach(files, 8, &packBytes())) {
                         YR_LOG("[effect2d] pack (reason %u)\n", unsigned(lastAssetReason()));
                         return false;
                     }
@@ -679,6 +913,7 @@ namespace yr {
                 assets->addLoader<Material2DAsset>();
                 assets->addLoader<Texture>();
                 assets->addLoader<SpriteSheet>();
+                assets->addLoader<SpriteAnimation>();
                 assets->addLoader<EffectAsset>();
                 context = makeUnique<StageScene2DContext>(&scene, &pipe);
                 effectContext = makeUnique<StageEffect2DContext>(*context);
@@ -820,6 +1055,12 @@ namespace yr {
             EffectMaterial2D surfaceMaterials[SURFACES];
             EffectBatch2D surfaceBatches[SURFACES];
             RenderItem2D<> surfaceItems[SURFACES];
+            // 잔상(FX1e). 씬의 항목이 자기 원본보다 먼저 사라지게 뒤쪽에.
+            AssetRef<SpriteAnimation> animation;
+            Transform2D<> poses[2];
+            SpriteAnimRenderer renderers[2];
+            Afterimage2D afterimages[4];
+            UniquePtr<RenderItem2D<>> dummy;
             StageRegistry registry;
             UniquePtr<StageScene2DContext> context;
             UniquePtr<StageEffect2DContext> effectContext;

@@ -22,6 +22,21 @@ namespace yr {
                 return false;
             }
             UniquePtr<detail::StageEffect2DSlot::Emitter> e = makeUnique<detail::StageEffect2DSlot::Emitter>();
+            if (d.afterimage) {
+                AfterimageDraw2D a;
+                a.surface = d.surface;
+                a.color = draw.color;
+                a.sortPriority = int16_t(priority);
+                a.sortBias = draw.sortBias;
+                if (draw.hasScissor()) { a.scissor = ScissorRect2D{ int32_t(draw.scissor.x), int32_t(draw.scissor.y), uint32_t(draw.scissor.z), uint32_t(draw.scissor.w) }; }
+                e->afterimage = makeUnique<Afterimage2D>();
+                if (!ctx->scene() || !e->afterimage->create(*ctx->pipeline(), *ctx->scene(), a) || (slot->hasLook && !e->afterimage->setLook(slot->look))) {
+                    slot->emitters.clear();
+                    return false;
+                }
+                slot->emitters.pushBack(std::move(e));
+                continue;
+            }
             const Texture* texture = d.draw.sheet ? d.draw.sheet->texture() : nullptr;
             if (!e->material.setColor(draw.color) || !e->material.setTexture(texture) || !e->material.create(*ctx->pipeline(), d.surface)) {
                 slot->emitters.clear();
@@ -40,7 +55,7 @@ namespace yr {
             return false;
         }
         for (const UniquePtr<detail::StageEffect2DSlot::Emitter>& e : slot->emitters) {
-            if (ctx->scene() && !ctx->scene()->add(&e->item)) {
+            if (!e->afterimage && ctx->scene() && !ctx->scene()->add(&e->item)) {
                 slot->emitters.clear();
                 return false;
             }
@@ -52,10 +67,22 @@ namespace yr {
     bool StageEffect2D::refresh() {
         for (uint32_t i = 0; i < slot->emitters.size(); ++i) {
             detail::StageEffect2DSlot::Emitter& e = *slot->emitters[i];
+            if (e.afterimage) {
+                if (!e.afterimage->update(slot->player, i)) { return false; }
+                continue;
+            }
             if (!e.batch.update(slot->player, i, effect->draws()[i].draw)) { return false; }
             e.batch.apply(&e.item);
         }
         return true;
+    }
+
+    bool StageEffect2D::setLook(const AfterimageLook2D& look) const {
+        slot->look = look;
+        slot->hasLook = true;
+        bool ok = true;
+        for (const UniquePtr<detail::StageEffect2DSlot::Emitter>& e : slot->emitters) { if (e->afterimage) { ok = e->afterimage->setLook(look) && ok; } }
+        return ok;
     }
 
     void StageEffect2D::pose(const Entity& e) {
@@ -73,7 +100,10 @@ namespace yr {
         const bool changed = slot->stamp != effect->effect().stamp();
         const AABB2D& area = pools->visible;
         bool away = !changed && live && effect->pausesOffscreen() && !area.isEmpty() && !contains(area, vec2(p.position().x, p.position().y));
-        for (size_t i = 0; i < slot->emitters.size() && away; ++i) { away = !intersects(area, slot->emitters[i]->batch.bounds()); }
+        for (size_t i = 0; i < slot->emitters.size() && away; ++i) {
+            const detail::StageEffect2DSlot::Emitter& m = *slot->emitters[i];
+            away = !intersects(area, m.afterimage ? m.afterimage->bounds() : m.batch.bounds());
+        }
         if (away && !p.isPaused()) {   // 이 갱신만 멈춤(신호 목록은 비고, 움직인 길은 버림)
             p.pause();
             p.update(uint64_t(dtNs));

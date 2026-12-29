@@ -132,7 +132,8 @@ namespace yr {
         // 3. 색 버퍼·세트·조리법. 하나라도 못 만들면 처음 상태로.
         // 방향이 없는 플립북은 세기 0 의 잡음을 읽습니다(섞기만 함).
         const bool still = surface.flow == EffectFlow::FLIPBOOK && !surface.flowTexture;
-        block.params = vec4(block.params.x, still ? 0.0f : surface.flowStrength, surface.flowScale, surface.flowTexture ? 0.0f : 1.0f);
+        silhouette = surface.silhouette;
+        block.params = vec4(silhouette ? 2.0f : block.params.x, still ? 0.0f : surface.flowStrength, surface.flowScale, surface.flowTexture ? 0.0f : 1.0f);
         block.dissolve = vec4(surface.dissolveScale, yr::max(surface.dissolveSoftness, 1e-4f), surface.dissolveEdge, surface.dissolveTexture ? 0.0f : 1.0f);
         block.edgeColor = surface.dissolveEdgeColor;
         if (surface.dissolveEdge <= 0.0f) { block.edgeColor.w = 0.0f; }
@@ -221,7 +222,7 @@ namespace yr {
     bool EffectMaterial2D::setTexture(const Texture* texture_, const Sampler* sampler_, bool premultiplied) {
         texture = texture_ ? *texture_ : Texture();
         sampler = sampler_ ? *sampler_ : Sampler();
-        block.params.x = premultiplied ? 1.0f : 0.0f;
+        block.params.x = silhouette ? 2.0f : premultiplied ? 1.0f : 0.0f;
         if (!buffer) { return true; }
         ShaderResourceSet s;
         if (!makeSet(&s) || !buffer.update(&block)) { return false; }
@@ -362,6 +363,7 @@ namespace yr {
         SceneGeometry g;
         g.instances = instances;
         g.count = 4;
+        if (!instanceCount) { g.kind = SceneGeometryKind::NONE; }   // 그리기의 instanceCount 0 은 "메시 전체"라, 비었으면 그리지 않게
         g.instanceCount = instanceCount;
         item->setGeometry(g);
         if (!localBounds.isEmpty()) { item->setLocalAABB(localBounds); }

@@ -129,3 +129,58 @@ png("puff_motion.png", 256, 256, puff_motion)
 png("aura.png", 128, 128, aura)
 png("swirl.png", 64, 64, swirl)
 png("card.png", 64, 64, card)
+
+
+def star(x, y):
+    """왼쪽 64: 맞은 자리의 네 갈래 별. 오른쪽 64: 가로로 긴 불똥(머리가 오른쪽)."""
+    px, py = (x % 64 + 0.5) / 32 - 1.0, (y + 0.5) / 32 - 1.0
+    if x < 64:
+        r = math.hypot(px, py)
+        spike = 0.055 / (abs(px) * abs(py) * 8 + 0.05) * clamp(1.0 - r) ** 1.2
+        return 255, 255, 255, byte(spike + clamp(1.0 - r * 2.2) ** 2)
+    along = (px + 1.0) / 2
+    width = 0.32 * math.sqrt(clamp(along)) * math.sqrt(clamp((1.0 - along) * 5))
+    return 255, 255, 255, byte(clamp((width - abs(py)) * 10) * along)
+
+
+def capsule(px, py, ax, ay, bx, by, r):
+    dx, dy = bx - ax, by - ay
+    t = clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy) - r
+
+
+def runner(x, y):
+    """오른쪽으로 달리는 사람 여섯 컷(48x64)."""
+    k, px, py = x // 48, x % 48 + 0.5, y + 0.5
+    phase = k / 6.0 * 2 * math.pi
+    hx, hy = 22.0, 38.0 - 2.0 * abs(math.sin(phase))
+
+    def limb(ox, oy, a, bend, l1, l2):
+        mx, my = ox + math.sin(a) * l1, oy + math.cos(a) * l1
+        return (ox, oy, mx, my), (mx, my, mx + math.sin(a + bend) * l2, my + math.cos(a + bend) * l2)
+
+    out = [0.0, 0.0, 0.0, 0.0]
+
+    def paint(d, rgb):
+        a = clamp(0.5 - d)
+        for i in range(3):
+            out[i] = out[i] * (1 - a) + rgb[i] * a
+        out[3] = out[3] * (1 - a) + a
+
+    for back in (1, 0):
+        p = phase + math.pi * back
+        dark = 0.62 if back else 1.0
+        for a, b, c, d in limb(hx, hy, 0.85 * math.sin(p), -0.5 - 0.6 * (1 + math.cos(p)) / 2 * 1.6, 11, 11):
+            paint(capsule(px, py, a, b, c, d, 3.2), (0.25 * dark, 0.3 * dark, 0.55 * dark))
+        if not back:
+            paint(capsule(px, py, hx, hy, hx + 4, hy - 15, 5.2), (0.9, 0.35, 0.3))
+        for a, b, c, d in limb(hx + 4, hy - 16, -0.95 * math.sin(p), 1.3, 8, 8):
+            paint(capsule(px, py, a, b, c, d, 2.5), (0.95 * dark, 0.72 * dark, 0.55 * dark))
+    paint(math.hypot(px - hx - 7, py - hy + 25) - 6.5, (0.98, 0.78, 0.6))
+    paint(max(math.hypot(px - hx - 6, py - hy + 26) - 7.4, py - hy + 26), (0.35, 0.2, 0.15))
+    a = max(out[3], 1e-6)
+    return byte(out[0] / a), byte(out[1] / a), byte(out[2] / a), byte(out[3])
+
+
+png("star.png", 128, 64, star)
+png("runner.png", 288, 64, runner)

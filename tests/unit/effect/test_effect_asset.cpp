@@ -1,7 +1,11 @@
 // 이펙트 신호와 JSON 애셋(spec-68 FX1c, src/effect/yr_effect.cpp·yr_effect_asset.cpp) 단위 시험. GPU·팩 없음 — 시트는 손으로 묶습니다.
 // 본 것: 신호가 프레임을 어떻게 쪼개도(반복 포함) 빠지거나 겹치지 않음·시각 0·끝·stop·상한, 정의를 바꾸면 처음부터, JSON 불꽃과 코드 불꽃의
+// 잔상(FX1e): 찍는 간격(시간·거리)과 태어날 때의 모습·수명·최대 개수·그친 뒤 끝까지·다시 재생, 잔상 칸 읽기.
 // 파티클 열이 비트까지 같음, 흐름·녹음 칸과 텍스처 의존·묶기, 흐름 위상이 오래된 나이에서도 정밀함(FX1d), 모든 모듈·모양·값의 꼴을 쓴 JSON 이 코드와 같음, 거절의 이유와 자리, 시트 묶기, 뺀 빌드의 NOT_BUILT(YR_EFFECT 없이 지은 판).
 #include "../../../src/effect/yr_effect_asset.h"
+#if defined(YR_EFFECT)
+#   include "../../../src/effect/yr_afterimage2d.h"
+#endif
 #include "../../../src/scene/yr_timeline.h"
 
 #include <cstdio>
@@ -300,6 +304,11 @@ namespace {
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"softness":-1}}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve.softness" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"edge":-1}}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve.edge" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","dissolve":{"edge_color":[1,1,1]}}}]})", R::BAD_VALUE, "emitters[0].draw.dissolve.edge_color" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","sheet":"s"}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.sheet" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","flow":{"type":"flipbook"}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.flow" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","silhouette":1}}]})", R::BAD_VALUE, "emitters[0].draw.silhouette" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","silhouette":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.silhouette" },
+            { R"({"emitters":[{"name":"a","space":"local","draw":{"type":"afterimage"}}]})", R::BAD_VALUE, "emitters[0].space" },
             { R"({"signals":[{"name":"x"}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::MISSING, "signals[0].ms" },
             { R"({"signals":[{"name":"x","ms":-1}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "signals[0].ms" },
             { R"({"signals":[{"name":"costarring","ms":0},{"name":"liquid","ms":0}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::NAME_COLLISION, "signals[1].name" },
@@ -388,6 +397,116 @@ namespace {
         EffectAsset a;
         const SpriteSheet* s = &bound;
         expect(parse(R"({"emitters":[{"name":"x","draw":{"type":"sprite","sheet":"s","sprite":"z"}}]})", &a) == R::OK && a.attachSheets(&s, 1) == R::SPRITE, "없는 컷");
+    }
+
+    /// 잔상(FX1e): 파티클마다 태어날 때의 모습을 끝까지 지님.
+    void afterimages() {
+        // 이펙트: 거리 10 마다(간격 둘 가운데 0 이 아닌 것 하나), 수명 100 ms.
+        const auto make = [](Effect* out, float rate, float perDistance, uint32_t most) {
+            EffectBuilder b;
+            EffectEmitterDesc d;
+            d.maxParticles = most;
+            d.loop = true;
+            d.rate = rate;
+            d.perDistance = perDistance;
+            d.life = 0.1f;
+            d.size = 1.0f;
+            b.emitter(d);
+            expect(b.build(out) == EffectBuilder::Result::OK, "잔상 이펙트");
+        };
+        const auto paired = [](const AfterimageTrack& t, const EffectPlayer& p) {
+            bool ok = t.entries().size() == p.particles(0).count();
+            for (uint32_t i = 0; ok && i < p.particles(0).count(); ++i) { ok = t.entries()[i].ordinal == p.particles(0).ordinal()[i]; }
+            return ok;
+        };
+        // 시간: 초당 50 = 20 ms 마다. 10 ms 씩 돌며 모습 번호를 프레임으로 줌 → 둘에 한 번 태어나고, 그 프레임의 번호를 지님.
+        Effect timed;
+        make(&timed, 50, 0, 64);
+        EffectPlayer p;
+        p.setEffect(&timed);
+        p.play(1);
+        AfterimageTrack t;
+        bool ok = true;
+        uint32_t bornAt[64] = {}, born = 0;
+        for (uint32_t f = 0; f < 40; ++f) {
+            p.update(10 * MS);
+            while (born < p.emitted(0)) { bornAt[born++] = f; }
+            t.update(p, 0, f);
+            ok = ok && paired(t, p);
+            for (const AfterimageTrack::Entry& e : t.entries()) { ok = ok && e.look == bornAt[e.ordinal]; }
+        }
+        expect(ok && born >= 19 && born <= 21, "시간 간격: 태어난 프레임의 모습");
+        expect(t.entries().size() == 5, "수명 100 ms 에 20 ms 간격이면 다섯");
+        // 그치면 남은 것은 모습을 지닌 채 수명까지. 그 뒤의 모습은 가져가지 않음.
+        p.stop();
+        size_t last = t.entries().size();
+        for (uint32_t f = 0; f < 11; ++f) {
+            p.update(10 * MS);
+            t.update(p, 0, 999);
+            ok = ok && paired(t, p) && t.entries().size() <= last;
+            for (const AfterimageTrack::Entry& e : t.entries()) { ok = ok && e.look == bornAt[e.ordinal]; }
+            last = t.entries().size();
+            if (f == 5) { expect(last > 0, "그친 뒤에도 남음"); }
+        }
+        expect(ok && last == 0, "그친 뒤 끝까지");
+        // 다시 재생: 순번이 0 부터 다시라도 옛 모습을 물려받지 않음.
+        p.play(1);
+        p.update(50 * MS);
+        t.update(p, 0, 7);
+        p.play(1);
+        p.update(50 * MS);
+        t.update(p, 0, 8);
+        ok = paired(t, p) && !t.entries().empty();
+        for (const AfterimageTrack::Entry& e : t.entries()) { ok = ok && e.look == 7; }
+        // 같은 시각까지 똑같이 다시 돈 것은 가릴 수 없어 그대로이고, 더 짧게 돈 것은 새로 받습니다.
+        p.play(1);
+        p.update(30 * MS);
+        t.update(p, 0, 9);
+        for (const AfterimageTrack::Entry& e : t.entries()) { ok = ok && e.look == 9; }
+        expect(ok, "다시 재생하면 새 모습");
+        // 거리: 10 px 마다. 서 있으면 안 찍고, 한 프레임에 여럿이면 모두 그 프레임의 모습.
+        Effect moved;
+        make(&moved, 0, 0.1f, 64);
+        p.setEffect(&moved);
+        p.play(1);
+        t.clear();
+        p.update(10 * MS);
+        t.update(p, 0, 0);
+        expect(t.entries().empty(), "서 있으면 찍지 않음");
+        p.setPosition(vec3(35, 0, 0));
+        p.update(10 * MS);
+        t.update(p, 0, 1);
+        expect(t.entries().size() == 3 && t.entries()[0].look == 1 && t.entries()[2].look == 1, "거리 간격: 35 px 에 셋");
+        p.setPosition(vec3(41, 0, 0));
+        p.setAngle(0.5f);
+        p.update(10 * MS);
+        t.update(p, 0, AfterimageTrack::NONE);
+        expect(t.entries().size() == 4 && t.entries()[3].look == AfterimageTrack::NONE && t.entries()[3].pose == 0.5f && t.entries()[0].look == 1 &&
+               t.entries()[0].pose == 0.0f, "모습 없는 것과 자세");
+        // 최대 개수: 자리가 없으면 새 것을 안 찍음(옛 것이 남음).
+        Effect few;
+        make(&few, 1000, 0, 3);
+        p.setEffect(&few);
+        p.play(1);
+        p.update(10 * MS);
+        t.clear();
+        t.update(p, 0, 1);
+        p.update(10 * MS);
+        t.update(p, 0, 2);
+        ok = t.entries().size() == 3 && p.dropped(0) > 0;
+        for (const AfterimageTrack::Entry& e : t.entries()) { ok = ok && e.look == 1; }
+        expect(ok, "최대 개수");
+
+        // JSON.
+        EffectAsset a;
+        String where;
+        expect(parse(R"({"emitters":[{"name":"a","spawn":{"per_distance":0.05},"draw":{"type":"afterimage","silhouette":true,"additive":0.5,"priority":-3,"dissolve":{}}},
+          {"name":"b","start":{"size":2},"draw":{"type":"afterimage"}},{"name":"c","draw":{"type":"sprite"}}]})", &a, &where) == R::OK, "잔상 읽기");
+        if (a.draws().size() != 3) { return; }
+        expect(a.draws()[0].afterimage && a.draws()[0].surface.silhouette && a.draws()[0].surface.dissolve && a.draws()[0].priority == -3 &&
+               a.effect().emitters()[0].size.low[0] == 1.0f && a.effect().emitters()[0].size.low[1] == 1.0f, "잔상 칸(크기는 배율이라 기본 1)");
+        expect(a.draws()[1].afterimage && !a.draws()[1].surface.silhouette && a.effect().emitters()[1].size.low[1] == 2.0f && !a.draws()[2].afterimage &&
+               a.effect().emitters()[2].size.low[0] == 16.0f, "잔상의 기본과 배율");
     }
 
     /// loopMs 가 0 이면 한 번(이미터 100 ms), 아니면 loopMs 와 더 짧은 것 두 loop 이미터.
@@ -533,6 +652,7 @@ int main() {
     everyField();
     rejections();
     surfaces();
+    afterimages();
     sheets();
     signals();
     replaced();

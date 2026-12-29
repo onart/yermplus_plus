@@ -89,6 +89,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_stage2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_stage2dfx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_effect2d.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_effectperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics2dreplay.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics3d.cpp

@@ -11,6 +11,8 @@
 //   코드로   node.getComponent<StageEffect2D>()->player() 로 play·stop·신호 읽기(signals() 는 지난 갱신의 것이니 프레임마다 한 번).
 //   화면 밖  애셋의 offscreen 이 pause 이고 맥락의 setVisibleArea 를 주었으면, 파티클과 노드의 자리가 모두 그 밖인 동안 멈춥니다.
 //            멈춘 시간은 세지 않으므로 다시 보이면 멈춘 데서 이어 갑니다. 신호도 그동안 나지 않습니다.
+//   잔상     draw 가 afterimage 인 이미터는 setLook 으로 준 모습을 찍습니다. 모습이 바뀔 때마다(보통 매 프레임, 이 부품의 갱신보다 먼저) 부르고,
+//            대상이 사라지면 player().stop(). 준 적이 없으면 아무것도 그리지 않습니다.
 //   다시 읽기  애셋의 내용이 바뀌면(AssetManager::reload) 다음 갱신이 그리기를 다시 만들고 재생 중이던 것은 처음부터 재생합니다.
 //
 //   StageScene2DContext context(&scene, &pipe);
@@ -24,6 +26,7 @@
 #include "../core/yr_ticket_vector.h"
 #include "../core/yr_unique_ptr.h"
 #include "../scene/yr_stage_scene2d.h"
+#include "yr_afterimage2d.h"
 #include "yr_effect.h"
 #include "yr_effect_asset.h"
 #include "yr_effect_draw2d.h"
@@ -40,11 +43,16 @@ namespace yr {
                 EffectMaterial2D material;
                 EffectBatch2D batch;
                 RenderItem2D<> item;
+                /// 잔상 이미터면 이것이 그림(위 셋은 쓰지 않음).
+                UniquePtr<Afterimage2D> afterimage;
             };
             EffectPlayer player;
             Array<UniquePtr<Emitter>> emitters;
             /// 그리기를 만들 때 본 정의(Effect::stamp).
             uint64_t stamp = 0;
+            /// 지난 setLook 의 것(그리기를 다시 만들 때 다시 줌).
+            AfterimageLook2D look;
+            bool hasLook = false;
         };
         struct StageEffect2DPools {
             TicketVector<StageEffect2DSlot> slots;
@@ -71,6 +79,8 @@ namespace yr {
         EffectPlayer& player() const { return slot->player; }
         /// 처음부터 재생합니다(playSeed 로).
         bool play() const { return slot->player.play(playSeed); }
+        /// 잔상 이미터가 지금부터 찍을 모습(머리말). 하나라도 받지 못하면 false.
+        bool setLook(const AfterimageLook2D& look) const;
         void update(size_t dtNs, const Entity& e);
 
     private:

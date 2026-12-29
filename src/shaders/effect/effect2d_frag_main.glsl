@@ -8,7 +8,7 @@
 
 layout(set = 2, binding = 0, std140) uniform EffectMaterial {
     vec4 color;       // 곱하지 않은 알파
-    vec4 params;      // (텍스처가 미리 곱한 알파면 1, 미는 세기(컷 크기의 비율), 흐름 텍스처의 되풀이 수, 파티클마다 다른 자리를 읽으면 1)
+    vec4 params;      // (텍스처가 미리 곱한 알파면 1, 알파만 쓰면 2, 미는 세기(컷 크기의 비율), 흐름 텍스처의 되풀이 수, 파티클마다 다른 자리를 읽으면 1)
     vec4 dissolve;    // (잡음의 되풀이 수, 부드러운 폭, 테두리 폭, 파티클마다 다른 자리를 읽으면 1)
     vec4 edgeColor;   // 테두리 색, a 는 섞는 정도
 } material;
@@ -45,7 +45,7 @@ layout(location = 0) out vec4 outColor;
 
 vec4 readColor(vec2 p) {
     vec4 t = texture(sampler2D(colorTexture, colorSampler), p);
-    return vec4(t.rgb * mix(t.a, 1.0, material.params.x), t.a);
+    return vec4(material.params.x > 1.5 ? vec3(t.a) : t.rgb * mix(t.a, 1.0, material.params.x), t.a);
 }
 
 #if defined(YR_FLIPBOOK) || defined(YR_FLOW)
