@@ -123,6 +123,7 @@ gpu	devicelost	64x64	3	0	0	0	-	-	env=YR_GFX_RECORD_THREADS=2	디바이스 잃음
 gpu	devicerecreate	64x64	3	0	0	0	-	-	skip=web+avd	디바이스 되살리기(spec-62 2단계, 디버그 판만 — 릴리스는 notImplemented): RECREATE·애셋 RELOAD 뒤 그림이 잃기 전과 같음, 거듭 잃으면 그만둠, 그 뒤에도 움직이는 2D·3D 장면이 알림 없이 돎(블록 자체 검사). 틀이 찍는 그림은 지우기만. avd 는 ktx2 와 같은 까닭(ASTC)
 gpu	devicerevive	64x64	3	0	0	0	-	-	skip=web	디바이스 되살리기(spec-62 4단계, 디버그 판만 — 릴리스는 notImplemented): 렌더 패스·사슬·컴퓨트·저장 자원·복사 받는 쪽·스텐실 보기·자원 표·가속 구조가 제자리에서 되살아나고, GPU 가 쓴 내용은 0·지움 색에서 다시 시작함(블록 자체 검사). 틀이 찍는 그림은 지우기만
 gpu	devicescene	64x64	3	0	0	0	-	-	skip=web	디바이스 되살리기의 3D 빌트인(spec-62 4b, 디버그 판만 — 릴리스는 notImplemented): 기본 도형·시간 누적 기록(AO·TAA)·프로브 GI 와 기하 풀·컴퓨트 스키닝(원본이 늦게 채워지는 경우 포함)·선 채우기가 스스로 처음부터 다시 쌓아 잃기 전 그림으로 돌아옴(블록 자체 검사). 틀이 찍는 그림은 지우기만
+gpu	background	64x64	1	0	0	0	-	scripts/gputest_background.sh	manual,skip=win+web+avd	앱이 화면 뒤에 있는 동안의 그래픽스 호출(android) — scripts/gputest_background.sh 로 돌려야 함(HOME 키로 뒤로 보냈다가 다시 부름, 화면 잠금 풀림). 가려진 동안 만든 텍스처·타깃·읽기가 되고 돌아온 뒤에도 내용이 남음(블록 자체 검사). 틀이 찍는 그림은 지우기만
 gpu	depthpyramid_nearest	256x144	3	0	0	0	-	-	block=depthpyramid,env=YR_DEPTHPYRAMID=nearest	NEAREST 판(RT4e): 블록이 CPU 최대 피라미드와 텍셀마다 맞춤
 gpu	ssao	256x144	1,5,6,7	0.005	0	0	-	-	-	R8 한 단계(0.0044) 차가 d3d11·gl3 에 600~900 px(삼각함수·sqrt 드라이버 차, d3d12 는 0) — 0.005(사용자 2026-11-15); 블록이 CPU 기준(3/255 넘음 ≤ 0.1 %)도 봄
 gpu	ssaolit	256x144	8	0.0025	0	0	-	-	-	forward AO 판(RT4d-b): 블록이 같은 프레임의 켬·끔으로 가림 × 간접광을 봄; d3d11·gl3 가 최대 0.00244(R8 가림 한 단계 × 간접광, ssao 와 같은 차) — 0.0025(사용자 2026-11-15)

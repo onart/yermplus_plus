@@ -427,7 +427,7 @@ node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
   needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM MPSC_QUEUE WAIT_LOOP MUTEX STORAGE
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_input_record.h src/platform/yr_input_record.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
-  test  unit/inputgen unit/inputreplay unit/inputbehavior gpu/safearea
+  test  unit/inputgen unit/inputreplay unit/inputbehavior gpu/safearea gpu/background
   work  CORE Y SA IG WS EL
 
 node AUDIO
@@ -1492,7 +1492,7 @@ node GPU_TEST_STAGE
 node GPUTEST_SCRIPTS
   what  GPU 시험 실행 스크립트(win·android·web·서버)
   needs GPU_TEST_FRAME IMGCMP GPULOCK BUILD_SCRIPTS TESTREC
-  file  scripts/gputest.bat scripts/gputest.sh scripts/gputest_android.bat scripts/gputest_android.sh scripts/gputest_web.bat scripts/gputest_web.sh scripts/gputest_server.py scripts/gputest_web_headless.py scripts/_suite_tol.bat scripts/_suite_tol.sh
+  file  scripts/gputest.bat scripts/gputest.sh scripts/gputest_android.bat scripts/gputest_android.sh scripts/gputest_background.sh scripts/gputest_web.bat scripts/gputest_web.sh scripts/gputest_server.py scripts/gputest_web_headless.py scripts/_suite_tol.bat scripts/_suite_tol.sh
   work  G8 EL
 
 node TESTREC

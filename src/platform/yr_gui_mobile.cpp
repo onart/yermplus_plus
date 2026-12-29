@@ -128,7 +128,7 @@ namespace yr {
 
     static void destroyEGLSurface(){
         if(gui.eglSurface == EGL_NO_SURFACE) return;
-        // 현재 표면이면 먼저 떼어 냅니다. 컨텍스트도 함께 떼지만 살아 있고, 다음 setMainThread 가 다시 붙입니다.
+        // 현재 표면이면 먼저 떼어 냅니다. 컨텍스트도 함께 떼지만 살아 있고, 부르는 쪽이 setMainThread 로 다시 붙입니다.
         if(eglGetCurrentSurface(EGL_DRAW) == gui.eglSurface){
             eglMakeCurrent(gui.eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         }
@@ -492,6 +492,7 @@ namespace yr {
         gui.surfaceLost = true;
 #if defined(YR_USE_GLES3)
         destroyEGLSurface();
+        if(gui.instance) gui.instance->setMainThread();   // 바로 표면 없이 다시 붙임: 화면 노드는 표면이 돌아올 때까지 부르지 않으므로, 두면 그동안의 그래픽스 호출이 모두 헛돎
 #endif
         LOGWITH("surface lost, generation", gui.surfaceGeneration);
     }
