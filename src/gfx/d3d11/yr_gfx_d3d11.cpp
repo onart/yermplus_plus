@@ -6809,18 +6809,18 @@ namespace yr {
         ctx->releaseDevice();
     }
 
-    bool detail::recreateGraphicsDevice() {
-        if(!ctx || ctx->device) return false;
+    detail::DeviceRecreate detail::recreateGraphicsDevice() {
+        if(!ctx || ctx->device) return DeviceRecreate::FAILED;
         if(!ctx->factory->IsCurrent()) {   // 어댑터 구성이 바뀌었으면(드라이버 갱신·장치 빼기) 옛 목록이라 새로
             IDXGIFactory2* fresh{};
-            if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&fresh)))) return false;
+            if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&fresh)))) return DeviceRecreate::FAILED;
             release(ctx->factory);
             ctx->factory = fresh;
         }
         const size_t excluded = ctx->excluded.size();
-        if(createDevice()) return true;
+        if(createDevice()) return DeviceRecreate::DONE;
         ctx->excluded.resize(excluded);   // 지금 못 만든 어댑터도 다음에 다시 해 보게
-        return false;
+        return DeviceRecreate::FAILED;
     }
 
 #ifndef NDEBUG

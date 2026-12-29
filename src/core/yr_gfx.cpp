@@ -263,11 +263,14 @@ namespace yr {
 
         DeviceLostPolicy gLostPolicy = DeviceLostPolicy::NOTIFY;
         TimePoint gRestoredAt{};         // 마지막으로 되살린 때
+        TimePoint gWaitingSince{};       // 디바이스가 준비되기를 기다리기 시작한 때(DeviceRecreate::PENDING). 안 기다리면 0
+        bool gWaitLogged = false;        // 오래 기다린다고 이미 남김
         uint32_t gQuickLosses = 0;       // 되살린 지 얼마 안 되어 다시 잃은 횟수(이어진 것)
         uint32_t gRefills = 0;           // refillLost 가 채운 횟수
         bool gRestoring = false;         // restoreDevice 안(세트는 끝에 한 번에 되살림)
         constexpr uint32_t MAX_QUICK_LOSSES = 3;
         constexpr Duration QUICK_LOSS = Duration::s(10);
+        constexpr Duration SLOW_RESTORE = Duration::s(5);
     }
 
     void Graphics::setDeviceLostPolicy(DeviceLostPolicy policy) {
@@ -286,7 +289,11 @@ namespace yr {
     void detail::clearDeviceLost() noexcept { gDeviceLost.store(false); }
 
     void detail::processDeviceLost() {
-        if(!gDeviceLost.load()) return;
+        if(!gDeviceLost.load()) {
+            if(gWaitingSince != TimePoint{}) restoreDevice();
+            return;
+        }
+        gWaitingSince = TimePoint{};
         reclaimGraphicsDevice();
         gpuCaptureDeviceLost();   // 열린 프레임 캡처를 버림(회수가 병렬 기록을 다 거둔 뒤 — spec-65 FC)
         gDeviceLost.store(false);
@@ -304,12 +311,25 @@ namespace yr {
         restoreDevice();
     }
 
-    bool detail::restoreDevice() {
-        YR_GFX_TICK_ONLY(false);
-        if(gDeviceLost.load() || Graphics::isDeviceReady()) return false;
-        if(!recreateGraphicsDevice()) {
-            LOGERROR("Failed to recreate the graphics device:", backendName());
-            return false;
+    detail::DeviceRecreate detail::restoreDevice() {
+        YR_GFX_TICK_ONLY(DeviceRecreate::FAILED);
+        const bool ready = Graphics::isDeviceReady();
+        const DeviceRecreate made = gDeviceLost.load() || ready ? DeviceRecreate::FAILED : recreateGraphicsDevice();
+        if(made == DeviceRecreate::PENDING) {
+            if(gWaitingSince == TimePoint{}) {
+                gWaitingSince = TimePoint::now();
+                gWaitLogged = false;
+            }
+            else if(!gWaitLogged && TimePoint::now() - gWaitingSince > SLOW_RESTORE) {
+                gWaitLogged = true;
+                LOGWARN("Waiting for the graphics device to come back for more than 5 seconds:", backendName());   // 알리기만 하고 계속 기다림
+            }
+            return made;
+        }
+        gWaitingSince = TimePoint{};
+        if(made == DeviceRecreate::FAILED) {
+            if(!gDeviceLost.load() && !ready) LOGERROR("Failed to recreate the graphics device:", backendName());
+            return made;
         }
         LOGWITH("Graphics device recreated:", backendName());
         gRestoredAt = TimePoint::now();
@@ -319,7 +339,7 @@ namespace yr {
         notifyDeviceRestored();   // 주인이 텍스처·메시를 다시 채움
         gRestoring = false;
         reviveResourceSets();     // 그것을 든 세트
-        return true;
+        return DeviceRecreate::DONE;
     }
 
     bool detail::keepsForRestore() noexcept { return gLostPolicy == DeviceLostPolicy::RECREATE; }

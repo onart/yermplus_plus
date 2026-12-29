@@ -2144,12 +2144,12 @@ namespace yr {
         ctx->destroyDevice();   // 인스턴스와 창 표면은 디바이스에 딸리지 않아 남음
     }
 
-    bool detail::recreateGraphicsDevice() {
-        if(!ctx || ctx->device) return false;
+    detail::DeviceRecreate detail::recreateGraphicsDevice() {
+        if(!ctx || ctx->device) return DeviceRecreate::FAILED;
         const size_t excluded = ctx->excluded.size();
-        if(createDevice()) return true;
+        if(createDevice()) return DeviceRecreate::DONE;
         ctx->excluded.resize(excluded);   // 지금 못 만든 GPU 도 다음에 다시 해 보게
-        return false;
+        return DeviceRecreate::FAILED;
     }
 
 #ifndef NDEBUG

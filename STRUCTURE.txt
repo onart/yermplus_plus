@@ -697,7 +697,7 @@ node DEVICE_LOST
   what  디바이스 잃음(spec-62): 백엔드의 보고 → 다음 tick 에 GPU 자원 회수 → DeviceListener 알림, 되살리기(옛 핸들을 제자리에 — 엔진이 되살리고, 처음 내용이 있던 텍스처·고정 메시·고정 저장 버퍼만 주인이 recreate 로), 정책(DeviceLostPolicy), 낡은 핸들 거르기. vulkan·d3d12·gles3, 나머지 백엔드는 빈 구현
   needs GFX CONTEXT GPU_PROFILE DEVICE_LISTENER
   file  src/gfx/yr_gfx_node_data.h src/gfx/yr_gfx_recipe.h
-  sym   src/core/yr_gfx.h DeviceLostPolicy reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost keepsForRestore isLostObject reviveGraphicsObjects reviveResourceSets moveIntoLost refillLost lostRefillCount
+  sym   src/core/yr_gfx.h DeviceLostPolicy DeviceRecreate reportDeviceLost deviceLostPending clearDeviceLost processDeviceLost restoreDevice logStaleHandle reclaimGraphicsDevice recreateGraphicsDevice simulateDeviceLost keepsForRestore isLostObject reviveGraphicsObjects reviveResourceSets moveIntoLost refillLost lostRefillCount
   sym   src/core/yr_gfx.cpp Graphics::setDeviceLostPolicy detail::*DeviceLost* detail::restoreDevice detail::logStaleHandle detail::keepsForRestore detail::refillLost detail::lostRefillCount Texture::recreate Mesh::recreate StorageBuffer::recreate
   sym   src/gfx/*/yr_gfx_*.cpp detail::*GraphicsDevice detail::simulateDeviceLost detail::isLostObject detail::revive* detail::moveIntoLost
   test  gpu/devicelost gpu/devicerecreate gpu/devicerevive gpu/devicescene

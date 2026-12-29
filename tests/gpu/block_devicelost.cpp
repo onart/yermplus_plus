@@ -167,7 +167,7 @@ namespace yr {
                         expect(screen->surfaceStatus() == SurfaceStatus::DEVICE_LOST, "the screen node reports DEVICE_LOST");
                         expect(g_lostLines.load() == 1, "one log line for the loss");
                         expect(std::strcmp(lostOrder, "abc") == 0, "no second onDeviceLost");
-                        if (!detail::restoreDevice()) { expect(false, "restoreDevice"); step = Step::DONE; return; }
+                        if (detail::restoreDevice() != detail::DeviceRecreate::DONE) { expect(false, "restoreDevice"); step = Step::DONE; return; }
                         expect(std::strcmp(restoredOrder, "abc") == 0, "onDeviceRestored once each, in priority order");
                         expect(Graphics::isDeviceReady(), "isDeviceReady is true after the restore");
                         if (!create(fresh, RED)) { expect(false, "creation on the new device"); step = Step::DONE; return; }

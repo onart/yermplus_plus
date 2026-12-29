@@ -524,16 +524,18 @@ namespace yr {
         }
     }
 
-    bool detail::recreateGraphicsDevice() {
-        if(ctx || !GLPlatform::recreateContext()) return false;
-        return Graphics::init(GraphicsConfig{});   // 새 컨텍스트의 한도·확장부터 다시
+    detail::DeviceRecreate detail::recreateGraphicsDevice() {
+        if(ctx) return DeviceRecreate::FAILED;
+        const DeviceRecreate made = GLPlatform::recreateContext();
+        if(made != DeviceRecreate::DONE) return made;
+        return Graphics::init(GraphicsConfig{}) ? DeviceRecreate::DONE : DeviceRecreate::FAILED;   // 새 컨텍스트의 한도·확장부터 다시
     }
 
 #ifndef NDEBUG
-    // 컨텍스트를 일부러 잃게 하는 호출이 없어 잃은 것으로 보고만 합니다(그 뒤의 길은 같음).
+    // 웹은 진짜로 잃게 하고(보고는 브라우저의 사건이), android 는 그런 호출이 없어 잃은 것으로 보고만 합니다(그 뒤의 길은 같음).
     bool detail::simulateDeviceLost() {
         if(!ctx) return false;
-        reportDeviceLost("simulated", 0);
+        if(!GLPlatform::loseContext()) reportDeviceLost("simulated", 0);
         return true;
     }
 #endif

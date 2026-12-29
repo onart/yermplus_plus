@@ -41,6 +41,9 @@ namespace yr {
     uint32_t gfxValidationErrorCount() noexcept;
 
     namespace detail {
+        /// recreateGraphicsDevice·restoreDevice 의 결과(spec-62). PENDING 은 웹처럼 브라우저가 돌려줄 때까지 기다리는 중(뒤의 tick 에 이어짐).
+        enum class DeviceRecreate : uint8_t { DONE, PENDING, FAILED };
+
         /// YR_GFX_VALIDATION_ERROR 가 부릅니다(gfxValidationErrorCount 를 올림). 어느 스레드에서 불러도 됩니다.
         void countGfxValidationError() noexcept;
         /// 프레임 트리거가 싱크를 다 돈 뒤 부릅니다. 기록했지만 아직 내지 않은 병렬 노드(싱크가 표시하지 못해 조인하지 않은 것 등)를
@@ -68,17 +71,19 @@ namespace yr {
         /// 백엔드가 새 디바이스를 만든 직후에: 옛 디바이스에 대한 보고를 거둡니다(시작 때 GPU 를 바꾸는 길).
         void clearDeviceLost() noexcept;
         /// Context::tick 이 창 사건 뒤, 갱신 앞에 부릅니다. 잃었으면 회수하고 기다리던 읽기를 DEVICE_LOST 로 부른 뒤 onDeviceLost 를 알립니다.
+        /// 되살리기를 기다리는 중이면(PENDING) 이어서 해 봅니다.
         void processDeviceLost();
-        /// 회수한 디바이스를 다시 만들고 onDeviceRestored 를 알립니다(tick 스레드). DeviceLostPolicy::RECREATE 가 씁니다. 디바이스가 있거나 만들지 못하면 false.
-        bool restoreDevice();
+        /// 회수한 디바이스를 다시 만들고 onDeviceRestored 를 알립니다(tick 스레드). DeviceLostPolicy::RECREATE 가 씁니다. 디바이스가 있거나 만들지 못하면
+        /// FAILED. PENDING 이면 processDeviceLost 가 뒤의 tick 에 이어서 끝내고, 그동안 isDeviceReady 는 false 입니다.
+        DeviceRecreate restoreDevice();
         /// 잃은 디바이스의 핸들 o 를 묶거나 그 내용을 고치려 함: 객체마다 한 번만 남깁니다(릴리스에서도). 빈 핸들(nullptr)이면 아무것도 안 함. 어느 스레드에서나.
         void logStaleHandle(const GfxObject* o, const char* kind) noexcept;
 
         // 링크된 백엔드가 정의합니다(아직 다루지 않는 백엔드는 빈 구현).
         /// GPU 자원을 모두 놓습니다: 노드 → 측정 모듈 → 핸들 자원 → 디바이스. 기다리던 읽기는 잃은 것으로 표시합니다.
         void reclaimGraphicsDevice();
-        /// reclaimGraphicsDevice 뒤에 디바이스를 다시 만듭니다.
-        bool recreateGraphicsDevice();
+        /// reclaimGraphicsDevice 뒤에 디바이스를 다시 만듭니다. PENDING 이면 다음 tick 에 다시 부르고, 준비되면 백엔드가 tick 을 깨웁니다.
+        DeviceRecreate recreateGraphicsDevice();
         /// 되살리기에 쓸 재료(셰이더 바이트·파이프라인 옵션·버퍼 내용)를 CPU 에 남겨 둘까. 지금 정책이 RECREATE 면 true(백엔드의 생성 함수가 봄).
         bool keepsForRestore() noexcept;
         /// 잃은 디바이스의 객체인가(빈 핸들은 false). 링크된 백엔드가 정의합니다.
@@ -137,7 +142,7 @@ namespace yr {
     class Graphics {
         friend class Context;
         friend class GfxLowLevel;
-        friend bool detail::recreateGraphicsDevice();   // GLES: init 이 곧 디바이스 만들기
+        friend detail::DeviceRecreate detail::recreateGraphicsDevice();   // GLES: init 이 곧 디바이스 만들기
     public:
         /// CPU 가 GPU 보다 앞서 기록할 수 있는 프레임 수. 슬롯별 자원(펜스, 명령 버퍼 등)이 이만큼 있습니다.
         static constexpr uint32_t FRAMES_IN_FLIGHT = 2;

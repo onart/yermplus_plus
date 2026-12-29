@@ -46,8 +46,13 @@ namespace yr::gles_common {
         static bool readBuffer(GLsizeiptr size, void* out);
         /// GL 함수 주소 얻기(GPU 측정 모듈이 씀 — spec-29 GT ②b). android 는 eglGetProcAddress, 웹은 널(모듈이 정적 연결이라 GL 을 바로 부름).
         static void* procAddress(const char* name);
-        /// 잃은 컨텍스트를 버리고 새로 만들어 이 스레드에 붙입니다(spec-62). 앞 컨텍스트의 GL 이름은 모두 뜻을 잃습니다. 못 하면 false.
-        static bool recreateContext();
+        /// 잃은 컨텍스트를 버리고 새로 만들어 이 스레드에 붙입니다(spec-62). 앞 컨텍스트의 GL 이름은 모두 뜻을 잃습니다. 웹은 브라우저가 되살리므로
+        /// 그때까지 PENDING 이고, 되살려 달라고 하지 않았으면(잃을 때 정책이 NOTIFY) FAILED 입니다.
+        static detail::DeviceRecreate recreateContext();
+#ifndef NDEBUG
+        /// 시험: 컨텍스트를 진짜로 잃게 합니다. 그런 호출이 없으면 false.
+        static bool loseContext();
+#endif
     };
 }
 
