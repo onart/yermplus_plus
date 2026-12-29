@@ -33,9 +33,9 @@ gpu	gradient2d	-	-	1	0	0	-	-	-	도형 셋의 그라디언트 변형(spec-31 OS3a
 gpu	scissor2d	-	1,3	0	0	0	-	-	-	항목별 가위 사각(spec-31 OS3b), 프레임 3 은 카메라 (30, 20)
 gpu	mask2d	-	-	1	0	0	-	-	-	2D 빌트인 일곱의 알파 마스크 변형(spec-31 OS3c) — 블록 자체 검사는 CPU 기준과 2 까지(그라디언트·SDF 덮임)
 gpu	pma2d	-	-	1	0	0	-	-	-	미리 곱한 알파 2D 모드(앱 요청 E43) — 블록 자체 검사는 곱하지 않은 알파 판·CPU 기준과 1 까지(8비트 반올림)
-gpu	effect2d	-	-	1	0	0	-	-	-	이펙트 2D 그리기(spec-68 FX1b): 더하기 정도·미리 곱한 알파·컷·늘이기·정렬·LOCAL 자세·장 부품 Effect2D(코드로 놓은 것과 같음)·다시 읽기·화면 밖 멈춤·신호(FX1c) — 블록 자체 검사는 CPU 기준과 겹마다 1 까지(8비트 반올림)
-gpu	effect2d_surface	-	-	1	0	0	-	-	block=effect2d,env=YR_EFFECT2D_SHOW=surface	이펙트의 흐름 플립북·흐름 지도·녹아 사라짐(spec-68 FX1d): 셰이더 판 다섯을 CPU 로 센 식과 모든 픽셀 비교(4 까지 — 선형 표본 정밀도), 9 분 된 나이의 위상, 내장 잡음의 성질
-gpu	effect2d_afterimage	-	-	1	0	0	-	-	block=effect2d,env=YR_EFFECT2D_SHOW=afterimage	2D 잔상(spec-68 FX1e): 텍스처 둘을 번갈아 찍은 겹친 잔상의 순서·한 색 실루엣을 CPU 기준과 모든 픽셀 비교, SpriteAnimRenderer 에서 찍은 것이 렌더러의 그림과 같은지
+gpu	effect2d	-	-	1	0	0	-	-	android_tol:2,android_allow:4	이펙트 2D 그리기(spec-68 FX1b): 더하기 정도·미리 곱한 알파·컷·늘이기·정렬·LOCAL 자세·장 부품 Effect2D(코드로 놓은 것과 같음)·다시 읽기·화면 밖 멈춤·신호(FX1c) — 블록 자체 검사는 CPU 기준과 겹마다 1 까지(8비트 반올림) — android(S23 Adreno)는 그림 경계·잡음 문턱의 픽셀 1~4 개가 크게 다르고 나머지는 2 이하(기기 vulkan·gles3 는 같음, 블록 자기 검사 통과)라 android_tol:2·android_allow:4(사용자 2026-12-29)
+gpu	effect2d_surface	-	-	1	0	0	-	-	block=effect2d,env=YR_EFFECT2D_SHOW=surface,android_tol:2,android_allow:4	이펙트의 흐름 플립북·흐름 지도·녹아 사라짐(spec-68 FX1d): 셰이더 판 다섯을 CPU 로 센 식과 모든 픽셀 비교(4 까지 — 선형 표본 정밀도), 9 분 된 나이의 위상, 내장 잡음의 성질 — android(S23 Adreno)는 그림 경계·잡음 문턱의 픽셀 1~4 개가 크게 다르고 나머지는 2 이하(기기 vulkan·gles3 는 같음, 블록 자기 검사 통과)라 android_tol:2·android_allow:4(사용자 2026-12-29)
+gpu	effect2d_afterimage	-	-	1	0	0	-	-	block=effect2d,env=YR_EFFECT2D_SHOW=afterimage,android_tol:2,android_allow:4	2D 잔상(spec-68 FX1e): 텍스처 둘을 번갈아 찍은 겹친 잔상의 순서·한 색 실루엣을 CPU 기준과 모든 픽셀 비교, SpriteAnimRenderer 에서 찍은 것이 렌더러의 그림과 같은지 — android(S23 Adreno)는 그림 경계·잡음 문턱의 픽셀 1~4 개가 크게 다르고 나머지는 2 이하(기기 vulkan·gles3 는 같음, 블록 자기 검사 통과)라 android_tol:2·android_allow:4(사용자 2026-12-29)
 gpu	effectperf	-	721	0	0	0	-	-	perf,noref	측정(spec-68 FX1e, Release) — 파티클 1천·1만·5만의 갱신·묶음·기록 CPU ms 는 블록 로그
 gpu	hl_lit	-	-	1	0	0	-	-	-	2D 높이 라이팅 HLa(spec-32): LIT 판 G 버퍼 + Lighting2D(그림자 없음) — 블록 자체 검사는 CPU 기준과 3 까지(GGX·반정밀도)
 gpu	hl_shadow	-	2	1	0	64	-	-	-	2D 높이장 그림자 기준 판(spec-32 HLb) — 블록 자체 검사는 CPU 판과 3 까지·넘는 픽셀 0.5% 까지(표본 경계 뒤집힘), 기준 판이 무거워 프레임 2. allow 64: 기준 판은 표본마다 가림 0/1 이라 백엔드 부동소수로 반그림자 안 외딴 픽셀에서 16 표본 중 하나가 뒤집힘(d3d12 6 픽셀·차 2, 사용자 2026-11-28)

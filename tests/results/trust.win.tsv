@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=fb34131ac61bd8156c6d35479da6a7f2dde4f6ff	commit=f73c4a47508cbf50cb93687005ee70c652d30a5c
-# dirty=0	date=2026-12-29T16:05:54
+# testrec_trust=1	platform=win	tree=cd071aa56b4a6222254101d3a131b0338e494418	commit=f53c526a94e67564c789caaa3546480de9c3cec0
+# dirty=1	date=2026-12-29T16:38:22
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
 gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
@@ -16,9 +16,9 @@ gpu/gradient2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLU
 gpu/scissor2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 48
 gpu/mask2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 48
 gpu/pma2d	stale	-	-	-	-	기록 없음(줄 넣은 커밋 ba09bb19)
-gpu/effect2d	ran	fb34131ac61b	f73c4a47508c	2026-12-29	-	이 트리에서 돎
-gpu/effect2d_surface	ran	fb34131ac61b	f73c4a47508c	2026-12-29	-	이 트리에서 돎
-gpu/effect2d_afterimage	ran	fb34131ac61b	f73c4a47508c	2026-12-29	-	이 트리에서 돎
+gpu/effect2d	ran	cd071aa56b4a	f53c526a94e6+	2026-12-29	-	이 트리에서 돎
+gpu/effect2d_surface	ran	cd071aa56b4a	f53c526a94e6+	2026-12-29	-	이 트리에서 돎
+gpu/effect2d_afterimage	ran	cd071aa56b4a	f53c526a94e6+	2026-12-29	-	이 트리에서 돎
 gpu/effectperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/hl_lit	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 48
 gpu/hl_shadow	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
@@ -239,7 +239,7 @@ tool/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 AMBIENT_OCCLUSI
 tool/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 79
 tool/export	stale	146b6cc9d2fe	74496c33c3f4	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 63
 tool/dynamic	excluded	89fb77ce379f	e4654f6b63bc	2026-12-25	-	기본 제외(manual)
-tool/app_repo	ran	fb34131ac61b	f73c4a47508c	2026-12-29	-	이 트리에서 돎
+tool/app_repo	trusted	fb34131ac61b	f73c4a47508c	2026-12-29	-	닿는 노드 안 바뀜
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
