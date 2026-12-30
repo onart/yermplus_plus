@@ -57,6 +57,14 @@ yr_glob_headers(_font_headers font)
 yr_read_sources(_ui_sources ui)
 yr_glob_headers(_ui_headers ui)
 
+# 목소리 합성(spec-67 VW, YERM_VOICE). 외부 라이브러리도 셰이더도 없습니다.
+set(_voice_sources "")
+set(_voice_headers "")
+if(YERM_VOICE)
+    yr_read_sources(_voice_sources voice)
+    yr_glob_headers(_voice_headers voice)
+endif()
+
 # Physical Visuals(spec-33) — 헤어.
 yr_read_sources(_physvis_sources physvis)
 yr_glob_headers(_physvis_headers physvis)
@@ -93,7 +101,8 @@ endif()
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
     ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
     ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers} ${_script_sources} ${_script_headers}
-    ${_physics_sources} ${_physics_headers} ${_effect_sources} ${_effect_headers} ${_physvis_sources} ${_physvis_headers})
+    ${_physics_sources} ${_physics_headers} ${_effect_sources} ${_effect_headers} ${_physvis_sources} ${_physvis_headers}
+    ${_voice_sources} ${_voice_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -135,7 +144,7 @@ else()
 endif()
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D·YR_EFFECT)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D·YR_EFFECT·YR_VOICE)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
 # 오디오(spec-61 Z, YERM_AUDIO)의 miniaudio. 부르는 엔진 코드는 core/yr_app.cpp.
 if(YERM_AUDIO)
@@ -183,6 +192,10 @@ endif()
 # 이펙트(spec-68 FX, YERM_EFFECT).
 if(YERM_EFFECT)
     target_compile_definitions(yr_common INTERFACE YR_EFFECT)
+endif()
+# 목소리 합성(spec-67 VW, YERM_VOICE).
+if(YERM_VOICE)
+    target_compile_definitions(yr_common INTERFACE YR_VOICE)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})

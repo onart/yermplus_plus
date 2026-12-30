@@ -751,6 +751,20 @@ node CAMERA_RIG2D
   test  gpu/camera2d unit/camera2d
   work  OS
 
+node PHONEME
+  what  한국어 음소 표(spec-67 VW1): 열거형 Phoneme·음소 하나의 기록 PhonemeNote·IPA 부분집합 읽기 parseIpa·음소마다의 소리 자료(빌드 옵션 YERM_VOICE)
+  needs CONTAINERS
+  file  src/voice/yr_phoneme.h src/voice/yr_phoneme.cpp
+  test  # 없음(빈틈)
+  work  VW
+
+node SPEECH_SYNTH
+  what  목소리 합성기(spec-67 VW1, 포먼트 규칙): SpeechSynth — 음소 열 + 목소리 설정 VocalProfile → 모노 f32 PCM, 오디오 모듈과 무관(빌드 옵션 YERM_VOICE)
+  needs PHONEME RANDOM CONTAINERS
+  file  src/voice/yr_speech_synth.h src/voice/yr_speech_synth.cpp
+  test  # 없음(빈틈)
+  work  VW
+
 node EFFECT
   what  이펙트 본체(spec-68 FX1a, 그래픽스 없음): 정의 Effect·빌더 EffectBuilder(이미터·값·곡선 표·모듈 목록)·재생기 EffectPlayer(뿌리기·모듈·도형 부딪힘, 파티클 열, 신호, 띠의 거리·칼날 열)
   needs MATH RANDOM TIMELINE LOG CONTAINERS   # TIMELINE: EffectPlayer::follow
@@ -1484,6 +1498,13 @@ node VECTRACE
   file  tools/yr_vectrace/**
   test  unit/vectrace
   work  VT
+
+node VOICESAMPLE
+  what  목소리 견본 도구(yr_voicesample, spec-67 VW1): 견본 문장이나 IPA 파일 → WAV, 비용 재기. WAV 쓰기와 임시 억양 규칙은 여기에만
+  needs PHONEME SPEECH_SYNTH RANDOM CONTAINERS LOG PUBLISHED
+  file  tools/yr_voicesample/**
+  test  # 없음(손 청취)
+  work  VW
 
 node VECTRACE_APP
   what  벡터 트레이스 손 앱(spec-43 VT2 — samples/vectrace: 열기·미리보기(다각형 채움)·매끄러움·세부 값·SVG/PNG 저장, android 도)
