@@ -86,7 +86,7 @@ option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(
 #   모듈    아래 옵션 이름에서 YERM_ 을 뺀 것. 예: -DYERM_MODULES="MIN2D;AUDIO;PHYSICS2D"
 # 툴 내보내기는 project.yrproject 의 "export".modules 를 이리로 넘깁니다(이름 표는 tool/ouroboros/yr_tool_project.h 의 MODULES 와 같게).
 set(YERM_MODULES "" CACHE STRING "켤 모듈 목록(MIN2D·BASE3D·ALL·모듈 이름). 비우면 모듈 옵션마다 정합니다.")
-set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED SCRIPT_RUNTIME EFFECT VOICE)
+set(YR_MODULES GLTF_IMPORT PHYSICS2D PHYSICS3D TEXTURE_TRANSCODE AUDIO LIGHT2D LIGHT3D_ADVANCED SCRIPT_RUNTIME EFFECT VOICE HAIR)
 if(YERM_MODULES)
     string(REPLACE "," ";" _modules "${YERM_MODULES}")
     # 캐시가 아니라 보통 변수로 켜고 끔(option() 이 그대로 둠 — CMP0077). 목록을 비우면 옵션 값으로 돌아갑니다.
@@ -142,6 +142,9 @@ option(YERM_EFFECT "이펙트 모듈(src/effect)을 짓습니다." ON)
 # 목소리 합성 모듈(spec-67 VW, src/voice): 음소 열 → PCM. 오디오 모듈과 무관합니다(YERM_AUDIO 를 꺼도 됨). OFF 면 짓지도 링크하지도 않습니다.
 # 끈 판에서 SpeechSynth·parseIpa 를 부르는 코드는 링크되지 않습니다(나눠 쓰려면 코드 정의 YR_VOICE).
 option(YERM_VOICE "목소리 합성 모듈(src/voice)을 짓습니다." ON)
+# 헤어 모듈(spec-33 PV, src/physvis): 머리 모양 기르기·시뮬·그리기, 그 셰이더. OFF 면 짓지도 링크하지도 않습니다.
+# 끈 판에서 HairGroom·HairBatch 등을 부르는 코드는 링크되지 않고(나눠 쓰려면 코드 정의 YR_HAIR), 머리 스타일 애셋(.yrhair)은 이유 NOT_BUILT 로 거절합니다.
+option(YERM_HAIR "헤어 모듈(src/physvis)을 짓습니다." ON)
 set(_modules "")
 foreach(m ${YR_MODULES})
     if(YERM_${m})

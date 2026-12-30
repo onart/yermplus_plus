@@ -1,5 +1,21 @@
-// 머리 스타일 애셋(yr_hair_style_asset.h, spec-33 H3g).
+// 머리 스타일 애셋(yr_hair_style_asset.h, spec-33 H3g). YERM_HAIR 를 꺼도 이 파일은 짓습니다(거절만 함).
 #include "yr_hair_style_asset.h"
+
+#if !defined(YR_HAIR)
+
+namespace yr {
+    HairStyleAsset::Result HairStyleAsset::parse(const char*, size_t, HairStyleAsset* out, uint32_t* line) {
+        *out = HairStyleAsset();
+        if (line) { *line = 0; }
+        return Result::NOT_BUILT;
+    }
+
+    String HairStyleAsset::write() const { return String(); }
+    bool HairStyleAsset::build() { return false; }
+}
+
+#else
+
 #include "../core/yr_json.h"
 
 #include <cmath>
@@ -375,3 +391,5 @@ namespace yr {
         return groom.grow(grow) && (groom.planted ? groom.plant(scatter.seed) : groom.scatter(scatter));
     }
 }
+
+#endif // YR_HAIR

@@ -89,7 +89,7 @@ namespace yr::tool {
         String exportModules;
         /// 최상위 CMakeLists.txt 의 YERM_MODULES 가 받는 이름(프리셋 셋 + 모듈). 모듈을 더하면 함께 고칩니다.
         static constexpr const char* MODULES[13] = { "MIN2D", "BASE3D", "ALL", "GLTF_IMPORT", "PHYSICS2D", "PHYSICS3D", "TEXTURE_TRANSCODE", "AUDIO", "LIGHT2D",
-                                                      "LIGHT3D_ADVANCED", "SCRIPT_RUNTIME", "EFFECT", "VOICE" };
+                                                      "LIGHT3D_ADVANCED", "SCRIPT_RUNTIME", "EFFECT", "VOICE", "HAIR" };
 
         /// 스크립트 부품 하나의 갱신 성질("parts" 의 한 줄). 기본값은 C++ registerPart 의 기본값과 같습니다.
         struct PartMeta {

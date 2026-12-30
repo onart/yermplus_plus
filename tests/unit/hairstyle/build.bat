@@ -27,6 +27,10 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_hair_style.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_hair_style.cpp" "%ROOT%\src\physvis\yr_hair_style_asset.cpp" "%ROOT%\src\physvis\yr_hair_groom.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\math\yr_random.cpp" || exit /b 1
-"%OUT%\test_hair_style.exe"
+"%CC%" %FLAGS% /DYR_HAIR /Fe:"%OUT%\test_hair_style.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_hair_style.cpp" "%ROOT%\src\physvis\yr_hair_style_asset.cpp" "%ROOT%\src\physvis\yr_hair_groom.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" "%ROOT%\src\math\yr_random.cpp" || exit /b 1
+"%OUT%\test_hair_style.exe" || exit /b 1
+rem The same file without YR_HAIR (module option off): the asset is refused with NOT_BUILT.
+if not exist "%OUT%\off\" mkdir "%OUT%\off"
+"%CC%" %FLAGS% /Fe:"%OUT%\test_hair_style_off.exe" /Fo:"%OUT%\off\\" /Fd:"%OUT%\off\\" "%~dp0test_hair_style.cpp" "%ROOT%\src\physvis\yr_hair_style_asset.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_published.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" || exit /b 1
+"%OUT%\test_hair_style_off.exe"
 exit /b %ERRORLEVEL%

@@ -27,6 +27,7 @@
 //          HairView v = asset->view;  v.eye = ...;  v.hairColor = 머리마다 다른 색;  batch.show(head, v);
 //
 // 스레드: 로더가 기르기까지 작업 스레드에서 끝냅니다(가닥 수천이면 수십 ms). 다 만든 뒤에는 읽기만.
+// 빌드 옵션 YERM_HAIR 를 끄면 이 파일만 남아 모든 머리 스타일을 NOT_BUILT 로 거절합니다(write 는 빈 글, build 는 false).
 // 실패의 세부 값: 낮은 8 비트가 Result, 그 위가 JSON 문법 오류의 줄(1 부터, 그 밖은 0).
 
 #include "../core/yr_array.h"
@@ -53,6 +54,8 @@ namespace yr {
             BAD_VALUE,
             /// 값은 맞지만 머리가 길러지지 않음(두피가 너무 좁음 등, 로더 decode).
             GROOM,
+            /// 헤어를 뺀 빌드(YERM_HAIR).
+            NOT_BUILT,
         };
 
         /// JSON 을 읽습니다(기르지는 않음 — build). 실패하면 out 을 기본값으로 두고, line 이 있으면 JSON 문법 오류의 줄을 넣습니다(그 밖은 0).

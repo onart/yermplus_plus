@@ -55,7 +55,7 @@
 //
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
 // 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
-// tick 스레드 전용.
+// tick 스레드 전용. 빌드 옵션 YERM_HAIR(코드 정의 YR_HAIR, 기본 ON)를 끄면 없습니다.
 
 #include "../core/yr_array.h"
 #include "../core/yr_gfx_pass.h"

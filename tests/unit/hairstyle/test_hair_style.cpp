@@ -1,6 +1,7 @@
 // 머리 스타일 애셋(spec-33 H3g, src/physvis/yr_hair_style_asset.cpp) 단위 시험. GPU·팩 없음.
 // 본 것: 모든 칸을 바꾼 값의 쓰기 → 읽기 → 쓰기가 같은 글, 읽은 값으로 기른 머리가 바이트까지 같음, 빈 객체 = 기본값, 짧은 글이 안 되는 float,
-// 다발 하나의 길이(그 다발만), 거절(각 Result·JSON 줄, 실패하면 기본값), 로더 decode(기르기까지, 세부 값).
+// 다발 하나의 길이(그 다발만), 거절(각 Result·JSON 줄, 실패하면 기본값), 로더 decode(기르기까지, 세부 값),
+// 뺀 빌드의 NOT_BUILT(YR_HAIR 없이 지은 판).
 #include "../../../src/physvis/yr_hair_style_asset.h"
 
 #include <cmath>
@@ -20,6 +21,24 @@ using Result = HairStyleAsset::Result;
 static Result parse(const char* text, HairStyleAsset* out, uint32_t* line = nullptr) {
     return HairStyleAsset::parse(text, std::strlen(text), out, line);
 }
+
+#if !defined(YR_HAIR)
+
+int main() {
+    HairStyleAsset a;
+    uint32_t line = 9;
+    CHECK(parse("{}", &a, &line) == Result::NOT_BUILT && line == 0);
+    CHECK(!a.build() && a.write().empty());
+    Array<uint8_t> bytes;
+    bytes.pushBack('{');
+    bytes.pushBack('}');
+    uint32_t detail = 0;
+    CHECK(!AssetLoader<HairStyleAsset>::decode(std::move(bytes), &a, &detail) && detail == uint32_t(Result::NOT_BUILT));
+    if (failures == 0) { std::printf("hairstyle (not built): all passed\n"); }
+    return failures == 0 ? 0 : 1;
+}
+
+#else
 
 /// 모든 칸이 기본값과 다름. 1/3 꼴은 아홉 자리가 있어야 되돌아오는 값.
 static HairStyleAsset changed() {
@@ -307,3 +326,5 @@ int main() {
     if (failures == 0) { std::printf("hairstyle: all passed\n"); }
     return failures == 0 ? 0 : 1;
 }
+
+#endif // YR_HAIR

@@ -65,9 +65,21 @@ if(YERM_VOICE)
     yr_glob_headers(_voice_headers voice)
 endif()
 
-# Physical Visuals(spec-33) — 헤어.
+# Physical Visuals(spec-33) — 헤어(YERM_HAIR). 셰이더는 아래 yr_scene_shaders 에 같이 넣습니다.
+# 끈 판에서 무엇이 남는지는 physvis/sources.cmake 가 정합니다.
 yr_read_sources(_physvis_sources physvis)
 yr_glob_headers(_physvis_headers physvis)
+set(_hair_shaders "")
+if(YERM_HAIR)
+    set(_hair_shaders physvis/hair_sim.comp physvis/hair_band.vert physvis/hair_band.frag physvis/hair_center.comp physvis/hair_strand.comp
+        physvis/hair_clump.comp physvis/hair_strand.vert physvis/hair_strand.frag physvis/hair_head.vert physvis/hair_head.frag
+        physvis/hair_scalp.frag physvis/hair_sim_hat.comp physvis/hair_sim_limit.comp physvis/hair_strand_limit.comp
+        physvis/hair_strand_cover.comp physvis/hair_strand_side.frag physvis/hair_strand_toon.frag physvis/hair_strand_toon_side.frag
+        physvis/hair_strand_debug.frag physvis/hair_strand_debug_side.frag physvis/hair_head_toon.frag physvis/hair_scalp_toon.frag
+        physvis/hair_band_toon.frag physvis/hair_strand_shell.vert physvis/hair_strand_id.vert physvis/hair_band_shell.vert
+        physvis/hair_band_id.vert physvis/hair_shell.frag physvis/hair_shell_side.frag physvis/hair_id.frag physvis/hair_lines.vert
+        physvis/hair_lines.frag physvis/hair_limit.vert physvis/hair_limit.frag)
+endif()
 
 # 스크립트 해석 실행(spec-51). Yrs 프런트엔드(굽기 도구 tools/yr_scripting 와 같은 코드)·바이트코드 컴파일러·VM.
 # YERM_SCRIPT_RUNTIME(spec-61 Z)이 꺼지면 짓지 않습니다. 굽는 스크립트의 런타임 도움(core/yr_scripting.h)은 core 라 남습니다.
@@ -144,7 +156,7 @@ else()
 endif()
 # 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
-# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D·YR_EFFECT·YR_VOICE)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
+# 아래 모듈이 켜졌는지 알리는 정의(YR_AUDIO·YR_TEXTURE_TRANSCODE·YR_LIGHT2D·YR_LIGHT3D_ADVANCED·YR_SCRIPT_RUNTIME·YR_GLTF_IMPORT·YR_PHYSICS2D·YR_PHYSICS3D·YR_EFFECT·YR_VOICE·YR_HAIR)는 yr_common 에 답니다. 디렉터리 범위(add_compile_definitions)로
 # 달면 엔진 소스를 자기 디렉터리에서 짓는 앱 리포의 앱(yr_add_app)에 닿지 않아 꺼진 모듈의 빈 표와 생성 표가 겹칩니다(앱 요청 E27).
 # 오디오(spec-61 Z, YERM_AUDIO)의 miniaudio. 부르는 엔진 코드는 core/yr_app.cpp.
 if(YERM_AUDIO)
@@ -196,6 +208,10 @@ endif()
 # 목소리 합성(spec-67 VW, YERM_VOICE).
 if(YERM_VOICE)
     target_compile_definitions(yr_common INTERFACE YR_VOICE)
+endif()
+# 헤어(spec-33 PV, YERM_HAIR).
+if(YERM_HAIR)
+    target_compile_definitions(yr_common INTERFACE YR_HAIR)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
@@ -305,7 +321,7 @@ yr_add_shaders(yr_scene_shaders
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/tonemap_input_ms.frag scene/tonemap_input_srgb_ms.frag scene/taa.frag
             scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
             scene/skin.comp
-            physvis/hair_sim.comp physvis/hair_band.vert physvis/hair_band.frag physvis/hair_center.comp physvis/hair_strand.comp physvis/hair_clump.comp physvis/hair_strand.vert physvis/hair_strand.frag physvis/hair_head.vert physvis/hair_head.frag physvis/hair_scalp.frag physvis/hair_sim_hat.comp physvis/hair_sim_limit.comp physvis/hair_strand_limit.comp physvis/hair_strand_cover.comp physvis/hair_strand_side.frag physvis/hair_strand_toon.frag physvis/hair_strand_toon_side.frag physvis/hair_strand_debug.frag physvis/hair_strand_debug_side.frag physvis/hair_head_toon.frag physvis/hair_scalp_toon.frag physvis/hair_band_toon.frag physvis/hair_strand_shell.vert physvis/hair_strand_id.vert physvis/hair_band_shell.vert physvis/hair_band_id.vert physvis/hair_shell.frag physvis/hair_shell_side.frag physvis/hair_id.frag physvis/hair_lines.vert physvis/hair_lines.frag physvis/hair_limit.vert physvis/hair_limit.frag
+            ${_hair_shaders}
             scene/seed_fill_init.comp scene/seed_fill_init_mask.comp scene/seed_fill_jfa.comp scene/seed_fill_gather.comp scene/seed_fill_resolve.comp
             scene/seed_fill_conv_init.comp scene/seed_fill_conv_init_mask.comp scene/seed_fill_conv_values.comp scene/seed_fill_pull.comp scene/seed_fill_push.comp scene/seed_fill_gauss_h.comp scene/seed_fill_gauss_v.comp scene/seed_fill_conv_out.comp
             scene/line_fill_clear.comp scene/line_fill_cut.comp scene/line_fill_assemble.comp scene/line_fill_smooth.comp scene/line_fill_restrict.comp scene/line_fill_prolong.comp scene/line_fill_coarse.comp scene/line_fill_copy.comp scene/line_fill_weights.comp scene/line_fill_galerkin.comp scene/line_fill_small.comp scene/line_warp_blend.vert scene/line_warp_blend.frag scene/line_warp_cover_clear.comp scene/line_warp_cover_cross.comp scene/line_warp_cover_scan.comp scene/line_warp_cover_jacobian.comp scene/line_warp_cover_blur.comp
