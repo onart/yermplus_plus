@@ -230,6 +230,7 @@ namespace yr {
         /// 실패하면 아무것도 남기지 않고 false.
         static bool init(const AudioConfig& config);
         /// 끝난 음성을 그래프에서 떼고 음원을 놓은 뒤, 스트리밍 음성의 링 버퍼를 채웁니다. Context 가 프레임마다 부릅니다.
+        /// 기본 출력 장치가 바뀌었으면 새 장치로 다시 엽니다(소리는 끊긴 자리에서 이어짐).
         /// android 는 앱이 사라지고 다시 보이는 데 맞춰 장치도 멈추고 돌립니다(setBackgroundPlayback).
         static void collect();
         /// 장치를 멈추고 전부 해제합니다. 두 번 불러도 됩니다.
@@ -241,6 +242,9 @@ namespace yr {
         bool audioDeviceRunning();
         /// 장치를 멈춰 두거나 풉니다. 풀 때는 소리를 낸 적이 있어야 다시 돕니다. android 는 Audio::collect 가 정하고, 그 밖에는 시험만 씁니다.
         void suspendAudioDevice(bool suspend);
+        /// 기본 출력 장치가 바뀌었다고 표시하고 tick 을 깨웁니다(아무 스레드). 다음 Audio::collect 가 장치를 다시 엽니다. windows 는 엔진이
+        /// 듣고 부르고, 그 밖에는 miniaudio·플랫폼이 스스로 따라가 시험만 부릅니다.
+        void audioDeviceChanged();
     }
 }
 

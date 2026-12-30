@@ -10,6 +10,8 @@
 //   ⓪ 소리를 내기 전에는 장치가 돌지 않고(웹은 돎), ①의 실패도 돌리지 않음. ②에서 열면 돎(앱 요청 E32).
 //   ④-2 장치를 멈춰 두면(android 의 안 보이는 동안과 같은 길) 위치가 멈추고 링이 차면 쓰기가 0, 풀면 이어서 늚.
 //   ⑦ 재생 중에 핸들을 놓아도 됨(빈 핸들이 되고 이후 부름은 아무것도 안 함).
+//   ⑧ 기본 출력 장치가 바뀌었다고 알리면(windows 의 알림과 같은 길) 다음 tick 에 장치를 다시 열고, 위치가 이어서 늘고, 전체 음량이 남음.
+//      장치를 정말 바꾸는 것은 사람 손으로만 봄. 웹은 뺌(다시 연 장치는 손짓이 있어야 소리가 남).
 // 소리는 440Hz 사인(작게)이라 들으면 삐 소리가 납니다. 귀로 듣는 확인은 이 블록 밖입니다.
 #if defined(YR_AUDIO)   // YERM_AUDIO 를 끄면 블록이 없음
 #include "yr_gputest.h"
@@ -58,7 +60,10 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 (void)frame;
-                if (ran) { return; }
+                if (ran) {
+                    if (reopening) { checkReopen(); }
+                    return;
+                }
                 ran = true;
                 const uint32_t graphRate = Audio::sampleRate();
                 if (graphRate == 0) {
@@ -198,8 +203,24 @@ namespace yr {
                 if (s) { fail("handle not empty after release"); }
                 s.pause();
                 if (s.write(tone.data(), 100, 0) != 0 || s.position() != 0) { fail("empty handle did something"); }
+#if defined(YR_PLATFORM_WEB)
                 checked = true;
+#else
+                // ⑧ 장치 다시 열기 — 확인은 다음 tick
+                PcmStreamOptions ro(0, RATE, 1, PcmFormat::S16);
+                ro.bufferSeconds = 1.0f;
+                reopening = Audio::openPcmStream(ro);
+                if (!reopening) {
+                    fail("open for the reopen check");
+                    return;
+                }
+                reopening.write(tone.data(), RATE, 0);
+                Audio::setMasterVolume(0.5f);
+                detail::audioDeviceChanged();
+#endif
             }
+
+            bool busy() const override { return static_cast<bool>(reopening); }
 
             bool passed() const override {
                 if (skippedAudio) { return true; }
@@ -208,12 +229,26 @@ namespace yr {
             }
 
         private:
+            void checkReopen() {
+                if (!detail::audioDeviceRunning()) { fail("device did not reopen"); }
+                const uint64_t r0 = reopening.position();
+                sleepFor(Duration::ms(100));
+                const uint64_t r1 = reopening.position();
+                YR_LOG("[pcmstream] after the reopen %llu -> %llu, master %.2f\n", (unsigned long long)r0, (unsigned long long)r1, double(Audio::masterVolume()));
+                if (r1 <= r0) { fail("position did not continue after the reopen"); }
+                if (Audio::masterVolume() != 0.5f) { fail("master volume lost by the reopen"); }
+                Audio::setMasterVolume(1.0f);
+                reopening = PcmStream();
+                checked = true;
+            }
+
             void fail(const char* what) {
                 YR_LOG("[pcmstream] FAIL: %s\n", what);
                 ok = false;
             }
 
             PassGraph* node = nullptr;
+            PcmStream reopening;   // ⑧ 을 기다리는 동안
             bool ran = false;
             bool checked = false;
             bool skippedAudio = false;

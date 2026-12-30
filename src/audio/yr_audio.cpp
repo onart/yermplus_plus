@@ -1,13 +1,24 @@
 #include "yr_audio.h"
 #include "yr_adpcm.h"
 #include "yr_ogg_stream.h"
+#include "../core/yr_app.h"
 #include "../core/yr_log.h"
 #include "../core/yr_mutex.h"
 #include "../core/yr_system.h"
 #include "../core/yr_time.h"
 #include "../platform/yr_file.h"
-#if defined(YR_PLATFORM_ANDROID)
-#include "../platform/yr_gui_internal.h"   // androidStopped
+#include "../platform/yr_gui_internal.h"   // signalWindowEvents, androidStopped
+
+#if defined(YR_PLATFORM_WINDOWS)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <mmdeviceapi.h>
 #endif
 
 #include <miniaudio/miniaudio.h>
@@ -470,6 +481,55 @@ namespace yr {
         }
 
         // ---------------------------------------------------------------- 상태
+#if defined(YR_PLATFORM_WINDOWS)
+        /// 기본 출력 장치가 바뀐 것을 듣습니다(tick 스레드에서 열고 닫음). miniaudio 의 자동 따라가기는 쓰지 않습니다: 알림 콜백 안에서 장치를
+        /// 다시 여는데, 그사이 앱이 닫혀 알림을 해지하면 둘이 서로를 끝없이 기다립니다(장치가 바뀌는 순간 닫으면 멈췄음). 여기서는 표시만 하고(detail::audioDeviceChanged)
+        /// 여는 것은 Audio::collect 가 합니다.
+        class DefaultDeviceListener final : public IMMNotificationClient {
+        public:
+            void open() {
+                comReady = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));   // 이미 다른 꼴로 열렸으면 그대로 씀
+                if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) { enumerator = nullptr; }
+                if (enumerator && SUCCEEDED(enumerator->RegisterEndpointNotificationCallback(this))) { return; }
+                LOGWITH("Failed to listen for audio device changes");
+                if (enumerator) { enumerator->Release(); }
+                enumerator = nullptr;
+            }
+            void close() {
+                if (enumerator) {
+                    enumerator->UnregisterEndpointNotificationCallback(this);   // 부르는 중인 콜백이 끝나기를 기다림
+                    enumerator->Release();
+                    enumerator = nullptr;
+                }
+                if (comReady) { CoUninitialize(); }
+                comReady = false;
+            }
+
+            HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
+                if (flow == eRender && role == eConsole) { detail::audioDeviceChanged(); }   // miniaudio 가 여는 것과 같은 역할
+                return S_OK;
+            }
+            HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+            HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+            HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+            HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+            // AudioState 의 멤버라 참조 수로 지우지 않음
+            ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+            ULONG STDMETHODCALLTYPE Release() override { return 1; }
+            HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+                *out = iid == __uuidof(IUnknown) || iid == __uuidof(IMMNotificationClient) ? this : nullptr;
+                return *out ? S_OK : E_NOINTERFACE;
+            }
+
+        private:
+            IMMDeviceEnumerator* enumerator = nullptr;
+            bool comReady = false;
+        };
+#endif
+
+        /// 기본 출력 장치가 바뀌었음 — 다음 Audio::collect 가 다시 엶. 알림 스레드가 세우므로 AudioState 밖에 둠.
+        std::atomic<bool> deviceChanged{ false };
+
         struct AudioState {
             ma_node_graph graph{};
             ma_device device{};
@@ -481,6 +541,11 @@ namespace yr {
             bool deviceWanted = false;      // 소리를 낸 적 있음(한 번 서면 그대로)
             bool deviceSuspended = false;   // 앱이 안 보임
             bool deviceRunning = false;
+            float masterVolume = 1.0f;      // 장치를 다시 열 때 되돌림
+#if defined(YR_PLATFORM_WINDOWS)
+            TimePoint stoppedReopenAt{};    // 알림 없이 멈춘 장치를 마지막으로 다시 연 때(tick 스레드 전용)
+            DefaultDeviceListener listener;
+#endif
             bool backgroundPlayback = false;   // tick 스레드 전용
             uint32_t sampleRate = 0;
             uint64_t streamFrames = 0;                        // 스트리밍 링 버퍼 프레임 수
@@ -493,6 +558,9 @@ namespace yr {
             Array<UniquePtr<PcmNode>> pcmStreams;
 
             ~AudioState() {
+#if defined(YR_PLATFORM_WINDOWS)
+                listener.close();
+#endif
                 // 장치부터 멈춰 오디오 스레드가 그래프를 더 읽지 않게 한 뒤 노드를 내립니다.
                 if (deviceInitialized) { ma_device_uninit(&device); }
                 for (auto& p : pcmStreams) { destroyPcmNode(p.get()); }   // 놓지 않은 핸들: 이후 그 핸들은 아무것도 하지 않음
@@ -523,7 +591,9 @@ namespace yr {
             cfg.sampleRate = s->sampleRate;
             cfg.dataCallback = dataCallback;
             cfg.pUserData = s;
+            cfg.wasapi.noAutoStreamRouting = MA_TRUE;   // 장치가 바뀌면 reopenDevice(DefaultDeviceListener 머리말)
             s->deviceInitialized = ma_device_init(nullptr, &cfg, &s->device) == MA_SUCCESS;
+            if (s->deviceInitialized) { ma_device_set_master_volume(&s->device, s->masterVolume); }
             return s->deviceInitialized;
         }
 
@@ -550,6 +620,19 @@ namespace yr {
                 return;
             }
             LOGWITH("Failed to start audio device");   // 다음 play·openPcmStream 이 다시 시도
+        }
+
+        /// 열린 장치를 버리고 지금 기본 장치로 다시 엽니다. 그래프는 그대로라 소리가 이어집니다. 돌던 것이 아니면 다음에 돌릴 때 엽니다.
+        /// 새 장치를 못 열면(출력 장치가 하나도 없음) 다음 알림이나 다음 play·openPcmStream 이 다시 시도합니다. deviceLock 을 쥐고 부릅니다.
+        void reopenDevice(AudioState* s) {
+            const TimePoint begin = TimePoint::now();
+            if (s->deviceInitialized) {
+                ma_device_uninit(&s->device);
+                s->deviceInitialized = false;
+            }
+            s->deviceRunning = false;
+            syncDevice(s);
+            if (s->deviceRunning) { LOGWITH("Audio device reopened in", (TimePoint::now() - begin).milliseconds(), "ms"); }
         }
 
         /// 소리를 붙인 뒤 부릅니다(붙인 것의 첫 프레임부터 나게). 아무 스레드에서나.
@@ -935,6 +1018,10 @@ namespace yr {
         s->deviceRunning = true;
 #endif
 
+        deviceChanged.store(false, std::memory_order_relaxed);
+#if defined(YR_PLATFORM_WINDOWS)
+        s->listener.open();
+#endif
         state = owner.release();
         return true;
     }
@@ -957,8 +1044,30 @@ namespace yr {
         syncDevice(state);
     }
 
+    void detail::audioDeviceChanged() {
+        deviceChanged.store(true, std::memory_order_release);
+        wakeNextTick(WakeReason::ENGINE);
+        signalWindowEvents();
+    }
+
     void Audio::collect() {
         if (!state) { return; }
+        if (deviceChanged.load(std::memory_order_acquire)) {
+            LockGuard<Mutex> lock(state->deviceLock);
+            deviceChanged.store(false, std::memory_order_relaxed);   // 여는 동안 또 바뀌면 다음 tick 에 한 번 더
+            reopenDevice(state);
+        }
+#if defined(YR_PLATFORM_WINDOWS)
+        else {
+            // 기본 장치는 그대로인데 스트림이 못 쓰게 됨(출력 형식을 바꾸는 등): 장치 스레드가 스스로 멈춤. 곧바로 또 멈추는 장치에 매 tick 매달리지 않게 1초에 한 번.
+            LockGuard<Mutex> lock(state->deviceLock);
+            if (state->deviceRunning && ma_device_get_state(&state->device) == ma_device_state_stopped
+                && TimePoint::now() - state->stoppedReopenAt > Duration::s(1)) {
+                state->stoppedReopenAt = TimePoint::now();
+                reopenDevice(state);
+            }
+        }
+#endif
 #if defined(YR_PLATFORM_ANDROID)
         detail::suspendAudioDevice(detail::androidStopped() && !state->backgroundPlayback);
 #endif
@@ -1096,13 +1205,16 @@ namespace yr {
     }
 
     void Audio::setMasterVolume(float volume) {
-        if (state) { ma_device_set_master_volume(&state->device, volume); }
+        if (!state) { return; }
+        LockGuard<Mutex> lock(state->deviceLock);
+        state->masterVolume = volume;
+        if (state->deviceInitialized) { ma_device_set_master_volume(&state->device, volume); }
     }
 
     float Audio::masterVolume() {
-        float v = 0.0f;
-        if (state) { ma_device_get_master_volume(&state->device, &v); }
-        return v;
+        if (!state) { return 0.0f; }
+        LockGuard<Mutex> lock(state->deviceLock);
+        return state->masterVolume;
     }
 
     uint32_t Audio::sampleRate() {
