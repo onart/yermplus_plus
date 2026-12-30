@@ -34,6 +34,12 @@ shared int tieSum[MAX_TIES * 4u];
 shared vec4 limits[MAX_LIMITS * 4u];   // 이 단계의 제한(되풀이 안에서 버퍼를 읽고 섞지 않게)
 #endif
 #include "hair_sim_node.glsl"
+#if HAIR_LIMITS == 2
+vec3 pushAll(vec3 p) {
+    for (uint i = 1u; i < (limitBits & LIMIT_COUNT); ++i) { p = pushOut(HairLimit(limits[i * 4u], limits[i * 4u + 1u], limits[i * 4u + 2u], limits[i * 4u + 3u]), p); }
+    return p;
+}
+#endif
 
 uvec4 sourceAt(uint cell) { return source[cell]; }
 

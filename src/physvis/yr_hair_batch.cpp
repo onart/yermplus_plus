@@ -71,9 +71,10 @@ namespace yr {
             vec4 radii, hold, shape, merge, vary;
             vec4 limits[2][HairBatch::MAX_LIMITS][4];   // 처음과 끝
             struct { vec4 u, v; uint32_t mask[4]; } covers[HairBatch::MAX_COVERS];
+            vec4 reach[HairBatch::MAX_LIMITS];
             struct { vec4 move[3], gravity, wind, time; } steps[MAX_SIM_STEPS];
         };
-        static_assert(sizeof(HeadData) == 128 + 128 * HairBatch::MAX_LIMITS + 48 * HairBatch::MAX_COVERS + 96 * MAX_SIM_STEPS);
+        static_assert(sizeof(HeadData) == 128 + 144 * HairBatch::MAX_LIMITS + 48 * HairBatch::MAX_COVERS + 96 * MAX_SIM_STEPS);
         /// hair_view.glsl 의 HairView.
         struct ViewData {
             uint32_t counts[4], cells[4], flags[4];
@@ -742,7 +743,17 @@ namespace yr {
                 for (uint32_t i = 0; i < h.limitCount; ++i) {
                     const LimitData now = place(h, h.limits[i]);
                     std::memcpy(d.limits[1][i], &now, sizeof(now));
-                    std::memcpy(d.limits[0][i], h.simLimitCount > 0 && !h.resetPending ? &h.simLimits[i] : &now, sizeof(now));
+                    const LimitData& from = h.simLimitCount > 0 && !h.resetPending ? h.simLimits[i] : now;
+                    std::memcpy(d.limits[0][i], &from, sizeof(from));
+                    // 행은 축 / 반지름. 밀어내는 면은 조금 바깥이고(hair_limit.glsl 의 OUT_SCALE), 섞은 행은 짧아져 도형이 조금 커지므로 넉넉히.
+                    float shortest = 1.0e30f;
+                    for (const vec4* r : { &now.row[0], &now.row[1], &now.row[2], &from.row[0], &from.row[1], &from.row[2] }) {
+                        const float square = r->x * r->x + r->y * r->y + r->z * r->z;
+                        shortest = square < shortest ? square : shortest;
+                    }
+                    const vec3 a(from.center.x, from.center.y, from.center.z), b(now.center.x, now.center.y, now.center.z);
+                    const float radius = 1.1f / std::sqrt(shortest) + 0.5f * (b - a).length();
+                    d.reach[i] = vec4((a + b) * 0.5f, radius * radius);
                 }
             }
             h.nextWindTime = h.windTime;

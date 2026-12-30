@@ -6,9 +6,6 @@
 //   HAIR_LIMITS    hair_sim.glsl 과 같음(0 = 없음, 1 = 모자뿐, 2 = 미는 제한도)
 //   HAIR_JUDGE 1   덮개의 뒤를 판정하는 일도(그 프레임의 첫 패스만 — 조각마다 마스크를 다 비추므로 따로)
 #include "hair_draw.glsl"
-#if HAIR_LIMITS == 2
-vec4 limits[MAX_LIMITS * 4u];         // 이 단계의 제한(되풀이 안에서 텍스처를 읽고 섞지 않게)
-#endif
 #include "hair_sim_node.glsl"
 #if HAIR_TAIL
 layout(set = 2, binding = 0) uniform utexture2D tieTexture;
@@ -54,6 +51,18 @@ vec4 speedAt(uint k) {
 HairLimit limitAt(uint i) {
     HairLimit a = headLimit(headIndex, HEAD_LIMITS_FROM, i), b = headLimit(headIndex, HEAD_LIMITS_TO, i);
     return HairLimit(mix(a.row0, b.row0, limitTime), mix(a.row1, b.row1, limitTime), mix(a.row2, b.row2, limitTime), mix(a.center, b.center, limitTime));
+}
+#endif
+
+#if HAIR_LIMITS == 2
+// 단계의 제한을 배열에 담아 두면 폰(Adreno)이 임시 배열을 메모리로 흘려 수십 배 느려지므로 쓸 때마다 읽음. 대개는 감싸는 공 밖이라 한 칸으로 끝남.
+vec3 pushAll(vec3 p) {
+    for (uint i = 1u; i < (limitBits & LIMIT_COUNT); ++i) {
+        vec4 reach = uintBitsToFloat(headBits(headIndex, HEAD_REACH + i));
+        vec3 d = p - reach.xyz;
+        if (dot(d, d) < reach.w) { p = pushOut(limitAt(i), p); }
+    }
+    return p;
 }
 #endif
 
@@ -112,15 +121,6 @@ void main() {
         limitBits = run.w;
         limitTime = float(run.x - pc.run.x + 1u) / float(run.x);
         hat = limitAt(0u);
-#endif
-#if HAIR_LIMITS == 2
-        for (uint i = 1u; i < (limitBits & LIMIT_COUNT); ++i) {
-            HairLimit l = limitAt(i);
-            limits[i * 4u] = l.row0;
-            limits[i * 4u + 1u] = l.row1;
-            limits[i * 4u + 2u] = l.row2;
-            limits[i * 4u + 3u] = l.center;
-        }
 #endif
         // still = 뿌리에서 이어서 모자나 덮개에 굳은 마디의 수. settled = 이미 계산돼 있어 그 다음 마디부터 움직임.
         bool keeps = (limitBits & LIMIT_KEEPS) != 0u, settled = covered || (limitBits & LIMIT_SETTLED) != 0u;

@@ -85,6 +85,7 @@ struct HairHead {
     HairLimit limitFrom[MAX_LIMITS];   // 이번 프레임의 처음(그때의 머리 좌표)과 끝
     HairLimit limitTo[MAX_LIMITS];
     HairCover covers[MAX_COVERS];      // 수는 cells.w
+    vec4 reach[MAX_LIMITS];            // 제한을 이번 프레임 내내 감싸는 공(한가운데, 반지름²)
     HairStep steps[MAX_STEPS];
 };
 

@@ -10,7 +10,7 @@
 #include "hair_texels.glsl"
 
 const uint HEAD_COUNTS = 0u, HEAD_CELLS_AT = 1u, HEAD_RUN = 2u, HEAD_RADII = 3u, HEAD_HOLD = 4u, HEAD_SHAPE = 5u, HEAD_MERGE = 6u, HEAD_VARY = 7u,
-           HEAD_LIMITS_FROM = 8u, HEAD_LIMITS_TO = 32u, HEAD_COVERS = 56u, HEAD_STEPS = 68u;
+           HEAD_LIMITS_FROM = 8u, HEAD_LIMITS_TO = 32u, HEAD_COVERS = 56u, HEAD_REACH = 68u, HEAD_STEPS = 74u;
 
 layout(set = 0, binding = 0) uniform utexture2D sourceTexture;
 layout(set = 0, binding = 1) uniform utexture2D headTexture;

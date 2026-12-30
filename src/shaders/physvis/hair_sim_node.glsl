@@ -1,11 +1,14 @@
 // 기준 가닥 시뮬의 식(hair_sim.glsl 의 머리말). 컴퓨트(hair_sim.glsl)와 그리기 핑퐁(hair_draw_sim.frag)이 함께 씁니다.
 // 부르는 쪽이 앞에 두는 것: uvec4 sourceAt(uint cell)(원본의 한 칸), vec3 tieCenter(uint tie)(이번 단계의 묶음 자리), HAIR_LIMITS,
-// HAIR_LIMITS 2 면 limits[].
+// HAIR_LIMITS 2 면 vec3 pushAll(vec3 p)(첫 제한 말고 미는 제한들로 밂 — 이 단계의 자리).
 #ifndef HAIR_SIM_NODE_GLSL_
 #define HAIR_SIM_NODE_GLSL_
 
 uvec4 sourceAt(uint cell);
 vec3 tieCenter(uint tie);
+#if HAIR_LIMITS == 2
+vec3 pushAll(vec3 p);
+#endif
 
 uvec4 counts, cells;
 vec4 radii, hold;
@@ -36,7 +39,7 @@ const uint INSIDE = 0u, LEAVING = 1u, OUTSIDE = 2u;
 vec3 limited(vec3 p, uint place) {
     p = place == OUTSIDE ? pushOut(hat, p) : place == INSIDE ? pullIn(hat, p) : leaveBelow(hat, p);
 #if HAIR_LIMITS == 2
-    for (uint i = 1u; i < (limitBits & LIMIT_COUNT); ++i) { p = pushOut(HairLimit(limits[i * 4u], limits[i * 4u + 1u], limits[i * 4u + 2u], limits[i * 4u + 3u]), p); }
+    p = pushAll(p);
 #endif
     return p;
 }
