@@ -250,16 +250,19 @@ void moveGuide(uint guide, bool tail) {
             if (still + 1u == k) { still = k; }
         }
         swell = held ? 1.01 : swell + 0.012;
-        // 겉면의 표는 마디마다 한 번만 읽음(되풀이 안에서 방향은 거의 그대로).
-        vec3 wall = radii.xyz * (min(r.w, swell) * headRatio(p));
 
         // 밀기와 길이 맞추기를 번갈아. 길이로 끝나므로 길이는 정확하고, 파고든 만큼은 되풀이로 줄어듦.
-        vec3 free = p;
+        vec3 free = p, shove = vec3(0.0);   // shove = 겉면이 민 몫
         bool touches = false;   // 제한에 닿음
         for (int n = 0; n < 4; ++n) {
-            float e = length(p / wall);
+            // 겉면의 높이는 그때그때의 자리에서 읽음 — 한 번 읽은 것으로 버티면 겉면이 급히 휘는 뒷덜미에서 밀기와 길이 맞추기가 어긋나 걸린 머리가 계속 흔들림.
+            float e = length(p / radii.xyz) / (min(r.w, swell) * headRatio(p));
             bool pushed = e < 1.0;
-            if (pushed) { p /= max(e, 1e-3); }
+            if (pushed) {
+                vec3 inside = p;
+                p /= max(e, 1e-3);
+                shove += p - inside;
+            }
             if (limitBits != 0u) {
                 vec3 was = p;
                 p = limited(p, place);
@@ -275,8 +278,9 @@ void moveGuide(uint guide, bool tail) {
         state[at + k] = vec4(p, inHat);
         // 제한에 닿은 마디는 쓸려 느려지고, 밀린 만큼을 앞 마디로 되돌리지 않음 — 되돌리면 어깨에 얹힌 머리가 윗마디를 차올려 뭉침.
         state[speed + k] = vec4(held ? vec3(0.0) : (p - from) / dt * (touches ? 0.5 : 1.0), 0.0);
+        // 겉면이 민 몫은 머리가 받는 것이라 빼고 되돌림 — 되돌리면 앞 마디가 두피 쪽으로 차이고 거기서 다시 밀려 나와, 두피를 가로질러 걸린 머리가 끝없이 들썩임.
         // 묶인 마디는 묶음 전체와 함께 버티므로 꼬리에 덜 끌림.
-        if (k > 1u && !before && !held && !touches) { state[speed + k - 1u].xyz -= hold.w * (k == lying + 1u ? 0.3 : 1.0) * (p - free) / dt; }
+        if (k > 1u && !before && !held && !touches) { state[speed + k - 1u].xyz -= hold.w * (k == lying + 1u ? 0.3 : 1.0) * (p - free - shove) / dt; }
         direction = (p - parent) / len;
         restDirection = restStep / len;
         parent = p;

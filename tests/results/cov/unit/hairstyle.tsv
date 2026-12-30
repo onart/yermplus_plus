@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/hairstyle	tree=36a23a5fb95376e4fac4f0589dc0420dbc5c5469	commit=478fc1ac0d249a3be15597d5fa1a7b07bea5ae7d
+# testrec_cov=1	test=unit/hairstyle	tree=934c3aea2223ffa4cf1b876e84772f6bf342fa22	commit=c29c67beb37fa6b655df81284621e6d9a1af353b
 # files=50
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
@@ -42,7 +42,7 @@ src/math/yr_random.h	whole	c0b79abfd5a8bf909b3947619bc007e14c1f3815	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/math/yr_volume.h	whole	241d3d39ac6241e76ea5110bafb9a383b3df68f1	-	-
-src/physvis/yr_hair_batch.h	whole	2bdc2798ba29c9614a4b6704378d41e8fa398e32	-	-
+src/physvis/yr_hair_batch.h	whole	9c0aa7052f8fcfb4860cba17380f387f9a60bd54	-	-
 src/physvis/yr_hair_groom.cpp	whole	da98e802e85fb3dcf82c5561e68248ab2bf7d0ef	-	-
 src/physvis/yr_hair_groom.h	whole	6d2a2e378cc1efa204488cbd25f8fc2c6b92523d	-	-
 src/physvis/yr_hair_material.h	whole	6e137ebae8f254dca44ff7eff25ad9dba255a931	-	-

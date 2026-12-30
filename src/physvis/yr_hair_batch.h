@@ -113,7 +113,7 @@ namespace yr {
         float follow = 0.9f;
         /// 머리의 움직임을 타는 비율 0 ~ 1(0 이면 머리와 한 덩어리로 옮겨짐).
         float inertia = 1.0f;
-        /// 한 단계의 길이(초). 길면 싸고 움직임이 거칢.
+        /// 한 단계의 길이(초). 길면 싸고 움직임이 거칢. advance 한 번이 정수 단계가 되게 맞추므로 이보다 짧거나 조금(0.15 배까지) 길 수 있음.
         float step = 1.0f / 120.0f;
     };
 
@@ -289,7 +289,7 @@ namespace yr {
         void setCovers(uint32_t head, const uint32_t* covers, uint32_t count);
         /// 머리의 자리와 회전(단위 사원수). 움직임은 시간을 보낼 때 관성이 됩니다. 순간 이동이면 뒤에 resetMotion 을 부릅니다.
         void setHeadPose(uint32_t head, const vec3& position, const quat& rotation);
-        /// 시간을 보냅니다(초). 계산은 이 프레임의 컴퓨트 노드가 합니다.
+        /// 시간을 보냅니다(초). 계산은 이 프레임의 컴퓨트 노드가 합니다. 프레임마다 조금씩 다른 시간은 고르게 펴서 씁니다(빠르기가 1 할 넘게 달라져야 따라 바꾸므로 그 안에서는 시간이 조금 다르게 갈 수 있음).
         void advance(uint32_t head, float seconds);
         /// 정지 자세로 되돌리고 멈춥니다.
         void resetMotion(uint32_t head);
@@ -362,6 +362,14 @@ namespace yr {
             vec3 position, simPosition;     // 지금 머리와, 시뮬이 마지막으로 본 머리
             quat rotation, simRotation;
             float pending = 0.0f;           // 아직 계산하지 않은 시간
+            /// 시간을 단계로 나누는 박자. 머리가 멈춰 서는 자리는 단계의 길이에 따라 조금 다르므로, 프레임 시간의 흔들림이 단계의 길이로 가면 가만히 있는 머리도 떪.
+            struct Pace {
+                float frame = 0.0f;         // 한 번에 보내는 것으로 치는 시간
+                float late = 0.0f;          // 받은 시간 - 보낸 시간
+                uint32_t since = 0;         // late 가 0 을 지난 뒤의 횟수
+                uint32_t steps = 0;
+                float step = 0.0f;          // steps 를 정한 HairMotion::step
+            } pace, nextPace;               // 지금까지, 올린 단계를 다 돌고 나서
             float windTime = 0.0f, nextWindTime = 0.0f;   // 지금까지, 올린 단계를 다 돌고 나서
         };
         /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간. 같은 id 라도 머티리얼마다 하나.

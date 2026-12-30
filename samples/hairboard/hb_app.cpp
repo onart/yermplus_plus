@@ -114,6 +114,7 @@ namespace yr::hb {
             float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
             float tick = SHOT_TICK;   // --fps: --shot 이 한 프레임에 보내는 시간
+            float uneven = 0.0f;      // --uneven: --shot 의 프레임 시간을 이 비율까지 흔듦(실제 프레임처럼). --clip 은 이어진 프레임을 찍음
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
             bool gpu = false;          // --gpu: GPU 측정을 켬(환경 변수 YR_GPU_PROFILE·COMPARE=1 과 같음 — 폰은 환경 변수를 못 줌)
@@ -1735,6 +1736,7 @@ namespace yr::hb {
                 }
             }
 
+            uint32_t unevenAt = 0;
             bool fingerDown = false, pickMany = false;
             void handleInput(Window& w) {
                 vec2 cursor = w.cursorPos();
@@ -1860,6 +1862,10 @@ namespace yr::hb {
                     case ShotState::READ: Graphics::readback(shotCopy, &BoardApp::onShot, this); shotState = ShotState::WAIT; break;
                     case ShotState::WAIT: break;
                     default: YR_DEBUG_ALERT("hairboard: 모르는 찍기 상태", unsigned(shotState)); return;
+                    }
+                    if (gArgs.uneven > 0.0f && seconds > 0.0f) {
+                        const float turn = std::fmod(float(unevenAt++) * 0.6180340f, 1.0f);
+                        seconds = gArgs.tick * (1.0f + gArgs.uneven * (2.0f * turn - 1.0f));
                     }
                 }
                 else {
@@ -2063,6 +2069,10 @@ namespace yr::hb {
                 const float n = std::strtof(v, &end);
                 if (*end || !(n >= 5.0f && n <= 240.0f)) { a.error = String("bad --fps ") + v; }
                 else { a.tick = 1.0f / n; }
+            }
+            else if (s == "--uneven") {
+                a.uneven = std::strtof(v, &end);
+                if (*end || !(a.uneven >= 0.0f && a.uneven < 1.0f)) { a.uneven = 0.0f; a.error = String("bad --uneven ") + v; }
             }
             else if (s == "--at") {
                 a.at = std::strtof(v, &end);

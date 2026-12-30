@@ -706,10 +706,31 @@ namespace yr {
             h.hatSettles = settled;
             if (!(h.pending > 0.0f)) { continue; }
             h.hatSettles = h.limitCount > 0 && h.limits[0].kind == HairLimit::Kind::KEEP_IN;
-            uint32_t steps = uint32_t(std::ceil(h.pending / h.motion.step - 0.01f));
-            steps = steps < 1 ? 1 : steps > MAX_SIM_STEPS ? MAX_SIM_STEPS : steps;
+            Head::Pace pace = h.resetPending ? Head::Pace() : h.pace;
+            if (!(pace.frame > 0.0f)) { pace.frame = h.pending; }
+            else {
+                const float late = pace.late + h.pending - pace.frame;
+                pace.since = late * pace.late > 0.0f ? pace.since + 1 : 1;
+                pace.late = late;
+                // 흔들림은 서로 지워지므로, 이만큼 쌓였으면 빠르기가 다른 것. 많이 다를 때만 쌓이는 동안의 평균으로 바꾸고, 조금이면 쌓인 것을 버림
+                // (그만큼 느리거나 빠르게 흔들릴 뿐이고, 바꾸면 머리가 멈춰 선 자리가 옮겨짐).
+                if (std::fabs(late) > 0.5f * pace.frame) {
+                    const float off = late / float(pace.since);
+                    if (std::fabs(off) > 0.1f * pace.frame) { pace.frame += off; }
+                    pace.late = 0.0f;
+                }
+            }
+            // 단계 수가 경계에서 오락가락하지 않게, 쓰던 수가 아직 맞으면 그대로.
+            const float wanted = pace.frame / h.motion.step;
+            if (pace.step != h.motion.step || wanted > float(pace.steps) + 0.15f || wanted <= float(pace.steps) - 1.0f) {
+                pace.steps = uint32_t(std::ceil(wanted - 0.15f));
+                pace.steps = pace.steps < 1 ? 1 : pace.steps > MAX_SIM_STEPS ? MAX_SIM_STEPS : pace.steps;
+                pace.step = h.motion.step;
+            }
+            h.nextPace = pace;
+            const uint32_t steps = pace.steps;
             d.run[0] = steps;
-            const float dt = h.pending / float(steps);
+            const float dt = pace.frame / float(steps);
             // 정지 자세로 되돌리는 프레임이면 머리는 이미 거기 있던 것.
             const vec3 startPosition = h.resetPending ? h.position : h.simPosition;
             const quat startRotation = h.resetPending ? h.rotation : h.simRotation;
@@ -851,6 +872,7 @@ namespace yr {
             h.simPosition = h.position;
             h.simRotation = h.rotation;
             h.windTime = h.nextWindTime;
+            h.pace = h.nextPace;
             for (uint32_t k = 0; k < h.limitCount; ++k) { h.simLimits[k] = place(h, h.limits[k]); }
             h.simLimitCount = h.limitCount;
             h.hatSettled = h.hatSettles;
