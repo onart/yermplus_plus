@@ -20,7 +20,7 @@ vec3 baseColor(HairBase h);
 const float SCALP_INSET = 0.065;
 
 void main() {
-    viewIndex = vHead;
+    loadView(vHead);
     HairBase h;
     h.direction = normalize(vDirection);
     // 칠은 두피 끝보다 안쪽에서 — 끝에서는 드물게 난 가닥(HairGroom::scatter)만 살 위에 보여 칠의 경계가 드러나지 않음.

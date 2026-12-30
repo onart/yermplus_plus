@@ -14,6 +14,6 @@ struct HairBand {
 vec3 bandColor(HairBand h);
 
 void main() {
-    viewIndex = vHead;
+    loadView(vHead);
     outColor = vec4(encode(bandColor(HairBand(normalize(vNormal), view.light.xyz))), 1.0);
 }

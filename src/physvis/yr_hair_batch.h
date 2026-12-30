@@ -54,7 +54,7 @@
 // 색을 응용의 셰이더로: HairMaterial(yr_hair_material.h)을 만들어 HairView::material 에 둡니다. 기본 음영과 카툰도 같은 꼴의 엔진 것입니다.
 //
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
-// 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 supported() 가 false 입니다. android 의 화면 회전은 아직 보지 않습니다(H4).
+// 저장 버퍼·컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)에서는 시뮬과 펴기를 그리기로 돕니다(setDrawSim). android 의 화면 회전은 아직 보지 않습니다(H4).
 // tick 스레드 전용. 빌드 옵션 YERM_HAIR(코드 정의 YR_HAIR, 기본 ON)를 끄면 없습니다.
 
 #include "../core/yr_array.h"
@@ -249,7 +249,7 @@ namespace yr {
         uint32_t drawLimits = 0;
     };
 
-    class HairBatch final : public ComputeGraph, ComputeRecorder {
+    class HairBatch final : public ComputeGraph, ComputeRecorder, HairDrawSim::Listener {
     public:
         static constexpr uint32_t NONE = 0xFFFFFFFFu;
         static constexpr uint32_t MAX_LIMITS = 6;
@@ -260,13 +260,13 @@ namespace yr {
         HairBatch(const HairBatch&) = delete;
         HairBatch& operator=(const HairBatch&) = delete;
 
-        /// 이 백엔드에서 되는가(COMPUTE·STORAGE_BUFFER).
+        /// 이 백엔드에서 되는가(COMPUTE·STORAGE_BUFFER, 없으면 RGBA32_UINT 색 타깃).
         static bool supported();
 
         /// 셰이더·컴퓨트 파이프라인을 만듭니다. 실패는 알리고 false.
         bool create();
-        /// 시뮬을 컴퓨트 대신 그리기로 돌림(HairDrawSim — 컴퓨트 없는 백엔드의 길을 다른 데서 맞대 보고 재는 용도). create 앞에서.
-        /// 아직 움직임 제한과 덮개는 이 길에서 듣지 않습니다.
+        /// 시뮬과 가닥 펴기를 컴퓨트 대신 그리기로 돌림(HairDrawSim). 컴퓨트나 저장 버퍼가 없는 백엔드는 저절로 이 길이고, 이것은 다른 데서 맞대 보고
+        /// 재는 용도입니다. create 앞에서. 아직 이 길에서는 움직임 제한과 덮개가 듣지 않고 readClumps 가 안 됩니다.
         void setDrawSim(bool on) noexcept { drawSimWanted = on; }
 
         /// 머리 모양을 더합니다(기른 뒤 뿌린 것). 쓸 수 없는 모양이면 알리고 NONE.
@@ -327,6 +327,10 @@ namespace yr {
 
     private:
         void record(ComputePass& pass) override;
+        void drawSimRan() override;
+        /// 이번에 돈 머리들이 무엇이었나.
+        struct Ran { bool moving = false, limited = false, pushed = false, covered = false; };   // pushed = 모자 말고도 있음
+        Ran ran();
 
         struct Style {
             Array<vec4> packed;        // 원본(hair_data.glsl)
@@ -419,17 +423,15 @@ namespace yr {
         // 버퍼는 세트가 쥠(머리 값만 매 프레임 갱신).
         ShaderResourceSet sourceSet, headSet, simSet, simReadSet, pointSet;
         ShaderResourceSet drawSet, drawHeadSet, viewSet;   // 가닥 점 + 원본, 원본만(머리 바탕), 보기
-        StorageBuffer sourceBuffer, simBuffer, pointBuffer, headBuffer, viewBuffer;
+        StorageBuffer sourceBuffer, pointBuffer, headBuffer;
+        Texture viewTexture;
         uint32_t headCapacity = 0;                    // headBuffer 의 머리 수
         uint32_t simCapacity = 0, simCells = 0;       // 상태 버퍼의 머리 수, 머리 하나의 칸 수
         uint32_t pointCapacity = 0, pointCells = 0;   // 가닥 점 버퍼의 칸
-        uint32_t viewCapacity = 0;                    // viewBuffer 의 머리 수
+        uint32_t viewCapacity = 0;                    // viewTexture 의 머리 수
         bool sourceDirty = false;
         UniquePtr<HairDrawSim> drawSim;               // 그리기로 돌 때만
-        ShaderModule copyShader;                      // 그 상태를 시뮬 버퍼로(가닥 펴기가 아직 버퍼를 읽는 동안)
-        ComputePipeline copyPipeline;
-        ShaderResourceSet copySets[4];
-        bool drawSimWanted = false;
+        bool drawSimWanted = false, ready = false;
 
         // commit 이 정하고 record 가 도는 것.
         Array<uint32_t> running;                      // 머리 번호. 앞의 builds 개는 가닥도 폄

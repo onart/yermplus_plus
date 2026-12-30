@@ -9,38 +9,24 @@ layout(set = 1, binding = 0, std430) readonly buffer Heads { HairHead heads[]; }
 layout(set = 2, binding = 0, std430) readonly buffer Sim { vec4 state[]; };
 layout(set = 3, binding = 0, std430) buffer Points { vec4 result[]; };
 
-uvec4 counts, cells;
+#include "hair_build.glsl"
+
+uvec4 sourceAt(uint cell) { return source[cell]; }
+vec4 simAt(uint guide, uint k) { return state[simPointCell(cells, guide, k)]; }
+vec4 centerAt(uint clump, uint k) { return result[centerCell(cells, clump, k)]; }
+#if HAIR_LIMITS
+HairLimit limitOf(uint i) { return heads[gl_WorkGroupID.y].limitTo[i]; }
+#endif
+#if HAIR_COVERS
+HairCover coverOf(uint i) { return heads[gl_WorkGroupID.y].covers[i]; }
+#endif
+
 void loadHead() {
     counts = heads[gl_WorkGroupID.y].counts;
     cells = heads[gl_WorkGroupID.y].cells;
-}
-
-HairRoot loadRoot(uint cell) { return HairRoot(uintBitsToFloat(source[cell]), source[cell + 1u], source[cell + 2u]); }
-
-// 뿌리 r 이 섞는 기준 가닥 여섯의 번호와 무게(16 비트씩). 배열로 풀면 호출마다 임시 배열이 생겨 폰에서 느림.
-uint guideOf(HairRoot r, uint i) { return ((i < 2u ? r.guides.x : i < 4u ? r.guides.y : r.guides.z) >> (16u * (i & 1u))) & 0xFFFFu; }
-uint weightOf(HairRoot r, uint i) { return ((i < 2u ? r.guides.w : i < 4u ? r.rest.x : r.rest.y) >> (16u * (i & 1u))) & 0xFFFFu; }
-
-// 묶인 가닥은 기준 가닥이 모두 같은 번째 마디에서 만나므로, 뿌리가 벗어난 만큼을 그 마디까지 줄여 묶음에 모입니다. 0 까지 줄이면 기준 가닥
-// 사이가 비므로 묶음의 굵기에 맞는 만큼(TIED)은 남기고, 묶음을 나와 끝으로 가며 조금 풉니다.
-float looseOf(uint tied, uint k) {
-    const float TIED = 0.22;
-    if (tied == 0u) { return 1.0; }
-    return k < tied ? mix(1.0, TIED, float(k) / float(tied)) : TIED + 0.35 * float(k - tied) / float(SEGMENTS - tied);
-}
-
-// 뿌리 r 의 가닥에서 k 번째 점: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음. rest 면 정지 자세. w = 모자 안에서 이어져 온 정도(rest 가 아닐 때만 뜻이 있음).
-vec4 blendGuides(HairRoot r, uint k, bool rest) {
-    vec4 sum = vec4(0.0);
-    vec3 base = vec3(0.0);
-    float total = 0.0;
-    for (uint i = 0u; i < 6u; ++i) {
-        float w = float(weightOf(r, i));
-        uint guide = guideOf(r, i), at = guideCell(counts, cells, guide, 0u);
-        sum += w * (rest ? vec4(uintBitsToFloat(source[at + k].xyz), 0.0) : state[simPointCell(cells, guide, k)]);
-        base += w * uintBitsToFloat(source[at].xyz);
-        total += w;
-    }
-    total = max(total, 1.0);
-    return vec4(sum.xyz / total + (r.root.xyz - base / total) * looseOf(r.rest.w >> 24u, k), sum.w / total);
+    run = heads[gl_WorkGroupID.y].run;
+    radii = heads[gl_WorkGroupID.y].radii;
+    shape = heads[gl_WorkGroupID.y].shape;
+    merge = heads[gl_WorkGroupID.y].merge;
+    vary = heads[gl_WorkGroupID.y].vary;
 }

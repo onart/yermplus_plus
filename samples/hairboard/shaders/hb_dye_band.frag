@@ -1,5 +1,5 @@
 #version 450
-#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 // 물들인 머리의 머리끈: 물들인 색의 줄무늬.
 #include "hair_band_surface.glsl"
 

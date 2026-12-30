@@ -1,5 +1,5 @@
 #version 450
-#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 // 다발 번호와 깊이에서 경계를 찾아 선을 그음(HairLines). 선은 앞에 있는 쪽의 안쪽에 긋고, 그 머리카락의 깊이를 내어 장면의 얼굴·손이 가림.
 layout(push_constant) uniform Push {
     vec4 params;        // y = 0 모두·1 덮개의 뒤만·2 앞만, z = 겹친 다발 사이에 선이 생기는 깊이 차, w = 가까운 평면

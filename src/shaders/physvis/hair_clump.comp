@@ -1,27 +1,20 @@
 #version 450
 #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
-// 헤어 3/3: 다발 마디마다 얼마나 촘촘한가. 가닥 폭의 합이 다발 폭의 몇 배인지를 세계 단위로 재므로 보는 거리·각도에 걸리지 않습니다.
-// 촘촘하면 합침 m 이 1 로 가고, 가닥 띠가 서로 덮을 만큼 넓어져 한 덩어리로 그려집니다.
+// 헤어 3/3: 다발 상태. 식은 hair_build.glsl 의 clumpState.
 #include "hair_compute.glsl"
 
 void main() {
     loadHead();
-    vec4 shape = heads[gl_WorkGroupID.y].shape, merge = heads[gl_WorkGroupID.y].merge;
     uint i = gl_GlobalInvocationID.x;
     if (i >= counts.x * POINTS) { return; }
     uint clump = i / POINTS, k = i % POINTS;
     uvec4 rest = source[clumpCell(cells, clump) + 2u];
-    // 합치면 가닥 step 개마다 하나만 펴져 있고, 그 하나가 step 개 몫의 굵기.
-    uint step = heads[gl_WorkGroupID.y].run.z, first = rest.z, count = rest.w & 0xFFFFu, used = 0u;
+    uint step = run.z, first = rest.z, count = rest.w & 0xFFFFu, used = 0u;
     float sum = 0.0;
     for (uint n = (step - first % step) % step; n < count; n += step) {
         vec3 o = result[pointCell(counts, cells, first + n, k) + 1u].xyz;
         sum += dot(o, o);
         ++used;
     }
-    float members = max(float(count), 1.0);
-    float radius = 1.5 * sqrt(sum / max(float(used), 1.0)) + 1e-4;
-    float cover = members * shape.w / radius;
-    float m = merge.x * smoothstep(merge.y, max(merge.z, merge.y + 1e-3), cover);
-    result[stateCell(counts, cells, clump, k)] = vec4(radius, cover, m, max(merge.w * radius / sqrt(max(float(used), 1.0)), shape.w * float(step)));
+    result[stateCell(counts, cells, clump, k)] = clumpState(sum, used, count, step);
 }

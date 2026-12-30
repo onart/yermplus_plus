@@ -1,5 +1,9 @@
 // 헤어 그리기의 공용 자리: 머리마다의 보기·머티리얼(세트 1)과 콜마다의 push.
-// 한 콜이 같은 타깃의 머리 전부를 그립니다. 정점 셰이더는 인스턴스 번호로 머리를 찾아 viewIndex 에 두고 vHead 로 넘깁니다.
+// 한 콜이 같은 타깃의 머리 전부를 그립니다. 정점 셰이더는 인스턴스 번호로 머리를 찾아 loadView 로 view 를 채우고 vHead 로 넘깁니다.
+// 저장 버퍼가 없는 백엔드도 같은 셰이더를 쓰도록 보기는 어디서나 텍스처입니다(머리마다 한 줄, HairView 그대로의 비트).
+#ifndef HAIR_DATA_GLSL_
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
 #include "hair_limit.glsl"
 struct HairView {
     uvec4 counts, cells;         // hair_data.glsl. cells.w = 묶음마다 뒤로 판정한 덮개(4 비트씩)
@@ -22,22 +26,59 @@ struct HairView {
     vec4 lineDepth;     // x = 겹친 다발 사이에 선이 생기는 깊이 차
     vec4 custom0, custom1;       // 응용 셰이더의 것(HairView::custom)
     uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 그릴 제한의 도형(차례로 비트 하나씩), z = 앞뒤에 치는 덮개(비트들)
-    HairLimit limits[MAX_LIMITS];
 };
-layout(set = 1, binding = 0, std430) readonly buffer Views { HairView views[]; };
+layout(set = 1, binding = 0) uniform utexture2D viewTexture;
 uint viewIndex;
-#define view views[viewIndex]
+HairView view;                   // 쓰지 않는 칸은 컴파일러가 읽기까지 지움
+uvec4 viewBits(uint cell) { return texelFetch(viewTexture, ivec2(cell, viewIndex), 0); }
+void loadView(uint index) {
+    viewIndex = index;
+    view.counts = viewBits(0u);
+    view.cells = viewBits(1u);
+    view.flags = viewBits(2u);
+    view.eye = uintBitsToFloat(viewBits(3u));
+    view.forward = uintBitsToFloat(viewBits(4u));
+    view.right = uintBitsToFloat(viewBits(5u));
+    view.up = uintBitsToFloat(viewBits(6u));
+    view.light = uintBitsToFloat(viewBits(7u));
+    view.headRadii = uintBitsToFloat(viewBits(8u));
+    view.hairline0 = uintBitsToFloat(viewBits(9u));
+    view.hairline1 = uintBitsToFloat(viewBits(10u));
+    view.hairColor = uintBitsToFloat(viewBits(11u));
+    view.skinColor = uintBitsToFloat(viewBits(12u));
+    view.shade = uintBitsToFloat(viewBits(13u));
+    view.bandColor = uintBitsToFloat(viewBits(14u));
+    view.order = uintBitsToFloat(viewBits(15u));
+    view.toonShadow = uintBitsToFloat(viewBits(16u));
+    view.toonLight = uintBitsToFloat(viewBits(17u));
+    view.toonGloss = uintBitsToFloat(viewBits(18u));
+    view.toon = uintBitsToFloat(viewBits(19u));
+    view.line = uintBitsToFloat(viewBits(20u));
+    view.lineDepth = uintBitsToFloat(viewBits(21u));
+    view.custom0 = uintBitsToFloat(viewBits(22u));
+    view.custom1 = uintBitsToFloat(viewBits(23u));
+    view.limitBits = viewBits(24u);
+}
+HairLimit viewLimit(uint i) {
+    uint at = 25u + i * 4u;
+    return HairLimit(uintBitsToFloat(viewBits(at)), uintBitsToFloat(viewBits(at + 1u)), uintBitsToFloat(viewBits(at + 2u)), uintBitsToFloat(viewBits(at + 3u)));
+}
 
 layout(push_constant) uniform Push {
-    vec4 target;        // x = 세로 부호, y = sRGB 로 쓰는 타깃이면 1, z = 화면 높이(픽셀), w = 덮인 만큼을 알파로(MSAA)
+    vec4 target;        // x = 세로 부호(크기 2 면 클립 깊이가 -w ~ w 인 백엔드), y = sRGB 로 쓰는 타깃이면 1, z = 화면 높이(픽셀), w = 덮인 만큼을 알파로(MSAA)
     uvec4 draw;         // 첫 머리(views 의 번호), 머리 하나의 인스턴스 수, 가닥을 몇 마디마다 하나로 그리는가, 머리 바탕: 꼴(flags.x 가 이 값인 머리만) · 가닥과 머리끈: 0 = 모두, 1 = 덮개의 뒤, 2 = 앞, 3 = 모두 그리되 앞뒤를 가림(hair_id.frag)
 } pc;
+
+// 역 Z 의 클립 깊이(가까운 평면 1, 무한대 0). shift = 눈 쪽으로 당기는 만큼.
+float clipDepth(float z, float shift) {
+    float d = view.up.w * z / max(z - shift, view.up.w);
+    return abs(pc.target.x) > 1.5 ? d * 2.0 - z : d;
+}
 
 vec4 project(vec3 world) {
     vec3 v = world - view.eye.xyz;
     float z = dot(v, view.forward.xyz);
-    // 역 Z(가까운 평면 1, 무한대 0).
-    return vec4(dot(v, view.right.xyz) / view.right.w + view.eye.w * z, pc.target.x * (dot(v, view.up.xyz) / view.forward.w + view.order.y * z), view.up.w, z);
+    return vec4(dot(v, view.right.xyz) / view.right.w + view.eye.w * z, sign(pc.target.x) * (dot(v, view.up.xyz) / view.forward.w + view.order.y * z), clipDepth(z, 0.0), z);
 }
 
 // p 에서 눈 쪽(단위 방향)으로 깊이를 당길 수 있는 만큼: 그 사이에 제한의 면(모자의 안쪽, 손의 뒤쪽)이 있으면 거기까지만 — 뿌리 고도 보정이
@@ -45,7 +86,7 @@ vec4 project(vec3 world) {
 float limitShift(vec3 p, vec3 toEye, float shift) {
     uint count = view.limitBits.x & LIMIT_COUNT;
     for (uint i = 0u; i < count; ++i) {
-        HairLimit l = view.limits[i];
+        HairLimit l = viewLimit(i);
         vec3 q = limitSpace(l, p), d = vec3(dot(l.row0.xyz, toEye), dot(l.row1.xyz, toEye), dot(l.row2.xyz, toEye));
         float a = dot(d, d), b = dot(q, d), c = dot(q, q) - 1.0, root = b * b - a * c;
         if (root <= 0.0) { continue; }

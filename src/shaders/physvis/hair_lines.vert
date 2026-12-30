@@ -1,5 +1,5 @@
 #version 450
-#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 // 화면 전체 삼각형(HairLines). push.params.x = 1 이면 클립의 y 가 위라 뒤집음(원본 0 행이 타깃 위).
 layout(push_constant) uniform Push {
     vec4 params;

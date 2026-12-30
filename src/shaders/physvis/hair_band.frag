@@ -1,5 +1,5 @@
 #version 450
-#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 // 머리끈의 색(기본).
 #include "hair_band_surface.glsl"
 

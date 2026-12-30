@@ -1,5 +1,5 @@
 #version 450
-#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 // 움직임 제한의 도형(진단 — HairView::drawLimits): 인스턴스 = 제한, 경도 64 × 위도 32 칸의 삼각형 띠(hair_head.vert 와 같은 꼴), 자른 높이까지만.
 #include "hair_view.glsl"
 
@@ -9,14 +9,14 @@ layout(location = 2) flat out uint vHead;
 layout(location = 3) flat out uint vKeeps;
 
 void main() {
-    viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
+    loadView(pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y);
     vHead = viewIndex;
     uint index = uint(gl_InstanceIndex) % pc.draw.y, bits = view.limitBits.x;
     vKeeps = index == 0u && (bits & LIMIT_KEEPS) != 0u ? 1u : 0u;
     vNormal = vec3(0.0);
     vToEye = vec3(0.0);
     if ((view.limitBits.y >> index & 1u) == 0u || index >= (bits & LIMIT_COUNT)) { gl_Position = nowhere(); return; }
-    HairLimit l = view.limits[index];
+    HairLimit l = viewLimit(index);
     uint v = uint(gl_VertexIndex), at = clamp(v % 132u, 1u, 130u) - 1u;
     uint x = at / 2u, y = v / 132u + 1u - at % 2u;
     float a = float(x % 64u) * 6.2831853 / 64.0, b = float(y) / 32.0 * acos(clamp(l.center.w, -1.0, 1.0));

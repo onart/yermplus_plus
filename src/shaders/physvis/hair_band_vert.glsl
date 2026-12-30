@@ -2,8 +2,7 @@
 #include "hair_data.glsl"
 #include "hair_view.glsl"
 
-layout(set = 0, binding = 0, std430) readonly buffer Points { vec4 result[]; };
-readonly YR_DYNAMIC_SSBO(0, 1, Source) { uvec4 source[]; };
+#include "hair_points.glsl"
 
 #if HAIR_PASS == 0
 layout(location = 0) out vec3 vNormal;
@@ -15,7 +14,7 @@ layout(location = 0) out vec3 vId;
 #endif
 
 void main() {
-    viewIndex = pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y;
+    loadView(pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y);
     uint tie = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex), at = clamp(v % 68u, 1u, 66u) - 1u;
     bool behind = (view.cells.w >> (tie * 4u) & 15u & view.limitBits.z) != 0u;
 #if HAIR_PASS == 0
@@ -32,22 +31,22 @@ void main() {
     if ((pc.draw.w == 1u && !behind) || (pc.draw.w == 2u && behind)) { gl_Position = nowhere(); return; }
     float a = float(at / 2u) * 6.2831853 / 32.0;
     float b = float(v / 68u + 1u - at % 2u) * 6.2831853 / 8.0;
-    vec4 axis = uintBitsToFloat(source[tieCell(view.counts, view.cells, tie) + 1u]);
+    vec4 axis = uintBitsToFloat(sourceAt(tieCell(view.counts, view.cells, tie) + 1u));
     vec3 x = normalize(cross(axis.xyz, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), y = cross(axis.xyz, x);
     vec3 ring = x * cos(a) + y * sin(a);
     vec3 normal = ring * cos(b) + axis.xyz * sin(b);
 #if HAIR_PASS == 0
     vNormal = normal;
 #endif
-    vec3 p = result[tiePointCell(view.counts, view.cells, tie)].xyz + ring * axis.w + normal * vec3(0.03 + axis.w * 0.12);
+    vec3 p = tieAt(tie) + ring * axis.w + normal * vec3(0.03 + axis.w * 0.12);
 #if HAIR_PASS == 1
     p += normal * (2.0 * dot(p - view.eye.xyz, view.forward.xyz) * view.forward.w / max(pc.target.z, 1.0) * view.line.w);
 #endif
     gl_Position = project(p);
     // 모자 안의 머리끈은 보이지 않음(고리가 모자보다 굵어 삐져나옴).
     if ((view.limitBits.x & LIMIT_KEEPS) != 0u) {
-        vec3 inHat = limitSpace(view.limits[0], result[tiePointCell(view.counts, view.cells, tie)].xyz);
-        if (inHat.y > view.limits[0].center.w && length(inHat) < 1.0) { gl_Position = nowhere(); return; }
+        vec3 inHat = limitSpace(viewLimit(0u), tieAt(tie));
+        if (inHat.y > viewLimit(0u).center.w && length(inHat) < 1.0) { gl_Position = nowhere(); return; }
     }
     // 가닥이 뿌리 고도 보정으로 눈 쪽에 당겨지는 만큼(hair_strand.vert) 머리끈도 당겨, 묶은 머리에 파묻히지 않게.
     vec3 outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
@@ -56,5 +55,5 @@ void main() {
 #if HAIR_PASS == 1
     shift -= view.lineDepth.x;
 #endif
-    gl_Position.z = view.up.w * z / max(z - shift, view.up.w);
+    gl_Position.z = clipDepth(z, shift);
 }

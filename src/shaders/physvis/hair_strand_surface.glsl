@@ -1,7 +1,7 @@
 // 가닥의 색을 정하는 조각 셰이더의 틀(HairMaterial). 이것을 include 하고 strandColor 하나만 쓰면 됩니다. 엔진의 음영(hair_strand_plain·_toon·_debug.glsl)도 같은 꼴입니다.
 //
 //   #version 450
-//   #pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+//   #pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 //   #define HAIR_SIDE 0                    // HairMaterialOptions::strandSide 로 줄 것은 1(같은 함수를 include 하는 파일을 따로)
 //   #include "hair_strand_surface.glsl"
 //   vec3 strandColor(HairStrand h) { return view.hairColor.xyz * mix(0.4, 1.0, h.along); }
@@ -37,7 +37,7 @@ struct HairStrand {
 vec3 strandColor(HairStrand h);
 
 void main() {
-    viewIndex = vHead;
+    loadView(vHead);
 #if HAIR_SIDE
     // 앞뒤 가운데 이번에 그리는 쪽만. discard 가 있기만 해도 폰의 깊이 거르기가 꺼지므로 셰이더를 따로 둠.
     if (pc.draw.w == 1u ? vCover.z <= 1e-4 : vCover.z > 1e-4) { discard; }

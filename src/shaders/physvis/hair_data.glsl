@@ -1,6 +1,7 @@
 // 헤어 셰이더 공용(HairBatch, spec-33 H1): 뿌리 배치(yr_hair_groom.h 의 HairRoot)와 push.
 #ifndef HAIR_DATA_GLSL_
 #define HAIR_DATA_GLSL_
+#extension GL_EXT_samplerless_texture_functions : require
 #include "yr_shader.glsl"
 #include "hair_limit.glsl"
 

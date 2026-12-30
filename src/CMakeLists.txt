@@ -79,7 +79,10 @@ if(YERM_HAIR)
         physvis/hair_band_toon.frag physvis/hair_strand_shell.vert physvis/hair_strand_id.vert physvis/hair_band_shell.vert
         physvis/hair_band_id.vert physvis/hair_shell.frag physvis/hair_shell_side.frag physvis/hair_id.frag physvis/hair_lines.vert
         physvis/hair_lines.frag physvis/hair_limit.vert physvis/hair_limit.frag physvis/hair_draw.vert physvis/hair_draw_sim.frag
-        physvis/hair_draw_tie.frag physvis/hair_draw_tail.frag physvis/hair_draw_copy.comp)
+        physvis/hair_draw_tie.frag physvis/hair_draw_tail.frag physvis/hair_draw_build.vert physvis/hair_draw_split.frag
+        physvis/hair_draw_center.frag physvis/hair_draw_strand.frag physvis/hair_draw_clump.frag physvis/hair_strand_tex.vert
+        physvis/hair_strand_shell_tex.vert physvis/hair_strand_id_tex.vert physvis/hair_band_tex.vert physvis/hair_band_shell_tex.vert
+        physvis/hair_band_id_tex.vert physvis/hair_head_tex.vert)
 endif()
 
 # 스크립트 해석 실행(spec-51). Yrs 프런트엔드(굽기 도구 tools/yr_scripting 와 같은 코드)·바이트코드 컴파일러·VM.
