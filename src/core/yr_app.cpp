@@ -1,5 +1,6 @@
 #include "yr_app.h"
 #include "yr_config.h"
+#include "yr_debug_param.h"
 #include "yr_gfx.h"
 #include "yr_gpu_capture.h"
 #include "yr_gpu_profile.h"
@@ -194,6 +195,9 @@ namespace yr {
             Graphics::free();             // 컴포넌트가 쥔 그래픽스 자원이 정리된 뒤, 창 파괴 전
             detail::unloadGpuProfileModule();
             detail::unloadGpuCaptureModule();
+#if YR_DEBUG_PARAM
+            detail::finalizeDebugParam();   // Updatee 를 쥠
+#endif
             Updator::finalize();
             delete mainWindowHolder;
             mainWindowHolder = {};

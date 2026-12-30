@@ -90,6 +90,11 @@ namespace yr {
         template<class T> struct DebugParamIsRanged : std::false_type {};
         template<class U> struct DebugParamIsRanged<Ranged<U>> : std::true_type {};
 
+#if YR_DEBUG_PARAM
+        /// 종료 때 request 를 반영하는 Updatee 를 지웁니다(엔진이 Updator::finalize 앞에 부름). 표는 남습니다.
+        void finalizeDebugParam();
+#endif
+
         /// Debug Parameter 의 꼬리표·값 타입 짝(UiSlider 만 장 칸과 다름 — Ranged).
         template<class H, class T> struct DebugParamFits {
             static constexpr bool value = UiHintFits<H, T>::value && !std::is_same_v<H, UiTrigger> && !std::is_same_v<H, UiAngle>;

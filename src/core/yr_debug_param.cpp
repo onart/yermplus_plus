@@ -368,6 +368,12 @@ namespace yr {
 
     uint64_t DebugParam::revision() { return table().revision; }
 
+    void detail::finalizeDebugParam() {
+        Table& t = table();
+        delete t.applier;   // 표는 남음. 다시 시작하면 다음 request 가 새로 만듦
+        t.applier = nullptr;
+    }
+
 }
 
 #endif
