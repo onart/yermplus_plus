@@ -91,7 +91,7 @@ namespace yr::hb {
                 out[n++] = { Kind::LINE, knot, onSurface(vec3(x * r, h, z * r)), true };
             }
             break;
-        case EditMode::PLANT: break;
+        case EditMode::PLANT: case EditMode::COMB: break;
         case EditMode::CLUMPS:
             for (uint32_t i = 0; i < uint32_t(picked.size()) && i < MAX_TIPS && curvesReady(); ++i) {
                 const uint32_t clump = clumpOf(picked[i]);
@@ -103,9 +103,27 @@ namespace yr::hb {
         return n;
     }
 
-    bool StyleEditor::press(const vec2& cursor, const StyleParts& parts) {
+    bool StyleEditor::press(const vec2& cursor, const StyleParts& parts, bool add) {
         held = Kind::NONE;
         if (!view || !groom) { return false; }
+        if (mode == EditMode::COMB) {
+            const uint32_t clump = parts.planted ? clumpUnder(cursor) : NONE;
+            if (clump == NONE) { return false; }
+            const vec3 d = groom->clumpPlaces()[clump].direction;
+            uint32_t own = NONE;
+            for (uint32_t i = 0; i < uint32_t(picked.size()); ++i) { if ((picked[i] - d).length() < 1e-4f) { own = i; } }
+            if (own == NONE) {
+                if (!add) { picked.clear(); }
+                if (picked.size() >= MAX_TIPS) { return false; }
+                picked.pushBack(d);
+                own = uint32_t(picked.size()) - 1;
+            }
+            held = Kind::COMB;
+            heldIndex = own;
+            heldFrom = cursor;
+            combing = false;
+            return true;
+        }
         Handle list[MAX_HANDLES];
         const uint32_t n = handles(parts, list);
         float best = PICK_PIXELS * scale;
@@ -228,6 +246,41 @@ namespace yr::hb {
             for (uint32_t i = 0; i < uint32_t(heldTargets.size()); ++i) {
                 const uint32_t clump = clumpOf(heldTargets[i]);
                 if (clump != NONE) { changed = cut(parts, clump, heldLengths[i] * times) || changed; }
+            }
+            return changed;
+        }
+        case Kind::COMB: {
+            if (!combing && (cursor - heldFrom).length() < 6.0f * scale) { return false; }
+            combing = true;
+            if (heldIndex >= picked.size()) { held = Kind::NONE; return false; }
+            const vec3 root = picked[heldIndex], to = directionAt(cursor);
+            const float g = root.dot(to), angle = std::acos(g < -1.0f ? -1.0f : g > 1.0f ? 1.0f : g);
+            const vec3 along = to - root * g;
+            // 뿌리에 갖다 놓으면 푼 것.
+            const bool loose = angle < 0.06f || along.length() < 1e-4f;
+            const vec3 comb = loose ? vec3(0.0f, 0.0f, 0.0f) : along.normal() * (angle > HairPlant::FARTHEST ? HairPlant::FARTHEST - 1e-3f : angle);
+            bool changed = false;
+            Array<vec3> done;
+            for (uint32_t pass = 0; pass < (mirror ? 2u : 1u); ++pass) {
+                for (const vec3& p : picked) {
+                    uint32_t clump = clumpOf(p);
+                    if (clump != NONE && pass) { clump = oppositeOf(clump); }
+                    if (clump == NONE) { continue; }
+                    const vec3 d = groom->clumpPlaces()[clump].direction;
+                    bool fresh = true;
+                    for (const vec3& had : done) { fresh = fresh && (had - d).length() >= 1e-4f; }
+                    const uint32_t plant = plantOf(*parts, d);
+                    if (!fresh || plant == NONE) { continue; }
+                    done.pushBack(d);
+                    // 함께 고른 것은 같은 쪽으로 같은 거리, 저마다의 두피 면에서.
+                    vec3 own = pass ? vec3(-comb.x, comb.y, comb.z) : comb;
+                    own = own - d * own.dot(d);
+                    if (!loose && own.length() < 0.05f) { continue; }
+                    if (!loose) { own = own.normal() * comb.length(); }
+                    HairPlant& target = parts->plants[plant];
+                    changed = changed || (target.comb - own).length() > 1e-4f;
+                    target.comb = own;
+                }
             }
             return changed;
         }
@@ -414,8 +467,27 @@ namespace yr::hb {
         return changed;
     }
 
+    uint32_t StyleEditor::plantOf(const StyleParts& parts, const vec3& d) {
+        for (uint32_t i = 0; i < uint32_t(parts.plants.size()); ++i) { if ((parts.plants[i].direction - d).length() < 1e-4f) { return i; } }
+        return NONE;
+    }
+
+    bool StyleEditor::clearComb(StyleParts* parts) const {
+        if (!groom || !parts->planted) { return false; }
+        Array<uint32_t> list;
+        targets(&list);
+        bool changed = false;
+        for (uint32_t i : list) {
+            const uint32_t plant = plantOf(*parts, groom->clumpPlaces()[i].direction);
+            if (plant == NONE || !(parts->plants[plant].comb.length() > 0.0f)) { continue; }
+            parts->plants[plant].comb = vec3(0.0f, 0.0f, 0.0f);
+            changed = true;
+        }
+        return changed;
+    }
+
     HairPlant::Form StyleEditor::shownForm() const {
-        const uint32_t i = mode == EditMode::CLUMPS && groom && !picked.empty() ? clumpOf(picked[0]) : NONE;
+        const uint32_t i = (mode == EditMode::CLUMPS || mode == EditMode::COMB) && groom && !picked.empty() ? clumpOf(picked[0]) : NONE;
         return i == NONE ? brush.form : groom->clumpPlaces()[i].form;
     }
 
@@ -538,7 +610,7 @@ namespace yr::hb {
             }
             return;
         }
-        case EditMode::CLUMPS: {
+        case EditMode::CLUMPS: case EditMode::COMB: {
             if (!curvesReady()) { return; }
             const uint32_t under = held == Kind::NONE ? clumpUnder(hover) : NONE;
             if (under != NONE) { drawClump(list, under, 1.6f, FAINT); }
@@ -547,7 +619,25 @@ namespace yr::hb {
             for (uint32_t i : own) {
                 bool direct = false;
                 for (const vec3& d : picked) { direct = direct || (groom->clumpPlaces()[i].direction - d).length() < 1e-4f; }
-                drawClump(list, i, direct ? 2.4f : 1.6f, direct ? SELECTED : GUIDE);
+                if (mode == EditMode::CLUMPS) { drawClump(list, i, direct ? 2.4f : 1.6f, direct ? SELECTED : GUIDE); continue; }
+                // 빗기: 뿌리와, 빗은 쪽으로 빗은 거리까지.
+                const vec3 d = groom->clumpPlaces()[i].direction;
+                const uint32_t plant = plantOf(parts, d);
+                const vec3 comb = plant == NONE ? vec3(0.0f, 0.0f, 0.0f) : parts.plants[plant].comb;
+                const float far = comb.length();
+                if (far < HairPlant::FAINTEST) { drawClump(list, i, direct ? 2.0f : 1.4f, direct ? SELECTED : GUIDE); }
+                else {
+                    const vec3 along = comb.normal();
+                    const uint32_t dots = 4 + uint32_t(far * 16.0f);
+                    for (uint32_t k = 1; k < dots; ++k) {
+                        const float a = far * float(k) / float(dots);
+                        dot(list, onSurface(d * std::cos(a) + along * std::sin(a)) * 1.03f, 2.2f, direct ? SELECTED : GUIDE, true);
+                    }
+                    const vec3 end = onSurface(d * std::cos(far) + along * std::sin(far)) * 1.03f;
+                    dot(list, end, 7.5f, 0xE0101010u, true);
+                    dot(list, end, 6.0f, direct ? SELECTED : GUIDE, true);
+                }
+                dot(list, onSurface(d) * 1.03f, 4.0f, OTHER, true);
             }
             break;
         }
@@ -567,7 +657,7 @@ namespace yr::hb {
 
     bool StyleEditor::find(const char* name, const StyleParts& parts, vec2* out) const {
         if (!view || !groom) { return false; }
-        const char* const names[] = { "", "tie", "axis", "cap", "rim", "part", "line", "tip" };
+        const char* const names[] = { "", "tie", "axis", "cap", "rim", "part", "line", "tip", "comb" };
         Handle list[MAX_HANDLES];
         const uint32_t n = handles(parts, list);
         for (uint32_t i = 0; i < n; ++i) {

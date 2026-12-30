@@ -83,6 +83,10 @@ namespace yr {
         Form form = Form::RIBBON;
         /// 그 자리의 원래 길이의 배(HairCut 과 같은 범위). 묶인 머리는 묶음 뒤의 꼬리만.
         float length = 1.0f;
+        /// 빗은 방향: direction 에서 두피를 따라 나아가는 쪽이고, 길이는 그쪽으로 누워 가다 늘어지기 시작하는 거리(단위 구, 라디안).
+        /// FAINTEST 보다 짧으면 빗지 않은 것 — 그 자리의 방향대로. 묶이는 자리의 다발은 묶음으로 가므로 쓰지 않음.
+        static constexpr float FAINTEST = 0.02f, FARTHEST = 3.0f;
+        vec3 comb = vec3(0.0f, 0.0f, 0.0f);
     };
 
     /// 기준 가닥 하나: 뿌리에서 끝까지의 점. 간격은 고르되, 묶이면 묶음 앞과 뒤가 저마다 고름.
@@ -95,6 +99,8 @@ namespace yr {
         float natural = 0.0f, longer = 1.0f;
         /// 부위(HairGroom::regionOf). 부위가 다르면 섞이지 않음.
         uint32_t region = 0;
+        /// 빗은 다발의 것: 뿌리에서 laid 마디까지는 두피에 눕고 hung 마디부터는 늘어짐(시뮬에서 두피가 붙드는 정도가 1 → 0). 아니면 0.
+        uint32_t laid = 0, hung = 0;
         vec3 points[SEGMENTS + 1];
         /// 점마다 들어가지 못하는 타원체의 비율(머리 타원체 = 1) — 멀리 온 점일수록 큼. 시뮬도 이 층을 지킴.
         float shell[SEGMENTS + 1] = {};
@@ -211,9 +217,10 @@ namespace yr {
         /// 가닥·다발을 새로 뿌립니다. 기준 가닥이 없거나 두피에 든 가닥·다발이 없으면 알리고 false, 앞 내용은 그대로.
         bool scatter(const HairScatterOptions& options);
         /// scatter 의 다른 갈래: plants 만으로 다발·가닥을 심습니다. 하나도 없으면 두피뿐인 머리(가닥·다발이 빈 채로 참).
-        /// 1 보다 늘린 것이 있으면(바뀌면) grow 부터. 기준 가닥이 없거나 값이 틀리면 알리고 false, 앞 내용은 그대로.
+        /// 1 보다 늘렸거나 빗은 것이 있으면(바뀌면) grow 부터 — 빗은 다발은 자기 기준 가닥을 하나씩 가짐. 기준 가닥이 없거나 값이 틀리면 알리고 false, 앞 내용은 그대로.
         bool plant(uint64_t seed);
 
+        /// 함께 쓰는 기준 가닥, 그 뒤로 빗은 다발의 것(심은 차례).
         const Array<HairGuide>& guides() const noexcept { return guideList; }
         /// 가닥 뿌리, 다발 차례.
         const Array<HairRoot>& strands() const noexcept { return strandList; }
@@ -223,6 +230,7 @@ namespace yr {
     private:
         Array<float> headNodes;   // (HEAD_CELLS + 1)², 비면 타원체
         Array<HairGuide> guideList;
+        uint32_t sharedGuides = 0;   // guideList 가운데 함께 쓰는 것의 수
         Array<HairRoot> strandList;
         Array<HairRoot> clumpList;
         Array<HairClump> placeList;

@@ -50,6 +50,10 @@
         <button id="clump-remove" class="btn">다발 지우기</button>
         <button id="clump-reset" class="btn">원래 길이</button>
       </panel>
+      <panel width="fill" layout="row" gap="4">
+        <button id="mode-comb" class="btn">빗기</button>
+        <button id="comb-reset" class="btn">원래 방향</button>
+      </panel>
       <panel width="fill" layout="row" gap="4" align="center">
         <text>다발 단면</text>
         <button id="form-ribbon" class="btn">납작하게</button>

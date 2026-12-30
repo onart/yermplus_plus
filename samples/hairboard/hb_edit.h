@@ -4,6 +4,7 @@
 // 스타일 저작(spec-33 C1·C2): 화면에서 끌어 고치는 손잡이. 묶음의 자리·방향·범위, 가르마, 두피 끝선을 머리 위의 점으로 보이고, 끈 만큼 StyleParts 를 바꿉니다.
 // 다발 모드는 화면의 머리카락을 눌러(pick) 다발을 고르고, 고른 다발의 끝을 끌어 길이를 바꿉니다. 고른 다발은 번호가 아니라 방향으로 기억합니다(다시 뿌려도 남게).
 // 심기 모드(spec-33 C3)는 빈 두피에서 시작한 스타일(StyleParts::planted)에서 두피를 누른 자리에 다발을 하나씩 심습니다.
+// 빗기 모드(spec-33 C6)는 심은 다발을 잡아 끌어, 뿌리에서 커서 쪽으로 눕힙니다(HairPlant::comb).
 // 손잡이의 자리는 늘 값에서 바로 나오므로 되돌리기·불러오기 뒤에 맞출 것이 없습니다. 기르기는 부른 쪽이 합니다.
 
 #include "../../src/core/yr_array.h"
@@ -27,7 +28,7 @@ namespace yr::hb {
         Array<HairPlant> plants;
     };
 
-    enum class EditMode : uint32_t { NONE, TIES, PART, HAIRLINE, CLUMPS, PLANT };
+    enum class EditMode : uint32_t { NONE, TIES, PART, HAIRLINE, CLUMPS, PLANT, COMB };
 
     class StyleEditor {
     public:
@@ -53,8 +54,8 @@ namespace yr::hb {
         /// 좌우로 마주 보는 묶음을 함께 고침. 한가운데의 묶음은 가운데에 둠.
         bool mirror = true;
 
-        /// cursor 밑의 손잡이를 잡음(묶음이면 고름). 없으면 false.
-        bool press(const vec2& cursor, const StyleParts& parts);
+        /// cursor 밑의 손잡이를 잡음(묶음이면 고름). 빗기 모드에서는 다발을 고르며 잡음 — add 면 고른 것에 더함. 없으면 false.
+        bool press(const vec2& cursor, const StyleParts& parts, bool add);
         /// 잡은 것을 옮김. 값이 바뀌었으면 true.
         bool drag(const vec2& cursor, StyleParts* parts);
         void release() { held = Kind::NONE; }
@@ -70,6 +71,8 @@ namespace yr::hb {
         void clearPicked() { picked.clear(); }
         /// 고른 다발(과 mirror 면 맞은편)의 단면을(planted 만). 바뀌었으면 true.
         bool setForm(StyleParts* parts, HairPlant::Form form);
+        /// 고른 다발(과 mirror 면 맞은편)의 빗은 것을 품. 바뀌었으면 true.
+        bool clearComb(StyleParts* parts) const;
         /// 고른 첫 다발의 단면. 고른 것이 없으면 다음에 심을 것의.
         HairPlant::Form shownForm() const;
         /// 고른 다발(과 mirror 면 맞은편)을 없앰(planted 만). 없앤 수.
@@ -92,7 +95,7 @@ namespace yr::hb {
         static void copyMirrored(StyleParts* parts, uint32_t from, uint32_t to);
 
     private:
-        enum class Kind : uint32_t { NONE, TIE, AXIS, CAP, RIM, PART, LINE, TIP };
+        enum class Kind : uint32_t { NONE, TIE, AXIS, CAP, RIM, PART, LINE, TIP, COMB };
         struct Handle {
             Kind kind = Kind::NONE;
             uint32_t index = 0;
@@ -128,10 +131,15 @@ namespace yr::hb {
         void drawClump(ui::DrawList* list, uint32_t clump, float radius, uint32_t color) const;
         void dot(ui::DrawList* list, const vec3& p, float radius, uint32_t color, bool onHead) const;
 
+        /// 방향이 d 인 심은 다발(없으면 NONE).
+        static uint32_t plantOf(const StyleParts& parts, const vec3& d);
+
         Kind held = Kind::NONE;
         uint32_t heldIndex = 0, heldPartner = NONE;
         float heldDepth = 0.0f;
         vec2 heldOffset;      // 손잡이 가운데 - 커서
+        vec2 heldFrom;        // 다발을 잡은 자리(조금 움직일 때까지는 빗지 않음)
+        bool combing = false;
         vec3 lastPlant;       // 이 획에서 마지막으로 심은 자리
         Array<vec3> picked;                 // 고른 다발의 방향
         // 다발의 끝을 잡은 동안: 그때의 곡선(머리 좌표, 끝 너머는 곧게 이은 것)과 거기까지의 길이, 그때의 다발들과 길이.

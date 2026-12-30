@@ -29,11 +29,14 @@ namespace yr {
         constexpr float PART_FRONT = 0.1f;
         /// 두피 끝에서 이만큼 위까지 가닥이 차츰 촘촘해짐(hair_base_surface.glsl 의 SCALP_INSET 은 이 안).
         constexpr float HAIRLINE_SOFT = 0.09f;
+        /// 빗은 다발이 빗은 거리의 어디까지 곧게 눕고, 그 거리를 지나 얼마를 더 가며 늘어지는가.
+        constexpr float LAID = 0.6f, TURN = 0.5f;
 
         /// 뿌리 하나의 기준 가닥 고르기: 가장 가까운 GUIDES 개, 무게는 가장 먼 것에서 0 이 되는 제곱.
         class GuidePicker {
         public:
-            GuidePicker(const HairGroom& groom, const Array<HairGuide>& guides) : groom(groom), guides(guides) {}
+            /// guides 의 앞 shared 개에서만 고름(뒤의 것은 빗은 다발이 따로 가진 것).
+            GuidePicker(const HairGroom& groom, const Array<HairGuide>& guides, uint32_t shared) : groom(groom), guides(guides), shared(shared) {}
             /// region 부위에 든 기준 가닥에서만 고름(그런 것이 없으면 모두에서). 부위끼리는 섞이지 않음.
             void pick(const vec3& d, uint32_t region, HairRoot* out) const {
                 constexpr uint32_t K = HairRoot::GUIDES;
@@ -41,8 +44,8 @@ namespace yr {
                 float cosine[K];
                 for (float& c : cosine) { c = -2.0f; }
                 bool any = false;
-                for (const HairGuide& g : guides) { any = any || g.region == region; }
-                for (uint32_t i = 0; i < uint32_t(guides.size()); ++i) {
+                for (uint32_t i = 0; i < shared; ++i) { any = any || guides[i].region == region; }
+                for (uint32_t i = 0; i < shared; ++i) {
                     if (any && guides[i].region != region) { continue; }
                     const float c = d.dot(guides[i].direction);
                     if (c <= cosine[K - 1]) { continue; }
@@ -90,6 +93,7 @@ namespace yr {
         private:
             const HairGroom& groom;
             const Array<HairGuide>& guides;
+            const uint32_t shared;
         };
     }
 
@@ -191,6 +195,7 @@ namespace yr {
         }
         for (const HairPlant& p : plants) {
             if (!(p.length >= HairCut::SHORTEST && p.length <= HairCut::LONGEST)) { YR_DEBUG_ALERT("HairGroom::grow: 심은 다발 길이", p.length); return false; }
+            if (!(p.comb.length() <= HairPlant::FARTHEST)) { YR_DEBUG_ALERT("HairGroom::grow: 빗은 거리", p.comb.length()); return false; }
         }
         Array<HairGuide> made;
         // 앞머리는 더 촘촘히 심으므로 두 번 돎: 나머지, 앞머리.
@@ -198,13 +203,19 @@ namespace yr {
         if (bangs.enabled && !(bangs.length > 0.0f)) { YR_DEBUG_ALERT("HairGroom::grow: 앞머리 길이", bangs.length); return false; }
         const SpherePoints sphere(o.guideDensity, 0.0f), bangsSphere(bangsDensity ? bangsDensity : 1, 0.0f);
         const vec3 R = headRadii;
-        for (uint32_t i = 0; i < o.guideDensity + bangsDensity; ++i) {
-            const bool forBangs = i >= o.guideDensity;
-            const vec3 d = forBangs ? bangsSphere.at(i - o.guideDensity) : sphere.at(i);
+        // 그 뒤로 빗은 다발마다 하나.
+        const uint32_t spread = o.guideDensity + bangsDensity;
+        uint32_t shared = 0;
+        Array<uint32_t> combed;
+        for (uint32_t i = 0; i < spread + (planted ? uint32_t(plants.size()) : 0); ++i) {
+            const HairPlant* const own = i < spread ? nullptr : &plants[i - spread];
+            const vec3 d = own ? own->direction : i >= o.guideDensity ? bangsSphere.at(i - o.guideDensity) : sphere.at(i);
             const uint32_t region = regionOf(d);
+            const bool forBangs = own ? region == BANGS : i >= o.guideDensity;
             if ((region == BANGS) != forBangs) { continue; }
             // 두피 끝 바로 바깥에도 심어, 끝의 가닥이 한쪽 기준만 따르지 않게.
-            if (scalpHeight(d) <= -0.12f) { continue; }
+            if (scalpHeight(d) <= (own ? 0.0f : -0.12f)) { continue; }
+            if (own && (own->comb.length() < HairPlant::FAINTEST || (region > 0 && region <= MAX_TIES))) { continue; }
             HairGuide g;
             g.direction = d;
             // 이마 쪽은 frontLength, 옆·뒤는 length. 사이는 부드럽게.
@@ -216,16 +227,25 @@ namespace yr {
                 g.length = bangs.length + (rise > 0.0f ? rise : 0.0f);
             }
             g.region = region;
+            if (own) {
+                if (own->length > 1.0f) { g.longer = own->length; }
+                combed.pushBack(i - spread);
+            }
+            else { ++shared; }
             made.pushBack(g);
         }
-        if (made.size() < HairRoot::GUIDES) { YR_DEBUG_ALERT("HairGroom::grow: 두피에 든 기준 가닥이 모자람", unsigned(made.size())); return false; }
+        if (shared < HairRoot::GUIDES) { YR_DEBUG_ALERT("HairGroom::grow: 두피에 든 기준 가닥이 모자람", shared); return false; }
+        if (made.size() > MAX_GUIDES) { YR_DEBUG_ALERT("HairGroom::grow: 기준 가닥이 너무 많음", unsigned(made.size())); return false; }
 
         // 늘린 다발: 그 다발이 섞는 기준 가닥을 길게.
-        const GuidePicker picker(*this, made);
+        const GuidePicker picker(*this, made, shared);
         for (uint32_t i = 0; i < uint32_t(planted ? plants.size() : cuts.size()); ++i) {
             const vec3 d = planted ? plants[i].direction : cuts[i].direction;
             const float times = planted ? plants[i].length : cuts[i].length;
             if (times <= 1.0f || (planted && scalpHeight(d) <= 0.0f)) { continue; }
+            bool own = false;
+            for (uint32_t c : combed) { own = own || (planted && c == i); }
+            if (own) { continue; }
             HairRoot r;
             picker.pick(d, regionOf(d), &r);
             for (uint32_t k = 0; k < HairRoot::GUIDES; ++k) {
@@ -234,7 +254,8 @@ namespace yr {
             }
         }
 
-        for (HairGuide& g : made) {
+        for (uint32_t at = 0; at < uint32_t(made.size()); ++at) {
+            HairGuide& g = made[at];
             const vec3 d = g.direction;
             const uint32_t region = g.region;
             const bool forBangs = region == BANGS;
@@ -256,6 +277,13 @@ namespace yr {
                 const float sweep = bangs.sweep < 0.2f ? 0.0f : side * bangs.sweep;
                 comb = vec3(sweep * 1.6f + d.x * 0.3f, -0.6f, 1.0f - 0.8f * std::fabs(sweep));
             }
+            // 손으로 빗은 다발: 그쪽으로, 빗은 거리까지는 늘어지지 않음.
+            float held = 0.0f;
+            if (at >= shared) {
+                const vec3 c = plants[combed[at - shared]].comb;
+                comb = vec3(c.x * R.x, c.y * R.y, c.z * R.z);
+                held = comb.length();
+            }
             // 두피 면에 눕힘. 옆·아래 뿌리에서 빗는 방향은 두피 바깥을 향하므로, 그대로 두면 거기서 난 가닥이 위에서 온 가닥을 뚫고 나옵니다.
             comb = comb - n * comb.dot(n) + vec3(0.0f, -1e-3f, 0.0f);
             vec3 v = (n * o.lift + comb.normal()).normal();
@@ -263,6 +291,10 @@ namespace yr {
             g.natural = g.length;
             g.length = g.natural * g.longer;
             float h = g.length / float(HairGuide::SEGMENTS);
+            if (held > 0.0f) {
+                g.laid = held * LAID > g.length ? HairGuide::SEGMENTS : uint32_t(held * LAID / h);
+                g.hung = held + TURN > g.length ? HairGuide::SEGMENTS : uint32_t((held + TURN) / h);
+            }
             g.points[0] = p;
             g.shell[0] = 1.0f;
             uint32_t from = 1;
@@ -307,13 +339,18 @@ namespace yr {
             for (uint32_t k = from; k <= HairGuide::SEGMENTS; ++k) {
                 float shell = 1.0f;
                 for (uint32_t f = 1; f <= FINE; ++f) {
-                    v.y -= o.gravity * h;
+                    // 빗은 거리의 앞뒤에서 차츰 무거워짐. 짧은 사이에 꺾이면 나란히 옮겨진 가닥들이 그 자리에서 엇갈림.
+                    float weight = held > 0.0f ? (h * float((k - 1) * FINE + f) - held * LAID) / (held * (1.0f - LAID) + TURN) : 1.0f;
+                    weight = weight < 0.0f ? 0.0f : weight > 1.0f ? 1.0f : weight;
+                    v.y -= o.gravity * h * weight;
                     vec3 q = p + v.normal() * h;
                     // 뿌리에서 온 길이만큼 뜬 타원체 밖으로 — 멀리서 온 가닥이 위에 놓임.
                     // 묶음을 나온 꼬리는 당겨 묶은 머리 위로 넘어가므로 묶음에서부터 곧 그 층 위로.
                     shell = 1.01f + o.volume * (1.0f - std::exp(tied ? -6.0f * h * float((k - from) * FINE + f) : -1.6f * h * float((k - 1) * FINE + f)));
                     const float e = headDepth(q);
                     if (e < shell) { q = q * (shell / e); }
+                    // 두피는 볼록해 곧게 가면 떠나므로, 누워 가는 동안은 그 층으로 눌러 둠.
+                    else if (weight < 1.0f) { q = q * (weight + (1.0f - weight) * shell / e); }
                     v = (q - p).normal();
                     p = p + v * h;
                 }
@@ -322,6 +359,7 @@ namespace yr {
             }
         }
         guideList = static_cast<Array<HairGuide>&&>(made);
+        sharedGuides = shared;
         strandList.clear();
         clumpList.clear();
         placeList.clear();
@@ -331,7 +369,7 @@ namespace yr {
     bool HairGroom::scatter(const HairScatterOptions& o) {
         if (guideList.empty()) { YR_DEBUG_ALERT("HairGroom::scatter: 기준 가닥이 없음(grow 먼저)"); return false; }
         const vec3 R = headRadii;
-        const GuidePicker picker(*this, guideList);
+        const GuidePicker picker(*this, guideList, sharedGuides);
         Rng rng(o.seed);
 
         // 다발: 조금 흩어 놓아 줄이 보이지 않게.
@@ -441,9 +479,10 @@ namespace yr {
             }
         }
         const vec3 R = headRadii;
-        const GuidePicker picker(*this, guideList);
+        const GuidePicker picker(*this, guideList, sharedGuides);
         Array<HairRoot> clumps, strands;
         Array<HairClump> places;
+        uint32_t next = sharedGuides;   // 빗은 다발의 기준 가닥 차례
         for (const HairPlant& p : plants) {
             const vec3 center = p.direction;
             if (scalpHeight(center) <= 0.0f) { continue; }
@@ -457,7 +496,17 @@ namespace yr {
             c.random = float(rng.nextDouble01());
             c.first = uint32_t(strands.size());
             const uint32_t region = regionOf(center);
-            picker.pick(center, region, &c);
+            const bool combed = p.comb.length() >= HairPlant::FAINTEST && !(region > 0 && region <= MAX_TIES);
+            if (combed) {
+                if (next >= guideList.size() || (guideList[next].direction - center).length() > 1e-6f) {
+                    YR_DEBUG_ALERT("HairGroom::plant: 빗은 다발의 기준 가닥이 없음(grow 먼저)", next);
+                    return false;
+                }
+                for (uint32_t k = 0; k < HairRoot::GUIDES; ++k) { c.guide[k] = uint16_t(next); }
+                c.weight[0] = 65535;
+                ++next;
+            }
+            else { picker.pick(center, region, &c); }
             HairClump place;
             place.direction = center;
             place.region = region;
@@ -483,7 +532,7 @@ namespace yr {
                 r.first = uint32_t(clumps.size());
                 picker.pick(d, region, &r);
                 // 구역이 부위나 가르마에 걸쳐도 다발은 한 덩어리로 — 한가운데가 가는 쪽을 따름. 늘려 기른 기준 가닥은 scatter 와 같은 까닭.
-                if (regionOf(d) != region || parted(d, center, region) || picker.lengthened(r) || picker.lengthened(c)) {
+                if (combed || regionOf(d) != region || parted(d, center, region) || picker.lengthened(r) || picker.lengthened(c)) {
                     for (uint32_t k = 0; k < HairRoot::GUIDES; ++k) { r.guide[k] = c.guide[k]; r.weight[k] = c.weight[k]; }
                     r.tieNode = c.tieNode;
                 }

@@ -495,7 +495,7 @@ namespace yr::hb {
             bool wasBusy = false;                    // 앞 프레임에 누르고 있었는가(버튼·손가락)
 
             /// 저작 판(오른쪽)의 단추가 시킨 일. 이벤트 안에서 트리를 바꾸지 않게 모아 두었다가 updateMaker 에서.
-            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP, RESET_CLUMPS, BALD, REMOVE_CLUMPS, RIBBON, ROUND, HOME };
+            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP, RESET_CLUMPS, BALD, REMOVE_CLUMPS, RIBBON, ROUND, HOME, RESET_COMB };
             ui::Element* maker = nullptr;            // 저작을 하지 않으면(재기) nullptr
             ui::TreeView* styleList = nullptr;
             ui::TextField* nameField = nullptr;
@@ -863,7 +863,7 @@ namespace yr::hb {
                 editor.release();
                 editor.clearPicked();
                 gSettings.cutLength = shownCut = 1.0f;
-                if (maker && editor.mode == EditMode::PLANT && !gSettings.parts.planted) { setMode(EditMode::NONE); }
+                if (maker && (editor.mode == EditMode::PLANT || editor.mode == EditMode::COMB) && !gSettings.parts.planted) { setMode(EditMode::NONE); }
                 followTie();
                 redo = Redo::GROW;
             }
@@ -961,9 +961,10 @@ namespace yr::hb {
 
             void setMode(EditMode mode) {
                 if (mode == EditMode::PLANT && !gSettings.parts.planted) { say("심기는 빈 두피에서 시작한 스타일에서만"); return; }
+                if (mode == EditMode::COMB && !gSettings.parts.planted) { say("빗기는 빈 두피에서 시작한 스타일에서만"); return; }
                 editor.release();
                 editor.mode = mode;
-                const struct { const char* id; EditMode mode; } buttons[] = { { "mode-ties", EditMode::TIES }, { "mode-part", EditMode::PART }, { "mode-line", EditMode::HAIRLINE }, { "mode-clumps", EditMode::CLUMPS }, { "mode-plant", EditMode::PLANT } };
+                const struct { const char* id; EditMode mode; } buttons[] = { { "mode-ties", EditMode::TIES }, { "mode-part", EditMode::PART }, { "mode-line", EditMode::HAIRLINE }, { "mode-clumps", EditMode::CLUMPS }, { "mode-plant", EditMode::PLANT }, { "mode-comb", EditMode::COMB } };
                 for (const auto& b : buttons) {
                     ui::Element* const e = root.find(b.id);
                     if (b.mode == mode) { e->addClass("on"); }
@@ -977,6 +978,7 @@ namespace yr::hb {
                 case EditMode::HAIRLINE: hint = "점을 위아래로 끌어 두피가 끝나는 선을 고침(좌우 같음)"; break;
                 case EditMode::CLUMPS: hint = touchUi ? "머리카락을 눌러 다발을 고름\n파란 점을 끌어 길이를 고침" : "머리카락을 눌러 다발을 고름\n(Shift 로 여럿)\n파란 점을 끌어 길이를 고침"; break;
                 case EditMode::PLANT: hint = touchUi ? "두피를 눌러 심고, 끌면 줄지어 심음\n(크기·길이는 값의 심기)\n두 손가락으로 돌려 보고 벌려서 키움" : "두피를 눌러 심고, 끌면 줄지어 심음\n(크기·길이는 왼쪽 판의 심기)\n머리 밖을 끌면 돌려 봄"; break;
+                case EditMode::COMB: hint = touchUi ? "다발을 끌면 뿌리에서 그쪽으로 누움\n멀리 끌수록 멀리까지 가서 늘어짐\n뿌리(흰 점)에 놓으면 풀림" : "다발을 끌면 뿌리에서 그쪽으로 누움\n멀리 끌수록 멀리까지 가서 늘어짐\n(Shift 로 여럿, 흰 점에 놓으면 풀림)"; break;
                 default: YR_DEBUG_ALERT("hairboard: 모르는 고치기 모드", unsigned(mode)); return;
                 }
                 root.find("hint")->setProperty("text", hint);
@@ -1015,6 +1017,8 @@ namespace yr::hb {
                 bindMode("mode-line", EditMode::HAIRLINE);
                 bindMode("mode-clumps", EditMode::CLUMPS);
                 bindMode("mode-plant", EditMode::PLANT);
+                bindMode("mode-comb", EditMode::COMB);
+                bindOrder("comb-reset", Order::RESET_COMB);
                 bindOrder("clump-reset", Order::RESET_CLUMPS);
                 bindOrder("clump-remove", Order::REMOVE_CLUMPS);
                 bindOrder("style-bald", Order::BALD);
@@ -1164,7 +1168,7 @@ namespace yr::hb {
                     if (w.isKeyDownNow(Key::Y)) { order = Order::REDO; }
                 }
                 if (control && w.isKeyDownNow(Key::S)) { order = Order::SAVE; }
-                if (w.isKeyDownNow(Key::DEL) && !typing() && editor.mode == EditMode::CLUMPS) { order = Order::REMOVE_CLUMPS; }
+                if (w.isKeyDownNow(Key::DEL) && !typing() && (editor.mode == EditMode::CLUMPS || editor.mode == EditMode::COMB)) { order = Order::REMOVE_CLUMPS; }
                 const Order now = order;
                 order = Order::NONE;
                 if (now != Order::NONE) {
@@ -1242,11 +1246,16 @@ namespace yr::hb {
                     gSettings.cutLength = shownCut = 1.0f;
                     syncPanel();
                     break;
+                case Order::RESET_COMB:
+                    if (!gSettings.parts.planted) { say("빗기는 빈 두피에서 시작한 스타일에서만"); break; }
+                    if (editor.pickedCount() == 0) { say("고른 다발이 없음"); break; }
+                    if (editor.clearComb(&gSettings.parts)) { redo = Redo::GROW; }
+                    break;
                 case Order::RIBBON: case Order::ROUND: {
                     const HairPlant::Form form = now == Order::ROUND ? HairPlant::Form::ROUND : HairPlant::Form::RIBBON;
                     if (!gSettings.parts.planted) { say("단면은 빈 두피에서 시작한 스타일에서만"); break; }
                     // 고른 다발이 있으면 그것을, 없으면 다음에 심을 것을.
-                    if (editor.mode != EditMode::CLUMPS || editor.pickedCount() == 0) { editor.brush.form = form; }
+                    if ((editor.mode != EditMode::CLUMPS && editor.mode != EditMode::COMB) || editor.pickedCount() == 0) { editor.brush.form = form; }
                     else if (editor.setForm(&gSettings.parts, form)) { redo = Redo::GROW; }
                     break;
                 }
@@ -1510,7 +1519,7 @@ namespace yr::hb {
                     ++drawn;
                 }
                 if (!hair->commit()) { fail("hair commit"); return; }
-                if (maker && editor.mode == EditMode::CLUMPS && !clumpsPending && head != HairBatch::NONE) { clumpReader = this; clumpsPending = hair->readClumps(head, &BoardApp::onClumps, this); }
+                if (maker && (editor.mode == EditMode::CLUMPS || editor.mode == EditMode::COMB) && !clumpsPending && head != HairBatch::NONE) { clumpReader = this; clumpsPending = hair->readClumps(head, &BoardApp::onClumps, this); }
             }
 
             /// 머리를 움직이고 헤어의 시간을 seconds 만큼 보냄.
@@ -1744,8 +1753,9 @@ namespace yr::hb {
                 if (drag == Drag::NONE && !overPanel) {
                     if (downNow) {
                         dragPath = 0.0f;
-                        drag = editing() && editor.press(cursor, gSettings.parts) ? Drag::HANDLE : Drag::ORBIT;
+                        drag = editing() && editor.press(cursor, gSettings.parts, pickMany || w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT)) ? Drag::HANDLE : Drag::ORBIT;
                         if (drag == Drag::HANDLE && editor.mode == EditMode::TIES) { followTie(); }
+                        if (drag == Drag::HANDLE && editor.mode == EditMode::COMB) { followClump(); }
                         if (editing() && editor.mode == EditMode::PLANT && planting(cursor, true)) { drag = Drag::PLANT; }
                     }
                     else if (w.isKeyDownNow(MouseButton::RIGHT)) { drag = Drag::PAN; }
@@ -1760,7 +1770,7 @@ namespace yr::hb {
                     if (!down) { editor.release(); drag = Drag::NONE; }
                 }
                 // 끌지 않고 뗐으면 누른 것 — 그 자리의 다발을 고름.
-                if (drag == Drag::ORBIT && !down && finger != Finger::PINCH && dragPath < 4.0f && editing() && editor.mode == EditMode::CLUMPS) {
+                if (drag == Drag::ORBIT && !down && finger != Finger::PINCH && dragPath < 4.0f && editing() && (editor.mode == EditMode::CLUMPS || editor.mode == EditMode::COMB)) {
                     editor.pick(cursor, pickMany || w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT));
                     followClump();
                 }

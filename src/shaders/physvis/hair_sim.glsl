@@ -168,7 +168,8 @@ void addToTie(uint guide) {
 void moveGuide(uint guide, bool tail) {
     uint rest = guideCell(counts, cells, guide, 0u), at = simPointCell(cells, guide, 0u), speed = simSpeedCell(counts, cells, guide, 0u);
     float dt = now.gravity.w;
-    uint link = source[rest].w, tied = link & 0xFFu, first = 1u, last = SEGMENTS;
+    // lying 까지는 두피에 붙들림(당겨 묶은 구간이거나 손으로 빗은 구간). 빗은 것은 hung 까지 차츰 풀림.
+    uint link = source[rest].w, tied = link & 0xFFu, lying = max(tied, link >> 16u & 0xFFu), hung = link >> 24u, first = 1u, last = SEGMENTS;
     bool settled = covered || (limitBits & LIMIT_SETTLED) != 0u;
     uint still = tail || settled ? stillOf(speed) : 0u;
     if (!tail) {
@@ -203,7 +204,7 @@ void moveGuide(uint guide, bool tail) {
     for (uint k = first; k <= last; ++k) {
         vec4 r = uintBitsToFloat(source[rest + k]);     // 정지 자세, w = 이 점이 들어가지 못하는 타원체의 비율
         vec3 restStep = r.xyz - restParent;
-        float len = max(length(restStep), 1e-6), s = float(k) / float(SEGMENTS);
+        float len = max(length(restStep), 1e-6);
         vec3 old = state[at + k].xyz, v = state[speed + k].xyz;
         vec3 from = vec3(dot(now.move0, vec4(old, 1.0)), dot(now.move1, vec4(old, 1.0)), dot(now.move2, vec4(old, 1.0)));
         v = vec3(dot(now.move0.xyz, v), dot(now.move1.xyz, v), dot(now.move2.xyz, v));
@@ -220,19 +221,20 @@ void moveGuide(uint guide, bool tail) {
         // 버팁니다(늘어뜨려진 마디는 꺾는 몫이 없어 그대로 흔들림). 기울거나 크게 벗어나면 풀립니다.
         vec3 lie = restStep / len, sag = vec3(0.0, -length(now.gravity.xyz), 0.0);
         float stand = max(-now.gravity.y, 0.0) / max(-sag.y, 1e-6) * max(dot(normalize(from - parent + lie * 1e-6), lie), 0.0);
-        // 묶음까지 당겨 묶은 구간은 팽팽하게 균형이 잡힌 것이라 무게 전부를 버팀.
-        v += (now.gravity.xyz - stand * (sag - (k <= tied ? 0.0 : 1.0) * lie * dot(sag, lie))) * dt;
+        float bear = k <= lying ? 1.0 : k < hung ? float(hung - k) / float(hung - lying) : 0.0;
+        // 묶음까지 당겨 묶은 구간은 팽팽하게 균형이 잡힌 것이라, 빗어 누인 구간은 두피에 붙어 있어 무게 전부를 버팀.
+        v += (now.gravity.xyz - stand * (sag - (1.0 - bear) * lie * dot(sag, lie))) * dt;
         v += (air - v) * now.wind.w;
-        if (k <= tied) {
+        if (bear > 0.0) {
             vec3 rigid = (old - from) / dt, slip = v - rigid;   // rigid = 머리와 한 덩어리일 때의 속도
-            v = rigid + slip * max(1.0 - TIED_FRICTION * dt / max(length(slip), 1e-6), 0.0);
+            v = rigid + slip * max(1.0 - bear * TIED_FRICTION * dt / max(length(slip), 1e-6), 0.0);
         }
 
         vec3 p = from + v * dt;
         // 정지 자세의 자리가 아니라 마디의 방향으로 당깁니다. 자리로 당기면 앞 마디가 옮겨 간 뒤 길이가 정해진 가닥이 쭈그러듭니다.
         // 당겨 묶은 구간은 어디서나 세게(양 끝이 잡혀 있음). 묶음을 나온 꼬리는 그 세기에서 끝으로 가며 풀림 — 한데 조여진 머리는 묶음의 축을 따라 뻗어 나온 뒤에 처짐.
-        float loose = tied > 0u ? 1.0 - float(k - tied) / float(SEGMENTS - tied) : 1.0 - s;
-        float pull = hold.x * (k <= tied ? 2.0 : (tied > 0u ? 2.0 : 1.0) * loose * loose) * dt * dt;
+        float loose = k <= lying ? 1.0 : 1.0 - float(k - lying) / float(SEGMENTS - lying);
+        float pull = hold.x * (lying > 0u ? 2.0 : 1.0) * loose * loose * dt * dt;
         p = mix(p, parent + restStep, pull / (1.0 + pull));
         vec3 aim = k > 1u ? turn(restDirection, direction, restStep) : restStep;
         float bend = hold.z * dt * dt;
@@ -274,7 +276,7 @@ void moveGuide(uint guide, bool tail) {
         // 제한에 닿은 마디는 쓸려 느려지고, 밀린 만큼을 앞 마디로 되돌리지 않음 — 되돌리면 어깨에 얹힌 머리가 윗마디를 차올려 뭉침.
         state[speed + k] = vec4(held ? vec3(0.0) : (p - from) / dt * (touches ? 0.5 : 1.0), 0.0);
         // 묶인 마디는 묶음 전체와 함께 버티므로 꼬리에 덜 끌림.
-        if (k > 1u && !before && !held && !touches) { state[speed + k - 1u].xyz -= hold.w * (k == tied + 1u ? 0.3 : 1.0) * (p - free) / dt; }
+        if (k > 1u && !before && !held && !touches) { state[speed + k - 1u].xyz -= hold.w * (k == lying + 1u ? 0.3 : 1.0) * (p - free) / dt; }
         direction = (p - parent) / len;
         restDirection = restStep / len;
         parent = p;

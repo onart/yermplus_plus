@@ -113,6 +113,7 @@ namespace yr {
                 v.count("strands", &p.strands, 1, HairPlant::MAX_STRANDS);
                 v.choice("form", &p.form, FORMS, 2);
                 v.numbers("length", &p.length, 1, HairCut::SHORTEST, HairCut::LONGEST);
+                v.numbers("comb", &p.comb.x, 3, -HairPlant::FARTHEST, HairPlant::FARTHEST);
             }
         };
 
@@ -225,6 +226,7 @@ namespace yr {
                     Fields::plant(*this, p);
                     const float length = p.direction.length();
                     if (!failed() && !(length > 0.5f)) { stop(HairStyleAsset::Result::BAD_VALUE); }
+                    if (!failed() && !(p.comb.length() <= HairPlant::FARTHEST)) { stop(HairStyleAsset::Result::BAD_VALUE); }
                     // 손으로 적은 방향은 고르되, 쓴 것을 다시 읽을 때 자리가 바뀌지 않게 단위면 그대로.
                     if (!failed() && std::fabs(length - 1.0f) > 1e-3f) { p.direction = p.direction.normal(); }
                     end();

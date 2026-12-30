@@ -222,7 +222,7 @@ namespace yr {
         float spacing = 0.0f;
         for (const HairGuide& g : groom.guides()) {
             // 기르고 나서 묶음을 줄인 머리 모양이면 없는 묶음은 풀림.
-            const uint32_t link = g.region > 0 && g.region <= ties ? g.region << 8 | HairGroom::TIE_NODE : 0;
+            const uint32_t link = g.region > 0 && g.region <= ties ? g.region << 8 | HairGroom::TIE_NODE : g.laid << 16 | g.hung << 24;
             for (uint32_t k = 0; k < POINTS; ++k) { *to++ = vec4(g.points[k], g.shell[k]); }
             std::memcpy(&to[-int(POINTS)].w, &link, sizeof(link));
             float length = 0.0f;

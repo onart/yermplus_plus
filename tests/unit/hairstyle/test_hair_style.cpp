@@ -42,7 +42,7 @@ static HairStyleAsset changed() {
     c.direction = vec3(-0.6f, 0.0f, -0.8f); c.length = 1.7f;
     a.groom.cuts.pushBack(c);
     HairPlant p;
-    p.direction = vec3(0.0f, 0.8f, -0.6f); p.radius = 0.1f + third; p.strands = 77; p.form = HairPlant::Form::ROUND; p.length = 1.0f + third;
+    p.direction = vec3(0.0f, 0.8f, -0.6f); p.radius = 0.1f + third; p.strands = 77; p.form = HairPlant::Form::ROUND; p.length = 1.0f + third; p.comb = vec3(0.5f, third, -0.1f);
     a.groom.plants.pushBack(p);
     a.grow.guideDensity = 200; a.grow.length = 3.0f + third; a.grow.frontLength = 1.3f; a.grow.gravity = -2.0f; a.grow.lift = 0.5f; a.grow.volume = 0.25f;
     a.scatter.strandDensity = 2000; a.scatter.clumpDensity = 150; a.scatter.seed = 0xFFFFFFFFFFFFFFFFull;
@@ -75,6 +75,7 @@ static void testRoundTrip() {
     CHECK(b.groom.cuts.size() == 2 && b.groom.cuts[0].length == a.groom.cuts[0].length && b.groom.cuts[1].direction.x == -0.6f);
     CHECK(!b.groom.planted && b.groom.plants.size() == 1 && b.groom.plants[0].direction.z == -0.6f && b.groom.plants[0].radius == a.groom.plants[0].radius);
     CHECK(b.groom.plants[0].strands == 77 && b.groom.plants[0].length == a.groom.plants[0].length && b.groom.plants[0].form == HairPlant::Form::ROUND);
+    CHECK((b.groom.plants[0].comb - a.groom.plants[0].comb).length() == 0.0f);
     CHECK(b.motion.drag == 5.0f && b.motion.hold == 300.0f && b.motion.bend == 50.0f && b.motion.follow == 0.8f && b.motion.inertia == 0.7f);
     CHECK(b.view.hairColor.y == a.view.hairColor.y && b.view.bandColor.x == 0.8f && b.view.glossPower == 20.0f && b.view.rootOrder == 0.05f);
     CHECK(b.view.clumpTone == 0.1f && b.view.strandTone == 0.2f && b.view.gloss == 0.6f && b.view.clumpRound == 0.5f);
@@ -167,6 +168,45 @@ static void testPlants() {
     CHECK(more.groom.clumpPlaces()[0].length == 0.5f && more.groom.clumpPlaces()[1].end == float(HairGuide::SEGMENTS));
 }
 
+/// 빗은 다발: 자기 기준 가닥 하나로 빗은 쪽을 따라가고, 옆 다발과 가닥의 뿌리는 그대로.
+static void testComb() {
+    HairPlant p, q;
+    p.direction = vec3(0.0f, 0.6f, -0.8f);
+    q.direction = vec3(0.6f, 0.8f, 0.0f);
+    HairStyleAsset plain, combed;
+    plain.groom.planted = combed.groom.planted = true;
+    plain.groom.bangs.enabled = combed.groom.bangs.enabled = false;
+    plain.groom.plants.pushBack(q); plain.groom.plants.pushBack(p);
+    p.comb = vec3(0.7f, 0.0f, 0.0f);
+    combed.groom.plants.pushBack(q); combed.groom.plants.pushBack(p);
+    CHECK(plain.build() && combed.build());
+    const uint32_t own = uint32_t(plain.groom.guides().size());
+    CHECK(combed.groom.guides().size() == own + 1 && combed.groom.clumps().size() == 2);
+    if (combed.groom.guides().size() != own + 1 || combed.groom.strands().size() != plain.groom.strands().size()) { CHECK(false); return; }
+    const Array<HairRoot>& before = plain.groom.strands();
+    const Array<HairRoot>& after = combed.groom.strands();
+    for (uint32_t i = 0; i < uint32_t(after.size()); ++i) {
+        CHECK(after[i].x == before[i].x && after[i].y == before[i].y && after[i].z == before[i].z && after[i].first == before[i].first);
+        if (after[i].first == 0) { CHECK(std::memcmp(&after[i], &before[i], sizeof(HairRoot)) == 0); }
+        else { CHECK(after[i].guide[0] == own && after[i].weight[0] == 65535 && after[i].weight[1] == 0); }
+    }
+    // 빗은 거리의 절반까지는 처지지 않고 옆으로, 끝은 아래로.
+    const HairGuide& g = combed.groom.guides()[own];
+    CHECK(g.laid > 0 && g.hung > g.laid && g.hung < HairGuide::SEGMENTS);
+    CHECK(g.points[g.laid].x > 0.3f && std::fabs(g.points[g.laid].y - g.points[0].y) < 0.1f);
+    CHECK(g.points[HairGuide::SEGMENTS].y < g.points[0].y - 1.0f);
+    for (uint32_t i = 0; i < own; ++i) { CHECK(combed.groom.guides()[i].laid == 0 && combed.groom.guides()[i].hung == 0); }
+    // 아주 조금 빗은 것은 빗지 않은 것.
+    combed.groom.plants[1].comb = vec3(HairPlant::FAINTEST * 0.5f, 0.0f, 0.0f);
+    CHECK(combed.build() && combed.groom.guides().size() == own && sameBytes(combed.groom.strands(), plain.groom.strands()));
+    // 묶이는 자리는 묶음으로.
+    combed.groom.plants[1].comb = vec3(0.7f, 0.0f, 0.0f);
+    HairTie t;
+    t.region[0] = vec4(0.0f, 0.0f, -1.0f, 0.0f);
+    combed.groom.ties.pushBack(t);
+    CHECK(combed.build() && combed.groom.guides().size() == own);
+}
+
 static void testRejects() {
     static const struct { const char* text; Result result; } CASES[] = {
         { "[]", Result::NOT_OBJECT },
@@ -183,6 +223,7 @@ static void testRejects() {
         { "{ \"plants\": [ { \"strands\": 0 } ] }", Result::BAD_VALUE },
         { "{ \"plants\": [ { \"form\": \"square\" } ] }", Result::BAD_VALUE },
         { "{ \"plants\": [ { \"form\": 1 } ] }", Result::BAD_VALUE },
+        { "{ \"plants\": [ { \"comb\": [2.5, 2.5, 0] } ] }", Result::BAD_VALUE },
         { "{ \"ties\": [ { \"size\": 3 } ] }", Result::NOT_OBJECT },
         { "{ \"ties\": {} }", Result::BAD_VALUE },
         { "{ \"ties\": [ {}, {}, {}, {}, {}, {}, {}, {}, {} ] }", Result::BAD_VALUE },
@@ -235,6 +276,7 @@ int main() {
     testDefaults();
     testCuts();
     testPlants();
+    testComb();
     testRejects();
     testLoader();
     if (failures == 0) { std::printf("hairstyle: all passed\n"); }
