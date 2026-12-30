@@ -1,8 +1,8 @@
-# testrec_trust=1	platform=win	tree=8cffaae63be8761123dc14e9e856a7340e9773a6	commit=ba3575d48794e04e86c2dacb38c501ece4224499
-# dirty=1	date=2026-12-30T14:04:47
+# testrec_trust=1	platform=win	tree=28ce38290e054f162cb48bf8b119177b1716d2f9	commit=7fb04a4e4b4859d775f6cfe4c3f376637e21d4bf
+# dirty=1	date=2026-12-30T16:47:49
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
-gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
+gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 45
 gpu/sprite	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/shape2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/polyline2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
@@ -16,13 +16,13 @@ gpu/gradient2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLU
 gpu/scissor2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/mask2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/pma2d	stale	-	-	-	-	기록 없음(줄 넣은 커밋 ba09bb19)
-gpu/effect2d	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-gpu/effect2d_surface	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-gpu/effect2d_afterimage	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-gpu/effectbeam	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-gpu/effectscroll	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-gpu/effectstrip	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-gpu/effectsub	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
+gpu/effect2d	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
+gpu/effect2d_surface	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
+gpu/effect2d_afterimage	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
+gpu/effectbeam	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
+gpu/effectscroll	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
+gpu/effectstrip	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
+gpu/effectsub	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
 gpu/effectperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/hl_lit	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/hl_shadow	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
@@ -32,41 +32,41 @@ gpu/hl_shadow_horizon_wide	stale	-	-	-	-	기록 없음(줄 넣은 커밋 bde995c
 gpu/hl_shadow_horizon_fragment_wide	stale	-	-	-	-	기록 없음(줄 넣은 커밋 bde995c5)
 gpu/hl_budget	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_budget.cpp
 gpu/hlperf	excluded	7bf5ffb02495	d71ca2d7d208+	2026-11-29	-	기본 제외(perf)
-gpu/glyph	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 40
+gpu/glyph	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
 gpu/ktx2	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 APP ← src/core/yr_app.cpp 외 27
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/subpass	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 30
 gpu/gbuffer	stale	787a81185a09	0ad78ffbbe78	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 39
 gpu/gbuffer_tm	stale	787a81185a09	0ad78ffbbe78	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 39
-gpu/lighting	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
+gpu/lighting	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/lighting_tm	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 52
-gpu/deferred	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
+gpu/deferred	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/deferred_tm	stale	787a81185a09	0ad78ffbbe78	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 47
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 31
-gpu/uiradius	stale	db515e247e54	40455c9dd208+	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
+gpu/ui	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 34
+gpu/uiradius	stale	db515e247e54	40455c9dd208+	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/uipma	stale	-	-	-	-	기록 없음(줄 넣은 커밋 ba09bb19)
-gpu/uiwindow	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 20
+gpu/uiwindow	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 22
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/debugparam	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 20
-gpu/inputgen	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 20
+gpu/debugparam	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_debugparam.cpp
+gpu/inputgen	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 22
 gpu/inputreplay	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
-gpu/textarea	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 20
-gpu/textareainput	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 20
-gpu/litreset	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 36
+gpu/textarea	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 22
+gpu/textareainput	stale	ba83aa884a89	94ecb1997598+	2026-12-26	-	노드 APP ← src/core/yr_app.cpp 외 22
+gpu/litreset	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 37
 unit/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 18
 gpu/gpuprofile	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 30
 unit/gpucapture	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 DEVICE_LISTENER ← src/core/yr_device_lost.cpp 외 4
-gpu/gpucapture	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 COPY ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
-gpu/gpucapture_loss	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 COPY ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
-gpu/gpucapturedata	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 COPY ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
-gpu/gpucapturedraws	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 COPY ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 9
+gpu/gpucapture	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 APP ← src/core/yr_app.cpp 외 12
+gpu/gpucapture_loss	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 APP ← src/core/yr_app.cpp 외 12
+gpu/gpucapturedata	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 APP ← src/core/yr_app.cpp 외 12
+gpu/gpucapturedraws	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 APP ← src/core/yr_app.cpp 외 12
 gpu/viewray	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/proxybox	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/rayquery	stale	9ec59bec2f27	a029996470ad+	2026-12-20	-	노드 APP ← src/core/yr_app.cpp 외 27
 gpu/rtshadow	stale	5df07e6aec0c	2d8c2dea0e01+	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 46
-gpu/rtmask	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
+gpu/rtmask	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
 gpu/rtmaskpath	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
 gpu/rtmaskgi	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
@@ -83,7 +83,7 @@ gpu/linewarp	stale	-	-	-	-	기록 없음(줄 넣은 커밋 3d7561ee)
 gpu/lineaffine	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cdfdd039)
 gpu/seedfillperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/setdisturb	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
-gpu/drawindirect	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 12
+gpu/drawindirect	stale	bd15ae5e35a5	cf79181d9486+	2026-12-28	-	노드 APP ← src/core/yr_app.cpp 외 15
 gpu/dispatchindirect	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 32
 gpu/skin	stale	44a76f653bfb	8111688aef82+	2026-12-20	-	노드 APP ← src/core/yr_app.cpp 외 27
 gpu/skin_rt	stale	5df07e6aec0c	2d8c2dea0e01+	2026-12-20	-	노드 APP ← src/core/yr_app.cpp 외 28
@@ -102,35 +102,35 @@ gpu/pcmstream	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	suite 줄 바뀜
 gpu/intformat	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
 gpu/limits	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 30
 gpu/temporal	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
-gpu/taa	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 37
+gpu/taa	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 38
 gpu/depthpyramid	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/texturetarget	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
 gpu/mipgen	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
 gpu/mipgen_draw	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
 gpu/texupdate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 30
 gpu/stencilread	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
-gpu/readbackorder	stale	394e280b6c27	d19030f63968+	2026-12-28	-	노드 COPY ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 14
+gpu/readbackorder	stale	394e280b6c27	d19030f63968+	2026-12-28	-	노드 APP ← src/core/yr_app.cpp 외 17
 gpu/devicelost	stale	-	-	-	-	기록 없음(줄 넣은 커밋 4b104e0b)
 gpu/devicerecreate	stale	-	-	-	-	기록 없음(줄 넣은 커밋 b18aedd4)
 gpu/devicerevive	stale	-	-	-	-	기록 없음(줄 넣은 커밋 cf79181d)
 gpu/devicescene	stale	-	-	-	-	기록 없음(줄 넣은 커밋 29aef4e3)
-gpu/deviceeffect	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
+gpu/deviceeffect	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 5
 gpu/background	excluded	-	-	-	-	기본 제외(manual)
 gpu/depthpyramid_nearest	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
-gpu/ssaolit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
+gpu/ssaolit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
 gpu/ssaolit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssaolit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssaolit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssr	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
-gpu/ssrlit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
+gpu/ssrlit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
 gpu/ssrlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssrlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssrlit_deferred_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssrlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/ssrlit_deferred_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/contactshadow	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
-gpu/contactlit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
+gpu/contactlit	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
 gpu/contactlit_deferred	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/contactlit_probe	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 gpu/contactlit_ao	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
@@ -154,7 +154,7 @@ gpu/chainmsaa	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/c
 gpu/chainmsaa_unmerged	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 31
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/stage	stale	42db94010793	1b3884320433+	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 48
-gpu/stage2d	stale	527bcc88ae76	bea858e558f8+	2026-12-29	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 15
+gpu/stage2d	stale	527bcc88ae76	bea858e558f8+	2026-12-29	-	노드 APP ← src/core/yr_app.cpp 외 20
 gpu/stage2dfx	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/physics2d	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 50
 gpu/physics2dreplay	stale	a2336ce98aa8	8be9598e1fe1	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 56
@@ -162,7 +162,7 @@ gpu/physics3d	stale	d880b47bf8fa	508d3927493c+	2026-12-22	-	노드 AMBIENT_OCCLU
 gpu/physics3dreplay	stale	a2336ce98aa8	8be9598e1fe1	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 48
 gpu/script	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 55
 gpu/probesynth	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
-gpu/probegi	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
+gpu/probegi	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 43
 gpu/probeconv	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 51
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 unit/storage	stale	1a54a6b58454	7fedc629136d+	2026-12-20	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 2
@@ -183,16 +183,17 @@ unit/triangulate	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OC
 unit/bitflags	deferred	192a6d04b3a8	ccf55340feff	2026-11-29	ea66c6719065+	BUILD 변경 ← CMakeLists.txt cmake/YrApp.cmake cmake/YrBackend.cmake (유예 커밋 ea66c6719065+)
 unit/const_divisor	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 2
 unit/random	stale	f050739a3f97	f82f94757b58+	2026-12-05	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 2
+unit/voice	ran	28ce38290e05	7fb04a4e4b48+	2026-12-30	-	이 트리에서 돎
 unit/behavior	stale	f7c8cb849c39	9d45a7cbea2b	2026-12-19	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 6
 unit/anim	stale	5df07e6aec0c	2d8c2dea0e01+	2026-12-20	-	자기 파일 바뀜(지문 다름) — tests/unit/anim/test_anim.cpp
-unit/timeline	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
-unit/effect	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
+unit/timeline	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 ENGINE_DLL ← src/core/yr_engine_dll.h 외 2
+unit/effect	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 DEBUG_PARAM ← src/core/yr_debug_param.cpp 외 3
 unit/debugalert	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 2
 unit/depthload	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 15
 unit/framestats	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 2
 unit/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 79
 unit/gizmo2d	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 86
-unit/export	stale	146b6cc9d2fe	74496c33c3f4	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 64
+unit/export	stale	146b6cc9d2fe	74496c33c3f4	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 65
 unit/inttex	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 25
 unit/raymask	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 38
 unit/sharedptr	stale	f36de6c539cd	e1788499d73e	2026-12-05	-	노드 CONTAINERS ← src/core/yr_piecewise.h 외 2
@@ -237,6 +238,7 @@ unit/scriptdiff	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바�
 unit/scriptjail	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/unit/scriptjail/build.bat
 unit/scriptfuzz	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/unit/scriptfuzz/build.bat
 unit/scriptperf	excluded	42db94010793	1b3884320433+	2026-12-20	-	기본 제외(perf)
+unit/hairstyle	stale	a58deaa1d16e	af58fd3eb4fa+	2026-12-30	-	노드 COMPUTE ← src/core/yr_gfx_resource.h 외 8
 unit/vectrace	stale	63908adfbb86	784508c38ed4+	2026-12-06	-	감사: 구조는 믿음, 커버리지는 닿음 — src/core/yr_engine_dll.h 바뀜
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
@@ -244,9 +246,9 @@ tool/hot_reload	stale	421f74fa6847	99c7c67b8dc7	2026-12-20	-	노드 AMBIENT_OCCL
 tool/cli_mcp	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	자기 파일 바뀜(지문 다름) — tests/tool/cli_mcp.py
 tool/stage2d	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 80
 tool/journal	stale	eb1c840cc78e	1fcdc8b081c2	2026-12-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 79
-tool/export	stale	146b6cc9d2fe	74496c33c3f4	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 66
+tool/export	stale	146b6cc9d2fe	74496c33c3f4	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 67
 tool/dynamic	excluded	89fb77ce379f	e4654f6b63bc	2026-12-25	-	기본 제외(manual)
-tool/app_repo	ran	8cffaae63be8	ba3575d48794+	2026-12-30	-	이 트리에서 돎
+tool/app_repo	trusted	54beee37c1e6	7fb04a4e4b48+	2026-12-30	-	닿는 노드 안 바뀜
 tool/lightlab	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/workmap	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
 tool/lsp	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage

@@ -1,0 +1,25 @@
+# testrec_cov=1	test=unit/voice	tree=28ce38290e054f162cb48bf8b119177b1716d2f9	commit=7fb04a4e4b4859d775f6cfe4c3f376637e21d4bf
+# files=22
+path	kind	blob	hit	funcs
+src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	bb4c50923c3a8d5f1b6641a0f363e855cee354b9	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_engine_dll.h	whole	4474503230d51a8de2a905473b35241eda68ef41	-	-
+src/core/yr_log.cpp	whole	c1e6e81d7292236c3228b9e1191342570fba6c16	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_published.cpp	whole	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	-	-
+src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
+src/math/yr_random.cpp	whole	a3bc14cec396d2eaebed75416ba00ab85f442f3c	-	-
+src/math/yr_random.h	whole	c0b79abfd5a8bf909b3947619bc007e14c1f3815	-	-
+src/voice/yr_phoneme.cpp	whole	e4b5054d9f1712692dd82c7a7a4bb18c73952e5c	-	-
+src/voice/yr_phoneme.h	whole	82a3cb2e7621762281e7d70b266bd98e18972847	-	-
+src/voice/yr_speech_synth.cpp	whole	4c74518c03f3170e98a310b9228d16dbad118889	-	-
+src/voice/yr_speech_synth.h	whole	c3619db72b16cc7214b99258e1bae906aac740bd	-	-
+tests/unit/voice/build.bat	whole	0bc2d3a91b1104e430bc11e6bc8cd8be6c1546a0	-	-
+tests/unit/voice/test_voice.cpp	whole	80bd9fa3527a47dbb0d63d689d50e78fd4222752	-	-

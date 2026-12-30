@@ -1,0 +1,5 @@
+# testrec=1	test=unit/voice	platform=win	suite=f37da87a7004
+# own=7b6f0da2360a	tree=28ce38290e054f162cb48bf8b119177b1716d2f9	commit=7fb04a4e4b4859d775f6cfe4c3f376637e21d4bf	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-30T16:45:32	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	4612	28ce38290e05	7fb04a4e4b48+	2026-12-30

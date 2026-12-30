@@ -755,14 +755,14 @@ node PHONEME
   what  한국어 음소 표(spec-67 VW1): 열거형 Phoneme·음소 하나의 기록 PhonemeNote·IPA 부분집합 읽기 parseIpa·음소마다의 소리 자료(빌드 옵션 YERM_VOICE)
   needs CONTAINERS
   file  src/voice/yr_phoneme.h src/voice/yr_phoneme.cpp
-  test  # 없음(빈틈)
+  test  unit/voice
   work  VW
 
 node SPEECH_SYNTH
   what  목소리 합성기(spec-67 VW1, 포먼트 규칙): SpeechSynth — 음소 열 + 목소리 설정 VocalProfile → 모노 f32 PCM, 오디오 모듈과 무관(빌드 옵션 YERM_VOICE)
   needs PHONEME RANDOM CONTAINERS
   file  src/voice/yr_speech_synth.h src/voice/yr_speech_synth.cpp
-  test  # 없음(빈틈)
+  test  unit/voice
   work  VW
 
 node EFFECT
