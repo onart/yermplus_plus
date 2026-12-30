@@ -116,7 +116,9 @@ namespace yr::hb {
         };
         for (uint32_t i = 0; i < BODY_LIMITS; ++i) {
             out[i].kind = HairLimit::Kind::KEEP_OUT;
-            out[i].position = position + pointToHead(shapes[i].center);
+            // 목의 살은 쇄골 바로 위부터 거의 다(0.8 ~ 0.98) 고개의 뼈를 따르므로 머리에 붙임 — 몸에 세워 두면 숙인 목 뒤로 튀어나와 뒷덜미의 머리를 가름.
+            out[i].onHead = i == 0;
+            out[i].position = pointToHead(shapes[i].center) + (out[i].onHead ? vec3(0.0f, 0.0f, 0.0f) : position);
             out[i].rotation = quat::rotationByUnit(vec3(0.0f, 1.0f, 0.0f), shapes[i].yaw + YAW);
             out[i].radii = shapes[i].radii * (i == 0 ? SCALE : SCALE * 1.08f);   // 옷 주름·후드 가장자리만큼 넉넉히
         }

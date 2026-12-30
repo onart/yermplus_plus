@@ -7,7 +7,7 @@
 //   node   뼈대를 따라 메시를 옮기는 계산(Skinning). draw 하는 패스 앞에 겁니다.
 //   fit    머리의 겉면을 머리 모양에(HairGroom::setHeadMesh).
 //          두피 끝(hairline)도 이 얼굴에 맞춤.
-//   body   목·어깨·후드에 맞춘 미는 제한 BODY_LIMITS 개. position 은 몸의 자리, 고개를 돌려도 몸은 그대로.
+//   body   목·어깨·후드에 맞춘 미는 제한 BODY_LIMITS 개. position 은 몸의 자리. 고개를 돌리면 목은 머리를 따라 돌고 몸은 그대로.
 //   draw   record 안에서. 헤어와 같은 보기(HairView)로 그림. position 은 body 와 같음.
 
 #include "../../src/core/yr_array.h"
