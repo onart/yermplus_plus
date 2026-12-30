@@ -5,12 +5,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace yr {
     namespace {
         constexpr float BIG = 1000.0f;
         /// 너무 큰 값으로 메모리를 다 쓰지 않게.
         constexpr uint32_t MAX_GUIDE_DENSITY = 4000, MAX_STRAND_DENSITY = 1000000, MAX_CLUMP_DENSITY = 60000, MAX_CUTS = 60000, MAX_PLANTS = 4096;
+
+        /// HairPlant::Form 의 차례.
+        constexpr const char* FORMS[] = { "ribbon", "round" };
 
         /// 파일의 칸 전부. 읽기(Reader)와 쓰기(Writer)가 같은 목록을 돎 — 칸을 더할 때는 여기만.
         class Fields {
@@ -107,6 +111,7 @@ namespace yr {
                 v.numbers("at", &p.direction.x, 3, -2.0f, 2.0f);
                 v.numbers("radius", &p.radius, 1, HairPlant::SMALLEST, HairPlant::LARGEST);
                 v.count("strands", &p.strands, 1, HairPlant::MAX_STRANDS);
+                v.choice("form", &p.form, FORMS, 2);
                 v.numbers("length", &p.length, 1, HairCut::SHORTEST, HairCut::LONGEST);
             }
         };
@@ -163,6 +168,14 @@ namespace yr {
                 if (!j) { return; }
                 if (!j->isBool()) { stop(HairStyleAsset::Result::BAD_VALUE); return; }
                 *out = j->asBool();
+            }
+            template<class E> void choice(const char* key, E* out, const char* const* names, uint32_t n) {
+                const Json* j = take(key);
+                if (!j) { return; }
+                for (uint32_t i = 0; j->isString() && i < n; ++i) {
+                    if (std::strcmp(j->asString(), names[i]) == 0) { *out = E(i); return; }
+                }
+                stop(HairStyleAsset::Result::BAD_VALUE);
             }
             void ties(Array<HairTie>& out) {
                 if (failed()) { return; }
@@ -278,6 +291,12 @@ namespace yr {
             void flag(const char* key, const bool* v) {
                 name(key);
                 text += *v ? "true" : "false";
+            }
+            template<class E> void choice(const char* key, const E* v, const char* const* names, uint32_t) {
+                name(key);
+                text += "\"";
+                text += names[uint32_t(*v)];
+                text += "\"";
             }
             void ties(const Array<HairTie>& list) {
                 text += ",\n  \"ties\": [";

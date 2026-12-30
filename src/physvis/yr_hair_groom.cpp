@@ -462,6 +462,7 @@ namespace yr {
             place.direction = center;
             place.region = region;
             place.length = p.length;
+            place.form = p.form;
             place.end = picker.end(c, p.length) * float(HairGuide::SEGMENTS);
             const vec3 u = center.cross(std::fabs(center.y) < 0.9f ? vec3(0.0f, 1.0f, 0.0f) : vec3(1.0f, 0.0f, 0.0f)).normal(), v = center.cross(u);
             const float jitter = 0.6f / std::sqrt(float(p.strands));
@@ -492,6 +493,7 @@ namespace yr {
             }
             if (count == 0) { continue; }
             c.count = count;
+            if (p.form == HairPlant::Form::ROUND) { c.count = count | (uint32_t(p.radius / HairPlant::LARGEST * 254.0f) + 1) << 16; }
             clumps.pushBack(c);
             places.pushBack(place);
         }

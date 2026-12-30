@@ -12,7 +12,7 @@ void main() {
     uint clump = i / POINTS, k = i % POINTS;
     uvec4 rest = source[clumpCell(cells, clump) + 2u];
     // 합치면 가닥 step 개마다 하나만 펴져 있고, 그 하나가 step 개 몫의 굵기.
-    uint step = heads[gl_WorkGroupID.y].run.z, first = rest.z, count = rest.w & 0xFFFFFFu, used = 0u;
+    uint step = heads[gl_WorkGroupID.y].run.z, first = rest.z, count = rest.w & 0xFFFFu, used = 0u;
     float sum = 0.0;
     for (uint n = (step - first % step) % step; n < count; n += step) {
         vec3 o = result[pointCell(counts, cells, first + n, k) + 1u].xyz;

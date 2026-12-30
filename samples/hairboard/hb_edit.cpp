@@ -399,6 +399,26 @@ namespace yr::hb {
         return changed;
     }
 
+    bool StyleEditor::setForm(StyleParts* parts, HairPlant::Form form) {
+        if (!groom || !parts->planted) { return false; }
+        Array<uint32_t> list;
+        targets(&list);
+        bool changed = false;
+        for (HairPlant& p : parts->plants) {
+            for (uint32_t i : list) {
+                if (p.form == form || (p.direction - groom->clumpPlaces()[i].direction).length() >= 1e-4f) { continue; }
+                p.form = form;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    HairPlant::Form StyleEditor::shownForm() const {
+        const uint32_t i = mode == EditMode::CLUMPS && groom && !picked.empty() ? clumpOf(picked[0]) : NONE;
+        return i == NONE ? brush.form : groom->clumpPlaces()[i].form;
+    }
+
     uint32_t StyleEditor::removePicked(StyleParts* parts) {
         if (!groom || !parts->planted) { return 0; }
         Array<uint32_t> list;

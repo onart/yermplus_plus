@@ -36,6 +36,25 @@ void main() {
     vec3 apart = mix(p - c, beside, min(center.w * 4.0, 1.0));
     float widest = 1.2 * length(restApart) + shape.w;
     apart *= widest / max(length(apart), widest);
+    // 둥근 단면: 뿌리의 원판을 흐르는 쪽에 수직으로 세움. 흐르는 쪽으로 벌어진 만큼(띠에서는 앞뒤 어긋남)이 두께가 됨.
+    uint tied = r.rest.w >> 24u, round = own.rest.w >> 16u & 0xFFu;
+    if (round != 0u) {
+        vec3 from = blendGuides(own, tied, true).xyz, out0 = normalize(own.root.xyz / (radii.xyz * radii.xyz));
+        // 뿌리에서의 틀: 너비(side)와 흐르는 쪽(along). 흐르는 쪽은 정지 자세의 가운데까지로 잡아 움직여도 그대로.
+        vec3 along0 = normalize(blendGuides(own, (tied + SEGMENTS) / 2u, true).xyz - from + vec3(0.0, -1e-4, 0.0));
+        vec3 side0 = cross(along0, out0);
+        side0 = dot(side0, side0) > 1e-4 ? normalize(side0) : normalize(cross(along0, abs(along0.x) < 0.7 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
+        // 이 마디의 틀: along0 을 지금의 접선으로 가장 적게 돌림.
+        vec3 along = result[centerCell(cells, clump, i + 1u)].xyz - result[centerCell(cells, clump, i)].xyz;
+        along = dot(along, along) > 1e-10 ? normalize(along) : along0;
+        vec3 side = side0 - (along0 + along) * (dot(along, side0) / max(1.0 + dot(along0, along), 0.05));
+        side = normalize(side - along * dot(along, side));
+        vec3 rel = r.root.xyz - own.root.xyz;
+        vec3 disk = (side * dot(rel, side0) + cross(along, side) * dot(rel, cross(side0, out0))) * looseOf(tied, i);
+        // 구역 지름의 세 배를 지나는 동안 서서히(묶였으면 묶음을 나와서부터). 거리는 정지 자세의 것이라 움직여도 떨리지 않음.
+        float came = max(t - float(tied), 0.0) * distance(blendGuides(own, tied + 1u, true).xyz, from);
+        apart = mix(apart, disk, smoothstep(0.0, 6.0 * float(round) / 255.0, came));
+    }
     float gathered = (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
     vec3 o = apart * gathered;
     p = c + o;

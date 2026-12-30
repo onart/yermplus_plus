@@ -66,6 +66,10 @@ namespace yr::hb {
         uint32_t pickedCount() const { return uint32_t(picked.size()); }
         /// 불러오거나 되돌린 뒤처럼 고른 것을 버릴 때.
         void clearPicked() { picked.clear(); }
+        /// 고른 다발(과 mirror 면 맞은편)의 단면을(planted 만). 바뀌었으면 true.
+        bool setForm(StyleParts* parts, HairPlant::Form form);
+        /// 고른 첫 다발의 단면. 고른 것이 없으면 다음에 심을 것의.
+        HairPlant::Form shownForm() const;
         /// 고른 다발(과 mirror 면 맞은편)을 없앰(planted 만). 없앤 수.
         uint32_t removePicked(StyleParts* parts);
 

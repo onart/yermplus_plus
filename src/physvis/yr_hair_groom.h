@@ -67,12 +67,20 @@ namespace yr {
     struct HairPlant {
         static constexpr float SMALLEST = 0.02f, LARGEST = 1.0f;
         static constexpr uint32_t MAX_STRANDS = 4000;
+        /// 늘어진 다발의 단면. 뿌리는 어느 쪽이든 두피 위의 둥근 구역.
+        enum class Form : uint32_t {
+            /// 두피를 따라 누운 그대로 — 넓은 쪽만 구역의 너비이고 얇은 띠.
+            RIBBON,
+            /// 뿌리에서 멀어지며 둥근 기둥으로. 흐르는 쪽의 위에서 난 가닥이 바깥에 놓임.
+            ROUND,
+        };
         /// 심은 자리의 방향(단위 구). 두피 밖이면 나지 않음(지워지지는 않음).
         vec3 direction = vec3(0.0f, 1.0f, 0.0f);
         /// 가닥이 나는 둥근 구역의 반지름(라디안).
         float radius = 0.15f;
         /// 구역에 고르게 심는 가닥 수. 구역이 두피 끝에 걸치면 그 밖의 것은 빠짐.
         uint32_t strands = 48;
+        Form form = Form::RIBBON;
         /// 그 자리의 원래 길이의 배(HairCut 과 같은 범위). 묶인 머리는 묶음 뒤의 꼬리만.
         float length = 1.0f;
     };
@@ -104,7 +112,8 @@ namespace yr {
         uint16_t weight[GUIDES] = {};
         /// 가닥: 다발 번호. 다발: 첫 가닥 번호.
         uint32_t first = 0;
-        /// 가닥: 아래 8 비트 = 두피 끝에 가까운 정도 0 ~ 255(뿌리를 가늘게 시작함), 위 16 비트 = 기준 가닥의 어디까지 자라는가(65535 = 끝까지). 다발: 가닥 수.
+        /// 가닥: 아래 8 비트 = 두피 끝에 가까운 정도 0 ~ 255(뿌리를 가늘게 시작함), 위 16 비트 = 기준 가닥의 어디까지 자라는가(65535 = 끝까지).
+        /// 다발: 아래 16 비트 = 가닥 수, 위 8 비트 = 둥근 단면(HairPlant::Form::ROUND)이면 구역의 반지름 / LARGEST × 255(적어도 1), 아니면 0.
         uint32_t count : 24;
         /// 묶인 마디(0 = 안 묶임).
         uint32_t tieNode : 8;
@@ -120,6 +129,8 @@ namespace yr {
         uint32_t region = 0;
         /// 걸린 HairCut 의 길이(없으면 1).
         float length = 1.0f;
+        /// 심은 것의 단면(뿌린 다발은 늘 RIBBON).
+        HairPlant::Form form = HairPlant::Form::RIBBON;
         /// 곡선(HairBatch::readClumps)의 어디까지가 이 다발인가, 마디 번호 0 ~ SEGMENTS.
         float end = 0.0f;
     };

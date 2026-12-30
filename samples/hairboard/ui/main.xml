@@ -36,6 +36,11 @@
         <button id="clump-remove" class="btn">다발 지우기</button>
         <button id="clump-reset" class="btn">원래 길이</button>
       </panel>
+      <panel width="fill" layout="row" gap="4" align="center">
+        <text>다발 단면</text>
+        <button id="form-ribbon" class="btn">납작하게</button>
+        <button id="form-round" class="btn">둥글게</button>
+      </panel>
       <panel width="fill" layout="row" gap="6" align="center">
         <check id="mirror" class="dp-check" width="18" height="18" checked="true"/>
         <text>좌우 같이</text>

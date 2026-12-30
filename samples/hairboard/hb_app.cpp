@@ -481,7 +481,7 @@ namespace yr::hb {
             bool panelVisible = true;
 
             /// 저작 판(오른쪽)의 단추가 시킨 일. 이벤트 안에서 트리를 바꾸지 않게 모아 두었다가 updateMaker 에서.
-            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP, RESET_CLUMPS, BALD, REMOVE_CLUMPS };
+            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP, RESET_CLUMPS, BALD, REMOVE_CLUMPS, RIBBON, ROUND };
             ui::Element* maker = nullptr;            // 저작을 하지 않으면(폰, 재기) nullptr
             ui::TreeView* styleList = nullptr;
             ui::TextField* nameField = nullptr;
@@ -944,6 +944,8 @@ namespace yr::hb {
                 bindOrder("clump-reset", Order::RESET_CLUMPS);
                 bindOrder("clump-remove", Order::REMOVE_CLUMPS);
                 bindOrder("style-bald", Order::BALD);
+                bindOrder("form-ribbon", Order::RIBBON);
+                bindOrder("form-round", Order::ROUND);
                 if (failed) { return false; }
                 styleList->setEventHandler([this](ui::Element&, const ui::Event& event) {
                     if (event.type != ui::EventType::CHANGE) { return false; }
@@ -1137,6 +1139,14 @@ namespace yr::hb {
                     gSettings.cutLength = shownCut = 1.0f;
                     syncPanel();
                     break;
+                case Order::RIBBON: case Order::ROUND: {
+                    const HairPlant::Form form = now == Order::ROUND ? HairPlant::Form::ROUND : HairPlant::Form::RIBBON;
+                    if (!gSettings.parts.planted) { say("단면은 빈 두피에서 시작한 스타일에서만"); break; }
+                    // 고른 다발이 있으면 그것을, 없으면 다음에 심을 것을.
+                    if (editor.mode != EditMode::CLUMPS || editor.pickedCount() == 0) { editor.brush.form = form; }
+                    else if (editor.setForm(&gSettings.parts, form)) { redo = Redo::GROW; }
+                    break;
+                }
                 case Order::REMOVE_CLUMPS:
                     if (!gSettings.parts.planted) { say("지우기는 빈 두피에서 시작한 스타일에서만"); break; }
                     if (editor.pickedCount() == 0) { say("고른 다발이 없음"); break; }
@@ -1144,6 +1154,17 @@ namespace yr::hb {
                     followClump();
                     break;
                 default: YR_DEBUG_ALERT("hairboard: 모르는 일", unsigned(now)); return;
+                }
+                {
+                    const int32_t form = gSettings.parts.planted ? int32_t(editor.shownForm()) : -1;
+                    if (form != shownForm) {
+                        shownForm = form;
+                        const char* const ids[2] = { "form-ribbon", "form-round" };
+                        for (int32_t i = 0; i < 2; ++i) {
+                            if (i == form) { root.find(ids[i])->addClass("on"); }
+                            else { root.find(ids[i])->removeClass("on"); }
+                        }
+                    }
                 }
                 // 끄는 동안은 모으고, 손을 떼면 한 번에.
                 if (!w.isKeyDown(MouseButton::LEFT) && (frame % 10 == 0 || w.isKeyUpNow(MouseButton::LEFT))) { remember(); }
@@ -1156,6 +1177,7 @@ namespace yr::hb {
                 }
             }
             bool shownUnsaved = false;
+            int32_t shownForm = -1;                  // 판에 켜 보인 단면(심은 스타일이 아니면 -1)
 
             void tiesChanged() {
                 style = HairStyle::CUSTOM;

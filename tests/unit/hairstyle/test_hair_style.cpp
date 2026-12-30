@@ -42,7 +42,7 @@ static HairStyleAsset changed() {
     c.direction = vec3(-0.6f, 0.0f, -0.8f); c.length = 1.7f;
     a.groom.cuts.pushBack(c);
     HairPlant p;
-    p.direction = vec3(0.0f, 0.8f, -0.6f); p.radius = 0.1f + third; p.strands = 77; p.length = 1.0f + third;
+    p.direction = vec3(0.0f, 0.8f, -0.6f); p.radius = 0.1f + third; p.strands = 77; p.form = HairPlant::Form::ROUND; p.length = 1.0f + third;
     a.groom.plants.pushBack(p);
     a.grow.guideDensity = 200; a.grow.length = 3.0f + third; a.grow.frontLength = 1.3f; a.grow.gravity = -2.0f; a.grow.lift = 0.5f; a.grow.volume = 0.25f;
     a.scatter.strandDensity = 2000; a.scatter.clumpDensity = 150; a.scatter.seed = 0xFFFFFFFFFFFFFFFFull;
@@ -74,7 +74,7 @@ static void testRoundTrip() {
     CHECK(b.groom.ties.size() == 2 && b.groom.ties[1].region[1].w == -1e-6f && b.groom.ties[0].position.y == a.groom.ties[0].position.y);
     CHECK(b.groom.cuts.size() == 2 && b.groom.cuts[0].length == a.groom.cuts[0].length && b.groom.cuts[1].direction.x == -0.6f);
     CHECK(!b.groom.planted && b.groom.plants.size() == 1 && b.groom.plants[0].direction.z == -0.6f && b.groom.plants[0].radius == a.groom.plants[0].radius);
-    CHECK(b.groom.plants[0].strands == 77 && b.groom.plants[0].length == a.groom.plants[0].length);
+    CHECK(b.groom.plants[0].strands == 77 && b.groom.plants[0].length == a.groom.plants[0].length && b.groom.plants[0].form == HairPlant::Form::ROUND);
     CHECK(b.motion.drag == 5.0f && b.motion.hold == 300.0f && b.motion.bend == 50.0f && b.motion.follow == 0.8f && b.motion.inertia == 0.7f);
     CHECK(b.view.hairColor.y == a.view.hairColor.y && b.view.bandColor.x == 0.8f && b.view.glossPower == 20.0f && b.view.rootOrder == 0.05f);
     CHECK(b.view.clumpTone == 0.1f && b.view.strandTone == 0.2f && b.view.gloss == 0.6f && b.view.clumpRound == 0.5f);
@@ -157,6 +157,13 @@ static void testPlants() {
         const vec3 R = one.groom.headRadii;
         CHECK(vec3(a.x / R.x, a.y / R.y, a.z / R.z).normal().dot(p.direction) > std::cos(p.radius * 1.2f));
     }
+    // 단면은 다발의 값만 바꿈 — 가닥의 뿌리는 그대로.
+    HairStyleAsset round;
+    round.groom.planted = true;
+    p.form = HairPlant::Form::ROUND;
+    round.groom.plants.pushBack(p);
+    CHECK(round.build() && sameBytes(round.groom.strands(), one.groom.strands()) && round.groom.clumpPlaces()[0].form == HairPlant::Form::ROUND);
+    CHECK((round.groom.clumps()[0].count & 0xFFFF) == p.strands && round.groom.clumps()[0].count >> 16 == uint32_t(p.radius * 254.0f) + 1);
     CHECK(more.groom.clumpPlaces()[0].length == 0.5f && more.groom.clumpPlaces()[1].end == float(HairGuide::SEGMENTS));
 }
 
@@ -174,6 +181,8 @@ static void testRejects() {
         { "{ \"plants\": [ { \"radius\": 2 } ] }", Result::BAD_VALUE },
         { "{ \"plants\": [ { \"at\": [0, 0, 0] } ] }", Result::BAD_VALUE },
         { "{ \"plants\": [ { \"strands\": 0 } ] }", Result::BAD_VALUE },
+        { "{ \"plants\": [ { \"form\": \"square\" } ] }", Result::BAD_VALUE },
+        { "{ \"plants\": [ { \"form\": 1 } ] }", Result::BAD_VALUE },
         { "{ \"ties\": [ { \"size\": 3 } ] }", Result::NOT_OBJECT },
         { "{ \"ties\": {} }", Result::BAD_VALUE },
         { "{ \"ties\": [ {}, {}, {}, {}, {}, {}, {}, {}, {} ] }", Result::BAD_VALUE },
