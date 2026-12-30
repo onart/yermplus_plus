@@ -241,6 +241,23 @@ namespace {
                w[0].draw.pivot.x == 0.25f && w[0].draw.pivot.y == 0.75f && w[0].priority == -3 && w[0].draw.spriteCount == 2, "그리기 칸");
     }
 
+    void ribbon() {
+        EffectAsset a;
+        const char* text = R"({"emitters":[
+            {"name":"trail","spawn":{"per_distance":0.1},"draw":{"type":"ribbon","trail":true,"smooth":3,"tile_px":40,"dissolve":{}}},
+            {"name":"slash","draw":{"type":"ribbon","edge":[[0,-10],[2,-60]]}}]})";
+        expect(EffectAsset::parse(text, std::strlen(text), &a, nullptr) == R::OK, "ribbon: 읽기");
+        if (a.draws().size() != 2) { return; }
+        const EffectAsset::Draw& t = a.draws()[0];
+        const EffectEmitter& e = a.effect().emitters()[0];
+        expect(t.ribbon && t.surface.strip && t.surface.dissolve && t.strip.trail && t.strip.smooth == 3 && t.strip.tile == 40.0f, "ribbon: 칸");
+        expect(e.strip && !e.edged && e.size.low[1] == 16.0f, "ribbon: 이미터");
+        const EffectAsset::Draw& s = a.draws()[1];
+        const EffectEmitter& f = a.effect().emitters()[1];
+        expect(s.ribbon && !s.strip.trail && s.strip.smooth == 4 && s.strip.tile == 0.0f, "ribbon: 기본값");
+        expect(f.strip && f.edged && f.edgeA.y == -10.0f && f.edgeB.x == 2.0f && f.edgeB.y == -60.0f && f.size.low[1] == 1.0f, "ribbon: 칼자국은 배율 1");
+    }
+
     void rejections() {
         // 이미터 하나의 앞뒤. %s 자리에 칸을 넣습니다.
         struct Case { const char* text; R want; const char* where; };
@@ -309,6 +326,15 @@ namespace {
             { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","silhouette":1}}]})", R::BAD_VALUE, "emitters[0].draw.silhouette" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","silhouette":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.silhouette" },
             { R"({"emitters":[{"name":"a","space":"local","draw":{"type":"afterimage"}}]})", R::BAD_VALUE, "emitters[0].space" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","stretch":1}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.stretch" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","flow":{"type":"map"}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.flow" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","trail":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.trail" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","smooth":0}}]})", R::BAD_VALUE, "emitters[0].draw.smooth" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","smooth":17}}]})", R::BAD_VALUE, "emitters[0].draw.smooth" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","tile_px":-1}}]})", R::BAD_VALUE, "emitters[0].draw.tile_px" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","edge":[[0,1]]}}]})", R::BAD_VALUE, "emitters[0].draw.edge" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","edge":[[0,1],3]}}]})", R::BAD_VALUE, "emitters[0].draw.edge[1]" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","edge":[[0,1],[0,1]]}}]})", R::BUILD, "emitters[0]" },
             { R"({"signals":[{"name":"x"}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::MISSING, "signals[0].ms" },
             { R"({"signals":[{"name":"x","ms":-1}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "signals[0].ms" },
             { R"({"signals":[{"name":"costarring","ms":0},{"name":"liquid","ms":0}],"emitters":[{"name":"a","draw":{"type":"sprite"}}]})", R::NAME_COLLISION, "signals[1].name" },
@@ -650,6 +676,7 @@ namespace {
 int main() {
     flame();
     everyField();
+    ribbon();
     rejections();
     surfaces();
     afterimages();

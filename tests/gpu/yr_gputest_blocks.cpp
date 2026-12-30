@@ -50,6 +50,7 @@ namespace yr {
 #if defined(YR_EFFECT)
     GpuTestBlock* createEffect2DBlock();
     GpuTestBlock* createEffectPerfBlock();
+    GpuTestBlock* createEffectStripBlock();
     GpuTestBlock* createDeviceEffectBlock();
 #endif
     GpuTestBlock* createScriptBlock();
@@ -291,6 +292,7 @@ namespace yr {
 #if defined(YR_EFFECT)
         { "effect2d", "FX1b 2D effect drawing (EffectBatch2D/EffectMaterial2D): additive amounts 0/0.2/0.6/1 in one blend state, premultiplied texture, sheet cuts (clamped, flipped), velocity stretch, birth and back-to-front order, LOCAL emitter pose with a pivot; checks every pixel (YR_EFFECT2D_SHOW=flame draws the flame sample)", createEffect2DBlock },
         { "effectperf", "FX1e effect CPU cost (no pass criterion): 1k/10k/50k live particles with turnover, light and heavy module lists; player update, batch build + mesh update, record", createEffectPerfBlock },
+        { "effectstrip", "FX2a 2D effect strips (EffectStripBatch2D), 640x360: every pixel of straight, curved and blade strips painted once, uv across a widening segment, tiles that stay when the tail dies, trail heads, sharp turns, dissolve", createEffectStripBlock },
         { "deviceeffect", "device recreate (spec-62, debug builds): 2D effects and afterimages (built-in noise for dissolve and flow, sheets and flipbook motion from assets, stage part Effect2D) draw the same image after the loss without help from the app", createDeviceEffectBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },

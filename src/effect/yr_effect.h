@@ -28,6 +28,10 @@
 //   좌표    1 단위 = 픽셀, y 아래, 각은 라디안(0 = +x, 양의 각은 x 축이 y 축 쪽으로 — 화면에서 시계 방향). 자리는 vec3 이고, flat(2D, 기본)이면
 //           모듈이 z 를 보지도 바꾸지도 않습니다(z 는 그리기의 정렬 기준).
 //   공간    WORLD(기본)는 뿌린 자리에 남고, LOCAL 은 이미터 좌표로 셉니다(그리는 쪽이 이미터 자세를 곱함).
+//   띠      EffectEmission::strip 인 이미터는 태어난 순서로 이어 그릴 때 쓸 열(EffectColumn::PATH ~ STRIP)을 더 갖습니다. 거리(PATH)는 태어난
+//           자리들을 차례로 이은 길이라 앞의 점이 사라져도, 프레임을 어떻게 쪼개도(뿌린 자리가 같으면) 그대로입니다. warp 와 play 는 띠를 끊습니다.
+//           edged(칼자국)면 점마다 이미터 좌표의 선분 edgeA ~ edgeB 를 태어난 때의 자세로 옮겨 적습니다(파티클의 자리는 그 가운데). 이때만
+//           이미터의 회전도 지난 자세에서 이 자세까지 고르게 돈 것으로 셉니다(짧은 쪽으로 — 한 update 에 반 바퀴를 넘으면 반대로 읽힘).
 //   모듈 틀 점·방향을 갖는 모듈은 EMITTER(이미터를 따라감) 또는 WORLD 틀로 적습니다. 틀은 걸음 끝의 자세입니다.
 //
 // 바이트 배치(FX4 의 컴퓨트가 같은 것을 읽을 약속 — 포인터 없음):
@@ -207,6 +211,11 @@ namespace yr {
         float angle = 0.0f, spread = 0.0f;
         /// 방향을 자리의 바깥쪽으로(CIRCLE). 끄면 direction 값. CONE 은 늘 바깥쪽.
         bool outward = false;
+        /// 띠(머리말 "띠"). edged 면 켜진 것으로 봅니다.
+        bool strip = false;
+        /// 칼자국: 점마다 두 끝을 적음. shape 의 자리에 더합니다.
+        bool edged = false;
+        vec3 edgeA, edgeB;
     };
 
     /// 적는 꼴의 이미터.
@@ -291,7 +300,7 @@ namespace yr {
             RATE,
             /// burst 시각이 duration 밖이거나 개수가 0.
             BURST,
-            /// 자리 모양을 모르거나 값이 유한하지 않음·반지름이 음수·안쪽 반지름이 더 큼.
+            /// 자리 모양을 모르거나 값이 유한하지 않음·반지름이 음수·안쪽 반지름이 더 큼·칼자국의 두 끝이 같음.
             SHAPE,
             /// 값이 유한하지 않거나 꼴을 모름.
             VALUE,
@@ -378,7 +387,16 @@ namespace yr {
         USER_0, USER_1, USER_2, USER_3,
         /// 태어날 때 크기·색.
         BIRTH_SIZE_X, BIRTH_SIZE_Y, BIRTH_COLOR_R, BIRTH_COLOR_G, BIRTH_COLOR_B, BIRTH_COLOR_A,
+        /// 늘 있는 열의 수.
         COUNT,
+        // ---- 띠 이미터만(EffectEmission::strip) ----
+        /// 첫 파티클부터 여기까지 태어난 자리를 이은 길이(px).
+        PATH = COUNT,
+        /// 칼자국: 자리에서 edgeB 쪽 끝까지(반대쪽 끝은 그 반대).
+        EDGE_X, EDGE_Y, EDGE_Z,
+        /// 몇 번째 띠인지(1 부터, 정수). 같은 것끼리만 잇습니다.
+        STRIP,
+        STRIP_COUNT,
     };
 
     /// 이미터 하나의 파티클(열마다 배열, 태어난 순서). 다음 update·play·clear·setEffect 까지만 유효합니다.
@@ -386,7 +404,9 @@ namespace yr {
     public:
         uint32_t count() const noexcept { return count_; }
         uint32_t capacity() const noexcept { return capacity_; }
+        /// 띠의 열은 띠 이미터에만 있습니다(hasStrip).
         const float* column(EffectColumn c) const noexcept { return floats_.data() + size_t(c) * capacity_; }
+        bool hasStrip() const noexcept { return columns_ > uint32_t(EffectColumn::COUNT); }
         /// 태어난 때(이미터 시계 µs, u32 로 감김).
         const uint32_t* birth() const noexcept { return ints_.data(); }
         /// 수명(µs).
@@ -399,6 +419,7 @@ namespace yr {
         Array<float> floats_;
         Array<uint32_t> ints_;
         uint32_t count_ = 0, capacity_ = 0;
+        uint32_t columns_ = uint32_t(EffectColumn::COUNT);
     };
 
     /// 이펙트 재생기(머리말). 복사하지 않습니다(옮기기는 됨).
@@ -472,6 +493,8 @@ namespace yr {
         uint64_t emitted(uint32_t i) const { return states[i].emitted; }
         /// 그 가운데 자리가 없어 못 뿌린 수.
         uint64_t dropped(uint32_t i) const { return states[i].dropped; }
+        /// 이미터 i 의 띠가 이미터의 지금 자리까지 이어지는지: 아직 뿌리는 중이고 마지막 파티클 뒤로 warp 하지 않음(띠 이미터만).
+        bool attached(uint32_t i) const { return states[i].active && !states[i].torn; }
         /// 살아 있는 파티클 수의 합.
         uint32_t aliveCount() const noexcept;
 
@@ -495,12 +518,18 @@ namespace yr {
             bool fresh = false;             // 시각 0 의 burst 를 아직 안 냄
             bool resetSize = false, resetColor = false;
             bool killed = false;            // 이번 걸음에 부딪혀 사라진 것이 있음
+            bool torn = true;               // 다음 파티클은 새 띠
+            uint32_t strips = 0;            // 지금까지의 띠 수
+            double pathLength = 0.0;        // 마지막 파티클의 PATH
+            vec3 lastBirth;                 // 마지막 파티클이 태어난 자리
         };
 
         /// 이미터 i 를 ns 만큼, 자리 from → to.
         void step(uint32_t i, uint64_t ns, const vec3& from, const vec3& to);
         /// 이미터 i 의 파티클 하나를 이번 걸음의 offset(ns)에. from·to·ns 는 step 의 것.
         void spawn(uint32_t i, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to);
+        /// 이번 update 가 시작하고 ns 뒤의 자세(지난 자세 → rotation, 원점은 쓰지 않음).
+        Basis poseAt(uint64_t ns) const;
         /// 파티클 [first, first + count) 를 dt(초)만큼.
         void simulate(uint32_t i, uint32_t first, uint32_t count, float dt, const vec3& origin);
         /// 신호 시계를 ns 만큼 옮기며 hits 에 싣습니다.
@@ -512,6 +541,10 @@ namespace yr {
         Array<State> states;
         Basis rotation;                     // 원점은 쓰지 않음
         vec3 previous, target;
+        Basis previousRotation;             // 지난 update 끝의 것
+        vec3 turnAxis;                      // previousRotation → rotation 의 축과 각(띠의 칼자국만 봄)
+        float turnAngle = 0.0f;
+        uint64_t updateNs = 0, stepAt = 0;  // 이번 update 의 길이, 이번 걸음이 시작한 때
         uint64_t timeNs = 0;
         uint64_t speedCarry = 0;
         uint64_t stamp = 0;                 // 할당할 때 본 def 의 것
@@ -524,6 +557,7 @@ namespace yr {
         bool stopped = false;               // play 뒤 stop 을 부름
         int32_t speedFixed = SPEED_ONE;
         bool playing = false, paused = false, started = false, done = false;
+        bool warped = false;                // 이번 update 에는 회전도 이어 세지 않음
     };
 }
 

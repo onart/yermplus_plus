@@ -1,5 +1,5 @@
 // deviceeffect 블록(spec-68 FX1, spec-62): 그래픽스 디바이스를 잃었다 되살린 뒤 2D 이펙트·잔상이 앱의 손 없이 잃기 전과 같은 그림을 내는지.
-//   y 0~64   코드로 만든 것 다섯(칸 64): 작은 텍스처 | 녹아 사라짐(내장 잡음) | 흐름 지도(내장 잡음) | 흐름 지도 + 녹음 | 잔상(실루엣 + 녹음)
+//   y 0~64   코드로 만든 것 여섯(칸 64): 작은 텍스처 | 녹아 사라짐(내장 잡음) | 흐름 지도(내장 잡음) | 흐름 지도 + 녹음 | 잔상(실루엣 + 녹음) | 띠(되풀이 + 녹음)
 //   y 64~    장 부품 Effect2D: 폭발(흐름 플립북·시트 여럿)·연기·타는 카드(녹음)
 // 재생기는 멈춰 두고 묶음은 매 tick 갱신합니다(앱이 하듯). 되살린 뒤 애셋 텍스처는 관리자가 나중 tick 에 채우므로 같은 그림이 될 때까지
 // 한도 안에서 다시 읽습니다. 그다음 녹음 머티리얼을 새로 만들어 갈아 끼워도 같은 그림이어야 합니다(공유하는 잡음이 살아 있는가).
@@ -20,6 +20,7 @@
 #include "../../src/effect/yr_effect.h"
 #include "../../src/effect/yr_effect_asset.h"
 #include "../../src/effect/yr_effect_draw2d.h"
+#include "../../src/effect/yr_effect_strip2d.h"
 #include "../../src/effect/yr_stage_effect2d.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_sprite.h"
@@ -33,7 +34,7 @@
 
 namespace yr {
     namespace {
-        constexpr uint32_t CELL = 64, CASES = 5, TEX = 8, W = 384, H = 256;
+        constexpr uint32_t CELL = 64, CASES = 6, TEX = 8, W = 384, H = 256;
         constexpr uint32_t LOSE_AT = 6;        // 틀이 찍기를 끝내고(--frames 3) 그 읽기도 받은 뒤
         constexpr Duration WAIT_LIMIT = Duration::s(5);
         constexpr uint64_t MS = 1000000;
@@ -178,7 +179,8 @@ namespace yr {
 
             static EffectSurface2D surfaceOf(uint32_t i) {
                 EffectSurface2D s;
-                s.dissolve = i == 1 || i == 3 || i == 4;
+                s.dissolve = i == 1 || i >= 3;
+                s.strip = i == 5;
                 s.dissolveEdge = 0.1f;
                 if (i == 2 || i == 3) {
                     s.flow = EffectFlow::MAP;
@@ -211,6 +213,12 @@ namespace yr {
                     d.center = vec3(float(CELL * i) + 32.0f, 32, 0);
                     d.life = 10.0f;
                     d.size = i == 4 ? 1.0f : 56.0f;   // 잔상의 크기는 배율
+                    if (i == 5) {   // 60 px 를 가는 띠
+                        d.center.x -= 30.0f;
+                        d.size = 30.0f;
+                        d.perDistance = 0.2f;
+                        d.strip = true;
+                    }
                     const uint32_t e = b.emitter(d);
                     b.burst(e, 0, 1);
                     const EffectSurface2D surface = surfaceOf(i);
@@ -218,7 +226,16 @@ namespace yr {
                     if (b.build(&effects[i]) != EffectBuilder::Result::OK) { return report("effect"); }
                     players[i].setEffect(&effects[i]);
                     if (!players[i].play(i + 1)) { return report("play"); }
+                    if (i == 5) {
+                        players[i].update(0);
+                        players[i].setPosition(vec3(55, 0, 0));
+                    }
                     players[i].update(130 * MS);
+                    if (i == 5) {
+                        if (!stripMaterial.setTexture(&small, &nearest) || !stripMaterial.create(pipe, surface)) { return report("strip material"); }
+                        stripItem.setMaterial(&stripMaterial);
+                        continue;
+                    }
                     if (i == 4) {
                         AfterimageDraw2D draw;
                         draw.surface = surface;
@@ -236,6 +253,7 @@ namespace yr {
                 }
                 if (!refresh()) { return report("batches"); }
                 for (uint32_t i = 0; i < 4; ++i) { if (!scene.add(&items[i])) { return report("item"); } }
+                if (!scene.add(&stripItem)) { return report("item"); }
                 return true;
             }
 
@@ -272,6 +290,10 @@ namespace yr {
             /// 앱이 매 tick 하는 것처럼 묶음을 갱신(장 부품은 스스로 함).
             bool refresh() {
                 bool ok = afterimage.update(players[4], 0);
+                EffectStripDraw2D sd;
+                sd.tile = 24.0f;
+                ok = strip.update(players[5], 0, sd) && ok;
+                strip.apply(&stripItem);
                 for (uint32_t i = 0; i < 4; ++i) {
                     EffectDraw2D draw;
                     draw.flowPeriodNs = 400 * MS;
@@ -281,7 +303,7 @@ namespace yr {
                 return ok;
             }
 
-            /// 코드 칸 다섯, 장 부품 셋.
+            /// 코드 칸 여섯, 장 부품 셋.
             static uint32_t areaOf(uint32_t x, uint32_t y) { return y < CELL ? yr::min(x / CELL, CASES - 1) : CASES + (x < 150 ? 0u : x < 264 ? 1u : 2u); }
 
             uint32_t drawnIn(uint32_t area) const {
@@ -334,6 +356,9 @@ namespace yr {
             EffectBatch2D batches[4];
             RenderItem2D<> items[4];
             Afterimage2D afterimage;
+            EffectMaterial2D stripMaterial;
+            EffectStripBatch2D strip;
+            RenderItem2D<> stripItem;
             UniquePtr<AssetManager> assets;
             UniquePtr<StageScene2DContext> context;
             UniquePtr<StageEffect2DContext> effectContext;

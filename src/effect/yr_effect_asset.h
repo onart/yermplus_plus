@@ -35,12 +35,15 @@
 //             …: bounce·friction·particle_radius·kill·frame
 //           size_over_life(scale*) color_over_life(color*) rotation_over_life(speed_deg*) frame_over_life(frame*) dissolve_over_life(amount*)
 //           frame 은 emitter | world(gravity 만 기본이 world), 적은 순서대로 돕니다.
-//   draw    type 은 sprite 와 afterimage(화면을 읽는 계열은 아직 없음 — UNKNOWN_DRAW). sheet·sprite 가 없으면 흰 네모. frames 는 시트에서 sprite 부터
+//   draw    type 은 sprite·ribbon·afterimage(화면을 읽는 계열은 아직 없음 — UNKNOWN_DRAW). sheet·sprite 가 없으면 흰 네모. frames 는 시트에서 sprite 부터
 //           이어진 컷 수, priority 는 이미터끼리 앞뒤를 정하는 값(장 부품의 sortPriority 에 더함).
 //           flow·dissolve 의 뜻은 yr_effect_draw2d.h "흐름"·"녹음". 텍스처는 TEXTURE 애셋이고 없어도 됩니다.
 //             flow { type: flipbook, texture, strength(texture 가 있으면 꼭) } — frames 가 2 이상이어야 함
 //             flow { type: map, texture, strength*, period_ms*(0 보다 큼), scale }
 //             dissolve { texture, scale, softness, edge, edge_color } — 정도는 dissolve_over_life 모듈이 정함(dissolve 칸이 없으면 안 보임)
+//           ribbon(띠, yr_effect_strip2d.h): sheet·sprite·additive·priority·dissolve 와 trail(머리를 이미터에 붙임, 기본 false)·smooth(1~16, 기본 4)·
+//             tile_px(되풀이 길이, 기본 0 = 띠 하나에 한 번)·edge([[x, y], [x, y]] — 칼자국의 두 끝, 이미터 좌표, 둘째가 그림의 위).
+//             폭은 size 의 세로이고, edge 가 있으면 size 는 배율(기본 1)입니다.
 //           afterimage(2D 잔상, yr_afterimage2d.h): silhouette·additive·priority·dissolve 만. space 는 world, start 의 size 는 찍은 모습에
 //             곱하는 배율(기본 1). 찍을 모습은 앱이 StageEffect2D::setLook 으로 줍니다.
 //   이름    이미터·신호의 id = timelineId(이름)(scene/yr_timeline.h). 이미터끼리·신호끼리 다른 이름이 같은 id 면 거절, 이미터는 같은
@@ -62,7 +65,7 @@
 #include "../core/yr_unique_ptr.h"
 #include "../scene/yr_sprite_sheet.h"
 #include "yr_effect.h"
-#include "yr_effect_draw2d.h"
+#include "yr_effect_strip2d.h"
 
 namespace yr {
 
@@ -105,6 +108,9 @@ namespace yr {
             EffectDraw2D draw;
             /// 잔상(draw 는 쓰지 않음).
             bool afterimage = false;
+            /// 띠(draw 대신 strip — sheet·sprite 는 attachSheets 가 채움). surface.strip 도 켜집니다.
+            bool ribbon = false;
+            EffectStripDraw2D strip;
             int32_t priority = 0;
             /// sheetPath 의 번호(없으면 NONE).
             uint32_t sheet = NONE;

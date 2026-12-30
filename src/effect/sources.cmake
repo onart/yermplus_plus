@@ -6,6 +6,7 @@ if(YERM_EFFECT)
         ${CMAKE_CURRENT_LIST_DIR}/yr_afterimage2d.cpp
         ${CMAKE_CURRENT_LIST_DIR}/yr_effect.cpp
         ${CMAKE_CURRENT_LIST_DIR}/yr_effect_draw2d.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/yr_effect_strip2d.cpp
         ${CMAKE_CURRENT_LIST_DIR}/yr_stage_effect2d.cpp
     )
 endif()

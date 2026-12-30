@@ -1,7 +1,7 @@
 // 이펙트 본체(spec-68 FX1a, src/effect/yr_effect.cpp) 단위 시험. GPU 없음.
 // 본 것: 같은 시드·dt 열 같은 결과, dt 를 쪼개도 같은 총 개수, 최대 개수에서 멈추고 셈, 수명 끝에 정확히 사라짐, 곡선 양 끝·사이, 모듈마다
 // 손으로 셈한 값, 프레임 안 나눠 뿌리기(자리·나이), 거리당 뿌리기, 공간·틀, 태어난 순서, 최대 개수와 무관한 무작위, 모양, 미리 돌리기·
-// 멈춤·속도·끝남, 빌더 거절, NaN 없음.
+// 멈춤·속도·끝남, 빌더 거절, NaN 없음. 띠(FX2a): 거리 열이 프레임 나눔과 무관, 칼자국 두 끝이 그때의 자세, warp·play 가 끊음.
 #include "../../../src/effect/yr_effect.h"
 
 #include <cmath>
@@ -695,6 +695,107 @@ namespace {
         p.update(16 * MS);
         expect(finite(p) && p.aliveCount() == 1, "거리 0 에서 유한");
     }
+
+    void strips() {
+        // 거리당 10 px 로 뿌리며 오른쪽 300, 아래 400 으로 꺾어 감. 어떻게 쪼개도 점의 PATH 는 10 씩.
+        for (uint32_t split = 1; split <= 8; split *= 2) {
+            EffectBuilder b;
+            EffectEmitterDesc d;
+            d.maxParticles = 128;
+            d.life = 1.0f;
+            d.loop = true;
+            d.perDistance = 0.1f;
+            d.strip = true;
+            b.emitter(d);
+            Effect e;
+            b.build(&e);
+            EffectPlayer p;
+            p.setEffect(&e);
+            p.play(1);
+            p.update(0);
+            for (uint32_t i = 1; i <= split; ++i) {
+                p.setPosition(vec3(300.0f * float(i) / float(split), 0, 0));
+                p.update(480 * MS / split);
+            }
+            for (uint32_t i = 1; i <= split; ++i) {
+                p.setPosition(vec3(300, 400.0f * float(i) / float(split), 0));
+                p.update(480 * MS / split);
+            }
+            const EffectParticles& q = p.particles(0);
+            expect(q.hasStrip() && q.count() >= 69 && q.count() <= 70, "띠: 점의 수");
+            for (uint32_t i = 0; i < q.count(); ++i) {
+                expectNear(at(p, C::PATH, i), 10.0 * i, 0.02, "띠: 거리");
+                expect(at(p, C::STRIP, i) == 1.0f, "띠: 하나");
+            }
+            expect(p.attached(0), "띠: 이미터에 붙음");
+            // 앞의 점이 사라져도 남은 점의 거리는 그대로.
+            const float kept = at(p, C::PATH, q.count() - 1);
+            const uint32_t before = q.count();
+            p.update(300 * MS);
+            expect(q.count() < before && at(p, C::PATH, q.count() - 1) == kept, "띠: 꼬리가 사라져도 거리는 그대로");
+            // warp 는 새 띠이고 뛴 거리는 세지 않음.
+            p.warp(vec3(1000, 0, 0));
+            expect(!p.attached(0), "띠: warp 뒤에는 안 붙음");
+            p.setPosition(vec3(1010, 0, 0));
+            p.update(16 * MS);
+            expect(at(p, C::STRIP, q.count() - 1) == 2.0f && p.attached(0), "띠: warp 가 끊음");
+            expectNear(at(p, C::PATH, q.count() - 1), kept, 0.02, "띠: 뛴 거리는 안 셈");
+            p.stop();
+            expect(!p.attached(0), "띠: 그치면 떨어짐");
+            p.play(1);
+            p.update(0);
+            p.setPosition(vec3(1030, 0, 0));
+            p.update(16 * MS);
+            expect(at(p, C::STRIP, 0) == 1.0f && at(p, C::PATH, 0) == 0.0f, "띠: play 가 처음부터");
+        }
+
+        // 칼자국: 100 ms 에 90° 돌며 초당 100 개. 점마다 태어난 때의 각이고, 쪼개도 같음.
+        for (uint32_t split = 1; split <= 5; split += 4) {
+            EffectBuilder b;
+            EffectEmitterDesc d;
+            d.maxParticles = 32;
+            d.life = 1.0f;
+            d.rate = 100.0f;
+            d.edged = true;
+            d.edgeA = vec3(10, 0, 0);
+            d.edgeB = vec3(50, 0, 0);
+            b.emitter(d);
+            Effect e;
+            b.build(&e);
+            EffectPlayer p;
+            p.setEffect(&e);
+            p.setPosition(vec3(200, 100, 0));
+            p.setAngle(1.0f);
+            p.play(1);
+            p.update(0);
+            for (uint32_t i = 1; i <= split; ++i) {
+                p.setAngle(1.0f + 1.5707963f * float(i) / float(split));
+                p.update(100 * MS / split);
+            }
+            expect(p.particles(0).count() == 10, "칼자국: 점의 수");
+            for (uint32_t i = 0; i < p.particles(0).count(); ++i) {
+                const double a = 1.0 + 1.5707963 * 0.1 * (i + 1);
+                expectNear(at(p, C::POSITION_X, i), 200 + 30 * std::cos(a), 2e-3, "칼자국: 가운데 x");
+                expectNear(at(p, C::POSITION_Y, i), 100 + 30 * std::sin(a), 2e-3, "칼자국: 가운데 y");
+                expectNear(at(p, C::EDGE_X, i), 20 * std::cos(a), 2e-3, "칼자국: 끝 x");
+                expectNear(at(p, C::EDGE_Y, i), 20 * std::sin(a), 2e-3, "칼자국: 끝 y");
+            }
+        }
+
+        // 띠가 아니면 열이 없고, 두 끝이 같은 칼자국은 거절.
+        EffectBuilder b;
+        b.emitter(EffectEmitterDesc());
+        Effect e;
+        b.build(&e);
+        EffectPlayer p;
+        p.setEffect(&e);
+        expect(!p.particles(0).hasStrip(), "띠가 아니면 열이 없음");
+        EffectEmitterDesc d;
+        d.edged = true;
+        d.edgeA = d.edgeB = vec3(3, 4, 0);
+        b.emitter(d);
+        expect(b.build(&e) == R::SHAPE, "거절: 칼자국의 두 끝이 같음");
+    }
 }
 
 int main() {
@@ -712,6 +813,7 @@ int main() {
     playback();
     rejections();
     hugeSteps();
+    strips();
     if (failures) { std::printf("%d failed\n", failures); return 1; }
     std::printf("effect: all passed\n");
     return 0;

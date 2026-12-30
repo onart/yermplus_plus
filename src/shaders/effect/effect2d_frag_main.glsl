@@ -8,7 +8,7 @@
 
 layout(set = 2, binding = 0, std140) uniform EffectMaterial {
     vec4 color;       // 곱하지 않은 알파
-    vec4 params;      // (텍스처가 미리 곱한 알파면 1, 알파만 쓰면 2, 미는 세기(컷 크기의 비율), 흐름 텍스처의 되풀이 수, 파티클마다 다른 자리를 읽으면 1)
+    vec4 params;      // (텍스처가 미리 곱한 알파면 1, 알파만 쓰면 2, 미는 세기(컷 크기의 비율) — 흐름이 없으면 띠의 uv 인지, 흐름 텍스처의 되풀이 수, 파티클마다 다른 자리를 읽으면 1)
     vec4 dissolve;    // (잡음의 되풀이 수, 부드러운 폭, 테두리 폭, 파티클마다 다른 자리를 읽으면 1)
     vec4 edgeColor;   // 테두리 색, a 는 섞는 정도
 } material;
@@ -32,7 +32,7 @@ layout(set = 2, binding = 2) uniform sampler colorSampler;
 #endif
 
 // 정점 셰이더 출력의 앞쪽부터 빠짐없이 받습니다.
-layout(location = 0) in vec2 uv;
+layout(location = 0) in vec2 inUV;
 layout(location = 1) in vec4 color;
 layout(location = 2) in vec4 state;   // (더하기 정도, 녹는 정도, 다음 컷으로 가는 비율, 파티클마다의 무작위)
 #if defined(YR_FLIPBOOK) || defined(YR_FLOW) || defined(YR_DISSOLVE)
@@ -62,6 +62,11 @@ vec2 shift(float random) { return vec2(random, fract(random * 157.6)); }
 #endif
 
 void main() {
+    vec2 uv = inUV;
+#if !defined(YR_FLIPBOOK) && !defined(YR_FLOW)
+    // 띠: v 에 폭을 곱해 받아 폭으로 나눕니다 — 양 끝의 폭이 달라도 그림이 삼각형 경계에서 꺾이지 않습니다(state.z 가 폭).
+    if (material.params.y > 0.5) { uv.y /= max(state.z, 1e-6); }
+#endif
 #if defined(YR_FLIPBOOK) || defined(YR_FLOW) || defined(YR_DISSOLVE)
     vec2 corner = (uv - cell.xy) / (cell.zw - cell.xy);
 #endif

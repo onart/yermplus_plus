@@ -42,6 +42,7 @@ namespace yr {
                 slot->emitters.clear();
                 return false;
             }
+            if (d.ribbon) { e->strip = makeUnique<EffectStripBatch2D>(); }
             e->item.setMaterial(&e->material);
             e->item.setSortPriority(int16_t(priority));
             e->item.setSortBias(draw.sortBias);
@@ -69,6 +70,11 @@ namespace yr {
             detail::StageEffect2DSlot::Emitter& e = *slot->emitters[i];
             if (e.afterimage) {
                 if (!e.afterimage->update(slot->player, i)) { return false; }
+                continue;
+            }
+            if (e.strip) {
+                if (!e.strip->update(slot->player, i, effect->draws()[i].strip)) { return false; }
+                e.strip->apply(&e.item);
                 continue;
             }
             if (!e.batch.update(slot->player, i, effect->draws()[i].draw)) { return false; }
@@ -102,7 +108,7 @@ namespace yr {
         bool away = !changed && live && effect->pausesOffscreen() && !area.isEmpty() && !contains(area, vec2(p.position().x, p.position().y));
         for (size_t i = 0; i < slot->emitters.size() && away; ++i) {
             const detail::StageEffect2DSlot::Emitter& m = *slot->emitters[i];
-            away = !intersects(area, m.afterimage ? m.afterimage->bounds() : m.batch.bounds());
+            away = !intersects(area, m.afterimage ? m.afterimage->bounds() : m.strip ? m.strip->bounds() : m.batch.bounds());
         }
         if (away && !p.isPaused()) {   // 이 갱신만 멈춤(신호 목록은 비고, 움직인 길은 버림)
             p.pause();

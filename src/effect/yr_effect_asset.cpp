@@ -164,6 +164,14 @@ namespace yr {
                 *out = r;
                 return true;
             }
+            /// 같은 것을 배열의 원소로.
+            bool vector(const Json& v, const At& at, uint32_t most, vec3* out) {
+                if (!v.isArray() || v.size() < 2 || v.size() > most) { return fail(R::BAD_VALUE, at); }
+                vec3 r(0, 0, 0);
+                for (uint32_t i = 0; i < v.size(); ++i) { if (!finite(v.at(i), 1.0, &r[i])) { return fail(R::BAD_VALUE, at); } }
+                *out = r;
+                return true;
+            }
 
             /// 정해진 이름 가운데 하나 → 번호.
             template<size_t N> bool choice(const Json& o, const At& at, const char* key, const char* const (&names)[N], uint32_t* out,
@@ -430,16 +438,17 @@ namespace yr {
 
         /// textures: [0] 흐름, [1] 녹음.
         bool readDraw(EffectReader& r, const Json& o, const At& at, EffectEmitterDesc* d, EffectAsset::Draw* out, StringView* sheet, StringView* textures) {
-            static const char* const TYPES[] = { "sprite", "afterimage" };
+            static const char* const TYPES[] = { "sprite", "afterimage", "ribbon" };
             static const char* const SORTS[] = { "none", "birth", "back_to_front" };
             static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority", "flow", "dissolve" };
             static const char* const AFTERIMAGE[] = { "type", "silhouette", "additive", "priority", "dissolve" };
+            static const char* const RIBBON[] = { "type", "sheet", "sprite", "additive", "priority", "dissolve", "trail", "smooth", "tile_px", "edge" };
             if (!o.isObject()) { return r.fail(R::BAD_VALUE, at); }
             uint32_t type = 0, sort = 0;
             int64_t frames = 1, priority = 0;
             vec3 pivot(0.5f, 0.5f, 0);
             StringView sprite;
-            if (!r.choice(o, at, "type", TYPES, &type, true, R::UNKNOWN_DRAW) || !(type == 1 ? r.only(o, at, AFTERIMAGE) : r.only(o, at, KEYS)) || !r.text(o, at, "sheet", sheet) ||
+            if (!r.choice(o, at, "type", TYPES, &type, true, R::UNKNOWN_DRAW) || !(type == 1 ? r.only(o, at, AFTERIMAGE) : type == 2 ? r.only(o, at, RIBBON) : r.only(o, at, KEYS)) || !r.text(o, at, "sheet", sheet) ||
                 !r.text(o, at, "sprite", &sprite, sheet->size() != 0) || !r.integer(o, at, "frames", 1, 65536, &frames) ||
                 !r.value(o, at, "additive", NUMBER, &d->additive) || !r.choice(o, at, "sort", SORTS, &sort) ||
                 !r.number(o, at, "stretch", &out->draw.stretch) || !r.vector(o, at, "pivot", 2, &pivot) ||
@@ -449,6 +458,21 @@ namespace yr {
             EffectSurface2D& s = out->surface;
             out->afterimage = type == 1;
             if (out->afterimage && !r.flag(o, at, "silhouette", &s.silhouette)) { return false; }
+            if (type == 2) {
+                int64_t smooth = out->strip.smooth;
+                const Json* edge = nullptr;
+                out->ribbon = s.strip = d->strip = true;
+                if (!r.flag(o, at, "trail", &out->strip.trail) || !r.integer(o, at, "smooth", 1, EffectStripDraw2D::MAX_SMOOTH, &smooth) ||
+                    !r.number(o, at, "tile_px", &out->strip.tile) || !r.list(o, at, "edge", &edge)) { return false; }
+                if (out->strip.tile < 0.0f) { return r.fail(R::BAD_VALUE, at, "tile_px"); }
+                out->strip.smooth = uint32_t(smooth);
+                if (edge) {
+                    const At f{ &at, "edge", 0 };
+                    if (edge->size() != 2) { return r.fail(R::BAD_VALUE, f); }
+                    d->edged = true;
+                    if (!r.vector(edge->at(0), At{ &f, nullptr, 0 }, 2, &d->edgeA) || !r.vector(edge->at(1), At{ &f, nullptr, 1 }, 2, &d->edgeB)) { return false; }
+                }
+            }
             if (const Json* flow = o.find("flow")) {
                 static const char* const FLOWS[] = { "flipbook", "map" };
                 const At f{ &at, "flow", 0 };
@@ -549,6 +573,7 @@ namespace yr {
                         if (d.space != EffectSpace::WORLD) { return r.fail(R::BAD_VALUE, at, "space"); }
                         d.size = 1.0f;
                     }
+                    if (type->isString() && !std::strcmp(type->asString(), "ribbon") && draw->find("edge")) { d.size = 1.0f; }   // 칼자국도
                 }
                 if (const Json* start = o.find("start")) {
                     const At s{ &at, "start", 0 };
@@ -635,6 +660,8 @@ namespace yr {
             if (first == SpriteSheet::NONE || d.draw.spriteCount > s->sprites().size() - first) { return Result::SPRITE; }
             d.draw.sheet = s;
             d.draw.firstSprite = first;
+            d.strip.sheet = s;
+            d.strip.sprite = first;
         }
         return Result::OK;
     }

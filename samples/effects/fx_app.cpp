@@ -1,5 +1,5 @@
-// 이펙트 견본 앱(spec-68 FX1e): 견본 이펙트 일곱을 골라 봅니다. 장 하나(fx/viewer.yrstage)에 노드로 놓고 고른 것만 재생합니다.
-//   1~7 고르기 · 왼쪽/오른쪽 앞뒤 · SPACE 처음부터 · 왼쪽 단추를 누른 채 끌면 그 자리로 옮김(run 은 스스로 오가므로 옮기지 않음)
+// 이펙트 견본 앱(spec-68 FX1e): 견본 이펙트 아홉을 골라 봅니다. 장 하나(fx/viewer.yrstage)에 노드로 놓고 고른 것만 재생합니다.
+//   1~9 고르기 · 왼쪽/오른쪽 앞뒤 · SPACE 처음부터 · 왼쪽 단추를 누른 채 끌면 그 자리로 옮김(run·bolt·slash 는 스스로 움직이므로 옮기지 않음)
 //   한 번만 도는 이펙트는 끝나면 잠깐 뒤 다시 재생합니다.
 //
 // 바로 고치기(PC): 저장소의 samples/effects/assets/*.yreffect 를 0.25 초마다 읽어, 내용이 바뀌었으면 그 글들로 팩을 하나 써서
@@ -46,9 +46,9 @@
 
 namespace yr::fx {
     namespace {
-        constexpr uint32_t COUNT = 7;
-        const char* const NAMES[COUNT] = { "flame", "puff", "hit", "explosion", "aura", "burn", "run" };
-        constexpr uint32_t RUN = 6;
+        constexpr uint32_t COUNT = 9;
+        const char* const NAMES[COUNT] = { "flame", "puff", "hit", "explosion", "aura", "burn", "run", "bolt", "slash" };
+        constexpr uint32_t RUN = 6, BOLT = 7, SLASH = 8;   // 여기부터는 앱이 움직임
         constexpr float VIEW_WIDTH = 480.0f, VIEW_HEIGHT = 270.0f;
 
         const char* gShow = NAMES[0];
@@ -77,9 +77,9 @@ namespace yr::fx {
                 seconds += float(dt.seconds());
                 fitView();
                 input();
-                if (chosen == RUN) { run(); }
+                animate();
                 const EffectPlayer& p = part(chosen)->player();
-                idle = p.finished() ? idle + float(dt.seconds()) : 0.0f;
+                idle = chosen < RUN && p.finished() ? idle + float(dt.seconds()) : 0.0f;
                 if (idle > 0.4f) { part(chosen)->play(); }
                 if (*gDir && (sincePoll += float(dt.seconds())) > 0.25f) {
                     sincePoll = 0.0f;
@@ -154,6 +154,13 @@ namespace yr::fx {
             void show(uint32_t i) {
                 part(chosen)->player().clear();
                 chosen = i;
+                seconds = 0.0f;
+                swing = 0;
+                animate();
+                if (chosen >= RUN) {   // 앞에 있던 자리에서 끌려오지 않게
+                    const vec2 at = pose(chosen).getLocalPosition();
+                    part(chosen)->player().warp(vec3(at.x, at.y, 0));
+                }
                 part(chosen)->play();
                 for (uint32_t k = 0; k < COUNT; ++k) {   // 이름표는 고른 것만 화면 안으로
                     char label[32];
@@ -183,10 +190,29 @@ namespace yr::fx {
                 if (w.isKeyDownNow(Key::RIGHT)) { show((chosen + 1) % COUNT); }
                 if (w.isKeyDownNow(Key::LEFT)) { show((chosen + COUNT - 1) % COUNT); }
                 if (w.isKeyDownNow(Key::SPACE)) { part(chosen)->play(); }
-                if (chosen != RUN && w.isKeyDown(MouseButton::LEFT)) {
+                if (chosen < RUN && w.isKeyDown(MouseButton::LEFT)) {
                     const vec2 c = w.cursorPos();
                     pose(chosen).setLocalPosition(vec2(VIEW_WIDTH, VIEW_HEIGHT) * 0.5f + (c - vec2(float(width), float(height)) * 0.5f) * (1.0f / scale));
                 }
+            }
+
+            void animate() {
+                if (chosen == RUN) { run(); }
+                else if (chosen == BOLT) { pose(BOLT).setLocalPosition(vec2(240.0f + 170.0f * std::sin(seconds * 2.4f), 140.0f + 70.0f * std::sin(seconds * 4.8f))); }
+                else if (chosen == SLASH) { slash(); }
+            }
+
+            /// 0.8 초마다 0.18 초 동안 휘두릅니다(내려치기와 올려치기를 번갈아).
+            void slash() {
+                constexpr float PERIOD = 0.8f, SWING = 0.18f;
+                const uint32_t turn = uint32_t(seconds / PERIOD);
+                const float t = yr::min((seconds - float(turn) * PERIOD) / SWING, 1.0f), s = t * t * (3.0f - 2.0f * t);
+                pose(SLASH).setLocalRotation(complex::rotation(-0.9f + 3.2f * (turn & 1 ? 1.0f - s : s)));
+                if (turn != swing) {
+                    swing = turn;
+                    part(SLASH)->play();
+                }
+                else if (t >= 1.0f) { part(SLASH)->player().stop(); }
             }
 
             /// 달리는 사람을 좌우로 오가게 하고 지금 모습을 잔상에 줍니다.
@@ -286,7 +312,7 @@ namespace yr::fx {
             CameraRig2D* rig = nullptr;
             int width = 0, height = 0;
             float scale = 1.0f;
-            uint32_t chosen = 0;
+            uint32_t chosen = 0, swing = 0;
             float seconds = 0.0f, idle = 0.0f, sincePoll = 0.0f;
             bool created = false;
             int frames = 0;

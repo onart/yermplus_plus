@@ -196,6 +196,11 @@ namespace yr {
             desc.shape != EffectShape::LINE && desc.shape != EffectShape::CONE) { fail(Result::SHAPE); }
         if (!Finite::all(desc.center) || !Finite::all(desc.half) || !Finite::all(desc.end) || !std::isfinite(desc.radius) ||
             !std::isfinite(desc.angle) || !std::isfinite(desc.spread) || !(desc.innerRadius >= 0.0f && desc.innerRadius <= desc.radius)) { fail(Result::SHAPE); }
+        if (desc.edged) {
+            e.strip = true;
+            const float length = (desc.edgeB - desc.edgeA).length();
+            if (!std::isfinite(length) || !(length > 0.0f) || !Finite::all(desc.edgeA) || !Finite::all(desc.edgeB)) { fail(Result::SHAPE); }
+        }
 
         const EffectValue& life = desc.life;
         for (uint32_t i = 0; i < 2 && (life.kind == EffectValueKind::CONSTANT || life.kind == EffectValueKind::RANGE); ++i) {
@@ -421,7 +426,8 @@ namespace yr {
             const EffectEmitter& e = def->emitters()[i];
             State& s = states[i];
             s.particles.capacity_ = e.maxParticles;
-            s.particles.floats_.resize(size_t(e.maxParticles) * size_t(EffectColumn::COUNT));
+            s.particles.columns_ = uint32_t(e.strip ? EffectColumn::STRIP_COUNT : EffectColumn::COUNT);
+            s.particles.floats_.resize(size_t(e.maxParticles) * s.particles.columns_);
             s.particles.ints_.resize(size_t(e.maxParticles) * 3);
             s.survivors.resize(e.maxParticles);
             for (uint32_t m = 0; m < e.moduleCount; ++m) {
@@ -444,8 +450,10 @@ namespace yr {
             s.clockNs = s.cycleNs = s.rateCarry = 0;
             s.distanceCarry = 0.0;
             s.emitted = s.dropped = 0;
-            s.active = s.fresh = true;
+            s.active = s.fresh = s.torn = true;
             s.killed = false;
+            s.pathLength = 0.0;
+            s.strips = 0;
         }
         timeNs = speedCarry = signalNs = lost = 0;
         nextSignal = 0;
@@ -489,6 +497,8 @@ namespace yr {
             return;
         }
         previous = target = p;
+        warped = true;
+        for (State& s : states) { s.torn = true; }
     }
 
     void EffectPlayer::setRotation(const quat& q) {
@@ -551,9 +561,22 @@ namespace yr {
             if (restart) { play(again); }
             else { done = ended; }
         }
+        if (!playing || paused || !started || warped) {
+            previousRotation = rotation;
+            warped = false;
+        }
         if (!playing || paused) {
             previous = target;
             return;
+        }
+        // 지난 자세 → 이 자세의 축과 각.
+        turnAngle = 0.0f;
+        const Basis& a = previousRotation;
+        const vec3 turn = (a.x.cross(rotation.x) + a.y.cross(rotation.y) + a.z.cross(rotation.z)) * 0.5f;   // 길이 = 각의 sin
+        const float si = turn.length(), co = (a.x.dot(rotation.x) + a.y.dot(rotation.y) + a.z.dot(rotation.z) - 1.0f) * 0.5f;
+        if (si > 1e-6f) {
+            turnAxis = turn * (1.0f / si);
+            turnAngle = std::atan2(si, co);
         }
         if (!started) {
             started = true;
@@ -574,6 +597,7 @@ namespace yr {
         ns = whole * ns + (part >> 16);
         if (ns > MAX_UPDATE_NS) { ns = MAX_UPDATE_NS; }
 
+        updateNs = ns;
         uint64_t steps = (ns + STEP_NS - 1) / STEP_NS;
         if (steps < 1) { steps = 1; }
         if (steps > MAX_STEPS) { steps = MAX_STEPS; }
@@ -582,11 +606,13 @@ namespace yr {
         for (uint64_t k = 1; k <= steps; ++k) {
             const uint64_t next = ns / steps * k + ns % steps * k / steps;
             const vec3 to = k == steps ? target : lerp(previous, target, float(double(next) / double(ns)));
+            stepAt = at;
             for (uint32_t i = 0; i < states.size(); ++i) { step(i, next - at, from, to); }
             at = next;
             from = to;
         }
         previous = target;
+        previousRotation = rotation;
         timeNs += ns;
         stepSignals(ns);
 
@@ -606,7 +632,7 @@ namespace yr {
         uint32_t kept = 0;
         uint32_t* list = s.survivors.data();
         for (uint32_t i = first + 1; i < p.count_; ++i) { if (now - birth[i] < life[i]) { list[kept++] = i; } }
-        for (uint32_t c = 0; c < uint32_t(EffectColumn::COUNT); ++c) {
+        for (uint32_t c = 0; c < p.columns_; ++c) {
             float* d = p.floats_.data() + size_t(c) * p.capacity_;
             for (uint32_t k = 0; k < kept; ++k) { d[first + k] = d[list[k]]; }
         }
@@ -615,6 +641,20 @@ namespace yr {
             for (uint32_t k = 0; k < kept; ++k) { d[first + k] = d[list[k]]; }
         }
         p.count_ = first + kept;
+    }
+
+    EffectPlayer::Basis EffectPlayer::poseAt(uint64_t ns) const {
+        if (turnAngle == 0.0f || ns >= updateNs) { return rotation; }
+        const float a = turnAngle * float(double(ns) / double(updateNs)), c = std::cos(a), s = std::sin(a);
+        const vec3& k = turnAxis;
+        const vec3 from[3] = { previousRotation.x, previousRotation.y, previousRotation.z };
+        vec3 to[3];
+        for (uint32_t i = 0; i < 3; ++i) { to[i] = from[i] * c + k.cross(from[i]) * s + k * (k.dot(from[i]) * (1.0f - c)); }
+        Basis r;
+        r.x = to[0];
+        r.y = to[1];
+        r.z = to[2];
+        return r;
     }
 
     void EffectPlayer::step(uint32_t index, uint64_t ns, const vec3& from, const vec3& to) {
@@ -738,13 +778,17 @@ namespace yr {
             const float a = ValueReader(def->curves(), e.direction)(0, u, random(DIRECTION));
             direction = vec3(std::cos(a), std::sin(a), 0);
         }
+        vec3 edge = (e.edgeB - e.edgeA) * 0.5f;
+        if (e.edged) { local += (e.edgeA + e.edgeB) * 0.5f; }
         vec3 velocity = direction * ValueReader(def->curves(), e.speed)(0, u, random(SPEED));
         float angle = ValueReader(def->curves(), e.rotation)(0, u, random(ROTATION));
         if (e.space == EffectSpace::WORLD) {
             const vec3 origin = ns > 0 ? lerp(from, to, float(double(offset) / double(ns))) : to;
-            local = origin + rotation.direction(local);
-            velocity = rotation.direction(velocity);
-            angle += std::atan2(rotation.x.y, rotation.x.x);
+            const Basis pose = e.edged ? poseAt(stepAt + offset) : rotation;
+            local = origin + pose.direction(local);
+            velocity = pose.direction(velocity);
+            edge = pose.direction(edge);
+            angle += std::atan2(pose.x.y, pose.x.x);
         }
 
         const uint32_t i = p.count_++;
@@ -771,6 +815,19 @@ namespace yr {
             f[(size_t(EffectColumn::COLOR_R) + c) * stride] = v;
             f[(size_t(EffectColumn::BIRTH_COLOR_R) + c) * stride] = v;
             f[(size_t(EffectColumn::USER_0) + c) * stride] = user(c, u, userR);
+        }
+        if (e.strip) {
+            if (s.torn) { ++s.strips; }
+            else {
+                vec3 d = local - s.lastBirth;
+                if (e.flat) { d.z = 0.0f; }
+                s.pathLength += double(d.length());
+            }
+            f[size_t(EffectColumn::PATH) * stride] = float(s.pathLength);
+            for (uint32_t c = 0; c < 3; ++c) { f[(size_t(EffectColumn::EDGE_X) + c) * stride] = e.edged ? edge[c] : 0.0f; }
+            f[size_t(EffectColumn::STRIP) * stride] = float(s.strips);
+            s.lastBirth = local;
+            s.torn = false;
         }
         uint32_t* n = p.ints_.data() + i;
         n[0] = birth;

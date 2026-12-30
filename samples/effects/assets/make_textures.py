@@ -184,3 +184,21 @@ def runner(x, y):
 
 png("star.png", 128, 64, star)
 png("runner.png", 288, 64, runner)
+
+
+def strip(x, y):
+    """띠 두 컷(128x64, 왼쪽이 꼬리). 위: 가운데가 밝은 빛줄기. 아래: 위 끝(칼끝)이 날카롭고 아래로 결이 풀리는 칼자국."""
+    u = (x + 0.5) / 128
+    if y < 64:
+        d = abs((y + 0.5) / 32 - 1.0)
+        d = min(d / math.sqrt(clamp((1.0 - u) * 5) + 1e-4), 9.0)   # 머리 쪽을 둥글게
+        core = math.exp(-(d * 5) ** 2)
+        glow = clamp(1.0 - d) ** 2 * (0.35 + 0.3 * noise(u * 5, d * 4, 3))
+        return 255, 255, 255, byte((core + glow) * u ** 0.6)
+    v = (y - 64 + 0.5) / 64
+    edge = clamp(v / 0.05) * math.exp(-(max(v - 0.06, 0.0) * 9) ** 1.2)
+    streaks = clamp(1.0 - v) ** 1.6 * (0.2 + 0.75 * noise(u * 3, v * 14, 5))
+    return 255, 255, 255, byte((edge + streaks * clamp(v / 0.05)) * clamp(u * 1.6) ** 1.3)
+
+
+png("strip.png", 128, 128, strip)

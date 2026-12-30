@@ -1,0 +1,18 @@
+// 칼자국: 노드가 도는 동안 칼날의 두 끝(손잡이 쪽, 칼끝)이 지난 자리를 잇습니다. 휘두르는 것과 그치는 것은 앱이 합니다.
+{
+  "emitters": [
+    {
+      "name": "blade", "max": 64, "duration_ms": 1000, "loop": true,
+      "spawn": { "rate": 140 },
+      "start": { "life_ms": 260 },
+      "modules": [
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [0.35, [0.6, 0.85, 1, 0.9]], [1, [0.25, 0.35, 1, 0]]] } },
+        { "type": "dissolve_over_life", "amount": { "curve": [[0, 0], [0.45, 0], [1, 0.9]] } }
+      ],
+      "draw": {
+        "type": "ribbon", "trail": true, "edge": [[0, -34], [0, -100]], "sheet": "fx/strip.sheet", "sprite": "blade", "additive": 0.8,
+        "dissolve": { "scale": 3 }
+      }
+    }
+  ]
+}

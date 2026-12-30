@@ -7,6 +7,7 @@
 #include "../scene/yr_sprite_sheet.h"
 
 #include "effect/effect2d_vert_yrsh.h"
+#include "effect/effect2d_strip_vert_yrsh.h"
 #include "effect/effect2d_frag_yrsh.h"
 #include "effect/effect2d_dissolve_frag_yrsh.h"
 #include "effect/effect2d_flipbook_frag_yrsh.h"
@@ -85,6 +86,7 @@ namespace yr {
             YR_DEBUG_ALERT("EffectMaterial2D::create: 흐름·녹음의 칸이 맞지 않음");
             return false;
         }
+        if (surface.strip && surface.flow != EffectFlow::NONE) { YR_DEBUG_ALERT("EffectMaterial2D::create: 띠에는 흐름을 쓰지 못함"); return false; }
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("EffectMaterial2D::create: 만들지 않은 SpritePipeline"); return false; }
 
         // 1. 셰이더 모듈·흰 텍스처: 살아 있는 다른 이펙트 머티리얼의 것을 같이 씀. 약한 참조라 마지막 머티리얼과 함께 사라짐.
@@ -128,6 +130,13 @@ namespace yr {
             so.size = FRAGMENTS[variant].size;
             fragment = Graphics::createShaderModule(so);
         }
+        if (surface.strip && !s->stripVertex) {
+            ShaderModuleCreationOptions so;
+            so.data = effect2d_strip_vert_yrsh;
+            so.size = effect2d_strip_vert_yrsh_size;
+            s->stripVertex = Graphics::createShaderModule(so);
+        }
+        const ShaderModule& vertex = surface.strip ? s->stripVertex : s->vertex;
         if (variant && !s->noise) { s->fillNoise(); }
         Sampler clampSampler, repeatSampler;
         if (variant) {
@@ -136,9 +145,9 @@ namespace yr {
             so.addressU = so.addressV = AddressMode::REPEAT;
             repeatSampler = Graphics::createSampler(so);
         }
-        if (!fragment || (variant && (!s->noise || !clampSampler || !repeatSampler))) {
+        if (!fragment || !vertex || (variant && (!s->noise || !clampSampler || !repeatSampler))) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("EffectMaterial2D::create: 흐름·녹음의 셰이더·잡음을 만들지 못함", variant, static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("EffectMaterial2D::create: 띠·흐름·녹음의 셰이더·잡음을 만들지 못함", variant, static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
@@ -147,7 +156,9 @@ namespace yr {
         // 방향이 없는 플립북은 세기 0 의 잡음을 읽습니다(섞기만 함).
         const bool still = surface.flow == EffectFlow::FLIPBOOK && !surface.flowTexture;
         silhouette = surface.silhouette;
-        block.params = vec4(silhouette ? 2.0f : block.params.x, still ? 0.0f : surface.flowStrength, surface.flowScale, surface.flowTexture ? 0.0f : 1.0f);
+        // 흐름이 없으면 둘째 칸은 "띠의 uv" 표시(effect2d_frag_main.glsl).
+        const float second = surface.flow == EffectFlow::NONE ? (surface.strip ? 1.0f : 0.0f) : still ? 0.0f : surface.flowStrength;
+        block.params = vec4(silhouette ? 2.0f : block.params.x, second, surface.flowScale, surface.flowTexture ? 0.0f : 1.0f);
         block.dissolve = vec4(surface.dissolveScale, yr::max(surface.dissolveSoftness, 1e-4f), surface.dissolveEdge, surface.dissolveTexture ? 0.0f : 1.0f);
         block.edgeColor = surface.dissolveEdgeColor;
         if (surface.dissolveEdge <= 0.0f) { block.edgeColor.w = 0.0f; }
@@ -178,12 +189,23 @@ namespace yr {
             { 5, 44, 4, VertexType::U8, true },
             { 6, 48, 4, VertexType::F32, false },
         };
+        // 띠(EffectStripBatch2D::update 가 쓰는 것): 시작의 두 끝·끝의 두 끝·컷의 uv·(컷 안의 자리 둘, 폭 둘)·색 둘·상태 둘.
+        const VertexAttribute stripAttributes[8] = {
+            { 0, 0, 4, VertexType::F32, false },
+            { 1, 16, 4, VertexType::F32, false },
+            { 2, 32, 4, VertexType::F32, false },
+            { 3, 48, 4, VertexType::F32, false },
+            { 4, 64, 4, VertexType::U8, true },
+            { 5, 68, 4, VertexType::U8, true },
+            { 6, 72, 4, VertexType::U8, true },
+            { 7, 76, 4, VertexType::U8, true },
+        };
         PipelineCreationOptions po;
-        po.instanceAttributes = attributes;
-        po.instanceAttributeCount = 7;
-        po.instanceStride = EffectBatch2D::INSTANCE_STRIDE;
+        po.instanceAttributes = surface.strip ? stripAttributes : attributes;
+        po.instanceAttributeCount = surface.strip ? 8 : 7;
+        po.instanceStride = surface.strip ? EffectSurface2D::STRIP_STRIDE : EffectBatch2D::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
-        po.vertexShader = &s->vertex;
+        po.vertexShader = &vertex;
         po.fragmentShader = &fragment;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;

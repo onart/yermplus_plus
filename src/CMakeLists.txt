@@ -81,7 +81,7 @@ yr_read_sources(_effect_sources effect)
 yr_glob_headers(_effect_headers effect)
 set(_effect_shaders "")
 if(YERM_EFFECT)
-    set(_effect_shaders effect/effect2d.vert effect/effect2d.frag effect/effect2d_flipbook.frag effect/effect2d_flow.frag
+    set(_effect_shaders effect/effect2d.vert effect/effect2d_strip.vert effect/effect2d.frag effect/effect2d_flipbook.frag effect/effect2d_flow.frag
         effect/effect2d_dissolve.frag effect/effect2d_flipbook_dissolve.frag effect/effect2d_flow_dissolve.frag)
 endif()
 

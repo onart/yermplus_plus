@@ -43,6 +43,8 @@ namespace yr {
             /// 잡음을 만들거나, 잃은 것이면 제자리에 다시 채움.
             bool fillNoise();
             ShaderModule vertex;
+            /// 띠의 것(처음 쓰는 머티리얼이 만듦).
+            ShaderModule stripVertex;
             /// EffectFlow 번호 × 2 + 녹음. 처음 쓰는 머티리얼이 만듭니다.
             ShaderModule fragments[6];
             Texture white;
@@ -78,6 +80,10 @@ namespace yr {
         vec4 dissolveEdgeColor{ 1, 1, 1, 1 };
         /// 텍스처의 색을 버리고 알파만 씀(파티클 색 하나로 칠한 실루엣).
         bool silhouette = false;
+        /// 띠를 그리는 머티리얼(EffectStripBatch2D, yr_effect_strip2d.h). flow 와 함께 쓰지 못합니다.
+        bool strip = false;
+        /// 띠의 구간 하나의 바이트 수(셰이더 effect2d_strip.vert 의 입력과 같은 꼴).
+        static constexpr uint32_t STRIP_STRIDE = 80;
     };
 
     /// 이펙트 머티리얼: 텍스처 × 색(세트 2 의 UBO) × 파티클 색.

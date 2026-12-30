@@ -29,7 +29,7 @@
 #include "yr_afterimage2d.h"
 #include "yr_effect.h"
 #include "yr_effect_asset.h"
-#include "yr_effect_draw2d.h"
+#include "yr_effect_strip2d.h"
 
 namespace yr {
 
@@ -42,8 +42,10 @@ namespace yr {
             struct Emitter {
                 EffectMaterial2D material;
                 EffectBatch2D batch;
+                /// 띠 이미터면 batch 대신.
+                UniquePtr<EffectStripBatch2D> strip;
                 RenderItem2D<> item;
-                /// 잔상 이미터면 이것이 그림(위 셋은 쓰지 않음).
+                /// 잔상 이미터면 이것이 그림(위의 것은 쓰지 않음).
                 UniquePtr<Afterimage2D> afterimage;
             };
             EffectPlayer player;
