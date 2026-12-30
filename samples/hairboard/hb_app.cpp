@@ -1429,6 +1429,8 @@ namespace yr::hb {
                     const bool ok = (redo != Redo::GROW || groom.grow(gSettings.grow)) && (groom.planted ? groom.plant(scatter.seed) : groom.scatter(scatter));
                     redo = Redo::NONE;
                     if (!ok) { fail("groom"); return; }
+                    // 머릿속에 놓여 올려진 묶음은 손잡이와 저장도 그 자리로.
+                    for (uint32_t i = 0; i < uint32_t(groom.ties.size()); ++i) { gSettings.parts.ties[i].position = groom.ties[i].position; }
                     if (groomStyle != HairBatch::NONE) {
                         if (!hair->setStyle(groomStyle, groom)) { fail("style"); return; }
                     }

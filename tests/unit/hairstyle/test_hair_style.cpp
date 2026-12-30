@@ -207,6 +207,30 @@ static void testComb() {
     CHECK(combed.build() && combed.groom.guides().size() == own);
 }
 
+/// 머릿속에 놓인 묶음은 묶음 굵기만큼 뜬 자리로, 밖에 놓은 것은 그대로.
+static void testSunkTie() {
+    HairStyleAsset a;
+    HairTie sunk, out;
+    sunk.region[1] = vec4(1.0f, 0.0f, 0.0f, 0.5f);
+    sunk.position = vec3(0.59f, 0.47f, 0.0f);
+    sunk.axis = vec3(1.0f, 0.0f, 0.0f);
+    sunk.radius = 0.11f;
+    out.region[1] = vec4(-1.0f, 0.0f, 0.0f, 0.5f);
+    out.position = vec3(-0.98f, 0.35f, -0.45f);
+    out.axis = vec3(-1.0f, 0.0f, 0.0f);
+    HairTie middle = sunk;
+    middle.region[1] = vec4(0.0f, 0.0f, -1.0f, 0.8f);
+    middle.position = vec3(0.0f, 0.0f, 0.0f);
+    a.groom.ties.pushBack(sunk);
+    a.groom.ties.pushBack(out);
+    a.groom.ties.pushBack(middle);
+    CHECK(a.build());
+    const vec3 raised = a.groom.ties[0].position, kept = a.groom.ties[1].position;
+    CHECK(std::fabs(a.groom.headDepth(raised) - 1.12f) < 1e-3f && raised.normal().dot(sunk.position.normal()) > 0.9999f);
+    CHECK(kept.x == out.position.x && kept.y == out.position.y && kept.z == out.position.z);
+    CHECK(std::fabs(a.groom.headDepth(a.groom.ties[2].position) - 1.12f) < 1e-3f);
+}
+
 static void testRejects() {
     static const struct { const char* text; Result result; } CASES[] = {
         { "[]", Result::NOT_OBJECT },
@@ -277,6 +301,7 @@ int main() {
     testCuts();
     testPlants();
     testComb();
+    testSunkTie();
     testRejects();
     testLoader();
     if (failures == 0) { std::printf("hairstyle: all passed\n"); }

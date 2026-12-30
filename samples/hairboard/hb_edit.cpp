@@ -145,6 +145,8 @@ namespace yr::hb {
         heldPartner = NONE;
         if (held == Kind::TIE || held == Kind::AXIS || held == Kind::CAP || held == Kind::RIM) {
             tie = heldIndex;
+            heldRise = groom->headDepth(parts.ties[tie].position);
+            heldFar = facesAway(parts.ties[tie].position);
             if (mirror) { heldPartner = partnerOf(parts, tie); }
         }
         if (held == Kind::TIP) {
@@ -188,9 +190,26 @@ namespace yr::hb {
             const HairTie before = t;
             const bool middle = mirror && heldPartner == NONE && std::fabs(before.position.x) < 1e-3f;
             if (held == Kind::TIE || held == Kind::AXIS) {
-                // 잡은 깊이에서 화면과 나란히.
+                // 잡은 깊이에서 화면과 나란히. 묶음은 머리 앞을 지나는 동안 잡은 높이로 겉면을 타고 감(나란히만 가면 머릿속으로 파고듦).
                 const float x = (at.x / width * 2.0f - 1.0f - view->shiftX) * view->tanX, y = (1.0f - at.y / height * 2.0f - view->shiftY) * view->tanY;
                 vec3 p = headRotation.conjugate().rotate(view->eye + (view->forward + view->right * x + view->up * y) * heldDepth - headPosition);
+                if (held == Kind::TIE && !middle) {
+                    const quat back = headRotation.conjugate();
+                    const vec3 from = back.rotate(view->eye - headPosition), ray = p - from, r = groom->headRadii;
+                    const vec3 o(from.x / r.x, from.y / r.y, from.z / r.z), d(ray.x / r.x, ray.y / r.y, ray.z / r.z);
+                    const float a = d.dot(d), b = o.dot(d);
+                    vec3 on = p;
+                    bool hit = true;
+                    for (uint32_t i = 0; i < 6 && hit; ++i) {
+                        const float ratio = groom->headRatio(vec3(on.x / r.x, on.y / r.y, on.z / r.z)) * heldRise, inside = b * b - a * (o.dot(o) - ratio * ratio);
+                        hit = inside > 0.0f;
+                        if (hit) { on = from + ray * ((-b + (heldFar ? 1.0f : -1.0f) * std::sqrt(inside)) / a); }
+                    }
+                    if (hit) {
+                        p = on;
+                        heldDepth = headRotation.rotate(p - from).dot(view->forward);   // 머리를 벗어나면 그 깊이에서 이어서
+                    }
+                }
                 if (middle) { p.x = 0.0f; }
                 if (held == Kind::TIE) { t.position = p; }
                 else if ((p - t.position).length() > 0.05f) { t.axis = (p - t.position).normal(); }

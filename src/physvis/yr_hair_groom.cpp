@@ -197,6 +197,13 @@ namespace yr {
             if (!(p.length >= HairCut::SHORTEST && p.length <= HairCut::LONGEST)) { YR_DEBUG_ALERT("HairGroom::grow: 심은 다발 길이", p.length); return false; }
             if (!(p.comb.length() <= HairPlant::FARTHEST)) { YR_DEBUG_ALERT("HairGroom::grow: 빗은 거리", p.comb.length()); return false; }
         }
+        // 묶인 머리의 두께가 머릿속에 들지 않게 — 닿지 못할 자리로 당겨지면 겉면이 미는 것과 끝없이 다투어, 묶음이 다른 자리로 밀려나고 움직일 때마다 되돌아가려 함.
+        for (HairTie& t : ties) {
+            const float depth = headDepth(t.position), least = 1.01f + t.radius;
+            if (depth >= least) { continue; }
+            if (depth > 1e-3f) { t.position = t.position * (least / depth); }
+            else { t.position = t.axis * (least / headDepth(t.axis)); }
+        }
         Array<HairGuide> made;
         // 앞머리는 더 촘촘히 심으므로 두 번 돎: 나머지, 앞머리.
         const uint32_t bangsDensity = bangs.enabled ? uint32_t(float(o.guideDensity) * (bangs.guideDetail > 1.0f ? bangs.guideDetail : 1.0f)) : 0;

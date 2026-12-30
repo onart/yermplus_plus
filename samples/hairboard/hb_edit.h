@@ -137,6 +137,8 @@ namespace yr::hb {
         Kind held = Kind::NONE;
         uint32_t heldIndex = 0, heldPartner = NONE;
         float heldDepth = 0.0f;
+        float heldRise = 1.0f;   // 잡은 묶음이 머리 한가운데에서 겉면까지의 몇 배 거리인가
+        bool heldFar = false;    // 잡은 묶음이 머리 너머에 있음
         vec2 heldOffset;      // 손잡이 가운데 - 커서
         vec2 heldFrom;        // 다발을 잡은 자리(조금 움직일 때까지는 빗지 않음)
         bool combing = false;
