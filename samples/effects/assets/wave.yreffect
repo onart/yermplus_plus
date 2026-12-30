@@ -1,0 +1,41 @@
+// 검기: 초승달 모양 마스크 안을 결이 거슬러 흐르고, 밝기로 색을 입힘. 뒤로 같은 결이 흐르는 기운(띠)이 따라감.
+{
+  "emitters": [
+    {
+      "name": "wake", "max": 48, "duration_ms": 850, "space": "world",
+      "spawn": { "rate": 60, "shape": { "type": "point", "center": [44, 0] } },
+      "start": { "life_ms": 300, "size": 130 },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 1], [1, 0.75]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 0.7]], [1, [1, 1, 1, 0]]] } }
+      ],
+      "draw": {
+        "type": "ribbon", "trail": true, "sheet": "fx/wave.sheet", "sprite": "wake", "additive": 0.9,
+        "scroll": {
+          "patterns": [{ "texture": "fx/energy.tex", "tile_px": [170, 90], "speed": [-420, 0] }],
+          "distort": 0.04, "gradient": [[0, [0.1, 0.05, 0.6, 0]], [0.3, [0.2, 0.5, 1, 0.9]], [0.7, [0.8, 1, 1, 1]]]
+        }
+      }
+    },
+    {
+      "name": "crescent", "max": 1, "duration_ms": 850, "space": "local",
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 850, "size": [110, 160] },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.5], [0.12, 1], [1, 1.1]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [0.8, [1, 1, 1, 1]], [1, [1, 1, 1, 0]]] } }
+      ],
+      "draw": {
+        "type": "sprite", "sheet": "fx/wave.sheet", "sprite": "crescent", "additive": 0.6, "priority": 1,
+        "scroll": {
+          "patterns": [
+            { "texture": "fx/energy.tex", "tile_px": [170, 90], "speed": [-260, 40] },
+            { "texture": "fx/energy.tex", "tile_px": [260, 140], "speed": [-150, -60] }
+          ],
+          "distort": 0.04,
+          "gradient": [[0, [0.05, 0, 0.35, 0]], [0.1, [0.15, 0.2, 0.9, 0.7]], [0.35, [0.25, 0.75, 1, 1]], [0.7, [1, 1, 1, 1]]]
+        }
+      }
+    }
+  ]
+}

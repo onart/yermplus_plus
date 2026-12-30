@@ -1,7 +1,7 @@
 { "stage": 1, "nodes": [
   { "key": "cam", "parts": [ { "type": "Transform2D", "position": [240, 135] }, { "type": "Camera2D", "viewSize": [1280, 720] } ] },
   { "key": "label", "parts": [ { "type": "Transform2D", "position": [10, 8] },
-      { "type": "Text", "font": "fx/font", "text": "1-9, arrows: choose  space: replay  drag: move", "size": 16, "color": [0.8, 0.85, 0.9, 1], "sortPriority": 100 } ] },
+      { "type": "Text", "font": "fx/font", "text": "1-0, arrows: choose  space: replay  drag: move", "size": 16, "color": [0.8, 0.85, 0.9, 1], "sortPriority": 100 } ] },
   { "key": "label.flame", "parts": [ { "type": "Transform2D", "position": [10, -100] },
       { "type": "Text", "font": "fx/font", "text": "flame", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
   { "key": "label.puff", "parts": [ { "type": "Transform2D", "position": [10, -100] },
@@ -20,6 +20,8 @@
       { "type": "Text", "font": "fx/font", "text": "bolt", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
   { "key": "label.slash", "parts": [ { "type": "Transform2D", "position": [10, -100] },
       { "type": "Text", "font": "fx/font", "text": "slash", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
+  { "key": "label.wave", "parts": [ { "type": "Transform2D", "position": [10, -100] },
+      { "type": "Text", "font": "fx/font", "text": "wave", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
   { "key": "flame", "parts": [ { "type": "Transform2D", "position": [240, 170] }, { "type": "Effect2D", "effect": "fx/flame.yreffect", "autoplay": false } ] },
   { "key": "puff", "parts": [ { "type": "Transform2D", "position": [240, 140] }, { "type": "Effect2D", "effect": "fx/puff.yreffect", "autoplay": false } ] },
   { "key": "hit", "parts": [ { "type": "Transform2D", "position": [240, 140] }, { "type": "Effect2D", "effect": "fx/hit.yreffect", "autoplay": false } ] },
@@ -30,5 +32,6 @@
       { "type": "SpriteAnim", "animation": "fx/runner.anim", "clip": "run", "sortPriority": 10, "color": [1, 1, 1, 0] },
       { "type": "Effect2D", "effect": "fx/run.yreffect", "autoplay": false } ] },
   { "key": "bolt", "parts": [ { "type": "Transform2D", "position": [240, 135] }, { "type": "Effect2D", "effect": "fx/bolt.yreffect", "autoplay": false } ] },
-  { "key": "slash", "parts": [ { "type": "Transform2D", "position": [220, 150] }, { "type": "Effect2D", "effect": "fx/slash.yreffect", "autoplay": false } ] }
+  { "key": "slash", "parts": [ { "type": "Transform2D", "position": [220, 150] }, { "type": "Effect2D", "effect": "fx/slash.yreffect", "autoplay": false } ] },
+  { "key": "wave", "parts": [ { "type": "Transform2D", "position": [90, 140] }, { "type": "Effect2D", "effect": "fx/wave.yreffect", "autoplay": false } ] }
 ] }

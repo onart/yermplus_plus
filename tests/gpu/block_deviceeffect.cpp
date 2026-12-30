@@ -1,5 +1,5 @@
 // deviceeffect 블록(spec-68 FX1, spec-62): 그래픽스 디바이스를 잃었다 되살린 뒤 2D 이펙트·잔상이 앱의 손 없이 잃기 전과 같은 그림을 내는지.
-//   y 0~64   코드로 만든 것 여섯(칸 64): 작은 텍스처 | 녹아 사라짐(내장 잡음) | 흐름 지도(내장 잡음) | 흐름 지도 + 녹음 | 잔상(실루엣 + 녹음) | 띠(되풀이 + 녹음)
+//   y 0~64   코드로 만든 것 일곱(칸 64): 작은 텍스처 | 녹아 사라짐(내장 잡음) | 흐름 지도(내장 잡음) | 흐름 지도 + 녹음 | 잔상(실루엣 + 녹음) | 띠(되풀이 + 녹음) | 무늬(내장 잡음 둘)
 //   y 64~    장 부품 Effect2D: 폭발(흐름 플립북·시트 여럿)·연기·타는 카드(녹음)
 // 재생기는 멈춰 두고 묶음은 매 tick 갱신합니다(앱이 하듯). 되살린 뒤 애셋 텍스처는 관리자가 나중 tick 에 채우므로 같은 그림이 될 때까지
 // 한도 안에서 다시 읽습니다. 그다음 녹음 머티리얼을 새로 만들어 갈아 끼워도 같은 그림이어야 합니다(공유하는 잡음이 살아 있는가).
@@ -34,7 +34,7 @@
 
 namespace yr {
     namespace {
-        constexpr uint32_t CELL = 64, CASES = 6, TEX = 8, W = 384, H = 256;
+        constexpr uint32_t CELL = 64, CASES = 7, TEX = 8, W = 448, H = 256;
         constexpr uint32_t LOSE_AT = 6;        // 틀이 찍기를 끝내고(--frames 3) 그 읽기도 받은 뒤
         constexpr Duration WAIT_LIMIT = Duration::s(5);
         constexpr uint64_t MS = 1000000;
@@ -179,7 +179,7 @@ namespace yr {
 
             static EffectSurface2D surfaceOf(uint32_t i) {
                 EffectSurface2D s;
-                s.dissolve = i == 1 || i >= 3;
+                s.dissolve = i == 1 || (i >= 3 && i < 6);
                 s.strip = i == 5;
                 s.dissolveEdge = 0.1f;
                 if (i == 2 || i == 3) {
@@ -187,6 +187,10 @@ namespace yr {
                     s.flowStrength = 0.3f;
                 }
                 s.silhouette = i == 4;
+                s.scroll.patternCount = i == 6 ? 2 : 0;
+                s.scroll.patterns[0].speed = vec2(40, 0);
+                s.scroll.patterns[1].tile = vec2(30, 50);
+                s.scroll.distort = 0.2f;
                 return s;
             }
 
@@ -252,7 +256,7 @@ namespace yr {
                     items[i].setMaterial(&materials[i]);
                 }
                 if (!refresh()) { return report("batches"); }
-                for (uint32_t i = 0; i < 4; ++i) { if (!scene.add(&items[i])) { return report("item"); } }
+                for (uint32_t i : { 0, 1, 2, 3, 6 }) { if (!scene.add(&items[i])) { return report("item"); } }
                 if (!scene.add(&stripItem)) { return report("item"); }
                 return true;
             }
@@ -294,16 +298,18 @@ namespace yr {
                 sd.tile = 24.0f;
                 ok = strip.update(players[5], 0, sd) && ok;
                 strip.apply(&stripItem);
-                for (uint32_t i = 0; i < 4; ++i) {
+                for (uint32_t i : { 0, 1, 2, 3, 6 }) {
                     EffectDraw2D draw;
                     draw.flowPeriodNs = 400 * MS;
+                    draw.scroll = i == 6;
+                    draw.scrollRate = surfaceOf(i).scroll.rate();
                     ok = batches[i].update(players[i], 0, draw) && ok;
                     batches[i].apply(&items[i]);
                 }
                 return ok;
             }
 
-            /// 코드 칸 여섯, 장 부품 셋.
+            /// 코드 칸 일곱, 장 부품 셋.
             static uint32_t areaOf(uint32_t x, uint32_t y) { return y < CELL ? yr::min(x / CELL, CASES - 1) : CASES + (x < 150 ? 0u : x < 264 ? 1u : 2u); }
 
             uint32_t drawnIn(uint32_t area) const {
@@ -352,9 +358,9 @@ namespace yr {
             Sampler nearest;
             Effect effects[CASES];
             EffectPlayer players[CASES];
-            EffectMaterial2D materials[4], remade;
-            EffectBatch2D batches[4];
-            RenderItem2D<> items[4];
+            EffectMaterial2D materials[CASES], remade;
+            EffectBatch2D batches[CASES];
+            RenderItem2D<> items[CASES];   // 4·5 는 쓰지 않음(잔상·띠)
             Afterimage2D afterimage;
             EffectMaterial2D stripMaterial;
             EffectStripBatch2D strip;

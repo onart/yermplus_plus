@@ -6,17 +6,20 @@
 layout(location = 0) in vec4 inStart;      // 시작 쪽 변의 (위 끝 xy, 아래 끝 xy). 위 = v 0
 layout(location = 1) in vec4 inEnd;
 layout(location = 2) in vec4 inUV;         // 컷 (u0, v0, u1, v1)
-layout(location = 3) in vec4 inSpan;       // (시작·끝의 컷 안 자리 0~1, 시작·끝의 폭 — 큰 쪽이 1)
+layout(location = 3) in vec4 inSpan;       // (시작·끝의 컷 안 자리 0~1, 시작·끝의 폭 px)
 layout(location = 4) in vec4 inColor0;     // 곱하지 않은 알파
 layout(location = 5) in vec4 inColor1;
 layout(location = 6) in vec4 inState0;     // (더하기 정도, 녹는 정도, 0, 띠마다의 무작위)
 layout(location = 7) in vec4 inState1;
+layout(location = 8) in vec2 inPath;       // 시작·끝의 간 거리(px)
+layout(location = 9) in vec4 inScroll;     // 무늬가 흐른 만큼
 
 layout(location = 0) out vec2 outUV;
 layout(location = 1) out vec4 outColor;
 layout(location = 2) out vec4 outState;
 layout(location = 3) flat out vec4 outCell;
 layout(location = 4) flat out vec4 outNext;
+layout(location = 5) out vec2 outPixels;   // (간 거리, 가운데 줄에서 잰 거리)
 
 void main() {
     vec2 c = yrQuadCorner();   // x: 시작 → 끝, y: 위 → 아래
@@ -30,6 +33,7 @@ void main() {
     outColor = last ? inColor1 : inColor0;
     outState = vec4(state.xy, width, state.w);
     outCell = inUV;
-    outNext = inUV;
+    outNext = inScroll;
+    outPixels = vec2(last ? inPath.y : inPath.x, (c.y - 0.5) * width);
     gl_Position = vec4(clip.xy, 0.0, 1.0);
 }

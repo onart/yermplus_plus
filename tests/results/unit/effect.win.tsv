@@ -1,5 +1,5 @@
 # testrec=1	test=unit/effect	platform=win	suite=5d46d1a446e5
-# own=fb0d6cc1b21a	tree=2a4a06b2d3a5170383f756ae553aff03416a916d	commit=88b8d5afb1ed6589b227ddd33da6d52a1f2fc361	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-30T09:23:21	mut=-
+# own=88d6a9e99851	tree=e64838330732c979fadf3f855e18a8afdf09ad1d	commit=2ad902c9b6d12c56311a18801d223a6cb1fdd463	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-30T09:48:10	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	9823	2a4a06b2d3a5	88b8d5afb1ed+	2026-12-30
+pass	0	8791	e64838330732	2ad902c9b6d1+	2026-12-30

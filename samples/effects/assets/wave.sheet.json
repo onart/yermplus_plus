@@ -1,0 +1,4 @@
+{
+  "texture": "fx/wave.tex",
+  "sprites": { "crescent": { "rect": [0, 0, 128, 192] }, "wake": { "rect": [128, 0, 256, 192] } }
+}

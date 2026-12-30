@@ -41,7 +41,9 @@
 //             flow { type: flipbook, texture, strength(texture 가 있으면 꼭) } — frames 가 2 이상이어야 함
 //             flow { type: map, texture, strength*, period_ms*(0 보다 큼), scale }
 //             dissolve { texture, scale, softness, edge, edge_color } — 정도는 dissolve_over_life 모듈이 정함(dissolve 칸이 없으면 안 보임)
-//           ribbon(띠, yr_effect_strip2d.h): sheet·sprite·additive·priority·dissolve 와 trail(머리를 이미터에 붙임, 기본 false)·smooth(1~16, 기본 4)·
+//             scroll { patterns*: [ { texture, tile_px*: [x, y], speed: [x, y](px/s) } ](하나나 둘, 서로 곱함), distort, gradient: [[밝기, 색], …](2~8) }
+//               — sprite 가 모양 마스크, 뜻은 yr_effect_draw2d.h "무늬". flow 와 함께 쓰지 못함(BAD_VALUE)
+//           ribbon(띠, yr_effect_strip2d.h): sheet·sprite·additive·priority·dissolve·scroll 과 trail(머리를 이미터에 붙임, 기본 false)·smooth(1~16, 기본 4)·
 //             tile_px(되풀이 길이, 기본 0 = 띠 하나에 한 번)·edge([[x, y], [x, y]] — 칼자국의 두 끝, 이미터 좌표, 둘째가 그림의 위).
 //             폭은 size 의 세로이고, edge 가 있으면 size 는 배율(기본 1)입니다.
 //           afterimage(2D 잔상, yr_afterimage2d.h): silhouette·additive·priority·dissolve 만. space 는 world, start 의 size 는 찍은 모습에
@@ -94,7 +96,7 @@ namespace yr {
             SHEET,
             /// 묶을 때: 시트에 그 이름의 스프라이트가 없거나 frames 가 시트를 넘음.
             SPRITE,
-            /// 묶을 때: 흐름·녹음의 텍스처가 없음.
+            /// 묶을 때: 흐름·녹음·무늬의 텍스처가 없음.
             TEXTURE,
             /// 이펙트를 뺀 빌드(YERM_EFFECT).
             NOT_BUILT,
@@ -118,7 +120,7 @@ namespace yr {
             /// 텍스처는 attachTextures 가 채웁니다.
             EffectSurface2D surface;
             /// texturePath 의 번호(없으면 NONE).
-            uint32_t flowTexture = NONE, dissolveTexture = NONE;
+            uint32_t flowTexture = NONE, dissolveTexture = NONE, patternTextures[EffectScroll2D::MAX_PATTERNS] = { NONE, NONE };
         };
 
         EffectAsset() = default;
@@ -135,7 +137,7 @@ namespace yr {
         void dependencies(Array<AssetId>* out) const;
         /// sheets[i] 가 sheetPath(i) 의 시트일 때 그리기를 묶습니다(관리자 스레드, 로더 create 가 부름). 시트는 이것보다 오래 살아야 합니다.
         Result attachSheets(const SpriteSheet* const* sheets, uint32_t count);
-        /// textures[i] 가 texturePath(i) 의 텍스처일 때 흐름·녹음에 묶습니다(attachSheets 와 같은 조건).
+        /// textures[i] 가 texturePath(i) 의 텍스처일 때 흐름·녹음·무늬에 묶습니다(attachSheets 와 같은 조건).
         Result attachTextures(const Texture* const* textures, uint32_t count);
 
         const Effect& effect() const noexcept { return effect_; }

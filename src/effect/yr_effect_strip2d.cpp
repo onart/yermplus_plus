@@ -10,7 +10,7 @@
 
 namespace yr {
 
-    void EffectStripBatch2D::append(const EffectStripDraw2D& draw, const vec4& cell, bool edged, uint8_t random) {
+    void EffectStripBatch2D::append(const EffectStripDraw2D& draw, const vec4& cell, bool edged, uint8_t random, const uint16_t* scroll) {
         constexpr float SAME = 1e-3f;   // px. 이보다 가까운 이웃은 한 점
         const auto gap = [edged](const Point& a, const Point& b) {   // 제자리에서 휘두르는 칼은 끝이 움직인 거리로
             const vec2 d = b.position - a.position, h = b.half - a.half;
@@ -97,7 +97,7 @@ namespace yr {
 
         struct Edge {
             float corner[4];
-            float along, width;
+            float along, width, path;
             float value[6];
         };
         const auto edgeOf = [&](const Point& p, float along) {
@@ -105,7 +105,8 @@ namespace yr {
             const float corner[4] = { p.position.x + p.half.x, p.position.y + p.half.y, p.position.x - p.half.x, p.position.y - p.half.y };
             std::memcpy(e.corner, corner, sizeof(corner));
             e.along = along;
-            e.width = (edged ? std::sqrt(p.half.x * p.half.x + p.half.y * p.half.y) : p.width) / widest;
+            e.width = edged ? 2.0f * std::sqrt(p.half.x * p.half.x + p.half.y * p.half.y) : p.width;
+            e.path = p.path;
             std::memcpy(e.value, p.value, sizeof(e.value));
             return e;
         };
@@ -114,6 +115,7 @@ namespace yr {
             for (uint32_t c = 0; c < 4; ++c) { e.corner[c] = a.corner[c] + (b.corner[c] - a.corner[c]) * t; }
             e.along = a.along + (b.along - a.along) * t;
             e.width = a.width + (b.width - a.width) * t;
+            e.path = a.path + (b.path - a.path) * t;
             for (uint32_t c = 0; c < 6; ++c) { e.value[c] = a.value[c] + (b.value[c] - a.value[c]) * t; }
             return e;
         };
@@ -126,6 +128,9 @@ namespace yr {
             std::memcpy(out + 16, b.corner, 16);
             std::memcpy(out + 32, &cell, 16);
             std::memcpy(out + 48, span, 16);
+            const float path[2] = { a.path, b.path };
+            std::memcpy(out + 80, path, 8);
+            std::memcpy(out + 88, scroll, 8);
             for (uint32_t k = 0; k < 2; ++k) {
                 const Edge& e = k ? b : a;
                 for (uint32_t c = 0; c < 4; ++c) { out[64 + k * 4 + c] = uint8_t(clamp(e.value[c], 0.0f, 1.0f) * 255.0f + 0.5f); }
@@ -171,8 +176,8 @@ namespace yr {
             if (draw.sprite >= all.size()) { YR_DEBUG_ALERT("EffectStripBatch2D::update: 시트 밖의 컷", draw.sprite); return false; }
             cell = all[draw.sprite].uv;
         }
-        if (draw.smooth < 1 || draw.smooth > EffectStripDraw2D::MAX_SMOOTH || !std::isfinite(draw.tile) || draw.tile < 0.0f) {
-            YR_DEBUG_ALERT("EffectStripBatch2D::update: smooth·tile 이 맞지 않음", draw.smooth);
+        if (draw.smooth < 1 || draw.smooth > EffectStripDraw2D::MAX_SMOOTH || !std::isfinite(draw.tile + draw.scrollRate.x + draw.scrollRate.y + draw.scrollRate.z + draw.scrollRate.w) || draw.tile < 0.0f) {
+            YR_DEBUG_ALERT("EffectStripBatch2D::update: smooth·tile·무늬 속도가 맞지 않음", draw.smooth);
             return false;
         }
 
@@ -198,6 +203,9 @@ namespace yr {
         const float* value[6] = { p.column(EffectColumn::COLOR_R), p.column(EffectColumn::COLOR_G), p.column(EffectColumn::COLOR_B),
                                   p.column(EffectColumn::COLOR_A), p.column(EffectColumn::ADDITIVE), p.column(EffectColumn::DISSOLVE) };
         const uint32_t count = p.count();
+        // 띠의 점은 나이가 저마다라 재생 시각 하나로 흐름.
+        const vec4 offset = EffectScroll2D::offset(draw.scrollRate, player.time());
+        const uint16_t scroll[4] = { uint16_t(offset.x * 65535.0f + 0.5f), uint16_t(offset.y * 65535.0f + 0.5f), uint16_t(offset.z * 65535.0f + 0.5f), uint16_t(offset.w * 65535.0f + 0.5f) };
         staging.clear();
         points.clear();
         building = AABB2D();
@@ -224,7 +232,7 @@ namespace yr {
                 q.path += std::sqrt((q.position.x - tail.x) * (q.position.x - tail.x) + (q.position.y - tail.y) * (q.position.y - tail.y));
                 points.pushBack(q);
             }
-            append(draw, cell, e.edged, uint8_t((uint32_t(strip[i]) * 0x9E3779B1u) >> 24));
+            append(draw, cell, e.edged, uint8_t((uint32_t(strip[i]) * 0x9E3779B1u) >> 24), scroll);
             points.clear();
         }
 

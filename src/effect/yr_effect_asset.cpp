@@ -204,6 +204,12 @@ namespace yr {
                 return !v || item(*v, FOUR, out) || fail(R::BAD_VALUE, at, key);
             }
 
+            /// 상수 곡선 [[t, 값], …].
+            bool keys(const Json& o, const At& at, const char* key, const Shape& shape, Array<EffectKey>* out) {
+                const Json* v = o.find(key);
+                return !v || curve(*v, At{ &at, key, 0 }, shape, out);
+            }
+
             /// "name" → id. names 는 지금까지의 이름, repeat 면 같은 이름을 다시 써도 됨.
             bool name(const Json& o, const At& at, Array<StringView>* names, bool repeat, uint32_t* id) {
                 StringView s;
@@ -436,13 +442,13 @@ namespace yr {
             return r.fail(R::BAD_VALUE, at, "type");
         }
 
-        /// textures: [0] 흐름, [1] 녹음.
+        /// textures: [0] 흐름, [1] 녹음, [2]·[3] 무늬.
         bool readDraw(EffectReader& r, const Json& o, const At& at, EffectEmitterDesc* d, EffectAsset::Draw* out, StringView* sheet, StringView* textures) {
             static const char* const TYPES[] = { "sprite", "afterimage", "ribbon" };
             static const char* const SORTS[] = { "none", "birth", "back_to_front" };
-            static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority", "flow", "dissolve" };
+            static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority", "flow", "scroll", "dissolve" };
             static const char* const AFTERIMAGE[] = { "type", "silhouette", "additive", "priority", "dissolve" };
-            static const char* const RIBBON[] = { "type", "sheet", "sprite", "additive", "priority", "dissolve", "trail", "smooth", "tile_px", "edge" };
+            static const char* const RIBBON[] = { "type", "sheet", "sprite", "additive", "priority", "scroll", "dissolve", "trail", "smooth", "tile_px", "edge" };
             if (!o.isObject()) { return r.fail(R::BAD_VALUE, at); }
             uint32_t type = 0, sort = 0;
             int64_t frames = 1, priority = 0;
@@ -492,6 +498,38 @@ namespace yr {
                         !r.time(*flow, f, "period_ms", &out->draw.flowPeriodNs, true) || !r.number(*flow, f, "scale", &s.flowScale)) { return false; }
                     if (out->draw.flowPeriodNs == 0) { return r.fail(R::BAD_VALUE, f, "period_ms"); }
                 }
+            }
+            if (const Json* scroll = o.find("scroll")) {
+                static const char* const SCROLL[] = { "patterns", "distort", "gradient" };
+                static const char* const PATTERN[] = { "texture", "tile_px", "speed" };
+                const At f{ &at, "scroll", 0 }, patternsAt{ &f, "patterns", 0 };
+                EffectScroll2D& c = s.scroll;
+                const Json* patterns = nullptr;
+                Array<EffectKey> gradient;
+                if (s.flow != EffectFlow::NONE) { return r.fail(R::BAD_VALUE, f); }
+                if (!r.only(*scroll, f, SCROLL) || !r.list(*scroll, f, "patterns", &patterns) || !r.number(*scroll, f, "distort", &c.distort) ||
+                    !r.keys(*scroll, f, "gradient", FOUR, &gradient)) { return false; }
+                if (!patterns) { return r.fail(R::MISSING, patternsAt); }
+                if (patterns->size() < 1 || patterns->size() > EffectScroll2D::MAX_PATTERNS) { return r.fail(R::BAD_VALUE, patternsAt); }
+                c.patternCount = uint32_t(patterns->size());
+                for (uint32_t i = 0; i < c.patternCount; ++i) {
+                    const Json& p = patterns->at(i);
+                    const At pa{ &patternsAt, nullptr, i };
+                    vec3 tile(0, 0, 0), speed(0, 0, 0);
+                    if (!r.only(p, pa, PATTERN) || !r.text(p, pa, "texture", &textures[2 + i]) || !r.vector(p, pa, "tile_px", 2, &tile, true) ||
+                        !r.vector(p, pa, "speed", 2, &speed)) { return false; }
+                    if (!(tile.x > 0.0f && tile.y > 0.0f)) { return r.fail(R::BAD_VALUE, pa, "tile_px"); }
+                    c.patterns[i].tile = vec2(tile.x, tile.y);
+                    c.patterns[i].speed = vec2(speed.x, speed.y);
+                }
+                if (scroll->find("gradient") && (gradient.size() < 2 || gradient.size() > EffectScroll2D::MAX_COLORS)) { return r.fail(R::BAD_VALUE, f, "gradient"); }
+                c.colorCount = uint32_t(gradient.size());
+                for (uint32_t i = 0; i < c.colorCount; ++i) {
+                    c.stops[i] = gradient[i].t;
+                    c.colors[i] = vec4(gradient[i].value[0], gradient[i].value[1], gradient[i].value[2], gradient[i].value[3]);
+                }
+                out->draw.scroll = true;
+                out->draw.scrollRate = out->strip.scrollRate = c.rate();
             }
             if (const Json* dissolve = o.find("dissolve")) {
                 static const char* const DISSOLVE[] = { "texture", "scale", "softness", "edge", "edge_color" };
@@ -584,7 +622,7 @@ namespace yr {
                 }
                 if (!draw) { return r.fail(R::MISSING, at, "draw"); }
                 Draw one;
-                StringView sheet, textures[2];
+                StringView sheet, textures[4];
                 if (!readDraw(r, *draw, At{ &at, "draw", 0 }, &d, &one, &sheet, textures)) { return false; }
                 if (sheet.size()) {
                     for (uint32_t s = 0; s < a.sheetPaths_.size() && one.sheet == NONE; ++s) { if (a.sheetPaths_[s].view() == sheet) { one.sheet = s; } }
@@ -593,8 +631,9 @@ namespace yr {
                         a.sheetPaths_.pushBack(String(sheet));
                     }
                 }
-                for (uint32_t k = 0; k < 2; ++k) {
-                    uint32_t& index = k ? one.dissolveTexture : one.flowTexture;
+                uint32_t* const indices[4] = { &one.flowTexture, &one.dissolveTexture, &one.patternTextures[0], &one.patternTextures[1] };
+                for (uint32_t k = 0; k < 4; ++k) {
+                    uint32_t& index = *indices[k];
                     if (!textures[k].size()) { continue; }
                     for (uint32_t t = 0; t < a.texturePaths_.size() && index == NONE; ++t) { if (a.texturePaths_[t].view() == textures[k]) { index = t; } }
                     if (index == NONE) {
@@ -672,6 +711,9 @@ namespace yr {
         for (Draw& d : draws_) {
             if (d.flowTexture != NONE) { d.surface.flowTexture = textures[d.flowTexture]; }
             if (d.dissolveTexture != NONE) { d.surface.dissolveTexture = textures[d.dissolveTexture]; }
+            for (uint32_t i = 0; i < EffectScroll2D::MAX_PATTERNS; ++i) {
+                if (d.patternTextures[i] != NONE) { d.surface.scroll.patterns[i].texture = textures[d.patternTextures[i]]; }
+            }
         }
         return Result::OK;
     }

@@ -1,0 +1,6 @@
+# 견본 이펙트: 흐르는 결(이음매 없이 되풀이)
+inputs = energy.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

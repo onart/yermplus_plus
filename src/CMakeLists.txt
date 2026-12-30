@@ -82,7 +82,8 @@ yr_glob_headers(_effect_headers effect)
 set(_effect_shaders "")
 if(YERM_EFFECT)
     set(_effect_shaders effect/effect2d.vert effect/effect2d_strip.vert effect/effect2d.frag effect/effect2d_flipbook.frag effect/effect2d_flow.frag
-        effect/effect2d_dissolve.frag effect/effect2d_flipbook_dissolve.frag effect/effect2d_flow_dissolve.frag)
+        effect/effect2d_dissolve.frag effect/effect2d_flipbook_dissolve.frag effect/effect2d_flow_dissolve.frag effect/effect2d_scroll.frag
+        effect/effect2d_scroll_dissolve.frag)
 endif()
 
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}

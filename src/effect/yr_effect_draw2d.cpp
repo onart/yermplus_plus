@@ -14,8 +14,11 @@
 #include "effect/effect2d_flipbook_dissolve_frag_yrsh.h"
 #include "effect/effect2d_flow_frag_yrsh.h"
 #include "effect/effect2d_flow_dissolve_frag_yrsh.h"
+#include "effect/effect2d_scroll_frag_yrsh.h"
+#include "effect/effect2d_scroll_dissolve_frag_yrsh.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace yr {
@@ -87,6 +90,18 @@ namespace yr {
             return false;
         }
         if (surface.strip && surface.flow != EffectFlow::NONE) { YR_DEBUG_ALERT("EffectMaterial2D::create: 띠에는 흐름을 쓰지 못함"); return false; }
+        const EffectScroll2D& scroll = surface.scroll;
+        bool scrollOk = scroll.patternCount <= EffectScroll2D::MAX_PATTERNS && scroll.colorCount <= EffectScroll2D::MAX_COLORS && scroll.colorCount != 1 &&
+                        std::isfinite(scroll.distort) && !(scroll.patternCount && surface.flow != EffectFlow::NONE);
+        for (uint32_t i = 0; scrollOk && i < scroll.patternCount; ++i) {
+            const EffectScroll2D::Pattern& p = scroll.patterns[i];
+            scrollOk = p.tile.x > 0.0f && p.tile.y > 0.0f && std::isfinite(p.tile.x + p.tile.y + p.speed.x + p.speed.y);
+        }
+        for (uint32_t i = 0; scrollOk && i < scroll.colorCount; ++i) {
+            const vec4& c = scroll.colors[i];
+            scrollOk = scroll.stops[i] >= 0.0f && scroll.stops[i] <= 1.0f && !(i && !(scroll.stops[i] > scroll.stops[i - 1])) && std::isfinite(c.x + c.y + c.z + c.w);
+        }
+        if (!scrollOk) { YR_DEBUG_ALERT("EffectMaterial2D::create: 무늬의 칸이 맞지 않거나 흐름과 함께 씀"); return false; }
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("EffectMaterial2D::create: 만들지 않은 SpritePipeline"); return false; }
 
         // 1. 셰이더 모듈·흰 텍스처: 살아 있는 다른 이펙트 머티리얼의 것을 같이 씀. 약한 참조라 마지막 머티리얼과 함께 사라짐.
@@ -114,15 +129,17 @@ namespace yr {
         }
 
         // 2. 이 판의 조각 셰이더와 잡음, 샘플러: 처음 쓰는 머티리얼이 만듭니다.
-        static const struct { const void* data; size_t size; } FRAGMENTS[6] = {
+        static const struct { const void* data; size_t size; } FRAGMENTS[8] = {
             { effect2d_frag_yrsh, effect2d_frag_yrsh_size },
             { effect2d_dissolve_frag_yrsh, effect2d_dissolve_frag_yrsh_size },
             { effect2d_flipbook_frag_yrsh, effect2d_flipbook_frag_yrsh_size },
             { effect2d_flipbook_dissolve_frag_yrsh, effect2d_flipbook_dissolve_frag_yrsh_size },
             { effect2d_flow_frag_yrsh, effect2d_flow_frag_yrsh_size },
             { effect2d_flow_dissolve_frag_yrsh, effect2d_flow_dissolve_frag_yrsh_size },
+            { effect2d_scroll_frag_yrsh, effect2d_scroll_frag_yrsh_size },
+            { effect2d_scroll_dissolve_frag_yrsh, effect2d_scroll_dissolve_frag_yrsh_size },
         };
-        const uint32_t variant = uint32_t(surface.flow) * 2 + (surface.dissolve ? 1 : 0);
+        const uint32_t variant = (scroll.patternCount ? 3u : uint32_t(surface.flow)) * 2 + (surface.dissolve ? 1 : 0);
         ShaderModule& fragment = s->fragments[variant];
         if (!fragment) {
             ShaderModuleCreationOptions so;
@@ -147,7 +164,7 @@ namespace yr {
         }
         if (!fragment || !vertex || (variant && (!s->noise || !clampSampler || !repeatSampler))) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("EffectMaterial2D::create: 띠·흐름·녹음의 셰이더·잡음을 만들지 못함", variant, static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("EffectMaterial2D::create: 띠·흐름·무늬·녹음의 셰이더·잡음을 만들지 못함", variant, static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
@@ -162,8 +179,20 @@ namespace yr {
         block.dissolve = vec4(surface.dissolveScale, yr::max(surface.dissolveSoftness, 1e-4f), surface.dissolveEdge, surface.dissolveTexture ? 0.0f : 1.0f);
         block.edgeColor = surface.dissolveEdgeColor;
         if (surface.dissolveEdge <= 0.0f) { block.edgeColor.w = 0.0f; }
+        if (scroll.patternCount) {
+            const EffectScroll2D::Pattern& a = scroll.patterns[0];
+            const EffectScroll2D::Pattern& z = scroll.patterns[1];
+            const bool two = scroll.patternCount > 1;
+            block.scrollTile = vec4(1.0f / a.tile.x, 1.0f / a.tile.y, two ? 1.0f / z.tile.x : 0.0f, two ? 1.0f / z.tile.y : 0.0f);
+            block.scrollMix = vec4(scroll.distort, scroll.colorCount ? 1.0f : 0.0f, a.texture ? 0.0f : 1.0f, two && !z.texture ? 1.0f : 0.0f);
+            for (uint32_t i = 0; i < EffectScroll2D::MAX_COLORS && scroll.colorCount; ++i) {
+                block.gradient[i] = scroll.colors[yr::min(i, scroll.colorCount - 1)];
+                block.stops[i / 4][i % 4] = i < scroll.colorCount ? scroll.stops[i] : 2.0f + float(i);
+            }
+        }
         UniformBufferCreationOptions uo;
-        uo.size = sizeof(Block);
+        static_assert(offsetof(Block, scrollTile) == PLAIN_BLOCK, "effect2d_frag_main.glsl 의 EffectMaterial");
+        uo.size = scroll.patternCount ? sizeof(Block) : PLAIN_BLOCK;
         uo.initialData = &block;
         buffer = Graphics::createUniformBuffer(uo);
         if (!buffer) {
@@ -175,6 +204,8 @@ namespace yr {
         shared = s;
         flow = surface.flow;
         dissolves = surface.dissolve;
+        patterns = scroll.patternCount;
+        for (uint32_t i = 0; i < patterns; ++i) { patternTextures[i] = scroll.patterns[i].texture ? *scroll.patterns[i].texture : Texture(); }
         linear = clampSampler;
         repeat = repeatSampler;
         flowTexture = surface.flowTexture ? *surface.flowTexture : Texture();
@@ -189,8 +220,8 @@ namespace yr {
             { 5, 44, 4, VertexType::U8, true },
             { 6, 48, 4, VertexType::F32, false },
         };
-        // 띠(EffectStripBatch2D::update 가 쓰는 것): 시작의 두 끝·끝의 두 끝·컷의 uv·(컷 안의 자리 둘, 폭 둘)·색 둘·상태 둘.
-        const VertexAttribute stripAttributes[8] = {
+        // 띠(EffectStripBatch2D::update 가 쓰는 것): 시작의 두 끝·끝의 두 끝·컷의 uv·(컷 안의 자리 둘, 폭 둘)·색 둘·상태 둘·간 거리 둘·무늬가 흐른 만큼.
+        const VertexAttribute stripAttributes[10] = {
             { 0, 0, 4, VertexType::F32, false },
             { 1, 16, 4, VertexType::F32, false },
             { 2, 32, 4, VertexType::F32, false },
@@ -199,10 +230,12 @@ namespace yr {
             { 5, 68, 4, VertexType::U8, true },
             { 6, 72, 4, VertexType::U8, true },
             { 7, 76, 4, VertexType::U8, true },
+            { 8, 80, 2, VertexType::F32, false },
+            { 9, 88, 4, VertexType::U16, true },
         };
         PipelineCreationOptions po;
         po.instanceAttributes = surface.strip ? stripAttributes : attributes;
-        po.instanceAttributeCount = surface.strip ? 8 : 7;
+        po.instanceAttributeCount = surface.strip ? 10 : 7;
         po.instanceStride = surface.strip ? EffectSurface2D::STRIP_STRIDE : EffectBatch2D::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
         po.vertexShader = &vertex;
@@ -214,7 +247,7 @@ namespace yr {
         ShaderResourceSet set;
         if (!makeSet(&set) || !setPass(pipeline.pass(), po)) {
             buffer = UniformBuffer();
-            flowTexture = dissolveTexture = Texture();
+            flowTexture = dissolveTexture = patternTextures[0] = patternTextures[1] = Texture();
             shared = SharedPtr<detail::EffectShaders2D, true>();
             return false;
         }
@@ -225,14 +258,19 @@ namespace yr {
 
     bool EffectMaterial2D::makeSet(ShaderResourceSet* out) const {
         const UniformBuffer* ubs[1] = { &buffer };
-        const Texture* ts[3] = { texture ? &texture : &shared->white };
+        const Texture* ts[5] = { texture ? &texture : &shared->white };
         uint32_t textures = 1;
         if (flow != EffectFlow::NONE) { ts[textures++] = flowTexture ? &flowTexture : &shared->noise; }
+        if (patterns) {
+            ts[textures++] = patternTextures[0] ? &patternTextures[0] : &shared->noise;
+            ts[textures++] = patterns < 2 ? &shared->white : patternTextures[1] ? &patternTextures[1] : &shared->noise;
+            ts[textures++] = &shared->noise;
+        }
         if (dissolves) { ts[textures++] = dissolveTexture ? &dissolveTexture : &shared->noise; }
         const bool plain = textures == 1;
         const Sampler* ss[2] = { sampler || plain ? &sampler : &linear, &repeat };
         ShaderResourceSetCreationOptions o;
-        o.shader = &shared->fragments[uint32_t(flow) * 2 + (dissolves ? 1 : 0)];
+        o.shader = &shared->fragments[(patterns ? 3u : uint32_t(flow)) * 2 + (dissolves ? 1 : 0)];
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
@@ -279,8 +317,8 @@ namespace yr {
             }
             cuts = all.data() + draw.firstSprite;
         }
-        if (!std::isfinite(draw.stretch) || draw.stretch < 0.0f || !std::isfinite(draw.pivot.x) || !std::isfinite(draw.pivot.y)) {
-            YR_DEBUG_ALERT("EffectBatch2D::update: 늘이기·기준점이 맞지 않음");
+        if (!std::isfinite(draw.scrollRate.x + draw.scrollRate.y + draw.scrollRate.z + draw.scrollRate.w) || !std::isfinite(draw.stretch) || draw.stretch < 0.0f || !std::isfinite(draw.pivot.x) || !std::isfinite(draw.pivot.y)) {
+            YR_DEBUG_ALERT("EffectBatch2D::update: 늘이기·기준점·무늬 속도가 맞지 않음");
             return false;
         }
 
@@ -352,7 +390,7 @@ namespace yr {
             const uint32_t cut = uint32_t(f);
             const vec4 uv = cuts ? cuts[cut].uv : vec4(0, 0, 1, 1);
             const uint32_t age = clock - p.birth()[i];
-            const vec4 next = draw.flowPeriodNs ? vec4(flowPhase(age, draw.flowPeriodNs), 0, 0, 0) : cuts && cut < draw.spriteCount - 1 ? cuts[cut + 1].uv : uv;
+            const vec4 next = draw.scroll ? EffectScroll2D::offset(draw.scrollRate, uint64_t(age) * 1000) : draw.flowPeriodNs ? vec4(flowPhase(age, draw.flowPeriodNs), 0, 0, 0) : cuts && cut < draw.spriteCount - 1 ? cuts[cut + 1].uv : uv;
             const float values[10] = { cx, cy, w, h, c, s, uv.x, uv.y, uv.z, uv.w };
             uint8_t* out = staging.data() + size_t(n) * INSTANCE_STRIDE;
             std::memcpy(out, values, sizeof(values));

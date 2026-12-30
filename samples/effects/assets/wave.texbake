@@ -1,0 +1,6 @@
+# 견본 이펙트: 검기의 모양 마스크(초승달, 뒤따르는 기운)
+inputs = wave.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

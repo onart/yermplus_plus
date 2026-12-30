@@ -15,6 +15,7 @@
 //            세어 꼬리가 사라져도 미끄러지지 않습니다. 컷 경계에서 구간을 나누므로 시트의 컷도 됩니다. 되풀이가 MAX_TILES 를 넘는 띠는
 //            한 번 늘여 그립니다.
 //   녹음     컷 하나(되풀이 한 칸)에 잡음이 dissolveScale 번 되풀이됩니다. 정수여야 칸 사이가 이어집니다.
+//   무늬     EffectSurface2D::scroll 의 무늬는 태어난 자리의 길이에 붙어, 띠가 자라거나 꼬리가 사라져도 미끄러지지 않습니다. tile 과 상관없습니다.
 //   이음     이웃한 구간이 변 하나를 비트까지 나눠 가져 이음이 두 번 칠해지거나 벌어지지 않습니다. 이음의 길이는 폭의 MITER 배까지입니다.
 //            폭보다 급하게 도는 안쪽과 스스로 가로지르는 띠는 겹쳐 칠해집니다.
 //
@@ -36,6 +37,8 @@ namespace yr {
         uint32_t smooth = 4;
         /// 되풀이 길이(px). 0 이면 띠 하나에 한 번.
         float tile = 0.0f;
+        /// 무늬를 쓰는 머티리얼이면 그 속도(EffectScroll2D::rate).
+        vec4 scrollRate{ 0, 0, 0, 0 };
     };
 
     /// 이미터 하나의 띠를 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨).
@@ -77,8 +80,8 @@ namespace yr {
             /// 색 넷, 더하기, 녹는 정도.
             float value[6];
         };
-        /// points(띠 하나)를 나눠 staging 뒤에 붙입니다. random 은 띠의 무작위 바이트.
-        void append(const EffectStripDraw2D& draw, const vec4& cell, bool edged, uint8_t random);
+        /// points(띠 하나)를 나눠 staging 뒤에 붙입니다. random 은 띠의 무작위 바이트, scroll 은 무늬가 흐른 만큼 넷.
+        void append(const EffectStripDraw2D& draw, const vec4& cell, bool edged, uint8_t random, const uint16_t* scroll);
 
         Mesh instances;
         Array<uint8_t> staging;

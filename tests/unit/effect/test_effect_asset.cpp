@@ -1,6 +1,7 @@
 // 이펙트 신호와 JSON 애셋(spec-68 FX1c, src/effect/yr_effect.cpp·yr_effect_asset.cpp) 단위 시험. GPU·팩 없음 — 시트는 손으로 묶습니다.
 // 본 것: 신호가 프레임을 어떻게 쪼개도(반복 포함) 빠지거나 겹치지 않음·시각 0·끝·stop·상한, 정의를 바꾸면 처음부터, JSON 불꽃과 코드 불꽃의
 // 잔상(FX1e): 찍는 간격(시간·거리)과 태어날 때의 모습·수명·최대 개수·그친 뒤 끝까지·다시 재생, 잔상 칸 읽기.
+// 무늬(FX2b): 칸·속도·텍스처 의존과 묶기, 흐른 만큼의 정밀함.
 // 파티클 열이 비트까지 같음, 흐름·녹음 칸과 텍스처 의존·묶기, 흐름 위상이 오래된 나이에서도 정밀함(FX1d), 모든 모듈·모양·값의 꼴을 쓴 JSON 이 코드와 같음, 거절의 이유와 자리, 시트 묶기, 뺀 빌드의 NOT_BUILT(YR_EFFECT 없이 지은 판).
 #include "../../../src/effect/yr_effect_asset.h"
 #if defined(YR_EFFECT)
@@ -8,6 +9,7 @@
 #endif
 #include "../../../src/scene/yr_timeline.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -258,6 +260,39 @@ namespace {
         expect(f.strip && f.edged && f.edgeA.y == -10.0f && f.edgeB.x == 2.0f && f.edgeB.y == -60.0f && f.size.low[1] == 1.0f, "ribbon: 칼자국은 배율 1");
     }
 
+    void scroll() {
+        EffectAsset a;
+        const char* text = R"({"emitters":[
+            {"name":"quad","draw":{"type":"sprite","dissolve":{"texture":"n.tex"},"scroll":{"patterns":[
+                {"texture":"p.tex","tile_px":[50,20],"speed":[-100,30]},{"texture":"n.tex","tile_px":[200,10],"speed":[0,-5]}],
+                "distort":0.25,"gradient":[[0,[0,0,1,0]],[0.25,[0,1,1,0.5]],[1,[1,1,1,1]]]}}},
+            {"name":"strip","draw":{"type":"ribbon","scroll":{"patterns":[{"tile_px":[8,4],"speed":[16,0]}]}}},
+            {"name":"plain","draw":{"type":"sprite"}}]})";
+        expect(EffectAsset::parse(text, std::strlen(text), &a, nullptr) == R::OK, "scroll: 읽기");
+        if (a.draws().size() != 3) { return; }
+        const EffectAsset::Draw& q = a.draws()[0];
+        const EffectScroll2D& c = q.surface.scroll;
+        expect(c.patternCount == 2 && c.patterns[0].tile.x == 50.0f && c.patterns[0].speed.y == 30.0f && c.patterns[1].tile.y == 10.0f && c.distort == 0.25f, "scroll: 무늬");
+        expect(c.colorCount == 3 && c.stops[1] == 0.25f && c.colors[1].y == 1.0f && c.colors[1].w == 0.5f && c.colors[2].x == 1.0f, "scroll: 색 띠");
+        const vec4 r = q.draw.scrollRate;
+        expect(q.draw.scroll && r.x == -2.0f && r.y == 1.5f && r.z == 0.0f && r.w == -0.5f, "scroll: 속도");
+        expect(a.textureCount() == 2 && q.dissolveTexture == 0 && q.patternTextures[0] == 1 && q.patternTextures[1] == 0, "scroll: 텍스처 의존(겹치지 않음)");
+        const EffectAsset::Draw& s = a.draws()[1];
+        expect(s.ribbon && s.surface.scroll.patternCount == 1 && s.strip.scrollRate.x == 2.0f && s.strip.scrollRate.z == 0.0f && s.patternTextures[0] == EffectAsset::NONE, "scroll: 띠");
+        expect(!a.draws()[2].draw.scroll && !a.draws()[2].surface.scroll.patternCount, "scroll: 없으면 안 씀");
+        alignas(8) static const unsigned char fake[16] = {};   // 주소만 씁니다
+        const Texture* textures[2] = { reinterpret_cast<const Texture*>(fake), reinterpret_cast<const Texture*>(fake + 8) };
+        expect(a.attachTextures(textures, 2) == R::OK && c.patterns[0].texture == textures[1] && c.patterns[1].texture == textures[0] && q.surface.dissolveTexture == textures[0], "scroll: 텍스처 묶기");
+
+        // 흐른 만큼: [0, 1), 음의 속도는 거꾸로, 한 시간 뒤에도 한 프레임의 차이가 정밀함.
+        const vec4 o = EffectScroll2D::offset(vec4(2, -2, 0.25f, 0), 1625 * MS);
+        expect(o.x == 0.25f && o.y == 0.75f && o.z == 0.40625f && o.w == 0.0f, "scroll: 흐른 만큼");
+        const uint64_t hour = 3600ull * 1000 * MS;
+        const vec4 b = EffectScroll2D::offset(vec4(3, -3, 0.3f, 7), hour), e = EffectScroll2D::offset(vec4(3, -3, 0.3f, 7), hour + 16 * MS);
+        expect(std::fabs(e.x - b.x - 0.048f) < 1e-5f && std::fabs(e.w - b.w - 0.112f) < 1e-5f && b.y >= 0.0f && b.y < 1.0f && e.y >= 0.0f && e.y < 1.0f &&
+               std::fabs(e.y - 0.952f) < 1e-5f, "scroll: 한 시간 뒤");
+    }
+
     void rejections() {
         // 이미터 하나의 앞뒤. %s 자리에 칸을 넣습니다.
         struct Case { const char* text; R want; const char* where; };
@@ -326,6 +361,18 @@ namespace {
             { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","silhouette":1}}]})", R::BAD_VALUE, "emitters[0].draw.silhouette" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","silhouette":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.silhouette" },
             { R"({"emitters":[{"name":"a","space":"local","draw":{"type":"afterimage"}}]})", R::BAD_VALUE, "emitters[0].space" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":3}}]})", R::BAD_VALUE, "emitters[0].draw.scroll" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{}}}]})", R::MISSING, "emitters[0].draw.scroll.patterns" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.patterns" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{"tile_px":[8,8]},{"tile_px":[8,8]},{"tile_px":[8,8]}]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.patterns" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{}]}}}]})", R::MISSING, "emitters[0].draw.scroll.patterns[0].tile_px" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{"tile_px":[8,8]},{"tile_px":[8,0]}]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.patterns[1].tile_px" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{"tile_px":[8,8],"sped":[1,0]}]}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.scroll.patterns[0].sped" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{"tile_px":[8,8]}],"gradient":[[0,[1,1,1,1]]]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.gradient" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{"tile_px":[8,8]}],"gradient":[]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.gradient" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[{"tile_px":[8,8]}],"gradient":[[0.5,[1,1,1,1]],[0.5,[1,1,1,1]]]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.gradient[1]" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite","flow":{"type":"map","strength":1,"period_ms":100},"scroll":{"patterns":[{"tile_px":[8,8]}]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","scroll":{"patterns":[{"tile_px":[8,8]}]}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.scroll" },
             { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","stretch":1}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.stretch" },
             { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","flow":{"type":"map"}}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.flow" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","trail":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.trail" },
@@ -677,6 +724,7 @@ int main() {
     flame();
     everyField();
     ribbon();
+    scroll();
     rejections();
     surfaces();
     afterimages();

@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/effect2d_afterimage	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=27766592051f	own=cb0c689ce389	tree=2a4a06b2d3a5170383f756ae553aff03416a916d
-# commit=88b8d5afb1ed6589b227ddd33da6d52a1f2fc361	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-30T09:21:55	build_s=msvc_vulkan:3	mut=-
+# allow=0	suite=27766592051f	own=cb0c689ce389	tree=e64838330732c979fadf3f855e18a8afdf09ad1d
+# commit=2ad902c9b6d12c56311a18801d223a6cb1fdd463	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-30T09:50:45	build_s=msvc_vulkan:1	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	effect2d_vulkan_f10	pass	0,0	173,168	0	same	13125e6973337d10	ref	-	-	same	2a4a06b2d3a5	88b8d5afb1ed+	2026-12-30
+vulkan	effect2d_vulkan_f10	pass	0,0	200,180	0	same	13125e6973337d10	ref	-	-	same	e64838330732	2ad902c9b6d1+	2026-12-30
 d3d11	effect2d_d3d11_f10	pass	0,0	153,152	0	same	13125e6973337d10	same	0	0	same	00684912066b	6efa6a45e231+	2026-12-29
 d3d12	effect2d_d3d12_f10	pass	0,0	175,170	0	same	13125e6973337d10	same	0	0	same	00684912066b	6efa6a45e231+	2026-12-29
 gl3	effect2d_opengl3_f10	pass	0,0	155,149	0	same	13125e6973337d10	same	0	0	same	00684912066b	6efa6a45e231+	2026-12-29

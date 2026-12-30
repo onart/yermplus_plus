@@ -202,3 +202,45 @@ def strip(x, y):
 
 
 png("strip.png", 128, 128, strip)
+
+
+def tiled(x, y, w, h, seed):
+    """0~1 에서 이음매 없이 되풀이되는 값 잡음(칸 w x h 에서 시작해 세 겹)."""
+    def corner(i, j, k):
+        v = ((i % (w << k)) * 374761393 + (j % (h << k)) * 668265263 + (seed * 8 + k) * 2147483647) & 0xffffffff
+        v = ((v ^ (v >> 13)) * 1274126177) & 0xffffffff
+        return ((v ^ (v >> 16)) & 0xffff) / 65535.0
+    total = 0.0
+    for k in range(3):
+        fx, fy = x * (w << k), y * (h << k)
+        i, j = math.floor(fx), math.floor(fy)
+        fx, fy = fx - i, fy - j
+        fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+        a = corner(i, j, k) * (1 - fx) + corner(i + 1, j, k) * fx
+        b = corner(i, j + 1, k) * (1 - fx) + corner(i + 1, j + 1, k) * fx
+        total += (a * (1 - fy) + b * fy) * (4, 2, 1)[k] / 7.0
+    return total
+
+
+def energy(x, y):
+    """가로로 긴 결. 밝기만 쓰고 알파는 1."""
+    n = tiled((x + 0.5) / 128, (y + 0.5) / 128, 2, 7, 11)
+    v = byte(0.12 + 1.5 * clamp((n - 0.3) * 1.9) ** 1.5)
+    return v, v, v, 255
+
+
+def wave(x, y):
+    """왼쪽 128: 오른쪽이 볼록한 초승달(앞날이 가장 진함). 오른쪽 128: 뒤따르는 기운(머리가 오른쪽)."""
+    v = (y + 0.5) / 96 - 1.0
+    if x < 128:
+        u = (x + 0.5) / 64 - 1.0
+        front = 0.92 - 2.3 * (1.0 - math.sqrt(max(1.0 - v * v * 0.92, 0.0)))   # 앞날의 u
+        thick = 0.8 * clamp(1.0 - v * v) ** 0.7 + 1e-3
+        d = (front - u) / thick
+        return 255, 255, 255, byte(clamp((front - u) * 24) * clamp(1.0 - d) ** 1.3 * clamp((1.0 - abs(v)) * 8))
+    u = (x - 128 + 0.5) / 128
+    return 255, 255, 255, byte(clamp(1.0 - v * v) ** 1.5 * u ** 1.5 * clamp((1.0 - u) * 9 - v * v * 1.6))
+
+
+png("energy.png", 128, 128, energy)
+png("wave.png", 256, 192, wave)

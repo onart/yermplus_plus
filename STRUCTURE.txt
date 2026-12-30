@@ -759,17 +759,17 @@ node EFFECT
   work  FX
 
 node EFFECT_DRAW2D
-  what  이펙트의 2D 그리기(spec-68 FX1b): 머티리얼 EffectMaterial2D(보통·더하기를 pma 블렌드 하나로)·묶음 EffectBatch2D(컷·늘이기·정렬·LOCAL 자세)·흐름 플립북·흐름 지도·녹아 사라짐 EffectSurface2D(FX1d)(빌드 옵션 YERM_EFFECT — EFFECT 도 같이)
+  what  이펙트의 2D 그리기(spec-68 FX1b): 머티리얼 EffectMaterial2D(보통·더하기를 pma 블렌드 하나로)·묶음 EffectBatch2D(컷·늘이기·정렬·LOCAL 자세)·흐름 플립북·흐름 지도·녹아 사라짐 EffectSurface2D(FX1d)·마스크 안을 흐르는 무늬 EffectScroll2D(FX2b)(빌드 옵션 YERM_EFFECT — EFFECT 도 같이)
   needs EFFECT SPRITE SPRITE_ANIM SCENE_2D ALGORITHM CONTAINERS   # SPRITE_ANIM: SpriteSheet 의 컷
   file  src/effect/yr_effect_draw2d.h src/effect/yr_effect_draw2d.cpp src/shaders/effect/effect2d*
-  test  gpu/effect2d gpu/effect2d_surface gpu/effectperf gpu/deviceeffect gpu/effectstrip
+  test  gpu/effect2d gpu/effect2d_surface gpu/effectperf gpu/deviceeffect gpu/effectstrip gpu/effectscroll
   work  FX
 
 node EFFECT_STRIP2D
   what  이펙트의 띠(spec-68 FX2a): EffectStripBatch2D — 파티클을 태어난 순서로 이은 리본·트레일(머리를 이미터에 붙임)·칼자국(점마다 두 끝). 곡선으로 나누기·이음·간 거리로 세는 되풀이(빌드 옵션 YERM_EFFECT)
   needs EFFECT EFFECT_DRAW2D SPRITE SPRITE_ANIM SCENE_2D ALGORITHM CONTAINERS
   file  src/effect/yr_effect_strip2d.h src/effect/yr_effect_strip2d.cpp
-  test  gpu/effectstrip gpu/deviceeffect
+  test  gpu/effectstrip gpu/deviceeffect gpu/effectscroll
   work  FX
 
 node AFTERIMAGE2D
@@ -1489,7 +1489,7 @@ node PLATFORMER_APP
   work  PH
 
 node EFFECTS_APP
-  what  이펙트 견본(spec-68 FX1e — samples/effects): 견본 이펙트 아홉(불꽃·연기·맞은 자국·폭발·기운·타는 카드·달리기 잔상·탄 꼬리·칼자국)을 골라 봄. PC 에서는 assets/*.yreffect 를 저장하면
+  what  이펙트 견본(spec-68 FX1e — samples/effects): 견본 이펙트 열(불꽃·연기·맞은 자국·폭발·기운·타는 카드·달리기 잔상·탄 꼬리·칼자국·검기)을 골라 봄. PC 에서는 assets/*.yreffect 를 저장하면
   what  바로 바뀜(글들로 팩을 써서 reattachPack·reload). 팩 effects_pack 은 GPU 시험 블록 effect2d 도 씀(그림 원본은 assets/make_textures.py)
   needs APP APP_ENTRY CONTEXT WINDOW GFX UPDATE SCENE SPRITE SPRITE_ANIM CAMERA_RIG2D STAGE STAGE_SCENE_2D EFFECT_ASSET STAGE_EFFECT2D AFTERIMAGE2D ASSET_MANAGER TEXTURE_ASSET FILE CONTAINERS LOG PACK_TOOL KTX_TOOL
   file  samples/effects/*.cpp samples/effects/*.cmake samples/effects/fonts/* samples/effects/assets/*

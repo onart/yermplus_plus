@@ -1,5 +1,5 @@
-// 이펙트 견본 앱(spec-68 FX1e): 견본 이펙트 아홉을 골라 봅니다. 장 하나(fx/viewer.yrstage)에 노드로 놓고 고른 것만 재생합니다.
-//   1~9 고르기 · 왼쪽/오른쪽 앞뒤 · SPACE 처음부터 · 왼쪽 단추를 누른 채 끌면 그 자리로 옮김(run·bolt·slash 는 스스로 움직이므로 옮기지 않음)
+// 이펙트 견본 앱(spec-68 FX1e): 견본 이펙트 열을 골라 봅니다. 장 하나(fx/viewer.yrstage)에 노드로 놓고 고른 것만 재생합니다.
+//   1~9, 0 고르기 · 왼쪽/오른쪽 앞뒤 · SPACE 처음부터 · 왼쪽 단추를 누른 채 끌면 그 자리로 옮김(run·bolt·slash·wave 는 스스로 움직이므로 옮기지 않음)
 //   한 번만 도는 이펙트는 끝나면 잠깐 뒤 다시 재생합니다.
 //
 // 바로 고치기(PC): 저장소의 samples/effects/assets/*.yreffect 를 0.25 초마다 읽어, 내용이 바뀌었으면 그 글들로 팩을 하나 써서
@@ -46,9 +46,9 @@
 
 namespace yr::fx {
     namespace {
-        constexpr uint32_t COUNT = 9;
-        const char* const NAMES[COUNT] = { "flame", "puff", "hit", "explosion", "aura", "burn", "run", "bolt", "slash" };
-        constexpr uint32_t RUN = 6, BOLT = 7, SLASH = 8;   // 여기부터는 앱이 움직임
+        constexpr uint32_t COUNT = 10;
+        const char* const NAMES[COUNT] = { "flame", "puff", "hit", "explosion", "aura", "burn", "run", "bolt", "slash", "wave" };
+        constexpr uint32_t RUN = 6, BOLT = 7, SLASH = 8, WAVE = 9;   // 여기부터는 앱이 움직임
         constexpr float VIEW_WIDTH = 480.0f, VIEW_HEIGHT = 270.0f;
 
         const char* gShow = NAMES[0];
@@ -186,7 +186,7 @@ namespace yr::fx {
 
             void input() {
                 Window& w = Window::getMainWindow();
-                for (uint32_t i = 0; i < COUNT; ++i) { if (w.isKeyDownNow(Key(uint32_t(Key::D1) + i))) { show(i); } }
+                for (uint32_t i = 0; i < COUNT; ++i) { if (w.isKeyDownNow(i == 9 ? Key::D0 : Key(uint32_t(Key::D1) + i))) { show(i); } }
                 if (w.isKeyDownNow(Key::RIGHT)) { show((chosen + 1) % COUNT); }
                 if (w.isKeyDownNow(Key::LEFT)) { show((chosen + COUNT - 1) % COUNT); }
                 if (w.isKeyDownNow(Key::SPACE)) { part(chosen)->play(); }
@@ -200,6 +200,7 @@ namespace yr::fx {
                 if (chosen == RUN) { run(); }
                 else if (chosen == BOLT) { pose(BOLT).setLocalPosition(vec2(240.0f + 170.0f * std::sin(seconds * 2.4f), 140.0f + 70.0f * std::sin(seconds * 4.8f))); }
                 else if (chosen == SLASH) { slash(); }
+                else if (chosen == WAVE) { wave(); }
             }
 
             /// 0.8 초마다 0.18 초 동안 휘두릅니다(내려치기와 올려치기를 번갈아).
@@ -213,6 +214,18 @@ namespace yr::fx {
                     part(SLASH)->play();
                 }
                 else if (t >= 1.0f) { part(SLASH)->player().stop(); }
+            }
+
+            /// 1.2 초마다 왼쪽에서 오른쪽으로 날아갑니다.
+            void wave() {
+                constexpr float PERIOD = 1.2f, FLIGHT = 0.85f;
+                const uint32_t turn = uint32_t(seconds / PERIOD);
+                const vec2 at(80.0f + 330.0f * yr::min((seconds - float(turn) * PERIOD) / FLIGHT, 1.0f), 140);
+                pose(WAVE).setLocalPosition(at);
+                if (turn == swing) { return; }
+                swing = turn;
+                part(WAVE)->player().warp(vec3(at.x, at.y, 0));
+                part(WAVE)->play();
             }
 
             /// 달리는 사람을 좌우로 오가게 하고 지금 모습을 잔상에 줍니다.

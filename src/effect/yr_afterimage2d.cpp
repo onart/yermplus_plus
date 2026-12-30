@@ -26,7 +26,7 @@ namespace yr {
     }
 
     bool Afterimage2D::create(const SpritePipeline& pipeline_, Scene2D<>& scene_, const AfterimageDraw2D& draw_) {
-        if (pipeline || !pipeline_.isCreated() || draw_.surface.flow != EffectFlow::NONE || !std::isfinite(draw_.sortBias)) {
+        if (pipeline || !pipeline_.isCreated() || draw_.surface.flow != EffectFlow::NONE || draw_.surface.scroll.patternCount || !std::isfinite(draw_.sortBias)) {
             YR_DEBUG_ALERT("Afterimage2D::create: 이미 만들었거나 인자가 맞지 않음");
             return false;
         }
