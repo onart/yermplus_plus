@@ -40,6 +40,13 @@
 //           stop 뒤에도 살아 있는 부모는 끝까지 냅니다. 부모가 LOCAL 이고 자식이 WORLD 면 월드에서 잰 자리·거리입니다(반대는 안 됨).
 //           한 걸음에 자식 최대 개수 + SUB_QUEUE 번, 부모 하나가 거리로 MAX_TRAIL 개를 넘으면 넘는 것은 dropped 로 셉니다.
 //           꼬리: DISTANCE 의 자식이 띠 이미터면 부모마다 띠 하나이고, 부모가 태어난 자리에도 점을 놓습니다. 띠는 DISTANCE 로만 됩니다.
+//   타임라인(FX2e)  follow(타임라인 재생기, 번호, 시드)가 지난 갱신에 난 것을 읽어 켜고 끕니다. 부르는 순서는 타임라인 갱신 → follow →
+//           이 재생기의 update 이고, 타임라인을 갱신할 때마다 한 번입니다(두 번 부르면 두 번 재생).
+//           그 번호의 사건이 났거나 클립에 들어갔으면 처음부터 재생합니다(여럿이면 마지막 것 하나). 클립으로 켠 것은 그 번호의 클립이 하나도
+//           안에 없으면 stop 합니다(소리 없는 seek 로 나갔거나 타임라인을 바꾼 때도) — 사건이나 play 로 켠 것은 두고 봅니다.
+//           하위 타임라인의 것도 봅니다. 소리 없는 seek 로 클립 안에 들어간 것은 켜지 않습니다. 거꾸로 돌아도 똑같이 켜고 끕니다(이펙트는
+//           늘 앞으로). 켜진 때는 프레임 단위라 이펙트는 그 프레임의 처음부터 셉니다. 한 갱신에 통째로 지나간 클립은 아무것도 뿌리지
+//           않으니 한 번 터지는 것은 사건으로 거십시오. 멈춤·속도는 따라가지 않습니다.
 //   모듈 틀 점·방향을 갖는 모듈은 EMITTER(이미터를 따라감) 또는 WORLD 틀로 적습니다. 틀은 걸음 끝의 자세입니다.
 //
 // 바이트 배치(FX4 의 컴퓨트가 같은 것을 읽을 약속 — 포인터 없음):
@@ -56,6 +63,8 @@
 #include "../math/yr_random.h"
 
 namespace yr {
+
+    class TimelinePlayer;
 
     /// 값의 꼴.
     enum class EffectValueKind : uint32_t {
@@ -502,6 +511,8 @@ namespace yr {
         void stop() noexcept;
         /// 뿌리기를 그치고 파티클도 지웁니다.
         void clear() noexcept;
+        /// 타임라인의 지난 갱신에서 id(timelineId)의 사건·클립을 따라 play·stop 합니다(머리말 "타임라인"). 이번에 재생했으면 true.
+        bool follow(const TimelinePlayer& timeline, uint32_t id, uint64_t seed);
         void pause() noexcept { paused = true; }
         void resume() noexcept { paused = false; }
         bool isPaused() const noexcept { return paused; }
@@ -643,6 +654,7 @@ namespace yr {
         uint32_t nextSignal = 0;
         bool signalling = false;            // 낼 신호가 남음
         bool stopped = false;               // play 뒤 stop 을 부름
+        bool byClip = false;                // 지난 play 가 follow 의 클립에서
         int32_t speedFixed = SPEED_ONE;
         bool playing = false, paused = false, started = false, done = false;
         bool warped = false;                // 이번 update 에는 회전도 이어 세지 않음

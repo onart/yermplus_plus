@@ -1,0 +1,17 @@
+{
+  "length_ms": 1600,
+  "loop": "repeat",
+  "clips": [
+    { "name": "swing", "start_ms": 0, "end_ms": 180 },
+    { "name": "swing", "start_ms": 800, "end_ms": 980 }
+  ],
+  "tracks": [
+    { "name": "angle", "components": 1,
+      "keys": [
+        { "ms": 0, "value": -0.9, "interp": "hermite" },
+        { "ms": 180, "value": 2.3 },
+        { "ms": 800, "value": 2.3, "interp": "hermite" },
+        { "ms": 980, "value": -0.9 }
+      ] }
+  ]
+}

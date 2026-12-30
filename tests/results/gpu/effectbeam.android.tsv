@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/effectbeam	platform=android	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=0f053cee763f	own=1133d350745b	tree=8cffaae63be8761123dc14e9e856a7340e9773a6
+# commit=ba3575d48794e04e86c2dacb38c501ece4224499	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-12-30T14:07:43	build_s=msvc_vulkan:1,apk:56	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	effectbeam_vulkan_f10	pass	0,0	273,275	7	same	d6c31afa1325a96d	vulkan:within	1	0	new	8cffaae63be8	ba3575d48794+	2026-12-30
+gles3	effectbeam_opengles3_f10	pass	0,0	158,157	7	same	d6c31afa1325a96d	vulkan:within	1	0	new	8cffaae63be8	ba3575d48794+	2026-12-30

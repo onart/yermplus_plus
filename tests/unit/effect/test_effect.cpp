@@ -2,8 +2,9 @@
 // 본 것: 같은 시드·dt 열 같은 결과, dt 를 쪼개도 같은 총 개수, 최대 개수에서 멈추고 셈, 수명 끝에 정확히 사라짐, 곡선 양 끝·사이, 모듈마다
 // 손으로 셈한 값, 프레임 안 나눠 뿌리기(자리·나이), 거리당 뿌리기, 공간·틀, 태어난 순서, 최대 개수와 무관한 무작위, 모양, 미리 돌리기·
 // 멈춤·속도·끝남, 빌더 거절, NaN 없음. 띠(FX2a): 거리 열이 프레임 나눔과 무관, 칼자국 두 끝이 그때의 자세, warp·play 가 끊음. 빔(FX2c): 표적, 파티클마다의 난수.
-// 하위 이미터(FX2d): 네 사건의 때·자리·수와 프레임 나눔, 물려받기, 이어진 세 단, 꼬리, 넘침, 거절.
+// 하위 이미터(FX2d): 네 사건의 때·자리·수와 프레임 나눔, 물려받기, 이어진 세 단, 꼬리, 넘침, 거절. 타임라인(FX2e): 사건·클립으로 켜고 끔.
 #include "../../../src/effect/yr_effect.h"
+#include "../../../src/scene/yr_timeline.h"
 
 #include <cmath>
 #include <cstdint>
@@ -1258,6 +1259,147 @@ namespace {
         Effect fx;
         expect(b.build(&fx) == R::OK && fx.subEmitters().size() == 2 && fx.emitters()[2].child && !fx.emitters()[1].child, "sub: 부모 둘");
     }
+
+    /// 타임라인의 사건·클립으로 켜고 끔.
+    void timelines() {
+        EffectBuilder b;
+        EffectEmitterDesc d;
+        d.maxParticles = 256;
+        d.loop = true;
+        d.rate = 100;
+        d.life = 0.1f;
+        const uint32_t e = b.emitter(d);
+        b.burst(e, 0, 1);
+        Effect fx;
+        b.build(&fx);
+        constexpr uint32_t BOOM = 1, AURA = 2;
+        const auto build = [&](TimelineLoop loop, Timeline* out) {
+            TimelineBuilder t(SEC, loop);
+            t.event(200 * MS, BOOM);
+            t.clip(0, 500 * MS, AURA);
+            t.clip(400 * MS, 600 * MS, AURA);   // 겹침
+            t.clip(900 * MS, 910 * MS, AURA);   // 짧음
+            expect(t.build(out) == TimelineBuilder::Result::OK, "타임라인 짓기");
+        };
+        Timeline once, repeat;
+        build(TimelineLoop::ONCE, &once);
+        build(TimelineLoop::REPEAT, &repeat);
+        TimelinePlayer t;
+        EffectPlayer boom, aura;
+        boom.setEffect(&fx);
+        aura.setEffect(&fx);
+        uint32_t booms = 0, auras = 0;
+        const auto follow = [&] {
+            booms += boom.follow(t, BOOM, 5);
+            auras += aura.follow(t, AURA, 5);
+        };
+        const auto step = [&](uint32_t ms) {
+            t.update(ms * MS);
+            follow();
+            boom.update(ms * MS);
+            aura.update(ms * MS);
+        };
+        const auto start = [&](const Timeline& tl) {
+            t.setTimeline(&tl);
+            t.play();
+            booms = auras = 0;
+            follow();
+        };
+        start(once);
+        expect(auras == 1 && booms == 0 && aura.isPlaying() && !boom.isPlaying(), "시각 0 의 클립은 play 에서");
+        step(200);
+        expect(booms == 1 && boom.time() == 200 * MS && boom.emitted(0) == 21, "사건에 재생, 그 프레임의 처음부터 셈");
+        step(150);
+        expect(auras == 1 && aura.emitted(0) == 36, "클립 안에서는 다시 재생하지 않음");
+        step(100);   // 450: 둘째 클립에 들어감 → 처음부터
+        expect(auras == 2 && aura.emitted(0) == 11, "겹친 클립에 들어가면 다시 처음부터");
+        step(100);   // 550: 첫 클립에서 나왔지만 둘째 안
+        expect(aura.emitted(0) == 21, "하나라도 안이면 그치지 않음");
+        step(50);    // 600: 모두 나옴
+        const uint64_t stopped = aura.emitted(0);
+        expect(stopped == 21 && aura.aliveCount() > 0, "나오면 그침, 살아 있는 것은 남음");
+        step(200);   // 800
+        expect(aura.emitted(0) == stopped && aura.finished() && boom.emitted(0) == 81 && booms == 1, "사건으로 켠 것은 계속");
+        step(150);   // 950: 짧은 클립을 통째로 지나감
+        expect(auras == 3 && aura.emitted(0) == 0 && !boom.finished(), "통째로 지나간 클립은 아무것도 뿌리지 않음");
+
+        // 되풀이: 끝과 딱 맞아도 다시 켬.
+        start(repeat);
+        step(500);
+        step(500);
+        expect(auras == 3 && booms == 1 && aura.isPlaying() && aura.emitted(0) == 51, "되풀이의 이음에서 다시 재생");
+        step(300);
+        expect(booms == 2 && aura.emitted(0) == 81, "다음 바퀴");
+
+        // 소리 없는 옮기기: 나가면 그치고, 들어가면 켜지 않음.
+        t.seek(700 * MS, false);
+        follow();
+        expect(!aura.follow(t, AURA, 5), "소리 없는 seek 는 재생하지 않음");
+        const uint64_t before = aura.emitted(0);
+        aura.update(50 * MS);
+        expect(aura.emitted(0) == before, "소리 없이 나가도 그침");
+        t.seek(100 * MS, false);
+        expect(!aura.follow(t, AURA, 5), "소리 없이 들어가면 켜지 않음");
+
+        // 거꾸로.
+        start(once);
+        t.setSpeed(-TimelinePlayer::SPEED_ONE);
+        t.seek(700 * MS, false);
+        follow();
+        aura.clear();
+        auras = booms = 0;
+        step(150);   // 550
+        expect(auras == 1 && aura.emitted(0) == 16, "거꾸로 들어가도 켬");
+        step(400);   // 150
+        expect(booms == 1 && auras == 2, "거꾸로 지난 사건");
+        step(150);
+        step(10);
+        const uint64_t left = aura.emitted(0);
+        step(10);
+        expect(aura.emitted(0) == left, "거꾸로 나가도 그침");
+        t.setSpeed(TimelinePlayer::SPEED_ONE);
+
+        // 손으로 play 한 것은 그치지 않음. 타임라인을 바꾸면 클립으로 켠 것은 그침.
+        start(once);
+        aura.play(1);
+        t.seek(700 * MS, false);
+        follow();
+        aura.update(100 * MS);
+        expect(aura.emitted(0) == 11, "손으로 켠 것은 두고 봄");
+        start(once);
+        t.setTimeline(nullptr);
+        follow();
+        aura.update(100 * MS);
+        expect(aura.emitted(0) == 0, "타임라인이 없어지면 그침");
+
+        // 정의가 바뀌어 다시 재생해도 클립으로 켠 것임을 기억.
+        start(once);
+        step(100);
+        Effect other;
+        b.emitter(d);
+        b.build(&other);
+        fx = std::move(other);
+        step(100);
+        expect(aura.isPlaying() && aura.emitted(0) == 10, "바뀐 정의로 처음부터");
+        t.seek(700 * MS, false);
+        follow();
+        const uint64_t kept = aura.emitted(0);
+        aura.update(100 * MS);
+        expect(aura.emitted(0) == kept, "바뀐 뒤에도 클립을 나오면 그침");
+
+        // 하위 타임라인의 사건.
+        TimelineBuilder outer(2 * SEC, TimelineLoop::ONCE);
+        outer.clip(SEC, 2 * SEC, 9, &once);
+        Timeline nested;
+        expect(outer.build(&nested) == TimelineBuilder::Result::OK, "하위 짓기");
+        start(nested);
+        step(1000);
+        expect(auras == 1 && booms == 0, "하위의 클립");
+        step(200);
+        expect(booms == 1, "하위의 사건");
+        EffectPlayer empty;
+        expect(!empty.follow(t, BOOM, 0), "정의가 없으면 false");
+    }
 }
 
 int main() {
@@ -1285,6 +1427,7 @@ int main() {
     subTails();
     subLimits();
     subRejections();
+    timelines();
     if (failures) { std::printf("%d failed\n", failures); return 1; }
     std::printf("effect: all passed\n");
     return 0;

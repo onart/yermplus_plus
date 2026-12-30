@@ -12,6 +12,8 @@ yr_add_pack(effects_app_pack OUTPUT effects_app.yrpack EMBED
     ENTRIES
         "fx none FONT fx/font ${effects_fonts_INCLUDE_DIR}/label.yrfont"
         "fx none STAGE fx/viewer.yrstage viewer.yrstage"
+        "fx none TIMELINE fx/slash.timeline slash.timeline.json"
+        "fx none TIMELINE fx/wave.timeline wave.timeline.json"
 )
 yr_add_app(effects SOURCES ${_fx_dir}/fx_app.cpp PACKS effects_pack effects_app_pack)
 # 고친 JSON 을 읽을 폴더(PC 만).

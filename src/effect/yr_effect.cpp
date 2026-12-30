@@ -5,6 +5,7 @@
 
 #include "../core/yr_algorithm.h"
 #include "../core/yr_log.h"
+#include "../scene/yr_timeline.h"
 
 namespace yr {
 
@@ -439,7 +440,7 @@ namespace yr {
         playing = started = done = false;
         timeNs = speedCarry = 0;
         hits.clear();
-        signalling = stopped = false;
+        signalling = stopped = byClip = false;
         lost = 0;
         stamp = 0;
         if (!def) { return; }
@@ -488,8 +489,23 @@ namespace yr {
         hits.clear();
         signalling = !def->signals().empty();
         playing = true;
-        started = done = stopped = false;
+        started = done = stopped = byClip = false;
         return true;
+    }
+
+    bool EffectPlayer::follow(const TimelinePlayer& timeline, uint32_t id, uint64_t seed_) {
+        const TimelineHit* start = nullptr;
+        for (const TimelineHit& h : timeline.hits()) { if (h.id == id && h.kind != TimelineHit::Kind::EXIT) { start = &h; } }
+        const bool played = start && play(seed_);
+        if (played) { byClip = start->kind == TimelineHit::Kind::ENTER; }
+        if (!byClip || stopped) { return played; }
+        const Timeline* t = timeline.timeline();
+        for (uint32_t i = 0; t && i < t->instanceCount(); ++i) {
+            const Array<TimelineClip>& clips = t->instance(i)->clips();
+            for (uint32_t c = 0; c < clips.size(); ++c) { if (clips[c].id == id && timeline.clipActive(i, c)) { return played; } }
+        }
+        stop();
+        return played;
     }
 
     void EffectPlayer::stop() noexcept {
@@ -608,10 +624,13 @@ namespace yr {
     void EffectPlayer::update(uint64_t dtNs) {
         hits.clear();
         if (def && stamp != def->stamp()) {
-            const bool restart = playing && !stopped, ended = done || playing;
+            const bool restart = playing && !stopped, ended = done || playing, clip = byClip;
             const uint64_t again = seed;
             setEffect(def);
-            if (restart) { play(again); }
+            if (restart) {
+                play(again);
+                byClip = clip;
+            }
             else { done = ended; }
         }
         if (!playing || paused || !started || warped) {

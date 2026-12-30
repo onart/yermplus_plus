@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/effectscroll	platform=web	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=1ac06ad73091	own=9f69b305716c	tree=8cffaae63be8761123dc14e9e856a7340e9773a6
+# commit=ba3575d48794e04e86c2dacb38c501ece4224499	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new --disable-gpu-shader-disk-cache	date=2026-12-30T14:00:55	build_s=msvc_vulkan:1,web_webgl:20,web_webgpu:13	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	effectscroll_webgl_f10	pass	0,0	566,520	0	same	f6ed9b1043713e6c	vulkan:within	1	0	new	8cffaae63be8	ba3575d48794+	2026-12-30
+webgpu	effectscroll_webgpu_f10	pass	0,0	1125,1106	0	same	f3cee6632a949260	vulkan:same	0	0	new	8cffaae63be8	ba3575d48794+	2026-12-30

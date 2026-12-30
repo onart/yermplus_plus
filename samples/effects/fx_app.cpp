@@ -32,6 +32,7 @@
 #include "scene/yr_sprite_anim.h"
 #include "scene/yr_sprite_sheet.h"
 #include "scene/yr_stage_scene2d.h"
+#include "scene/yr_timeline_asset.h"
 #include "effects_app_pack_yrpack.h"
 #include "effects_pack_yrpack.h"
 
@@ -78,6 +79,8 @@ namespace yr::fx {
                 fitView();
                 input();
                 animate();
+                cut.update(uint64_t(dt.nanoseconds()));
+                followCut();
                 const EffectPlayer& p = part(chosen)->player();
                 idle = chosen < RUN && p.finished() ? idle + float(dt.seconds()) : 0.0f;
                 if (idle > 0.4f) { part(chosen)->play(); }
@@ -125,6 +128,7 @@ namespace yr::fx {
                 assets->addLoader<SpriteSheet>();
                 assets->addLoader<SpriteAnimation>();
                 assets->addLoader<EffectAsset>();
+                assets->addLoader<TimelineAsset>();
                 context = makeUnique<StageScene2DContext>(&scene, &pipe);
                 effects = makeUnique<StageEffect2DContext>(*context);
                 if (!context->registerParts(registry) || !effects->registerParts(registry)) { YR_LOG("[effects] registerParts\n"); return false; }
@@ -132,6 +136,11 @@ namespace yr::fx {
                     YR_LOG("[effects] stage state=%u reason=%u result=%u failures=%u\n", unsigned(stage.state()), unsigned(stage.lastReason()),
                            unsigned(stage.loadResult()), unsigned(stage.failures()));
                     return false;
+                }
+                const char* const cutPaths[2] = { "fx/slash.timeline", "fx/wave.timeline" };
+                for (uint32_t i = 0; i < 2; ++i) {
+                    assets->wait(assets->load<TimelineAsset>(cutPaths[i], [this, i](AssetRef<TimelineAsset> r, AssetLoadResult, uint32_t) { cuts[i] = std::move(r); }));
+                    if (!cuts[i]) { YR_LOG("[effects] %s\n", cutPaths[i]); return false; }
                 }
                 const auto cam = stage.find(StageKey("cam")).getComponent<StageCamera2D>();
                 if (!cam || !cam->rig) { YR_LOG("[effects] no camera\n"); return false; }
@@ -155,13 +164,13 @@ namespace yr::fx {
                 part(chosen)->player().clear();
                 chosen = i;
                 seconds = 0.0f;
-                swing = 0;
                 animate();
                 if (chosen >= RUN) {   // 앞에 있던 자리에서 끌려오지 않게
                     const vec2 at = pose(chosen).getLocalPosition();
                     part(chosen)->player().warp(vec3(at.x, at.y, 0));
                 }
                 part(chosen)->play();
+                playCut();
                 for (uint32_t k = 0; k < COUNT; ++k) {   // 이름표는 고른 것만 화면 안으로
                     char label[32];
                     std::snprintf(label, sizeof(label), "label.%s", NAMES[k]);
@@ -189,7 +198,10 @@ namespace yr::fx {
                 for (uint32_t i = 0; i < 10; ++i) { if (w.isKeyDownNow(i == 9 ? Key::D0 : Key(uint32_t(Key::D1) + i))) { show(i); } }
                 if (w.isKeyDownNow(Key::RIGHT)) { show((chosen + 1) % COUNT); }
                 if (w.isKeyDownNow(Key::LEFT)) { show((chosen + COUNT - 1) % COUNT); }
-                if (w.isKeyDownNow(Key::SPACE)) { part(chosen)->play(); }
+                if (w.isKeyDownNow(Key::SPACE)) {
+                    part(chosen)->play();
+                    playCut();
+                }
                 if (chosen < RUN && w.isKeyDown(MouseButton::LEFT)) {
                     const vec2 c = w.cursorPos();
                     pose(chosen).setLocalPosition(vec2(VIEW_WIDTH, VIEW_HEIGHT) * 0.5f + (c - vec2(float(width), float(height)) * 0.5f) * (1.0f / scale));
@@ -199,35 +211,22 @@ namespace yr::fx {
             void animate() {
                 if (chosen == RUN) { run(); }
                 else if (chosen == BOLT) { pose(BOLT).setLocalPosition(vec2(240.0f + 170.0f * std::sin(seconds * 2.4f), 140.0f + 70.0f * std::sin(seconds * 4.8f))); }
-                else if (chosen == SLASH) { slash(); }
-                else if (chosen == WAVE) { wave(); }
                 else if (chosen == LASER) { pose(LASER).setLocalRotation(complex::rotation(0.22f * std::sin(seconds * 1.6f))); }
                 else if (chosen == LIGHTNING) { part(LIGHTNING)->player().setTarget(vec3(240.0f + 130.0f * std::sin(seconds * 1.9f), 240, 0)); }
             }
 
-            /// 0.8 초마다 0.18 초 동안 휘두릅니다(내려치기와 올려치기를 번갈아).
-            void slash() {
-                constexpr float PERIOD = 0.8f, SWING = 0.18f;
-                const uint32_t turn = uint32_t(seconds / PERIOD);
-                const float t = yr::min((seconds - float(turn) * PERIOD) / SWING, 1.0f), s = t * t * (3.0f - 2.0f * t);
-                pose(SLASH).setLocalRotation(complex::rotation(-0.9f + 3.2f * (turn & 1 ? 1.0f - s : s)));
-                if (turn != swing) {
-                    swing = turn;
-                    part(SLASH)->play();
-                }
-                else if (t >= 1.0f) { part(SLASH)->player().stop(); }
+            /// 칼자국과 검기는 타임라인(fx/slash.timeline: 휘두르는 클립 + 각, fx/wave.timeline: 쏘는 사건 + 자리)이 움직이고 켜고 끕니다.
+            void playCut() {
+                cut.setTimeline(chosen == SLASH ? &cuts[0]->timeline() : chosen == WAVE ? &cuts[1]->timeline() : nullptr);
+                cut.play();
+                followCut();
             }
-
-            /// 1.2 초마다 왼쪽에서 오른쪽으로 날아갑니다.
-            void wave() {
-                constexpr float PERIOD = 1.2f, FLIGHT = 0.85f;
-                const uint32_t turn = uint32_t(seconds / PERIOD);
-                const vec2 at(80.0f + 330.0f * yr::min((seconds - float(turn) * PERIOD) / FLIGHT, 1.0f), 140);
-                pose(WAVE).setLocalPosition(at);
-                if (turn == swing) { return; }
-                swing = turn;
-                part(WAVE)->player().warp(vec3(at.x, at.y, 0));
-                part(WAVE)->play();
+            void followCut() {
+                float v = 0.0f;
+                if (!cut.value(0, &v)) { return; }
+                if (chosen == SLASH) { pose(SLASH).setLocalRotation(complex::rotation(v)); }
+                else { pose(WAVE).setLocalPosition(vec2(v, 140)); }
+                part(chosen)->player().follow(cut, timelineId(chosen == SLASH ? "swing" : "launch"), part(chosen)->playSeed);
             }
 
             /// 달리는 사람을 좌우로 오가게 하고 지금 모습을 잔상에 줍니다.
@@ -322,12 +321,14 @@ namespace yr::fx {
             UniquePtr<StageEffect2DContext> effects;
             StageRegistry registry;
             Stage stage;
+            AssetRef<TimelineAsset> cuts[2];
+            TimelinePlayer cut;
             String livePath;
             Array<uint8_t> texts[COUNT];
             CameraRig2D* rig = nullptr;
             int width = 0, height = 0;
             float scale = 1.0f;
-            uint32_t chosen = 0, swing = 0;
+            uint32_t chosen = 0;
             float seconds = 0.0f, idle = 0.0f, sincePoll = 0.0f;
             bool created = false;
             int frames = 0;

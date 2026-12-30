@@ -1,0 +1,9 @@
+{
+  "length_ms": 1200,
+  "loop": "repeat",
+  "events": [ { "name": "launch", "ms": 0 } ],
+  "tracks": [
+    { "name": "x", "components": 1,
+      "keys": [ { "ms": 0, "value": 80 }, { "ms": 850, "value": 410 } ] }
+  ]
+}
