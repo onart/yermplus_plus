@@ -189,7 +189,7 @@ namespace yr {
         /// INVALID_ARGUMENT: 타깃 공유(ColorTarget·DepthTarget::shareFrom)가 맞지 않음 — 원본이 빈 핸들·화면 패스·사슬 서브패스, 그 타깃 없음,
         /// 크기·표본 수·포맷 다름, keepSamples 없이 만든 MSAA 본체, 원본이 켜지 않은 용도(표본 1 의 sampledAfter·copySource).
         SHARED_TARGET,
-        /// INVALID_ARGUMENT: 정수 포맷(R32_UINT·R32_SINT·RG32_UINT) 색 타깃에 블렌딩을 켬(spec-04r G10c — 정수는 블렌딩이 없음).
+        /// INVALID_ARGUMENT: 정수 포맷(R32_UINT·R32_SINT·RG32_UINT·RGBA32_UINT) 색 타깃에 블렌딩을 켬(spec-04r G10c — 정수는 블렌딩이 없음).
         INTEGER_BLEND,
         /// MISMATCH(세트): 샘플 텍스처 자리의 셰이더 샘플 타입(ShaderSetLayout::sampleType — texture2D·utexture2D·itexture2D)과 묶은 텍스처
         /// 포맷의 타입(formatBaseType)이 다름(spec-04r G10c). 정수 텍스처를 샘플러와 짝지어 거르는 셰이더는 도구(yr_shaderc)가 굽지 않습니다.
@@ -419,6 +419,8 @@ namespace yr {
         R32_UINT,
         R32_SINT,
         RG32_UINT,
+        /// 128비트(float 넷의 비트를 담는 데이터 텍스처 — 저장 버퍼가 없는 백엔드의 헤어 등). 위와 같은 규칙이고 저장 텍스처는 아님.
+        RGBA32_UINT,
     };
 
     /// 포맷을 어디에 쓰는가. Graphics::supportsFormat 로 묻습니다.
@@ -454,7 +456,7 @@ namespace yr {
     bool isDepthFormat(TextureFormat format);
     /// 스텐실이 있는가.
     bool hasStencil(TextureFormat format);
-    /// 셰이더가 읽는 값의 기본 타입(spec-04r G10c): R32_UINT·RG32_UINT 는 UINT, R32_SINT 는 INT, 나머지(깊이·압축 포함)는 FLOAT.
+    /// 셰이더가 읽는 값의 기본 타입(spec-04r G10c): R32_UINT·RG32_UINT·RGBA32_UINT 는 UINT, R32_SINT 는 INT, 나머지(깊이·압축 포함)는 FLOAT.
     /// 세트의 샘플 텍스처 자리(ShaderSetLayout::sampleType)와 대조합니다.
     ShaderBaseType formatBaseType(TextureFormat format);
 

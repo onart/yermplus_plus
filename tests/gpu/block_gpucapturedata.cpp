@@ -444,6 +444,7 @@ namespace yr {
                     && addImage("half4", T::TEXTURE_2D, F::RGBA16_FLOAT, "RGBA16_FLOAT", 8) && addImage("half2", T::TEXTURE_2D, F::RG16_FLOAT, "RG16_FLOAT", 4)
                     && addImage("float1", T::TEXTURE_2D, F::R32_FLOAT, "R32_FLOAT", 4) && addImage("uint1", T::TEXTURE_2D, F::R32_UINT, "R32_UINT", 4)
                     && addImage("int1", T::TEXTURE_2D, F::R32_SINT, "R32_SINT", 4) && addImage("uint2", T::TEXTURE_2D, F::RG32_UINT, "RG32_UINT", 8)
+                    && addImage("uint4", T::TEXTURE_2D, F::RGBA32_UINT, "RGBA32_UINT", 16)
                     && addImage("cube", T::CUBE, F::RGBA8_UNORM, "RGBA8_UNORM", 4, 6, 1, 2)
                     && addImage("volume", T::TEXTURE_3D, F::RGBA8_UNORM, "RGBA8_UNORM", 4, 1, 4, 3)
                     && addImage("bc7", T::TEXTURE_2D, F::BC7_UNORM, "BC7_UNORM", 0) && addImage("etc2", T::TEXTURE_2D, F::ETC2_RGBA8_UNORM, "ETC2_RGBA8_UNORM", 0);

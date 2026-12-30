@@ -222,7 +222,7 @@ namespace yr {
             TextureFormat format = TextureFormat::NONE;
             LoadOp load = LoadOp::CLEAR;
             float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-            /// 정수 포맷(R32_UINT·R32_SINT·RG32_UINT, spec-04r G10c)의 지우기 값. 그 포맷이면 clear 대신 이것을 씁니다(R32_SINT 는 비트 그대로,
+            /// 정수 포맷(R32_UINT·R32_SINT·RG32_UINT·RGBA32_UINT, spec-04r G10c)의 지우기 값. 그 포맷이면 clear 대신 이것을 씁니다(R32_SINT 는 비트 그대로,
             /// 쓰지 않는 성분은 무시). 값은 2^24 를 넘어도 그대로 들어갑니다.
             uint32_t clearUint[4] = { 0, 0, 0, 0 };
             StoreOp store = StoreOp::STORE;

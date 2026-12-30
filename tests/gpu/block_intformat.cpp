@@ -4,6 +4,8 @@
 //         그리기 1: 왼쪽 절반(x < W/2)에 intformat_write.frag 의 식. 그리기 2: 왼쪽 위 사분의 일 아래쪽(x < W/4, y ≥ H/2)에
 //         intformat_fetch.frag — 올린 16×16 정수 텍스처(R32_UINT·RG32_UINT 는 세트 0 의 utexture2D, R32_SINT 는 세트 1 의 itexture2D)를
 //         texelFetch. 나머지는 지움 값. 프레임 1 에 색 1~3 을 복사하고 프레임 2 에 읽어 CPU 식과 픽셀마다 맞춤.
+//   넓은  RGBA32_UINT 는 색 타깃 상한(4) 때문에 앞에 도는 16×16 패스 하나로: updateRegion 으로 갈아 넣은 텍스처를 intformat_wide.frag 가
+//         gl_FragCoord 의 텍셀로 읽어 쓰고, 같은 식을 CPU 와 맞춤.
 //   저장  GfxFeature::STORAGE_TEXTURE 면 32×32 정수 저장 텍스처 셋에 intformat_store.comp(writeonly r32ui·r32i·rg32ui)를 쓰고, r32ui 읽고 쓰기가
 //         되면 intformat_rw.comp(| 0x00F000F0)를 이어 돌려 Graphics::readback(Texture) 로 맞춤.
 //   거절  정수 타깃 블렌딩 → INVALID_ARGUMENT·INTEGER_BLEND, 정수 텍스처에 거르는 기본 샘플러 → MISMATCH·SAMPLE_TYPE, float 텍스처를
@@ -17,11 +19,14 @@
 #include "intformat_write_frag_yrsh.h"
 #include "intformat_fetch_frag_yrsh.h"
 #include "intformat_float_frag_yrsh.h"
+#include "intformat_wide_frag_yrsh.h"
 #include "intformat_store_comp_yrsh.h"
 #include "intformat_rw_comp_yrsh.h"
 
 #include <cstring>
+#include <utility>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -31,6 +36,14 @@ namespace yr {
 
         class IntFormatBlock final : public GpuTestBlock, public PassRecorder, public ComputeRecorder {
             struct Own { IntFormatBlock* self; int which; };   // 0..2 = 색 1..3, 3..5 = 저장 텍스처 U·I·RG
+            struct WideDraw final : PassRecorder {
+                IntFormatBlock* self = nullptr;
+                void record(RenderPass& pass) override {
+                    pass.bindPipeline(self->widePipe);
+                    pass.bindSet(0, self->wideSet);
+                    pass.draw(&self->wideQuad);
+                }
+            };
 
         public:
             RenderPassCreationOptions passOptions() const override {
@@ -60,14 +73,14 @@ namespace yr {
                 W = pass.width();
                 H = pass.height();
                 if (W < 64 || H < 64) { YR_LOG("[intformat] size must be at least 64x64\n"); return false; }
-                for (TextureFormat f : { TextureFormat::R32_UINT, TextureFormat::R32_SINT, TextureFormat::RG32_UINT }) {
+                for (TextureFormat f : { TextureFormat::R32_UINT, TextureFormat::R32_SINT, TextureFormat::RG32_UINT, TextureFormat::RGBA32_UINT }) {
                     if (!Graphics::supportsFormat(f, FormatUsage::COLOR_TARGET) || !Graphics::supportsFormat(f, FormatUsage::SAMPLED)) {
                         YR_LOG("[intformat] format %u: color target %d sampled %d\n", unsigned(f), int(Graphics::supportsFormat(f, FormatUsage::COLOR_TARGET)),
                                int(Graphics::supportsFormat(f, FormatUsage::SAMPLED)));
                         return false;
                     }
                 }
-                if (!makeDraws(pass) || !makeData()) { return false; }
+                if (!makeDraws(pass) || !makeData() || !makeWide()) { return false; }
                 for (uint32_t i = 0; i < 3; ++i) {
                     copies[i] = Graphics::createColorCopyTarget(pass, i + 1, CopyTargetKind::BUFFER);
                     if (!copies[i]) { YR_LOG("[intformat] copy target %u (result %u reason %u)\n", i + 1, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
@@ -76,6 +89,7 @@ namespace yr {
                 if (storage && !makeStorage()) { return false; }
                 checkRefusals(pass);
                 target.setRecorder(this);
+                target.setPredecessor(1, wideNode.get());
                 if (storage) {
                     computeNode.setRecorder(this);
                     target.setPredecessor(0, &computeNode);
@@ -107,6 +121,7 @@ namespace yr {
             void update(uint32_t frame) override {
                 if (frame == 1) {
                     for (uint32_t i = 0; i < 3; ++i) { node->copyColorAfter(i + 1, copies[i]); }
+                    wideNode->copyColorAfter(0, wideCopy);
                 }
                 else if (frame == 2) {
                     for (int i = 0; i < 3; ++i) {
@@ -114,6 +129,8 @@ namespace yr {
                         ++pending;
                         Graphics::readback(copies[i], onRead, &own[i]);
                     }
+                    ++pending;
+                    Graphics::readback(wideCopy, onWide, this);
                     if (storage) {
                         for (int i = 0; i < 3; ++i) {
                             own[3 + i] = { this, 3 + i };
@@ -133,7 +150,7 @@ namespace yr {
             }
 
             bool passed() const override {
-                const uint32_t want = storage ? 6 : 3;
+                const uint32_t want = storage ? 7 : 4;
                 YR_LOG("[intformat] reads %u of %u, wrong %u (first %d), refusals %s\n", reads, want, wrong, firstWrong, refusalsOk ? "ok" : "WRONG");
                 return reads == want && wrong == 0 && refusalsOk;
             }
@@ -208,6 +225,80 @@ namespace yr {
                     if (self->wrong == 0) { self->firstWrong = o->which; }
                     ++self->wrong;
                 }
+            }
+
+            static void onWide(const ReadbackResult& r, void* user) {
+                IntFormatBlock* self = static_cast<IntFormatBlock*>(user);
+                --self->pending;
+                ++self->reads;
+                const bool ok = r.result == GfxResult::OK && r.data && r.width == DATA && r.height == DATA && r.format == TextureFormat::RGBA32_UINT;
+                uint32_t bad = 0;
+                for (uint32_t k = 0; ok && k < DATA * DATA; ++k) {
+                    uint32_t g[4];
+                    std::memcpy(g, static_cast<const uint8_t*>(r.data) + size_t(k / DATA) * r.rowBytes + size_t(k % DATA) * 16, 16);
+                    const uint32_t* d = self->dataWide + k * 4;
+                    if (g[0] != (d[0] ^ 0x5A5A5A5Au) || g[1] != d[1] || g[2] != (d[2] ^ 0x80000000u) || g[3] != (d[3] ^ 1u)) { ++bad; }
+                }
+                YR_LOG("[intformat] wide: result %u %ux%u format %u, bad %u of %u\n", unsigned(r.result), r.width, r.height, unsigned(r.format), bad, DATA * DATA);
+                if (!ok || bad) {
+                    if (self->wrong == 0) { self->firstWrong = 6; }
+                    ++self->wrong;
+                }
+            }
+
+            bool makeWide() {
+                for (uint32_t k = 0; k < DATA * DATA; ++k) {
+                    dataWide[k * 4] = 0xFF800001u + k;   // float 로 거치면 바뀌는 NaN 비트
+                    dataWide[k * 4 + 1] = 0x01000001u + k * 65537u;
+                    dataWide[k * 4 + 2] = 0xFFFFFFFFu - k;
+                    dataWide[k * 4 + 3] = k;
+                }
+                TextureCreationOptions t;
+                t.width = t.height = DATA;
+                t.format = TextureFormat::RGBA32_UINT;
+                t.updatable = true;
+                texWide = Graphics::createTexture(t);
+                // 위아래 반씩 — 줄이 맞는지도 봄.
+                const bool filled = texWide && texWide.updateRegion(dataWide + DATA * DATA * 2, 0, 0, 0, DATA / 2, DATA, DATA / 2)
+                    && texWide.updateRegion(dataWide, 0, 0, 0, 0, DATA, DATA / 2);
+                wideFrag = Graphics::createShaderModule({ intformat_wide_frag_yrsh, intformat_wide_frag_yrsh_size });
+                RenderPassCreationOptions o;
+                o.width = o.height = DATA;
+                o.color[0].format = TextureFormat::RGBA32_UINT;
+                o.color[0].copySource = true;
+                RenderPass pass = Graphics::createRenderPass(o);
+                if (!filled || !wideFrag || !pass) { YR_LOG("[intformat] wide (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                const VertexAttribute va[2] = { { 0, 0, 4, VertexType::F32, false }, { 1, 16, 2, VertexType::F32, false } };
+                PipelineCreationOptions p;
+                p.vertexAttributes = va;
+                p.vertexAttributeCount = 2;
+                p.vertexStride = sizeof(Vtx);
+                p.vertexShader = &vert;
+                p.fragmentShader = &wideFrag;
+                p.cullMode = Culling::NONE;
+                p.targets = pass.targetLayout();
+                widePipe = Graphics::createPipeline(p);
+                const Texture* list[1] = { &texWide };
+                ShaderResourceSetCreationOptions s;
+                s.shader = &wideFrag;
+                s.textures = list;
+                s.textureCount = 1;
+                wideSet = Graphics::createShaderResourceSet(s);
+                const Vtx q[3] = { { { -1.0f, -1.0f, 0.5f, 1.0f }, {} }, { { 3.0f, -1.0f, 0.5f, 1.0f }, {} }, { { -1.0f, 3.0f, 0.5f, 1.0f }, {} } };
+                const uint16_t idx[3] = { 0, 1, 2 };
+                MeshCreationOptions mo;
+                mo.vertices = q;
+                mo.vertexCount = 3;
+                mo.vertexStride = sizeof(Vtx);
+                mo.indices = idx;
+                mo.indexCount = 3;
+                mo.indexSize = 2;
+                wideQuad = Graphics::createMesh(mo);
+                wideCopy = Graphics::createColorCopyTarget(pass, 0, CopyTargetKind::BUFFER);
+                if (!widePipe || !wideSet || !wideQuad || !wideCopy) { YR_LOG("[intformat] wide draw (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                wideDraw.self = this;
+                wideNode = UniquePtr<PassGraph>(new PassGraph(std::move(pass), &wideDraw));
+                return true;
             }
 
             bool makeDraws(const RenderPass& pass) {
@@ -419,6 +510,15 @@ namespace yr {
             uint32_t dataU[DATA * DATA]{};
             int32_t dataI[DATA * DATA]{};
             uint32_t dataRG[DATA * DATA * 2]{};
+            uint32_t dataWide[DATA * DATA * 4]{};
+            Texture texWide;
+            ShaderModule wideFrag;
+            Pipeline widePipe;
+            ShaderResourceSet wideSet;
+            Mesh wideQuad;
+            CopyTarget wideCopy;
+            WideDraw wideDraw;
+            UniquePtr<PassGraph> wideNode;
             Own own[6];
             uint32_t pending = 0, reads = 0, wrong = 0;
             int firstWrong = -1;

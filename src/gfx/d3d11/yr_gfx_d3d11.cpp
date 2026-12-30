@@ -629,6 +629,7 @@ namespace yr {
                 case TextureFormat::R32_UINT: return DXGI_FORMAT_R32_UINT;
                 case TextureFormat::R32_SINT: return DXGI_FORMAT_R32_SINT;
                 case TextureFormat::RG32_UINT: return DXGI_FORMAT_R32G32_UINT;
+                case TextureFormat::RGBA32_UINT: return DXGI_FORMAT_R32G32B32A32_UINT;
                 case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;

@@ -854,6 +854,7 @@ namespace yr {
                 case TextureFormat::R32_UINT: return WGPUTextureFormat_R32Uint;
                 case TextureFormat::R32_SINT: return WGPUTextureFormat_R32Sint;
                 case TextureFormat::RG32_UINT: return WGPUTextureFormat_RG32Uint;
+                case TextureFormat::RGBA32_UINT: return WGPUTextureFormat_RGBA32Uint;
                 case TextureFormat::D24_UNORM_S8_UINT: return WGPUTextureFormat_Depth24PlusStencil8;
                 case TextureFormat::D32_FLOAT: return WGPUTextureFormat_Depth32Float;
                 // 압축 포맷은 기능(texture-compression-bc·etc2·astc)이 있어야 쓸 수 있습니다(supportsFormat).

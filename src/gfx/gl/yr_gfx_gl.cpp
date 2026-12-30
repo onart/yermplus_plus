@@ -538,6 +538,7 @@ namespace yr {
                 case TextureFormat::R32_UINT: return { GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT };
                 case TextureFormat::R32_SINT: return { GL_R32I, GL_RED_INTEGER, GL_INT };
                 case TextureFormat::RG32_UINT: return { GL_RG32UI, GL_RG_INTEGER, GL_UNSIGNED_INT };
+                case TextureFormat::RGBA32_UINT: return { GL_RGBA32UI, GL_RGBA_INTEGER, GL_UNSIGNED_INT };
                 case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
                 case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
                 case TextureFormat::BC4_UNORM: return { GL_COMPRESSED_RED_RGTC1, 0, 0 };

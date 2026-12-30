@@ -571,6 +571,7 @@ namespace yr {
                 case TextureFormat::R32_UINT: return { GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT };
                 case TextureFormat::R32_SINT: return { GL_R32I, GL_RED_INTEGER, GL_INT };
                 case TextureFormat::RG32_UINT: return { GL_RG32UI, GL_RG_INTEGER, GL_UNSIGNED_INT };
+                case TextureFormat::RGBA32_UINT: return { GL_RGBA32UI, GL_RGBA_INTEGER, GL_UNSIGNED_INT };
                 case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
                 case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
                 // 압축 포맷은 internal 만 씁니다(glCompressedTexSubImage2D). 되는지는 확장으로 정합니다(supportsFormat).
@@ -3986,6 +3987,7 @@ namespace yr {
                     case TextureFormat::NONE:   // 버퍼 원본
                     case TextureFormat::RGBA8_UNORM:
                     case TextureFormat::RGBA8_SRGB:
+                    case TextureFormat::RGBA32_UINT:   // RGBA_INTEGER 그대로
                     case TextureFormat::D32_FLOAT:   // 포장 바이트가 곧 float32(작은 끝)
                         break;
                     case TextureFormat::BGRA8_UNORM:

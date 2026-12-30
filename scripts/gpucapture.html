@@ -44,7 +44,7 @@ const KIND={outside:"노드 밖",pass:"패스",subpass:"서브패스",compute:"�
 const WHAT={color:"색",depth:"깊이",texture:"텍스처",vertices:"정점",indices:"인덱스",buffer:"저장 버퍼",indirect:"간접 인자",uniform:"유니폼",attachment:"붙인 자료"};
 // 포맷 → [채널 수, 칸 형, 파랑 먼저]
 const FORMAT={RGBA8_UNORM:[4,"n8"],RGBA8_SRGB:[4,"n8"],BGRA8_UNORM:[4,"n8",1],BGRA8_SRGB:[4,"n8",1],R8_UNORM:[1,"n8"],RG8_UNORM:[2,"n8"],RGBA16_FLOAT:[4,"f16"],
- RG16_FLOAT:[2,"f16"],R32_FLOAT:[1,"f32"],D32_FLOAT:[1,"f32"],R32_UINT:[1,"u32"],R32_SINT:[1,"i32"],RG32_UINT:[2,"u32"]};
+ RG16_FLOAT:[2,"f16"],R32_FLOAT:[1,"f32"],D32_FLOAT:[1,"f32"],R32_UINT:[1,"u32"],R32_SINT:[1,"i32"],RG32_UINT:[2,"u32"],RGBA32_UINT:[4,"u32"]};
 const BYTES={n8:1,u8:1,f16:2,u16:2,f32:4,u32:4,i32:4};
 const bytes=n=>n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KiB":(n/1048576).toFixed(1)+" MiB";
 let node=0,shown=0;

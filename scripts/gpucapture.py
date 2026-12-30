@@ -30,7 +30,7 @@ PNG_CHANNELS = {'RGBA8_UNORM': 4, 'RGBA8_SRGB': 4, 'BGRA8_UNORM': 4, 'BGRA8_SRGB
 
 # 포맷 → (채널 수, struct 글자)
 PIXELS = {'RGBA8_UNORM': (4, 'B'), 'RGBA8_SRGB': (4, 'B'), 'BGRA8_UNORM': (4, 'B'), 'BGRA8_SRGB': (4, 'B'), 'R8_UNORM': (1, 'B'), 'RG8_UNORM': (2, 'B'),
-          'RGBA16_FLOAT': (4, 'e'), 'RG16_FLOAT': (2, 'e'), 'R32_FLOAT': (1, 'f'), 'D32_FLOAT': (1, 'f'), 'R32_UINT': (1, 'I'), 'R32_SINT': (1, 'i'), 'RG32_UINT': (2, 'I')}
+          'RGBA16_FLOAT': (4, 'e'), 'RG16_FLOAT': (2, 'e'), 'R32_FLOAT': (1, 'f'), 'D32_FLOAT': (1, 'f'), 'R32_UINT': (1, 'I'), 'R32_SINT': (1, 'i'), 'RG32_UINT': (2, 'I'), 'RGBA32_UINT': (4, 'I')}
 # 값이 자원 번호인 인자(백엔드의 resourceArg·resourcesArg 이름). 화면 틀도 이 표를 받음
 REFS = ['accelerationStructures', 'args', 'buffer', 'colors', 'computeShader', 'count', 'depth', 'dynamicStorageBuffers', 'dynamicUniformBuffers', 'fragmentShader',
         'inputChain', 'instances', 'mesh', 'pass', 'pipeline', 'resource', 'samplers', 'set', 'shader', 'source', 'storageBuffers', 'storageTextures', 'structure',

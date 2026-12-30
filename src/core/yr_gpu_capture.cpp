@@ -381,6 +381,7 @@ namespace yr {
                 case TextureFormat::R32_UINT: return "R32_UINT";
                 case TextureFormat::R32_SINT: return "R32_SINT";
                 case TextureFormat::RG32_UINT: return "RG32_UINT";
+                case TextureFormat::RGBA32_UINT: return "RGBA32_UINT";
             }
             return "UNKNOWN";
         }
