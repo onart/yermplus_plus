@@ -123,6 +123,7 @@ namespace yr::hb {
             uint32_t simEvery = 1;     // --sim-every: 머리마다 몇 프레임에 한 번 시간을 보내는가(모인 만큼 한꺼번에)
             bool together = false;     // --together: 한 타깃에 모두(콜 하나씩). 없으면 머리마다 타깃 하나
             bool panel = false;    // --panel: --shot 그림에 판도
+            bool touch = false;    // --touch: 손가락으로 쓰는 판 배치(폰은 늘). 손가락은 --act finger·pinch 로
             bool resume = false;   // --resume: 지난번 마지막 작업을 이어서(인자가 하나도 없을 때도)
             Array<String> acts;    // --act: 시험용 — 저작 판과 손잡이의 조작을 차례로(doAct)
             String error;
@@ -479,10 +480,23 @@ namespace yr::hb {
             DebugParamView paramView;
             ui::Element* panel = nullptr;
             bool panelVisible = true;
+            /// 손가락으로 쓰는 판(폰, --touch): 위의 단추 줄로 하나씩 폄. 머리는 판이 가리지 않는 자리(freeArea, 창의 비율)에 맞춤.
+            enum class Tab : uint32_t { NONE, VALUES, FILES, EDIT };
+            bool touchUi = false, tabsDirty = false, tall = false;
+            Tab tab = Tab::EDIT;
+            ui::Element* bar = nullptr;
+            ui::Rect freeArea{ 0, 0, 1, 1 };
+            /// 머리를 다루는 손가락 둘. 첫 손가락은 움직이거나 뗄 때까지 기다렸다가 왼쪽 버튼처럼 씀(그 전에 둘째가 닿으면 벌리기·옮기기).
+            enum class Finger { NONE, WAIT, PRESS, TAP, PINCH, DONE };
+            Finger finger = Finger::NONE;
+            int64_t fingerIds[2] = { -1, -1 };
+            vec2 fingerFrom, fingerLast[2];
+            int64_t lastTouch = -1;                  // 지금까지 본 가장 뒤의 터치 번호
+            bool wasBusy = false;                    // 앞 프레임에 누르고 있었는가(버튼·손가락)
 
             /// 저작 판(오른쪽)의 단추가 시킨 일. 이벤트 안에서 트리를 바꾸지 않게 모아 두었다가 updateMaker 에서.
-            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP, RESET_CLUMPS, BALD, REMOVE_CLUMPS, RIBBON, ROUND };
-            ui::Element* maker = nullptr;            // 저작을 하지 않으면(폰, 재기) nullptr
+            enum class Order { NONE, SAVE, FRESH, REMOVE, UNDO, REDO, OPEN, ADD_TIE, REMOVE_TIE, CAP, RESET_CLUMPS, BALD, REMOVE_CLUMPS, RIBBON, ROUND, HOME };
+            ui::Element* maker = nullptr;            // 저작을 하지 않으면(재기) nullptr
             ui::TreeView* styleList = nullptr;
             ui::TextField* nameField = nullptr;
             ui::Element* statusText = nullptr;
@@ -886,6 +900,65 @@ namespace yr::hb {
                 });
             }
 
+            void bindTab(const char* id, Tab what) {
+                ui::Element* const e = root.find(id);
+                if (!e) { fail(id); return; }
+                e->setEventHandler([this, what](ui::Element&, const ui::Event& event) {
+                    if (event.type != ui::EventType::CLICK) { return false; }
+                    tab = tab == what ? Tab::NONE : what;
+                    tabsDirty = true;
+                    return true;
+                });
+            }
+
+            /// 손가락으로 쓰는 판의 배치: 배율, 상태 표시줄과 키보드를 비킨 자리, 세로·가로에 따른 쌓기, 편 판 하나.
+            void layoutTouch(Window& w, float width, float height) {
+                // 짧은 변 400 픽셀마다 1 배, 0.25 단위(벡터 트레이스 앱과 같음).
+                const float shorter = width < height ? width : height;
+                float scale = std::floor(shorter / 400.0f * 4.0f) / 4.0f;
+                scale = scale < 1.0f ? 1.0f : scale > 4.0f ? 4.0f : scale;
+                if (scale != root.scale()) { root.setScale(scale); editor.scale = scale; }
+                int x = 0, y = 0, sw = 0, sh = 0;
+                w.getSafeArea(&x, &y, &sw, &sh);
+                if (sw <= 0 || sh <= 0) { x = 0; y = 0; sw = int(width); sh = int(height); }
+                int bottom = int(height) - w.getSoftKeyboardHeight();
+                bottom = bottom < y + sh ? bottom : y + sh;
+                const ui::Rect area{ float(x), float(y), float(sw), float(bottom > y ? bottom - y : 1) };
+                root.setTarget(area);
+                const bool nowTall = height > width;
+                if (tabsDirty || nowTall != tall) {
+                    tabsDirty = false;
+                    tall = nowTall;
+                    ui::Element* const files = root.find("maker-files");
+                    ui::Element* const edit = root.find("maker-edit");
+                    root.find("desk")->setProperty("layout", tall ? "column" : "row");
+                    panel->setProperty("visible", tab == Tab::VALUES ? "true" : "false");
+                    panel->setProperty("width", tall ? "fill" : "340");
+                    panel->setProperty("height", tall ? "300" : "fill");
+                    maker->setProperty("visible", tab == Tab::FILES || tab == Tab::EDIT ? "true" : "false");
+                    maker->setProperty("width", tall ? "fill" : "280");
+                    maker->setProperty("height", !tall ? "fill" : tab == Tab::FILES ? "300" : "fit");
+                    files->setProperty("visible", tab == Tab::FILES ? "true" : "false");
+                    edit->setProperty("visible", tab == Tab::EDIT ? "true" : "false");
+                    root.find("hint")->setProperty("visible", tall ? "true" : "false");   // 가로 화면은 낮아서 자리가 없음
+                    const struct { const char* id; Tab tab; } buttons[] = { { "tab-values", Tab::VALUES }, { "tab-files", Tab::FILES }, { "tab-edit", Tab::EDIT } };
+                    for (const auto& b : buttons) {
+                        ui::Element* const e = root.find(b.id);
+                        if (b.tab == tab) { e->addClass("on"); }
+                        else { e->removeClass("on"); }
+                    }
+                }
+                root.update();
+                // 값 판은 위(가로면 왼쪽), 저작 판은 아래(오른쪽).
+                float left = area.x, top = area.y + bar->rect().height, right = area.x + area.width, end = area.y + area.height;
+                if (tab == Tab::VALUES) { if (tall) { top += panel->rect().height; } else { left += panel->rect().width; } }
+                else if (tab != Tab::NONE) { if (tall) { end -= maker->rect().height; } else { right -= maker->rect().width; } }
+                if (right - left > 50.0f && end - top > 50.0f) { freeArea = ui::Rect{ left / width, top / height, (right - left) / width, (end - top) / height }; }
+            }
+
+            /// 머리를 화면에서 고칠 수 있는가. 손가락이면 판을 접고 넓게 써도 됨.
+            bool editing() const { return maker && (touchUi || panelVisible); }
+
             void setMode(EditMode mode) {
                 if (mode == EditMode::PLANT && !gSettings.parts.planted) { say("심기는 빈 두피에서 시작한 스타일에서만"); return; }
                 editor.release();
@@ -902,21 +975,22 @@ namespace yr::hb {
                 case EditMode::TIES: hint = "파랑: 묶는 자리\n초록: 꼬리가 뻗는 쪽\n주황: 묶을 범위(가운데와 가장자리)"; break;
                 case EditMode::PART: hint = "점을 옆으로 끌어 가르마를 옮김"; break;
                 case EditMode::HAIRLINE: hint = "점을 위아래로 끌어 두피가 끝나는 선을 고침(좌우 같음)"; break;
-                case EditMode::CLUMPS: hint = "머리카락을 눌러 다발을 고름\n(Shift 로 여럿)\n파란 점을 끌어 길이를 고침"; break;
-                case EditMode::PLANT: hint = "두피를 눌러 심고, 끌면 줄지어 심음\n(크기·길이는 왼쪽 판의 심기)\n머리 밖을 끌면 돌려 봄"; break;
+                case EditMode::CLUMPS: hint = touchUi ? "머리카락을 눌러 다발을 고름\n파란 점을 끌어 길이를 고침" : "머리카락을 눌러 다발을 고름\n(Shift 로 여럿)\n파란 점을 끌어 길이를 고침"; break;
+                case EditMode::PLANT: hint = touchUi ? "두피를 눌러 심고, 끌면 줄지어 심음\n(크기·길이는 값의 심기)\n두 손가락으로 돌려 보고 벌려서 키움" : "두피를 눌러 심고, 끌면 줄지어 심음\n(크기·길이는 왼쪽 판의 심기)\n머리 밖을 끌면 돌려 봄"; break;
                 default: YR_DEBUG_ALERT("hairboard: 모르는 고치기 모드", unsigned(mode)); return;
                 }
                 root.find("hint")->setProperty("text", hint);
             }
 
-            /// 저작 판. PC 에서 머리 하나를 볼 때만.
+            /// 저작 판. 머리 하나를 볼 때만.
             bool setupMaker() {
                 maker = root.find("maker");
                 if (!maker) { fail("maker panel"); return false; }
-#if defined(__ANDROID__)
-                const bool wanted = false;
-#else
                 const bool wanted = gArgs.crowd == 0 && HairBatch::supported();
+#if defined(__ANDROID__)
+                touchUi = wanted;
+#else
+                touchUi = wanted && gArgs.touch;
 #endif
                 if (!wanted) {
                     maker->setProperty("visible", "false");
@@ -946,6 +1020,27 @@ namespace yr::hb {
                 bindOrder("style-bald", Order::BALD);
                 bindOrder("form-ribbon", Order::RIBBON);
                 bindOrder("form-round", Order::ROUND);
+                if (touchUi) {
+                    bar = root.find("bar");
+                    if (!bar) { fail("bar"); return false; }
+                    bar->setProperty("visible", "true");
+                    root.find("history")->setProperty("visible", "false");
+                    bindOrder("bar-undo", Order::UNDO);
+                    bindOrder("bar-redo", Order::REDO);
+                    bindOrder("bar-home", Order::HOME);
+                    bindTab("tab-values", Tab::VALUES);
+                    bindTab("tab-files", Tab::FILES);
+                    bindTab("tab-edit", Tab::EDIT);
+                    Array<ui::Element*> all;
+                    all.pushBack(bar);
+                    all.pushBack(maker);
+                    for (size_t i = 0; i < all.size(); ++i) {
+                        ui::Element* const e = all[i];
+                        if (e->hasClass("btn")) { e->addClass("touch"); }
+                        for (size_t k = 0; k < e->childCount(); ++k) { all.pushBack(e->child(k)); }
+                    }
+                    tabsDirty = true;
+                }
                 if (failed) { return false; }
                 styleList->setEventHandler([this](ui::Element&, const ui::Event& event) {
                     if (event.type != ui::EventType::CHANGE) { return false; }
@@ -955,6 +1050,13 @@ namespace yr::hb {
                 mirror->setEventHandler([this](ui::Element&, const ui::Event& event) {
                     if (event.type != ui::EventType::CHANGE) { return false; }
                     editor.mirror = event.value > 0.5f;
+                    return true;
+                });
+                ui::Element* const many = root.find("many");
+                if (!many) { fail("many"); return false; }
+                many->setEventHandler([this](ui::Element&, const ui::Event& event) {
+                    if (event.type != ui::EventType::CHANGE) { return false; }
+                    pickMany = event.value > 0.5f;
                     return true;
                 });
                 if (gArgs.resume) {
@@ -1130,6 +1232,7 @@ namespace yr::hb {
                     break;
                 case Order::UNDO: if (historyAt > 0) { recall(historyAt - 1); } else { say("더 되돌릴 것이 없음"); } break;
                 case Order::REDO: if (historyAt + 1 < history.size()) { recall(historyAt + 1); } else { say("다시 할 것이 없음"); } break;
+                case Order::HOME: resetView(); break;
                 case Order::ADD_TIE: addTie(); tiesChanged(); break;
                 case Order::REMOVE_TIE: removeTie(); tiesChanged(); break;
                 case Order::CAP: toggleCap(); tiesChanged(); break;
@@ -1167,7 +1270,10 @@ namespace yr::hb {
                     }
                 }
                 // 끄는 동안은 모으고, 손을 떼면 한 번에.
-                if (!w.isKeyDown(MouseButton::LEFT) && (frame % 10 == 0 || w.isKeyUpNow(MouseButton::LEFT))) { remember(); }
+                bool busy = w.isKeyDown(MouseButton::LEFT);
+                for (const Touch& t : w.touches()) { busy = busy || t.isPressed(); }
+                if (!busy && (frame % 10 == 0 || wasBusy || w.isKeyUpNow(MouseButton::LEFT))) { remember(); }
+                wasBusy = busy;
                 if (!history.empty()) {
                     const bool unsaved = history[historyAt].view() != savedText.view();
                     if (unsaved != shownUnsaved) {
@@ -1253,6 +1359,20 @@ namespace yr::hb {
                     e.pos = vec2(x, y) + actBy * (t > 1.0f ? 1.0f : t);
                     w.injectInput(e);
                     if (++actStep == MOVES + 3) { actStep = 0; ++actAt; actFrame = frame + 4; }
+                    return;
+                }
+                // finger:x,y,dx,dy — 한 손가락으로 끎(0,0 이면 톡). pinch:x,y,d0,d1 — (x, y) 양옆의 두 손가락 사이를 d0 에서 d1 로.
+                const bool pinch = std::sscanf(act.cStr(), "pinch:%f,%f,%f,%f", &x, &y, &actBy.x, &actBy.y) == 4;
+                if (pinch || std::sscanf(act.cStr(), "finger:%f,%f,%f,%f", &x, &y, &actBy.x, &actBy.y) == 4) {
+                    constexpr uint32_t MOVES = 24;
+                    const float t = float(actStep > MOVES ? MOVES : actStep) / float(MOVES);
+                    e.kind = actStep == 0 ? InputEvent::Kind::TOUCH_DOWN : actStep > MOVES ? InputEvent::Kind::TOUCH_UP : InputEvent::Kind::TOUCH_MOVE;
+                    for (int i = 0; i < (pinch ? 2 : 1); ++i) {
+                        e.touchId = i;
+                        e.pos = pinch ? vec2(x + (i ? 0.5f : -0.5f) * (actBy.x + (actBy.y - actBy.x) * t), y) : vec2(x, y) + actBy * t;
+                        w.injectInput(e);
+                    }
+                    if (++actStep == MOVES + 2) { actStep = 0; ++actAt; actFrame = frame + 6; }
                     return;
                 }
                 // tap:x,y — 창의 그 자리를 왼쪽 버튼으로 한 번.
@@ -1353,9 +1473,15 @@ namespace yr::hb {
                 v.right = vec3(0.0f, 1.0f, 0.0f).cross(v.forward).normal();
                 v.up = v.forward.cross(v.right);
                 v.tanY = std::tan(0.3f);
+                if (touchUi) { v.tanY /= heldSide(); }
                 v.tanX = v.tanY * W / H;
                 v.targetHeight = H;
                 v.shiftX = (gArgs.shot.empty() || gArgs.panel) && panelVisible && panel ? (panel->rect().width - (maker ? maker->rect().width : 0.0f)) / float(recordWidth ? recordWidth : uint32_t(gArgs.width)) : 0.0f;
+                v.shiftY = 0.0f;
+                if (touchUi) {
+                    v.shiftX = freeArea.x * 2.0f + freeArea.width - 1.0f;
+                    v.shiftY = 1.0f - freeArea.y * 2.0f - freeArea.height;
+                }
                 v.light = (vec3(0.0f, 0.7f, 0.0f) - v.forward - v.right * 0.45f).normal();
                 v.covers = cover == Cover::NONE ? ~0u : 1u << hat.sideOf(v, headRotation);
                 v.material = nullptr;
@@ -1506,6 +1632,89 @@ namespace yr::hb {
                 DebugParam::lock(key, VALUE_LOCK);
             }
 
+            void resetView() {
+                yaw = START_YAW; pitch = START_PITCH; dist = START_DIST; target = vec3(0.0f, START_TARGET_Y, 0.0f);
+                dragYaw = 0.0f; dragPitch = 0.0f;
+            }
+
+            /// 빈 자리의 짧은 변이 창 높이의 몇 배인가. 그 변에 PC 의 창 높이만큼이 담김.
+            float heldSide() const {
+                const float across = freeArea.width * float(recordWidth ? recordWidth : uint32_t(gArgs.width)) / float(recordHeight ? recordHeight : uint32_t(gArgs.height));
+                return across < freeArea.height ? across : freeArea.height;
+            }
+
+            void zoom(float times) {
+                dist *= times;
+                if (dist < 1.6f) { dist = 1.6f; }
+                if (dist > 30.0f) { dist = 30.0f; }
+            }
+
+            void turnView(const vec2& move) {
+                yaw += move.x * 0.01f / editor.scale;
+                pitch += move.y * 0.01f / editor.scale;
+                if (pitch < -1.45f) { pitch = -1.45f; }
+                if (pitch > 1.45f) { pitch = 1.45f; }
+            }
+
+            /// 손가락 → 왼쪽 버튼 하나(cursor·down). 쓰는 손가락이 없으면 false. 둘이면 여기서 보기를 바꿈.
+            bool readFingers(Window& w, vec2* cursor, bool* down) {
+                const Touch* on[2] = { nullptr, nullptr };
+                bool any = false, quick = false;
+                const int64_t seen = lastTouch;
+                for (const Touch& t : w.touches()) {
+                    if (t.id > lastTouch) { lastTouch = t.id; }
+                    // 한 프레임 안에 눌렀다 뗀 것도 톡 누른 것.
+                    if (t.isUpNow() && t.id > seen && finger == Finger::NONE && !onPanel(t.pos)) { quick = true; fingerLast[0] = t.pos; }
+                    if (!t.isPressed()) { continue; }
+                    if (t.isPressedNow() && !onPanel(t.pos) && finger != Finger::DONE && t.id != fingerIds[0] && t.id != fingerIds[1]) {
+                        for (int i = 0; i < 2; ++i) { if (fingerIds[i] < 0) { fingerIds[i] = t.id; fingerLast[i] = t.pos; break; } }
+                    }
+                    for (int i = 0; i < 2; ++i) { if (t.id == fingerIds[i]) { on[i] = &t; any = true; } }
+                }
+                switch (finger) {
+                case Finger::NONE:
+                    if (!any && !quick) { fingerIds[0] = fingerIds[1] = -1; return false; }
+                    finger = !any ? Finger::TAP : on[0] && on[1] ? Finger::PINCH : Finger::WAIT;
+                    fingerFrom = fingerLast[0];
+                    break;
+                case Finger::WAIT:
+                    if (on[0] && on[1]) { finger = Finger::PINCH; }
+                    else if (!on[0]) { finger = Finger::TAP; }
+                    else if ((on[0]->pos - fingerFrom).length() > 6.0f * editor.scale) { finger = Finger::PRESS; }
+                    break;
+                case Finger::PRESS:
+                    if (!on[0]) { finger = any ? Finger::DONE : Finger::NONE; }
+                    else if (on[1]) { finger = Finger::PINCH; }
+                    break;
+                case Finger::TAP: finger = any ? Finger::DONE : Finger::NONE; break;
+                case Finger::PINCH: if (!on[0] || !on[1]) { finger = any ? Finger::DONE : Finger::NONE; } break;
+                case Finger::DONE: if (!any) { finger = Finger::NONE; } break;
+                default: YR_DEBUG_ALERT("hairboard: 모르는 손가락 상태"); return false;
+                }
+                if (!any && finger != Finger::TAP) { fingerIds[0] = fingerIds[1] = -1; }
+                *down = finger == Finger::PRESS || finger == Finger::TAP;
+                if (finger == Finger::PINCH && drag == Drag::NONE) {
+                    // 두 손가락: 벌리면 가까이, 함께 끌면 돌려 봄(심기·다발처럼 한 손가락이 고치는 데 쓰일 때도 돌릴 수 있게).
+                    const float before = (fingerLast[1] - fingerLast[0]).length(), after = (on[1]->pos - on[0]->pos).length();
+                    if (before > 1.0f && after > 1.0f) { zoom(before / after); }
+                    turnView((on[0]->pos + on[1]->pos - fingerLast[0] - fingerLast[1]) * 0.5f);
+                }
+                for (int i = 0; i < 2; ++i) { if (on[i]) { fingerLast[i] = on[i]->pos; } }
+                if (finger == Finger::TAP) { fingerLast[0] = fingerFrom; }
+                // 누른 프레임에는 처음 닿은 자리, 뗀 프레임에는 마지막 자리.
+                *cursor = finger == Finger::WAIT || (finger == Finger::PRESS && drag == Drag::NONE) ? fingerFrom : fingerLast[0];
+                return true;
+            }
+
+            bool onPanel(const vec2& at) const {
+                for (const ui::Element* const e : { touchUi && tab != Tab::VALUES ? nullptr : panel, touchUi && (tab == Tab::NONE || tab == Tab::VALUES) ? nullptr : maker, bar }) {
+                    if (!panelVisible || !e) { continue; }
+                    const ui::Rect r = e->rect();
+                    if (at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height) { return true; }
+                }
+                return false;
+            }
+
             /// 커서 밑에 심음. 두피가 아니면 false.
             bool planting(const vec2& cursor, bool begin) {
                 switch (editor.plant(cursor, &gSettings.parts, begin)) {
@@ -1517,49 +1726,47 @@ namespace yr::hb {
                 }
             }
 
+            bool fingerDown = false, pickMany = false;
             void handleInput(Window& w) {
-                const vec2 cursor = w.cursorPos();
-                bool overPanel = false;
-                for (const ui::Element* const e : { panel, maker }) {
-                    if (!panelVisible || !e) { continue; }
-                    const ui::Rect r = e->rect();
-                    overPanel = overPanel || (cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height);
+                vec2 cursor = w.cursorPos();
+                bool down = w.isKeyDown(MouseButton::LEFT), downNow = w.isKeyDownNow(MouseButton::LEFT);
+                const bool fingers = touchUi && readFingers(w, &cursor, &down);
+                if (fingers) {
+                    downNow = down && !fingerDown;
+                    if (downNow || !down) { lastCursor = cursor; }
                 }
+                fingerDown = fingers && down;
+                const bool overPanel = !fingers && onPanel(cursor);
                 const vec2 move = cursor - lastCursor;
                 lastCursor = cursor;
                 dragPath += move.length();
-                editor.hover = overPanel || (drag != Drag::NONE && drag != Drag::PLANT) ? vec2(-1.0e6f, -1.0e6f) : cursor;
+                editor.hover = overPanel || (touchUi && (!fingers || finger == Finger::PINCH || finger == Finger::DONE)) || (drag != Drag::NONE && drag != Drag::PLANT) ? vec2(-1.0e6f, -1.0e6f) : cursor;
                 if (drag == Drag::NONE && !overPanel) {
-                    if (w.isKeyDownNow(MouseButton::LEFT)) {
+                    if (downNow) {
                         dragPath = 0.0f;
-                        drag = maker && panelVisible && editor.press(cursor, gSettings.parts) ? Drag::HANDLE : Drag::ORBIT;
+                        drag = editing() && editor.press(cursor, gSettings.parts) ? Drag::HANDLE : Drag::ORBIT;
                         if (drag == Drag::HANDLE && editor.mode == EditMode::TIES) { followTie(); }
-                        if (maker && panelVisible && editor.mode == EditMode::PLANT && planting(cursor, true)) { drag = Drag::PLANT; }
+                        if (editing() && editor.mode == EditMode::PLANT && planting(cursor, true)) { drag = Drag::PLANT; }
                     }
                     else if (w.isKeyDownNow(MouseButton::RIGHT)) { drag = Drag::PAN; }
                     else if (w.isKeyDownNow(MouseButton::MIDDLE)) { drag = Drag::HEAD; }
                 }
                 if (drag == Drag::PLANT) {
-                    if (!w.isKeyDown(MouseButton::LEFT)) { drag = Drag::NONE; }
+                    if (!down) { drag = Drag::NONE; }
                     else { planting(cursor, false); }
                 }
                 if (drag == Drag::HANDLE) {
                     if (editor.drag(cursor, &gSettings.parts)) { dragged(); }
-                    if (!w.isKeyDown(MouseButton::LEFT)) { editor.release(); drag = Drag::NONE; }
+                    if (!down) { editor.release(); drag = Drag::NONE; }
                 }
                 // 끌지 않고 뗐으면 누른 것 — 그 자리의 다발을 고름.
-                if (drag == Drag::ORBIT && !w.isKeyDown(MouseButton::LEFT) && dragPath < 4.0f && maker && panelVisible && editor.mode == EditMode::CLUMPS) {
-                    editor.pick(cursor, w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT));
+                if (drag == Drag::ORBIT && !down && finger != Finger::PINCH && dragPath < 4.0f && editing() && editor.mode == EditMode::CLUMPS) {
+                    editor.pick(cursor, pickMany || w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT));
                     followClump();
                 }
-                if ((drag == Drag::ORBIT && !w.isKeyDown(MouseButton::LEFT)) || (drag == Drag::PAN && !w.isKeyDown(MouseButton::RIGHT)) ||
+                if ((drag == Drag::ORBIT && !down) || (drag == Drag::PAN && !w.isKeyDown(MouseButton::RIGHT)) ||
                     (drag == Drag::HEAD && !w.isKeyDown(MouseButton::MIDDLE))) { drag = Drag::NONE; }
-                if (drag == Drag::ORBIT) {
-                    yaw += move.x * 0.01f;
-                    pitch += move.y * 0.01f;
-                    if (pitch < -1.45f) { pitch = -1.45f; }
-                    if (pitch > 1.45f) { pitch = 1.45f; }
-                }
+                if (drag == Drag::ORBIT) { turnView(move); }
                 if (drag == Drag::HEAD) {
                     dragYaw -= move.x * 0.007f;
                     dragPitch += move.y * 0.007f;
@@ -1572,15 +1779,10 @@ namespace yr::hb {
                 }
                 const float wheel = w.scroll().y;
                 if (wheel != 0.0f && !overPanel) {
-                    dist *= std::pow(0.9f, wheel);
-                    if (dist < 1.6f) { dist = 1.6f; }
-                    if (dist > 30.0f) { dist = 30.0f; }
+                    zoom(std::pow(0.9f, wheel));
                 }
-                if ((w.isKeyDownNow(Key::F) && !typing()) || DebugParam::popTrigger(P_RESET, 4)) {
-                    yaw = START_YAW; pitch = START_PITCH; dist = START_DIST; target = vec3(0.0f, START_TARGET_Y, 0.0f);
-                    dragYaw = 0.0f; dragPitch = 0.0f;
-                }
-                if (w.isKeyDownNow(Key::TAB) && panel) {
+                if ((w.isKeyDownNow(Key::F) && !typing()) || DebugParam::popTrigger(P_RESET, 4)) { resetView(); }
+                if (w.isKeyDownNow(Key::TAB) && panel && !touchUi) {
                     panelVisible = !panelVisible;
                     panel->setProperty("visible", panelVisible ? "true" : "false");
                     if (maker) { maker->setProperty("visible", panelVisible ? "true" : "false"); }
@@ -1668,13 +1870,14 @@ namespace yr::hb {
                     showValue(P_INFO_FRAME, buf, 91);
                 }
                 paramView.update();
-                root.setTarget(ui::Rect{ 0, 0, float(pw), float(ph) });
+                if (touchUi) { layoutTouch(w, float(pw), float(ph)); }
+                else { root.setTarget(ui::Rect{ 0, 0, float(pw), float(ph) }); }
                 root.update();
                 input.feed(w);
                 root.update();
                 root.buildDrawList(&list);
                 overlay.clear();
-                if (maker && panelVisible) {
+                if (editing()) {
                     editor.view = &gSettings.view;
                     editor.groom = &groom;
                     editor.headPosition = headPosition;
@@ -1767,6 +1970,7 @@ namespace yr::hb {
             const String s = argv[i];
             if (s == "--hidden") { a.hidden = true; continue; }
             if (s == "--panel") { a.panel = true; continue; }
+            if (s == "--touch") { a.touch = true; continue; }
             if (s == "--resume") { a.resume = true; continue; }
             if (s == "--toon") { a.toon = true; continue; }
             if (s == "--gpu") { a.gpu = true; continue; }

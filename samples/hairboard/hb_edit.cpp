@@ -108,7 +108,7 @@ namespace yr::hb {
         if (!view || !groom) { return false; }
         Handle list[MAX_HANDLES];
         const uint32_t n = handles(parts, list);
-        float best = PICK_PIXELS;
+        float best = PICK_PIXELS * scale;
         for (uint32_t i = 0; i < n; ++i) {
             const Handle& h = list[i];
             vec2 at;
@@ -288,7 +288,7 @@ namespace yr::hb {
                     f = f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
                     // 다발의 굵기(그 마디의 가닥들이 벌어진 반지름)만큼, 너무 가늘면 몇 픽셀.
                     const float pixels = curves[(size_t(curveClumps) + i) * HairBatch::CLUMP_POINTS + k].x * 0.8f * height / (2.0f * view->tanY * depth);
-                    const float reach = pixels < 5.0f ? 5.0f : pixels, far = (a + d * f - cursor).length() / reach, z = before + (depth - before) * f + 0.15f * far;
+                    const float reach = pixels < 5.0f * scale ? 5.0f * scale : pixels, far = (a + d * f - cursor).length() / reach, z = before + (depth - before) * f + 0.15f * far;
                     if (far < 1.0f ? z < nearest : best == NONE && far < closest) {
                         // 머리에 가려졌는가: 눈에서 그 자리까지의 선이 겉면보다 조금 안쪽의 타원체를 지나는가.
                         const vec3 q(p.x / r.x, p.y / r.y, p.z / r.z), ray = q - o;
@@ -475,6 +475,7 @@ namespace yr::hb {
     void StyleEditor::dot(ui::DrawList* list, const vec3& p, float radius, uint32_t color, bool onHead) const {
         vec2 at;
         if (!project(p, &at, nullptr)) { return; }
+        radius *= scale;
         ui::Quad q;
         q.kind = ui::ItemKind::ROUND_RECT;
         q.rect = ui::Rect{ at.x - radius, at.y - radius, radius * 2.0f, radius * 2.0f };

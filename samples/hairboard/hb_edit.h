@@ -39,6 +39,8 @@ namespace yr::hb {
         vec3 headPosition;
         quat headRotation;
         float width = 0.0f, height = 0.0f;
+        /// 손잡이의 크기와 잡히는 거리의 배율(손가락이면 크게).
+        float scale = 1.0f;
         /// 지금 보이는 다발의 곡선(HairBatch::readClumps 가 준 것)과 그 다발 수. groom 의 것과 수가 다르면 쓰지 않음.
         const vec4* curves = nullptr;
         uint32_t curveClumps = 0;

@@ -25,6 +25,7 @@
   <rule select=".hint" text-color="#9aa0a8"/>
   <rule select=".status" text-color="#ffd080"/>
   <rule select=".btn" background="#30384a" padding="3 8" radius="3"/>
+  <rule select=".btn.touch" padding="6 8" wrap="false"/>
   <rule select=".btn.hover" background="#3d475c"/>
   <rule select=".btn.on" background="#3d7fd9"/>
   <rule select="tree" background="#16181c" row-height="20" indent="8" selection-color="#2f5f9f"/>

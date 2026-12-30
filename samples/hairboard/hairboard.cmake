@@ -25,7 +25,11 @@ if(MSVC)
     set_property(SOURCE ${_hb_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
 endif()
 
-# UI 글꼴: ASCII·한글 비트맵 14.
+# UI 글꼴: ASCII·한글 비트맵 14. 폰은 UI 배율 1.75 배(짧은 변 720 픽셀)에서 또렷하게 25 도.
+set(HB_UI_FONT_SIZES "14")
+if(YR_PLATFORM STREQUAL "android")
+    set(HB_UI_FONT_SIZES "14 25")
+endif()
 set(HAIRBOARD_UI_FONT "C:/Windows/Fonts/malgun.ttf" CACHE FILEPATH "헤어 보드 UI 글꼴(TTF·OTF·TTC, ASCII·한글 굽기). 빌드 때 tools/yr_fontbake 로 굽습니다.")
 set(_hb_font_cfg ${CMAKE_BINARY_DIR}/hairboard_fontcfg)
 configure_file(${_hb_dir}/fonts/ui.fontbake.in ${_hb_font_cfg}/hb_ui.fontbake @ONLY)
