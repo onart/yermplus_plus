@@ -12,6 +12,7 @@
       <panel width="fill" layout="row" gap="4">
         <button id="style-save" class="btn">저장</button>
         <button id="style-new" class="btn">새로</button>
+        <button id="style-bald" class="btn">빈 두피</button>
         <button id="style-delete" class="btn">지우기</button>
       </panel>
       <panel width="fill" layout="row" gap="4">
@@ -31,7 +32,9 @@
         <button id="tie-cap" class="btn">범위</button>
       </panel>
       <panel width="fill" layout="row" gap="4">
-        <button id="clump-reset" class="btn">고른 다발을 원래 길이로</button>
+        <button id="mode-plant" class="btn">심기</button>
+        <button id="clump-remove" class="btn">다발 지우기</button>
+        <button id="clump-reset" class="btn">원래 길이</button>
       </panel>
       <panel width="fill" layout="row" gap="6" align="center">
         <check id="mirror" class="dp-check" width="18" height="18" checked="true"/>

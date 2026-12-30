@@ -8,6 +8,8 @@
 namespace yr::hb {
     namespace {
         constexpr float PICK_PIXELS = 14.0f;
+        /// 심을 수 있는 만큼(HairBatch 의 가닥 상한과 파일의 상한 안).
+        constexpr size_t MAX_STRANDS = 60000, MAX_PLANTS = 4096;
         constexpr uint32_t SELECTED = 0xFFFFC060u, OTHER = 0xFFE0E0E0u, GUIDE = 0xFF40C8FFu, AXIS_COLOR = 0xFF60E080u, FAINT = 0x90FFFFFFu;
         /// 가르마를 그리는 호(앞에서 위로, 라디안)와 그 손잡이의 자리.
         constexpr float PART_LOW = 0.95f, PART_HIGH = 1.75f, PART_HANDLE = 1.25f;
@@ -34,7 +36,7 @@ namespace yr::hb {
         return vec3(d.x * r.x, d.y * r.y, d.z * r.z) * groom->headRatio(d);
     }
 
-    vec3 StyleEditor::directionAt(const vec2& cursor) const {
+    vec3 StyleEditor::directionAt(const vec2& cursor, bool* hitHead) const {
         const float x = (cursor.x / width * 2.0f - 1.0f - view->shiftX) * view->tanX, y = (1.0f - cursor.y / height * 2.0f - view->shiftY) * view->tanY;
         const quat back = headRotation.conjugate();
         const vec3 from = back.rotate(view->eye - headPosition), ray = back.rotate(view->forward + view->right * x + view->up * y);
@@ -45,6 +47,7 @@ namespace yr::hb {
         vec3 hit = (o - d * (b / a)).normal();
         for (uint32_t i = 0; i < 3; ++i) {
             const float ratio = groom->headRatio(hit), inside = b * b - a * (o.dot(o) - ratio * ratio);
+            if (hitHead) { *hitHead = inside > 0.0f; }
             if (inside <= 0.0f) { break; }
             hit = (o + d * ((-b - std::sqrt(inside)) / a)).normal();
         }
@@ -88,6 +91,7 @@ namespace yr::hb {
                 out[n++] = { Kind::LINE, knot, onSurface(vec3(x * r, h, z * r)), true };
             }
             break;
+        case EditMode::PLANT: break;
         case EditMode::CLUMPS:
             for (uint32_t i = 0; i < uint32_t(picked.size()) && i < MAX_TIPS && curvesReady(); ++i) {
                 const uint32_t clump = clumpOf(picked[i]);
@@ -316,7 +320,7 @@ namespace yr::hb {
         if (std::fabs(d.x) < 0.04f) { return NONE; }
         d.x = -d.x;
         uint32_t best = NONE;
-        float nearest = std::cos(0.3f);
+        float nearest = std::cos(groom->planted ? 0.02f : 0.3f);   // 심은 것은 같이 심은 짝만
         for (uint32_t i = 0; i < uint32_t(places.size()); ++i) {
             const float g = d.dot(places[i].direction);
             if (i != clump && g > nearest && (places[i].region == HairGroom::BANGS) == (places[clump].region == HairGroom::BANGS)) { nearest = g; best = i; }
@@ -340,6 +344,15 @@ namespace yr::hb {
         const Array<HairClump>& places = groom->clumpPlaces();
         length = length < HairCut::SHORTEST ? HairCut::SHORTEST : length > HairCut::LONGEST ? HairCut::LONGEST : length;
         if (std::fabs(length - 1.0f) < 0.02f) { length = 1.0f; }
+        if (parts->planted) {
+            for (HairPlant& p : parts->plants) {
+                if ((p.direction - places[clump].direction).length() >= 1e-4f) { continue; }
+                const bool changed = p.length != length;
+                p.length = length;
+                return changed;
+            }
+            return false;
+        }
         // 그 다발에 걸리던 것은 모두 걷어 냄(다발 수를 바꾸면 방향이 꼭 맞지 않을 수 있음).
         Array<HairCut> kept;
         bool had = false, same = false;
@@ -384,6 +397,48 @@ namespace yr::hb {
         bool changed = false;
         for (uint32_t i : list) { changed = cut(parts, i, length) || changed; }
         return changed;
+    }
+
+    uint32_t StyleEditor::removePicked(StyleParts* parts) {
+        if (!groom || !parts->planted) { return 0; }
+        Array<uint32_t> list;
+        targets(&list);
+        Array<HairPlant> kept;
+        for (const HairPlant& p : parts->plants) {
+            bool gone = false;
+            for (uint32_t i : list) { gone = gone || (p.direction - groom->clumpPlaces()[i].direction).length() < 1e-4f; }
+            if (!gone) { kept.pushBack(p); }
+        }
+        const uint32_t removed = uint32_t(parts->plants.size() - kept.size());
+        parts->plants = std::move(kept);
+        picked.clear();
+        return removed;
+    }
+
+    StyleEditor::Planting StyleEditor::plant(const vec2& cursor, StyleParts* parts, bool begin) {
+        if (!view || !groom || !parts->planted) { return Planting::MISSED; }
+        bool hit = false;
+        vec3 d = directionAt(cursor, &hit);
+        if (!hit || groom->scalpHeight(d) <= 0.0f) { return Planting::MISSED; }
+        if (!begin && (d - lastPlant).length() < brush.radius * 1.5f) { return Planting::WAITING; }
+        lastPlant = d;
+        // 한가운데 가까이는 둘로 겹치지 않게 가운데에 하나.
+        const bool middle = mirror && std::fabs(d.x) < brush.radius * 0.4f;
+        if (middle) { d.x = 0.0f; d = d.normal(); }
+        const uint32_t count = mirror && !middle ? 2 : 1;
+        size_t strands = size_t(brush.strands) * count;
+        for (const HairPlant& p : parts->plants) {
+            strands += p.strands;
+            // 같은 자리의 둘은 가려서 고를 수 없음.
+            if ((p.direction - d).length() < HairPlant::SMALLEST) { return Planting::WAITING; }
+        }
+        if (strands > MAX_STRANDS || parts->plants.size() + count > MAX_PLANTS) { return Planting::FULL; }
+        for (uint32_t i = 0; i < count; ++i) {
+            HairPlant p = brush;
+            p.direction = i ? vec3(-d.x, d.y, d.z) : d;
+            parts->plants.pushBack(p);
+        }
+        return Planting::PLANTED;
     }
 
     float StyleEditor::pickedLength() const {
@@ -444,6 +499,24 @@ namespace yr::hb {
                 dot(list, onSurface(vec3(std::sin(a) * r, h, std::cos(a) * r)), 1.8f, GUIDE, true);
             }
             break;
+        case EditMode::PLANT: {
+            // 심길 구역.
+            bool hit = false;
+            vec3 c = directionAt(hover, &hit);
+            if (!hit || !parts.planted || groom->scalpHeight(c) <= 0.0f) { return; }
+            const bool middle = mirror && std::fabs(c.x) < brush.radius * 0.4f;
+            if (middle) { c.x = 0.0f; c = c.normal(); }
+            for (uint32_t side = 0; side < (mirror && !middle ? 2u : 1u); ++side) {
+                if (side) { c.x = -c.x; }
+                const vec3 u = c.cross(std::fabs(c.y) < 0.9f ? vec3(0.0f, 1.0f, 0.0f) : vec3(1.0f, 0.0f, 0.0f)).normal(), v = c.cross(u);
+                for (uint32_t i = 0; i < 40; ++i) {
+                    const float a = 6.2831853f * float(i) / 40.0f;
+                    dot(list, onSurface(c * std::cos(brush.radius) + (u * std::cos(a) + v * std::sin(a)) * std::sin(brush.radius)), 1.8f, side ? GUIDE : SELECTED, true);
+                }
+                dot(list, onSurface(c), 3.0f, side ? GUIDE : SELECTED, true);
+            }
+            return;
+        }
         case EditMode::CLUMPS: {
             if (!curvesReady()) { return; }
             const uint32_t under = held == Kind::NONE ? clumpUnder(hover) : NONE;

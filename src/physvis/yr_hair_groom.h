@@ -63,6 +63,20 @@ namespace yr {
         float length = 1.0f;
     };
 
+    /// 손으로 심은 다발 하나(HairGroom::plants). 자기 가닥만 가지므로 옆에 더 심거나 지워도 바뀌지 않습니다.
+    struct HairPlant {
+        static constexpr float SMALLEST = 0.02f, LARGEST = 1.0f;
+        static constexpr uint32_t MAX_STRANDS = 4000;
+        /// 심은 자리의 방향(단위 구). 두피 밖이면 나지 않음(지워지지는 않음).
+        vec3 direction = vec3(0.0f, 1.0f, 0.0f);
+        /// 가닥이 나는 둥근 구역의 반지름(라디안).
+        float radius = 0.15f;
+        /// 구역에 고르게 심는 가닥 수. 구역이 두피 끝에 걸치면 그 밖의 것은 빠짐.
+        uint32_t strands = 48;
+        /// 그 자리의 원래 길이의 배(HairCut 과 같은 범위). 묶인 머리는 묶음 뒤의 꼬리만.
+        float length = 1.0f;
+    };
+
     /// 기준 가닥 하나: 뿌리에서 끝까지의 점. 간격은 고르되, 묶이면 묶음 앞과 뒤가 저마다 고름.
     struct HairGuide {
         static constexpr uint32_t SEGMENTS = 24;
@@ -173,6 +187,9 @@ namespace yr {
         float part = 0.0f;
         /// 길이를 따로 정한 다발들. 줄이기만 했으면 scatter 만, 1 보다 늘린 것이 있으면(바뀌면) grow 부터 — 그 다발의 기준 가닥을 길게 기르고 이웃은 제 길이까지만 씁니다.
         Array<HairCut> cuts;
+        /// 참이면 머리카락은 plants 에서만 남(scatter 대신 plant — HairStyleAsset::build 가 고름). cuts 는 쓰지 않음.
+        bool planted = false;
+        Array<HairPlant> plants;
         /// 방향 d 의 뿌리가 드는 부위.
         uint32_t regionOf(const vec3& direction) const;
         /// 두 뿌리가 가르마를 사이에 두고 갈라져 있는가(둘 다 region 에 듦).
@@ -182,6 +199,9 @@ namespace yr {
         bool grow(const HairGrowOptions& options);
         /// 가닥·다발을 새로 뿌립니다. 기준 가닥이 없거나 두피에 든 가닥·다발이 없으면 알리고 false, 앞 내용은 그대로.
         bool scatter(const HairScatterOptions& options);
+        /// scatter 의 다른 갈래: plants 만으로 다발·가닥을 심습니다. 하나도 없으면 두피뿐인 머리(가닥·다발이 빈 채로 참).
+        /// 1 보다 늘린 것이 있으면(바뀌면) grow 부터. 기준 가닥이 없거나 값이 틀리면 알리고 false, 앞 내용은 그대로.
+        bool plant(uint64_t seed);
 
         const Array<HairGuide>& guides() const noexcept { return guideList; }
         /// 가닥 뿌리, 다발 차례.

@@ -4,6 +4,7 @@
 #include "../math/yr_random.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace yr {
     namespace {
@@ -188,6 +189,9 @@ namespace yr {
         for (const HairCut& c : cuts) {
             if (!(c.length >= HairCut::SHORTEST && c.length <= HairCut::LONGEST)) { YR_DEBUG_ALERT("HairGroom::grow: 다발 길이", c.length); return false; }
         }
+        for (const HairPlant& p : plants) {
+            if (!(p.length >= HairCut::SHORTEST && p.length <= HairCut::LONGEST)) { YR_DEBUG_ALERT("HairGroom::grow: 심은 다발 길이", p.length); return false; }
+        }
         Array<HairGuide> made;
         // 앞머리는 더 촘촘히 심으므로 두 번 돎: 나머지, 앞머리.
         const uint32_t bangsDensity = bangs.enabled ? uint32_t(float(o.guideDensity) * (bangs.guideDetail > 1.0f ? bangs.guideDetail : 1.0f)) : 0;
@@ -218,13 +222,15 @@ namespace yr {
 
         // 늘린 다발: 그 다발이 섞는 기준 가닥을 길게.
         const GuidePicker picker(*this, made);
-        for (const HairCut& c : cuts) {
-            if (c.length <= 1.0f) { continue; }
+        for (uint32_t i = 0; i < uint32_t(planted ? plants.size() : cuts.size()); ++i) {
+            const vec3 d = planted ? plants[i].direction : cuts[i].direction;
+            const float times = planted ? plants[i].length : cuts[i].length;
+            if (times <= 1.0f || (planted && scalpHeight(d) <= 0.0f)) { continue; }
             HairRoot r;
-            picker.pick(c.direction, regionOf(c.direction), &r);
+            picker.pick(d, regionOf(d), &r);
             for (uint32_t k = 0; k < HairRoot::GUIDES; ++k) {
                 HairGuide& g = made[r.guide[k]];
-                if (r.weight[k] > 0 && g.longer < c.length) { g.longer = c.length; }
+                if (r.weight[k] > 0 && g.longer < times) { g.longer = times; }
             }
         }
 
@@ -422,6 +428,75 @@ namespace yr {
         }
         clumpList = static_cast<Array<HairRoot>&&>(clumps);
         strandList = static_cast<Array<HairRoot>&&>(ordered);
+        placeList = static_cast<Array<HairClump>&&>(places);
+        return true;
+    }
+
+    bool HairGroom::plant(uint64_t seed) {
+        if (guideList.empty()) { YR_DEBUG_ALERT("HairGroom::plant: 기준 가닥이 없음(grow 먼저)"); return false; }
+        for (const HairPlant& p : plants) {
+            if (!(p.radius >= HairPlant::SMALLEST && p.radius <= HairPlant::LARGEST) || p.strands == 0 || p.strands > HairPlant::MAX_STRANDS || !(std::fabs(p.direction.length() - 1.0f) < 0.01f)) {
+                YR_DEBUG_ALERT("HairGroom::plant: 심은 다발의 값", p.radius, p.strands, p.direction.length());
+                return false;
+            }
+        }
+        const vec3 R = headRadii;
+        const GuidePicker picker(*this, guideList);
+        Array<HairRoot> clumps, strands;
+        Array<HairClump> places;
+        for (const HairPlant& p : plants) {
+            const vec3 center = p.direction;
+            if (scalpHeight(center) <= 0.0f) { continue; }
+            // 난수는 심은 자리에서만 나옴 — 차례가 바뀌어도 같은 다발.
+            uint32_t bits[3];
+            std::memcpy(bits, &center.x, sizeof(bits));
+            Rng rng(seed ^ (uint64_t(bits[0]) << 32 | bits[1]) ^ uint64_t(bits[2]) * 0x9E3779B97F4A7C15ull);
+            HairRoot c;
+            float ratio = headRatio(center);
+            c.x = center.x * R.x * ratio; c.y = center.y * R.y * ratio; c.z = center.z * R.z * ratio;
+            c.random = float(rng.nextDouble01());
+            c.first = uint32_t(strands.size());
+            const uint32_t region = regionOf(center);
+            picker.pick(center, region, &c);
+            HairClump place;
+            place.direction = center;
+            place.region = region;
+            place.length = p.length;
+            place.end = picker.end(c, p.length) * float(HairGuide::SEGMENTS);
+            const vec3 u = center.cross(std::fabs(center.y) < 0.9f ? vec3(0.0f, 1.0f, 0.0f) : vec3(1.0f, 0.0f, 0.0f)).normal(), v = center.cross(u);
+            const float jitter = 0.6f / std::sqrt(float(p.strands));
+            uint32_t count = 0;
+            for (uint32_t i = 0; i < p.strands; ++i) {
+                // 해바라기 배열의 원판을 겉면에 얹음.
+                const float a = float(std::fmod(2.399963229728653 * (double(i) + 0.5), 6.283185307179586)), far = std::sqrt((float(i) + 0.5f) / float(p.strands));
+                float x = far * std::cos(a) + (float(rng.nextDouble01()) - 0.5f) * jitter, y = far * std::sin(a) + (float(rng.nextDouble01()) - 0.5f) * jitter;
+                const float random = float(rng.nextDouble01()), out = std::sqrt(x * x + y * y), angle = out * p.radius;
+                const float across = out > 1e-6f ? std::sin(angle) / out : 0.0f;
+                const vec3 d = (center * std::cos(angle) + u * (x * across) + v * (y * across)).normal();
+                const float inside = scalpHeight(d) / HAIRLINE_SOFT;
+                if (inside <= std::fmod(random * 977.0f, 1.0f)) { continue; }
+                HairRoot r;
+                ratio = headRatio(d);
+                r.x = d.x * R.x * ratio; r.y = d.y * R.y * ratio; r.z = d.z * R.z * ratio;
+                r.random = random;
+                r.first = uint32_t(clumps.size());
+                picker.pick(d, region, &r);
+                // 구역이 부위나 가르마에 걸쳐도 다발은 한 덩어리로 — 한가운데가 가는 쪽을 따름. 늘려 기른 기준 가닥은 scatter 와 같은 까닭.
+                if (regionOf(d) != region || parted(d, center, region) || picker.lengthened(r) || picker.lengthened(c)) {
+                    for (uint32_t k = 0; k < HairRoot::GUIDES; ++k) { r.guide[k] = c.guide[k]; r.weight[k] = c.weight[k]; }
+                    r.tieNode = c.tieNode;
+                }
+                r.count = (inside < 1.5f ? uint32_t(255.0f * (1.0f - inside / 1.5f)) : 0) | uint32_t(place.end / float(HairGuide::SEGMENTS) * 65535.0f + 0.5f) << 8;
+                strands.pushBack(r);
+                ++count;
+            }
+            if (count == 0) { continue; }
+            c.count = count;
+            clumps.pushBack(c);
+            places.pushBack(place);
+        }
+        clumpList = static_cast<Array<HairRoot>&&>(clumps);
+        strandList = static_cast<Array<HairRoot>&&>(strands);
         placeList = static_cast<Array<HairClump>&&>(places);
         return true;
     }

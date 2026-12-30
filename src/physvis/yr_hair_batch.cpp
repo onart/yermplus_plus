@@ -202,9 +202,13 @@ namespace yr {
     // ---- 머리 모양·머리 ---------------------------------------------------------------------------------
 
     bool HairBatch::pack(const HairGroom& groom, Style* out) {
-        const uint32_t guides = uint32_t(groom.guides().size()), strands = uint32_t(groom.strands().size()), clumps = uint32_t(groom.clumps().size());
+        const uint32_t guides = uint32_t(groom.guides().size()), strands = uint32_t(groom.strands().size());
+        // 두피뿐인 머리(HairGroom::plant)라도 다발 하나는 둠 — 묶음의 자리는 첫 다발의 차례에서 옮김(hair_center.comp). 가닥이 없어 그려지지 않음.
+        const HairRoot none;
+        const bool bare = groom.planted && groom.clumps().empty();
+        const uint32_t clumps = bare ? 1 : uint32_t(groom.clumps().size());
         const uint32_t ties = uint32_t(groom.ties.size());
-        if (!guides || !strands || !clumps || strands > MAX_GROUPS || ties > HairGroom::MAX_TIES) {
+        if (!guides || (!strands && !bare) || !clumps || strands > MAX_GROUPS || ties > HairGroom::MAX_TIES) {
             YR_DEBUG_ALERT("HairBatch: 쓸 수 없는 머리 모양(기준 가닥, 가닥, 다발, 묶음)", guides, strands, clumps, ties);
             return false;
         }
@@ -212,8 +216,8 @@ namespace yr {
         const size_t clumpBytes = size_t(clumps) * sizeof(HairRoot), strandBytes = size_t(strands) * sizeof(HairRoot);
         Array<vec4> packed;
         packed.resize((clumpBytes + strandBytes) / sizeof(vec4) + size_t(guides) * POINTS + size_t(ties) * 2 + size_t(HairGroom::HEAD_CELLS) * HairGroom::HEAD_CELLS);
-        std::memcpy(packed.data(), groom.clumps().data(), clumpBytes);
-        std::memcpy(packed.data() + clumpBytes / sizeof(vec4), groom.strands().data(), strandBytes);
+        std::memcpy(packed.data(), bare ? &none : groom.clumps().data(), clumpBytes);
+        if (strands) { std::memcpy(packed.data() + clumpBytes / sizeof(vec4), groom.strands().data(), strandBytes); }
         vec4* to = packed.data() + (clumpBytes + strandBytes) / sizeof(vec4);
         float spacing = 0.0f;
         for (const HairGuide& g : groom.guides()) {
@@ -865,7 +869,7 @@ namespace yr {
             pass.dispatch(buildClumps, builds);
             pass.memoryBarrier();
             pass.bindPipeline(covered ? strandCoverPipeline : limited ? strandLimitPipeline : strandPipeline);
-            pass.dispatch(buildStrands, builds);
+            if (buildStrands > 0) { pass.dispatch(buildStrands, builds); }
             pass.memoryBarrier();
             pass.bindPipeline(clumpPipeline);
             pass.dispatch((buildClumps * POINTS + BUILD_SIZE - 1) / BUILD_SIZE, builds);
@@ -920,8 +924,8 @@ namespace yr {
             const uint32_t step = segmentStep(g, pass.height());
             for (uint32_t i = 0; i < 2; ++i) {
                 const Pipeline& pipeline = i == 0 ? idPipelines[at].strand : idPipelines[at].band;
-                if (!pipeline || !(i == 0 ? g.strand : g.band)) { continue; }
                 const uint32_t perHead = i == 0 ? g.strands : g.ties;
+                if (!pipeline || !(i == 0 ? g.strand : g.band) || perHead == 0) { continue; }
                 const struct {
                     float target[4];
                     uint32_t draw[4];
@@ -1043,7 +1047,7 @@ namespace yr {
                 { behind && g.limit, nullptr, nullptr, &own.limit, HEAD_VERTICES, g.limits, 0 },
             };
             for (const auto& c : calls) {
-                if (!c.on || !*c.pipeline) { continue; }
+                if (!c.on || !*c.pipeline || c.perHead == 0) { continue; }
                 const Push push = { { flipped ? -1.0f : 1.0f, srgb ? 1.0f : 0.0f, float(pass.height()), layout.samples > 1 ? 1.0f : 0.0f }, { g.first, c.perHead, step, c.form } };
                 DrawItem item;
                 item.pipeline = c.pipeline;

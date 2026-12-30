@@ -3,6 +3,7 @@
 
 // 스타일 저작(spec-33 C1·C2): 화면에서 끌어 고치는 손잡이. 묶음의 자리·방향·범위, 가르마, 두피 끝선을 머리 위의 점으로 보이고, 끈 만큼 StyleParts 를 바꿉니다.
 // 다발 모드는 화면의 머리카락을 눌러(pick) 다발을 고르고, 고른 다발의 끝을 끌어 길이를 바꿉니다. 고른 다발은 번호가 아니라 방향으로 기억합니다(다시 뿌려도 남게).
+// 심기 모드(spec-33 C3)는 빈 두피에서 시작한 스타일(StyleParts::planted)에서 두피를 누른 자리에 다발을 하나씩 심습니다.
 // 손잡이의 자리는 늘 값에서 바로 나오므로 되돌리기·불러오기 뒤에 맞출 것이 없습니다. 기르기는 부른 쪽이 합니다.
 
 #include "../../src/core/yr_array.h"
@@ -22,9 +23,11 @@ namespace yr::hb {
         float part = 0.0f;
         float hairline[HairGroom::HAIRLINE_KNOTS] = {};
         Array<HairCut> cuts;
+        bool planted = false;
+        Array<HairPlant> plants;
     };
 
-    enum class EditMode : uint32_t { NONE, TIES, PART, HAIRLINE, CLUMPS };
+    enum class EditMode : uint32_t { NONE, TIES, PART, HAIRLINE, CLUMPS, PLANT };
 
     class StyleEditor {
     public:
@@ -63,6 +66,15 @@ namespace yr::hb {
         uint32_t pickedCount() const { return uint32_t(picked.size()); }
         /// 불러오거나 되돌린 뒤처럼 고른 것을 버릴 때.
         void clearPicked() { picked.clear(); }
+        /// 고른 다발(과 mirror 면 맞은편)을 없앰(planted 만). 없앤 수.
+        uint32_t removePicked(StyleParts* parts);
+
+        /// 다음에 심을 다발의 값(direction 은 안 씀).
+        HairPlant brush;
+        enum class Planting : uint32_t { MISSED, WAITING, PLANTED, FULL };
+        /// cursor 밑의 두피에 심음(mirror 면 맞은편에도). begin 이면 새 획의 처음, 아니면 앞에 심은 것에서 구역만큼 떨어졌을 때만(WAITING).
+        /// 두피가 아니면 MISSED, 더 심을 수 없으면 FULL.
+        Planting plant(const vec2& cursor, StyleParts* parts, bool begin);
         bool dragging() const { return held != Kind::NONE; }
         void draw(ui::DrawList* list, const StyleParts& parts) const;
         /// 이름의 손잡이가 보이는 자리(tie·axis·cap·rim·part·line0 ~ line7·tip). 시험용.
@@ -94,7 +106,7 @@ namespace yr::hb {
         /// 방향(단위 구) → 머리 겉면의 점.
         vec3 onSurface(const vec3& direction) const;
         /// cursor 에서 본 머리 겉면의 방향(단위 구). 비껴가면 가장 가까운 쪽.
-        vec3 directionAt(const vec2& cursor) const;
+        vec3 directionAt(const vec2& cursor, bool* hit = nullptr) const;
         /// 다발 곡선이 지금 머리 모양의 것인가.
         bool curvesReady() const { return groom && curves && curveClumps > 0 && curveClumps == groom->clumpPlaces().size(); }
         /// 다발 i 의 곡선에서 마디 t(소수) 자리.
@@ -114,6 +126,7 @@ namespace yr::hb {
         uint32_t heldIndex = 0, heldPartner = NONE;
         float heldDepth = 0.0f;
         vec2 heldOffset;      // 손잡이 가운데 - 커서
+        vec3 lastPlant;       // 이 획에서 마지막으로 심은 자리
         Array<vec3> picked;                 // 고른 다발의 방향
         // 다발의 끝을 잡은 동안: 그때의 곡선(머리 좌표, 끝 너머는 곧게 이은 것)과 거기까지의 길이, 그때의 다발들과 길이.
         Array<vec3> heldCurve;

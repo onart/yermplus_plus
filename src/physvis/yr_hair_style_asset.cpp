@@ -10,7 +10,7 @@ namespace yr {
     namespace {
         constexpr float BIG = 1000.0f;
         /// 너무 큰 값으로 메모리를 다 쓰지 않게.
-        constexpr uint32_t MAX_GUIDE_DENSITY = 4000, MAX_STRAND_DENSITY = 1000000, MAX_CLUMP_DENSITY = 60000, MAX_CUTS = 60000;
+        constexpr uint32_t MAX_GUIDE_DENSITY = 4000, MAX_STRAND_DENSITY = 1000000, MAX_CLUMP_DENSITY = 60000, MAX_CUTS = 60000, MAX_PLANTS = 4096;
 
         /// 파일의 칸 전부. 읽기(Reader)와 쓰기(Writer)가 같은 목록을 돎 — 칸을 더할 때는 여기만.
         class Fields {
@@ -40,7 +40,9 @@ namespace yr {
                 v.end();
                 v.ties(a.groom.ties);
                 v.cuts(a.groom.cuts);
+                v.plants(a.groom.plants);
                 v.begin("scatter");
+                v.flag("planted", &a.groom.planted);
                 v.count("strands", &a.scatter.strandDensity, 1, MAX_STRAND_DENSITY);
                 v.count("clumps", &a.scatter.clumpDensity, 1, MAX_CLUMP_DENSITY);
                 v.seed("seed", &a.scatter.seed);
@@ -100,6 +102,12 @@ namespace yr {
             template<class V, class T> static void cut(V& v, T& c) {
                 v.numbers("at", &c.direction.x, 3, -2.0f, 2.0f);
                 v.numbers("length", &c.length, 1, HairCut::SHORTEST, HairCut::LONGEST);
+            }
+            template<class V, class T> static void plant(V& v, T& p) {
+                v.numbers("at", &p.direction.x, 3, -2.0f, 2.0f);
+                v.numbers("radius", &p.radius, 1, HairPlant::SMALLEST, HairPlant::LARGEST);
+                v.count("strands", &p.strands, 1, HairPlant::MAX_STRANDS);
+                v.numbers("length", &p.length, 1, HairCut::SHORTEST, HairCut::LONGEST);
             }
         };
 
@@ -190,6 +198,26 @@ namespace yr {
                     out.pushBack(c);
                 }
             }
+            void plants(Array<HairPlant>& out) {
+                if (failed()) { return; }
+                const Json* list = doc.find("plants");
+                if (!list) { return; }
+                ++sections;
+                if (!list->isArray() || list->size() > MAX_PLANTS) { stop(HairStyleAsset::Result::BAD_VALUE); return; }
+                for (size_t i = 0; i < list->size() && !failed(); ++i) {
+                    section = &list->at(i);
+                    used = 0;
+                    if (!section->isObject()) { stop(HairStyleAsset::Result::NOT_OBJECT); return; }
+                    HairPlant p;
+                    Fields::plant(*this, p);
+                    const float length = p.direction.length();
+                    if (!failed() && !(length > 0.5f)) { stop(HairStyleAsset::Result::BAD_VALUE); }
+                    // 손으로 적은 방향은 고르되, 쓴 것을 다시 읽을 때 자리가 바뀌지 않게 단위면 그대로.
+                    if (!failed() && std::fabs(length - 1.0f) > 1e-3f) { p.direction = p.direction.normal(); }
+                    end();
+                    out.pushBack(p);
+                }
+            }
 
         private:
             bool failed() const { return result != HairStyleAsset::Result::OK; }
@@ -271,6 +299,16 @@ namespace yr {
                 }
                 text += list.empty() ? "]" : "\n  ]";
             }
+            void plants(const Array<HairPlant>& list) {
+                text += ",\n  \"plants\": [";
+                for (size_t i = 0; i < list.size(); ++i) {
+                    text += i > 0 ? ",\n    {" : "\n    {";
+                    firstField = true;
+                    Fields::plant(*this, list[i]);
+                    text += " }";
+                }
+                text += list.empty() ? "]" : "\n  ]";
+            }
 
         private:
             void name(const char* key) {
@@ -313,6 +351,6 @@ namespace yr {
     }
 
     bool HairStyleAsset::build() {
-        return groom.grow(grow) && groom.scatter(scatter);
+        return groom.grow(grow) && (groom.planted ? groom.plant(scatter.seed) : groom.scatter(scatter));
     }
 }
