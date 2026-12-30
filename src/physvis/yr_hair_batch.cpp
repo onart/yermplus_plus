@@ -272,8 +272,10 @@ namespace yr {
 
     bool HairBatch::readClumps(uint32_t head, ReadbackCallback callback, void* user) {
         const Head* h = at(head, "readClumps");
-        if (!h || !committed || h->slot == NONE || !pointBuffer) { return false; }
+        if (!h || !committed || h->slot == NONE) { return false; }
         const uint64_t clumps = styles[h->style].counts[0];
+        if (drawSim) { return drawSim->readClumps(this, h->slot, uint32_t(clumps), callback, user); }
+        if (!pointBuffer) { return false; }
         Graphics::readback(pointBuffer, uint64_t(h->slot) * pointCells * sizeof(vec4), clumps * POINTS * 2 * sizeof(vec4), callback, user);
         return true;
     }
@@ -801,7 +803,14 @@ namespace yr {
             HairDrawSim::Work work;
             for (uint32_t n = 0; n < running.size(); ++n) {
                 work.steps = data[n].run[0] > work.steps ? data[n].run[0] : work.steps;
-                work.moves = work.moves || data[n].run[0] > 0 || (data[n].run[1] & 1u) != 0;
+                work.moves = work.moves || data[n].run[0] > 0 || data[n].run[1] != 0;
+                work.judges = work.judges || (data[n].run[1] & 2u) != 0;
+                const Head& h = heads[running[n]];
+                const bool pushed = h.limitCount > 1 || (h.limitCount == 1 && h.limits[0].kind == HairLimit::Kind::KEEP_OUT);
+                if (data[n].run[0] > 0 && pushed) { work.limits = HairDrawSim::Limits::PUSH; }
+                else if (data[n].run[0] > 0 && h.limitCount > 0 && work.limits == HairDrawSim::Limits::NONE) { work.limits = HairDrawSim::Limits::HAT; }
+                work.buildLimits = work.buildLimits || (n < builds && h.limitCount > 0);
+                work.buildCovers = work.buildCovers || (n < builds && h.coverCount > 0);
             }
             work.builds = builds;
             work.all = builds == pointCapacity;

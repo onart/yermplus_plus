@@ -1,9 +1,14 @@
 // 그리기로 도는 시뮬의 한 단계(hair_sim.glsl 의 moveGuide). 조각 하나 = 기준 가닥의 마디 하나.
 // 뒤 마디는 앞 마디의 새 자리에 매달리므로, 조각마다 뿌리에서 제 마디까지(앞 마디의 속도를 되돌려받는 몫 때문에 하나 더) 다시 돕니다.
-//   HAIR_TAIL 0  뿌리에서 묶인 마디까지(안 묶이면 끝까지). 정지 자세로 되돌리는 일도 여기서
-//   HAIR_TAIL 1  묶음에 모으고 그 뒤를 끝까지. 묶인 머리가 있을 때만
-#define HAIR_LIMITS 0
+// 모자나 덮개에 굳은 마디의 수(뿌리 속도의 w)도 뿌리의 조각이 다시 돌며 셉니다.
+//   HAIR_TAIL 0    뿌리에서 묶인 마디까지(안 묶이면 끝까지). 정지 자세로 되돌리는 일도 여기서
+//   HAIR_TAIL 1    묶음에 모으고 그 뒤를 끝까지. 묶인 머리가 있을 때만
+//   HAIR_LIMITS    hair_sim.glsl 과 같음(0 = 없음, 1 = 모자뿐, 2 = 미는 제한도)
+//   HAIR_JUDGE 1   덮개의 뒤를 판정하는 일도(그 프레임의 첫 패스만 — 조각마다 마스크를 다 비추므로 따로)
 #include "hair_draw.glsl"
+#if HAIR_LIMITS == 2
+vec4 limits[MAX_LIMITS * 4u];         // 이 단계의 제한(되풀이 안에서 텍스처를 읽고 섞지 않게)
+#endif
 #include "hair_sim_node.glsl"
 #if HAIR_TAIL
 layout(set = 2, binding = 0) uniform utexture2D tieTexture;
@@ -17,6 +22,10 @@ layout(location = 1) out uvec4 outSpeed;
 
 uint slot;
 bool resets;
+#if HAIR_JUDGE
+bool judges;
+uint behind;                          // 덮개의 뒤로 판정한 마지막 마디
+#endif
 
 vec3 tieCenter(uint tie) {
 #if HAIR_TAIL
@@ -27,10 +36,26 @@ vec3 tieCenter(uint tie) {
 }
 
 vec4 placeAt(uint k) {
-    if (resets) { return vec4(uintBitsToFloat(sourceAt(chainRest + k).xyz), 1.0); }
+    bool rests = resets;
+#if HAIR_JUDGE
+    rests = rests || (judges && k > 0u && k <= behind);
+#endif
+    if (rests) { return vec4(uintBitsToFloat(sourceAt(chainRest + k).xyz), 1.0); }
     return uintBitsToFloat(texelFetch(placeTexture, stateTexel(slot, k), 0));
 }
-vec4 speedAt(uint k) { return resets ? vec4(0.0) : uintBitsToFloat(texelFetch(speedTexture, stateTexel(slot, k), 0)); }
+vec4 speedAt(uint k) {
+#if HAIR_JUDGE
+    if (judges && k <= behind) { return vec4(0.0, 0.0, 0.0, k == 0u ? float(behind) : 0.0); }
+#endif
+    return resets ? vec4(0.0) : uintBitsToFloat(texelFetch(speedTexture, stateTexel(slot, k), 0));
+}
+
+#if HAIR_LIMITS
+HairLimit limitAt(uint i) {
+    HairLimit a = headLimit(headIndex, HEAD_LIMITS_FROM, i), b = headLimit(headIndex, HEAD_LIMITS_TO, i);
+    return HairLimit(mix(a.row0, b.row0, limitTime), mix(a.row1, b.row1, limitTime), mix(a.row2, b.row2, limitTime), mix(a.center, b.center, limitTime));
+}
+#endif
 
 void main() {
     uvec2 at = uvec2(gl_FragCoord.xy);
@@ -47,6 +72,19 @@ void main() {
     resets = pc.run.y != 0u && (run.y & 1u) != 0u;
     uint rest = guideCell(counts, cells, guide, 0u);
     chainRest = rest;
+#if HAIR_JUDGE
+    judges = pc.run.y != 0u && (run.y & 2u) != 0u;
+    behind = 0u;
+    if (judges) {
+        for (uint i = 0u; i < cells.w; ++i) {
+            HairCover c = headCover(headIndex, i);
+            for (uint j = behind + 1u; j <= SEGMENTS; ++j) {
+                uvec3 bit = coverAt(c, uintBitsToFloat(sourceAt(rest + j).xyz));
+                if (bit.x != 0xFFFFFFFFu && (sourceAt(bit.x)[bit.y] >> bit.z & 1u) != 0u) { behind = j; }
+            }
+        }
+    }
+#endif
     vec4 place = placeAt(k), speed = speedAt(k);
     uint link = sourceAt(rest).w;
     readLink(link);
@@ -57,13 +95,12 @@ void main() {
     runs = runs && tied > 0u;
 #else
     uint first = 1u, last = tied > 0u ? tied : SEGMENTS;
-    runs = runs && k > 0u && k <= last;
+    runs = runs && k <= last;
 #endif
     if (runs) {
         radii = uintBitsToFloat(headBits(headIndex, HEAD_RADII));
         hold = uintBitsToFloat(headBits(headIndex, HEAD_HOLD));
-        covered = false;
-        still = 0u;
+        covered = cells.w > 0u;
         uint s = HEAD_STEPS + (run.x - pc.run.x) * 6u;
         now.move0 = uintBitsToFloat(headBits(headIndex, s));
         now.move1 = uintBitsToFloat(headBits(headIndex, s + 1u));
@@ -71,22 +108,49 @@ void main() {
         now.gravity = uintBitsToFloat(headBits(headIndex, s + 3u));
         now.wind = uintBitsToFloat(headBits(headIndex, s + 4u));
         now.time = uintBitsToFloat(headBits(headIndex, s + 5u));
+#if HAIR_LIMITS
+        limitBits = run.w;
+        limitTime = float(run.x - pc.run.x + 1u) / float(run.x);
+        hat = limitAt(0u);
+#endif
+#if HAIR_LIMITS == 2
+        for (uint i = 1u; i < (limitBits & LIMIT_COUNT); ++i) {
+            HairLimit l = limitAt(i);
+            limits[i * 4u] = l.row0;
+            limits[i * 4u + 1u] = l.row1;
+            limits[i * 4u + 2u] = l.row2;
+            limits[i * 4u + 3u] = l.center;
+        }
+#endif
+        // still = 뿌리에서 이어서 모자나 덮개에 굳은 마디의 수. settled = 이미 계산돼 있어 그 다음 마디부터 움직임.
+        bool keeps = (limitBits & LIMIT_KEEPS) != 0u, settled = covered || (limitBits & LIMIT_SETTLED) != 0u;
+        still = covered || (keeps && (settled || HAIR_TAIL != 0)) ? uint(speedAt(0u).w) : 0u;
         vec3 p1 = vec3(0.0), p2 = vec3(0.0);
 #if HAIR_TAIL
         for (uint j = 0u; j <= tied; ++j) { knot[j] = placeAt(j).xyz; }
-        gather(rest, link, 0u);
+        if (!settled || still < tied) {
+            uint base = settled ? min(still, tied - 1u) : 0u;
+            gather(rest, link, base);
+            if (k > base && k <= tied) {
+                if (k > still) { speed.xyz += (knot[k] - place.xyz) / now.gravity.w; }
+                place.xyz = knot[k];
+            }
+        }
         p1 = knot[tied];
         p2 = knot[tied - 1u];
-        if (k <= tied) {
-            speed.xyz += (knot[k] - place.xyz) / now.gravity.w;
-            place.xyz = knot[k];
-        }
 #endif
-        if (k + 1u >= first) {
-            beginChain(rest, first, p1, p2, HAIR_TAIL != 0, false);
-            uint end = min(k + 1u, last);
+        if (settled && still >= first) {
+            first = still + 1u;
+            p1 = placeAt(first - 1u).xyz;
+            p2 = placeAt(first - 2u).xyz;
+        }
+        bool counting = k == 0u && keeps && !settled;   // 뿌리의 조각은 굳은 마디를 세러 돎
+        if (first <= last && (counting || (k > 0u && k + 1u >= first))) {
+            beginChain(rest, first, p1, p2, HAIR_TAIL != 0, settled);
+            uint end = counting ? last : min(k + 1u, last);
             for (uint j = first; j <= end; ++j) {
                 moveNode(j, placeAt(j).xyz, speedAt(j).xyz);
+                if (counting && !held) { break; }
                 if (j == k) {
                     place = nodePlace;
                     speed = vec4(nodeSpeed, 0.0);
@@ -94,6 +158,7 @@ void main() {
                 else if (j > k) { speed.xyz -= nodeKick; }
             }
         }
+        if (k == 0u) { speed = vec4(0.0, 0.0, 0.0, float(still)); }
     }
     outPlace = floatBitsToUint(place);
     outSpeed = floatBitsToUint(speed);

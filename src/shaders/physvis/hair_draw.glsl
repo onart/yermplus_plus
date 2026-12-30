@@ -9,7 +9,8 @@
 #include "hair_data.glsl"
 #include "hair_texels.glsl"
 
-const uint HEAD_COUNTS = 0u, HEAD_CELLS_AT = 1u, HEAD_RUN = 2u, HEAD_RADII = 3u, HEAD_HOLD = 4u, HEAD_SHAPE = 5u, HEAD_MERGE = 6u, HEAD_VARY = 7u, HEAD_STEPS = 68u;
+const uint HEAD_COUNTS = 0u, HEAD_CELLS_AT = 1u, HEAD_RUN = 2u, HEAD_RADII = 3u, HEAD_HOLD = 4u, HEAD_SHAPE = 5u, HEAD_MERGE = 6u, HEAD_VARY = 7u,
+           HEAD_LIMITS_FROM = 8u, HEAD_LIMITS_TO = 32u, HEAD_COVERS = 56u, HEAD_STEPS = 68u;
 
 layout(set = 0, binding = 0) uniform utexture2D sourceTexture;
 layout(set = 0, binding = 1) uniform utexture2D headTexture;
@@ -18,4 +19,13 @@ layout(set = 1, binding = 1) uniform utexture2D speedTexture;
 
 uvec4 sourceAt(uint cell) { return texelFetch(sourceTexture, sourceTexel(cell), 0); }
 uvec4 headBits(uint head, uint cell) { return texelFetch(headTexture, ivec2(cell, head), 0); }
+// at = HEAD_LIMITS_FROM 이나 HEAD_LIMITS_TO.
+HairLimit headLimit(uint head, uint at, uint i) {
+    at += i * 4u;
+    return HairLimit(uintBitsToFloat(headBits(head, at)), uintBitsToFloat(headBits(head, at + 1u)), uintBitsToFloat(headBits(head, at + 2u)), uintBitsToFloat(headBits(head, at + 3u)));
+}
+HairCover headCover(uint head, uint i) {
+    uint at = HEAD_COVERS + i * 3u;
+    return HairCover(uintBitsToFloat(headBits(head, at)), uintBitsToFloat(headBits(head, at + 1u)), headBits(head, at + 2u));
+}
 #endif

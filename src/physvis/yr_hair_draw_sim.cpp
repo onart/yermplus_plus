@@ -5,12 +5,19 @@
 #include "../core/yr_log.h"
 #include "physvis/hair_draw_vert_yrsh.h"
 #include "physvis/hair_draw_sim_frag_yrsh.h"
+#include "physvis/hair_draw_sim_hat_frag_yrsh.h"
+#include "physvis/hair_draw_sim_limit_frag_yrsh.h"
+#include "physvis/hair_draw_sim_judge_frag_yrsh.h"
 #include "physvis/hair_draw_tie_frag_yrsh.h"
 #include "physvis/hair_draw_tail_frag_yrsh.h"
+#include "physvis/hair_draw_tail_hat_frag_yrsh.h"
+#include "physvis/hair_draw_tail_limit_frag_yrsh.h"
 #include "physvis/hair_draw_build_vert_yrsh.h"
 #include "physvis/hair_draw_split_frag_yrsh.h"
 #include "physvis/hair_draw_center_frag_yrsh.h"
 #include "physvis/hair_draw_strand_frag_yrsh.h"
+#include "physvis/hair_draw_strand_limit_frag_yrsh.h"
+#include "physvis/hair_draw_strand_cover_frag_yrsh.h"
 #include "physvis/hair_draw_clump_frag_yrsh.h"
 
 #include <cstring>
@@ -23,17 +30,25 @@ namespace yr {
     }
 
     bool HairDrawSim::create() {
-        const ShaderModuleCreationOptions from[KINDS] = {
-            { hair_draw_sim_frag_yrsh, hair_draw_sim_frag_yrsh_size }, { hair_draw_tie_frag_yrsh, hair_draw_tie_frag_yrsh_size },
-            { hair_draw_tail_frag_yrsh, hair_draw_tail_frag_yrsh_size }, { hair_draw_split_frag_yrsh, hair_draw_split_frag_yrsh_size },
-            { hair_draw_center_frag_yrsh, hair_draw_center_frag_yrsh_size }, { hair_draw_strand_frag_yrsh, hair_draw_strand_frag_yrsh_size },
-            { hair_draw_clump_frag_yrsh, hair_draw_clump_frag_yrsh_size },
+        const struct {
+            Kind kind;
+            ShaderModuleCreationOptions from;
+        } programs[PROGRAMS] = {   // Program 순서
+            { Kind::ROOT, { hair_draw_sim_frag_yrsh, hair_draw_sim_frag_yrsh_size } }, { Kind::ROOT, { hair_draw_sim_hat_frag_yrsh, hair_draw_sim_hat_frag_yrsh_size } },
+            { Kind::ROOT, { hair_draw_sim_limit_frag_yrsh, hair_draw_sim_limit_frag_yrsh_size } }, { Kind::ROOT, { hair_draw_sim_judge_frag_yrsh, hair_draw_sim_judge_frag_yrsh_size } },
+            { Kind::TIE, { hair_draw_tie_frag_yrsh, hair_draw_tie_frag_yrsh_size } },
+            { Kind::TAIL, { hair_draw_tail_frag_yrsh, hair_draw_tail_frag_yrsh_size } }, { Kind::TAIL, { hair_draw_tail_hat_frag_yrsh, hair_draw_tail_hat_frag_yrsh_size } },
+            { Kind::TAIL, { hair_draw_tail_limit_frag_yrsh, hair_draw_tail_limit_frag_yrsh_size } },
+            { Kind::SPLIT, { hair_draw_split_frag_yrsh, hair_draw_split_frag_yrsh_size } }, { Kind::CENTER, { hair_draw_center_frag_yrsh, hair_draw_center_frag_yrsh_size } },
+            { Kind::STRAND, { hair_draw_strand_frag_yrsh, hair_draw_strand_frag_yrsh_size } }, { Kind::STRAND, { hair_draw_strand_limit_frag_yrsh, hair_draw_strand_limit_frag_yrsh_size } },
+            { Kind::STRAND, { hair_draw_strand_cover_frag_yrsh, hair_draw_strand_cover_frag_yrsh_size } },
+            { Kind::CLUMP, { hair_draw_clump_frag_yrsh, hair_draw_clump_frag_yrsh_size } },
         };
         vertex = Graphics::createShaderModule({ hair_draw_vert_yrsh, hair_draw_vert_yrsh_size });
         buildVertex = Graphics::createShaderModule({ hair_draw_build_vert_yrsh, hair_draw_build_vert_yrsh_size });
-        for (uint32_t i = 0; i < KINDS; ++i) {
-            const Kind kind = Kind(i);
-            fragments[i] = Graphics::createShaderModule(from[i]);
+        for (uint32_t i = 0; i < PROGRAMS; ++i) {
+            const Kind kind = programs[i].kind;
+            fragments[i] = Graphics::createShaderModule(programs[i].from);
             if (!vertex || !buildVertex || !fragments[i]) { YR_DEBUG_ALERT("HairDrawSim::create: 셰이더", i, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
             PipelineCreationOptions po;
             po.vertexShader = kind >= Kind::SPLIT ? &buildVertex : &vertex;
@@ -45,6 +60,13 @@ namespace yr {
             pipelines[i] = Graphics::createPipeline(po);
             if (!pipelines[i]) { YR_DEBUG_ALERT("HairDrawSim::create: 파이프라인", i, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
         }
+        copier.owner = asker.owner = this;
+        asker.asks = true;
+        copier.node.setRecorder(&copier);
+        asker.node.setRecorder(&asker);
+        copier.node.setDebugName("hair_read_copy");
+        asker.node.setDebugName("hair_read_ask");
+        asker.node.setPredecessor(0, &copier.node);
         return true;
     }
 
@@ -104,7 +126,7 @@ namespace yr {
                 const Texture first = from.colorTarget(0), second = i < 2 ? from.colorTarget(1) : Texture();
                 const Texture* textures[2] = { &first, &second };
                 ShaderResourceSetCreationOptions so;
-                so.shader = &fragments[uint32_t(Kind::TAIL)];
+                so.shader = &fragments[TAIL_NONE];
                 so.set = i < 2 ? 1 : 2;
                 so.textures = textures;
                 so.textureCount = i < 2 ? 2 : 1;
@@ -126,7 +148,7 @@ namespace yr {
         if (dataDirty && sourceTexture) {
             const Texture* textures[2] = { &sourceTexture, &headTexture };
             ShaderResourceSetCreationOptions so;
-            so.shader = &fragments[uint32_t(Kind::TAIL)];
+            so.shader = &fragments[TAIL_NONE];
             so.textures = textures;
             so.textureCount = 2;
             dataSet = Graphics::createShaderResourceSet(so);
@@ -138,6 +160,7 @@ namespace yr {
 
     void HairDrawSim::idle(GfxGraph* user) {
         while (linked > 0) { user->setPredecessor(KEY + int(--linked), nullptr); }
+        linkReads(0);
     }
 
     bool HairDrawSim::reservePoints(uint32_t slots, uint32_t clumps, uint32_t strands, bool* remade) {
@@ -162,6 +185,7 @@ namespace yr {
                     po.color[a].format = TextureFormat::RGBA32_UINT;
                     po.color[a].load = k == 0 ? LoadOp::DONT_CARE : LoadOp::LOAD;
                     po.color[a].sampledAfter = true;
+                    po.color[a].copySource = i == 1 || i == 3;   // readClumps
                     if (k == 1) {
                         po.color[a].shareFrom = made[i][0];
                         po.color[a].shareIndex = a;
@@ -174,13 +198,14 @@ namespace yr {
             const Texture out = made[i][0].colorTarget(i == 2 ? 1 : 0);
             const Texture* textures[1] = { &out };
             ShaderResourceSetCreationOptions so;
-            so.shader = &fragments[uint32_t(Kind::CENTER) + i];
+            so.shader = &fragments[i == 0 ? CENTERS : i == 1 ? STRANDS : CLUMPS];
             so.set = 2;
             so.textures = textures;
             so.textureCount = 1;
             sets[i] = Graphics::createShaderResourceSet(so);
             if (!sets[i]) { YR_DEBUG_ALERT("HairDrawSim::reservePoints: 세트", i, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
         }
+        dropReads();
         for (uint32_t i = 0; i < 4; ++i) {
             for (uint32_t k = 0; k < 2; ++k) { buildPasses[i][k] = std::move(made[i][k]); }
             if (i < 3) { buildSets[i] = std::move(sets[i]); }
@@ -226,7 +251,16 @@ namespace yr {
             s.first = i == 0;
             s.armed = true;
             s.last = i + 1 == count ? listener : nullptr;
-            const char* const names[KINDS] = { "hair_draw_root", "hair_draw_tie", "hair_draw_tail", "hair_draw_split", "hair_draw_center", "hair_draw_strand", "hair_draw_clump" };
+            switch (s.kind) {
+                case Kind::ROOT: s.program = i == 0 && work.judges ? ROOT_JUDGE : Program(ROOT_NONE + uint32_t(work.limits)); break;
+                case Kind::TIE: s.program = TIES; break;
+                case Kind::TAIL: s.program = Program(TAIL_NONE + uint32_t(work.limits)); break;
+                case Kind::SPLIT: s.program = SPLITS; break;
+                case Kind::CENTER: s.program = CENTERS; break;
+                case Kind::STRAND: s.program = work.buildCovers ? STRANDS_COVER : work.buildLimits ? STRANDS_LIMIT : STRANDS; break;
+                case Kind::CLUMP: s.program = CLUMPS; break;
+            }
+            const char* const names[] = { "hair_draw_root", "hair_draw_tie", "hair_draw_tail", "hair_draw_split", "hair_draw_center", "hair_draw_strand", "hair_draw_clump" };
             s.node->setDebugName(names[uint32_t(s.kind)]);
             switch (s.kind) {
                 case Kind::ROOT:
@@ -247,7 +281,96 @@ namespace yr {
         }
         while (linked > count) { user->setPredecessor(KEY + int(--linked), nullptr); }
         for (; linked < count; ++linked) { user->setPredecessor(KEY + int(linked), stages[linked]->node.get()); }
+        linkReads(work.builds > 0 ? count : 0);
         return true;
+    }
+
+    // ---- 다발 읽기 ----------------------------------------------------------------------------------------
+
+    /// 이번에 도는 패스 count 개 가운데 복사가 기다릴 것(뒤의 넷이 펴기). 안 도는 패스를 물고 있으면 지난 일이 다시 돎.
+    void HairDrawSim::linkReads(uint32_t count) {
+        copier.node.setPredecessor(0, count > 0 ? stages[count - 3]->node.get() : nullptr);
+        copier.node.setPredecessor(1, count > 0 ? stages[count - 1]->node.get() : nullptr);
+    }
+
+    bool HairDrawSim::readClumps(GfxGraph* user, uint32_t slot, uint32_t clumps, ReadbackCallback callback, void* to) {
+        const uint32_t rows = (clumps + CLUMPS_ROW - 1) / CLUMPS_ROW, width = CLUMPS_ROW * POINTS;
+        if (!callback || clumps == 0 || slot >= slotCapacity || rows > clumpRows) { YR_DEBUG_ALERT("HairDrawSim::readClumps", slot, slotCapacity, clumps); return false; }
+        size_t at = 0;
+        while (at < reads.size() && reads[at]->state != Read::State::IDLE) { ++at; }
+        if (at == reads.size()) { reads.pushBack(makeUnique<Read>()); }
+        Read& r = *reads[at];
+        for (uint32_t i = 0; i < 2; ++i) {
+            if (r.targets[i] && r.targets[i].height() == rows) { continue; }
+            r.targets[i] = Graphics::createColorCopyTarget(buildPasses[i == 0 ? 1 : 3][0], 0, CopyTargetKind::BUFFER, width, rows);
+            if (!r.targets[i]) { YR_DEBUG_ALERT("HairDrawSim::readClumps: 받을 곳", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+        }
+        r.state = Read::State::WANTED;
+        r.row = slot * clumpRows;
+        r.cells = clumps * POINTS;
+        r.callback = callback;
+        r.user = to;
+        r.arrived = 0;
+        r.result = GfxResult::OK;
+        if (!readLinked) {
+            user->setPredecessor(READ_KEY, &copier.node);
+            user->setPredecessor(READ_KEY + 1, &asker.node);
+            readLinked = true;
+        }
+        return true;
+    }
+
+    void HairDrawSim::Copier::record(TransferPass& pass) {
+        for (UniquePtr<Read>& it : owner->reads) {
+            Read* const r = it.get();
+            if (asks && r->state == Read::State::COPIED) {
+                r->state = Read::State::ASKED;
+                Graphics::readback(r->targets[0], &Read::onPart<0>, r);
+                Graphics::readback(r->targets[1], &Read::onPart<1>, r);
+            }
+            else if (!asks && r->state == Read::State::WANTED) {
+                r->state = Read::State::COPIED;
+                pass.copyColor(owner->buildPasses[1][0], 0, r->targets[0], 0, r->row);
+                pass.copyColor(owner->buildPasses[3][0], 0, r->targets[1], 0, r->row);
+            }
+        }
+    }
+
+    template <uint32_t PART> void HairDrawSim::Read::onPart(const ReadbackResult& from, void* self) {
+        Read* const r = static_cast<Read*>(self);
+        const size_t part = size_t(r->cells) * 16;
+        if (from.result != GfxResult::OK) { r->result = from.result; }
+        else if (from.size < part) { YR_DEBUG_ALERT("HairDrawSim: 읽은 크기", from.size, part); r->result = GfxResult::INVALID_ARGUMENT; }
+        else {
+            // 한 줄에 다발 CLUMPS_ROW 개, 다발마다 POINTS 칸이라 줄을 이으면 그대로 다발의 차례.
+            r->bytes.resize(part * 2);
+            std::memcpy(r->bytes.data() + part * PART, from.data, part);
+        }
+        if (++r->arrived < 2) { return; }
+        ReadbackResult out;
+        out.result = r->result;
+        if (out.result == GfxResult::OK) {
+            out.data = r->bytes.data();
+            out.size = r->bytes.size();
+        }
+        r->callback(out, r->user);
+        if (r->orphan) { delete r; }
+        else { r->state = State::IDLE; }
+    }
+
+    void HairDrawSim::dropReads() {
+        for (UniquePtr<Read>& r : reads) {
+            if (r->state != Read::State::WANTED && r->state != Read::State::COPIED) { continue; }
+            detail::failReadback(r->callback, r->user, GfxResult::INVALID_ARGUMENT);
+            r->state = Read::State::IDLE;
+        }
+    }
+
+    HairDrawSim::~HairDrawSim() {
+        dropReads();
+        for (UniquePtr<Read>& r : reads) {
+            if (r->state == Read::State::ASKED) { r.release()->orphan = true; }
+        }
     }
 
     void HairDrawSim::Stage::record(RenderPass& pass) {
@@ -260,7 +383,7 @@ namespace yr {
             building ? (clip == ClipConvention::Y_FLIPPED || clip == ClipConvention::Z_MINUS1_Y_FLIPPED ? 1u : 0u) : owner->guidesPerHead, 0,
         };
         DrawItem item;
-        item.pipeline = &owner->pipelines[uint32_t(kind)];
+        item.pipeline = &owner->pipelines[program];
         item.sets[0] = &owner->dataSet;
         item.sets[1] = &owner->stateSets[from];
         if (kind == Kind::TAIL) { item.sets[2] = &owner->tieSet; }

@@ -32,3 +32,9 @@ vec4 centerAt(uint clump, uint k) { return uintBitsToFloat(texelFetch(fromTextur
 #else
 vec4 centerAt(uint clump, uint k) { return vec4(0.0); }
 #endif
+#if HAIR_LIMITS
+HairLimit limitOf(uint i) { return headLimit(vHead, HEAD_LIMITS_TO, i); }
+#endif
+#if HAIR_COVERS
+HairCover coverOf(uint i) { return headCover(vHead, i); }
+#endif

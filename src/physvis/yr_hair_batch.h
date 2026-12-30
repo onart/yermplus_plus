@@ -266,7 +266,7 @@ namespace yr {
         /// 셰이더·컴퓨트 파이프라인을 만듭니다. 실패는 알리고 false.
         bool create();
         /// 시뮬과 가닥 펴기를 컴퓨트 대신 그리기로 돌림(HairDrawSim). 컴퓨트나 저장 버퍼가 없는 백엔드는 저절로 이 길이고, 이것은 다른 데서 맞대 보고
-        /// 재는 용도입니다. create 앞에서. 아직 이 길에서는 움직임 제한과 덮개가 듣지 않고 readClumps 가 안 됩니다.
+        /// 재는 용도입니다. create 앞에서.
         void setDrawSim(bool on) noexcept { drawSimWanted = on; }
 
         /// 머리 모양을 더합니다(기른 뒤 뿌린 것). 쓸 수 없는 모양이면 알리고 NONE.
