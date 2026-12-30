@@ -1,13 +1,14 @@
 // 이펙트 본체(spec-68 FX1a, src/effect/yr_effect.cpp) 단위 시험. GPU 없음.
 // 본 것: 같은 시드·dt 열 같은 결과, dt 를 쪼개도 같은 총 개수, 최대 개수에서 멈추고 셈, 수명 끝에 정확히 사라짐, 곡선 양 끝·사이, 모듈마다
 // 손으로 셈한 값, 프레임 안 나눠 뿌리기(자리·나이), 거리당 뿌리기, 공간·틀, 태어난 순서, 최대 개수와 무관한 무작위, 모양, 미리 돌리기·
-// 멈춤·속도·끝남, 빌더 거절, NaN 없음. 띠(FX2a): 거리 열이 프레임 나눔과 무관, 칼자국 두 끝이 그때의 자세, warp·play 가 끊음.
+// 멈춤·속도·끝남, 빌더 거절, NaN 없음. 띠(FX2a): 거리 열이 프레임 나눔과 무관, 칼자국 두 끝이 그때의 자세, warp·play 가 끊음. 빔(FX2c): 표적, 파티클마다의 난수.
 #include "../../../src/effect/yr_effect.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 using namespace yr;
 
@@ -798,6 +799,45 @@ namespace {
     }
 }
 
+namespace {
+    /// 빔이 쓰는 것(FX2c): 표적과 파티클마다의 난수.
+    void beams() {
+        EffectBuilder b;
+        const uint32_t e = b.emitter(single()), f = b.emitter(single());
+        b.burst(e, 0, 2);
+        b.burst(f, 0, 2);
+        Effect fx;
+        expect(b.build(&fx) == R::OK, "beam: 정의");
+        EffectPlayer p, q, other;
+        for (EffectPlayer* one : { &p, &q, &other }) {
+            one->setEffect(&fx);
+            one->play(one == &other ? 8 : 7);
+        }
+        expect(!p.hasTarget(), "표적: 처음에는 없음");
+        p.setTarget(vec3(3, 4, 5));
+        const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+        p.setTarget(vec3(nan, 0, 0));
+        p.setTarget(vec3(0, inf, 0));
+        expect(p.hasTarget() && p.targetPosition().x == 3.0f && p.targetPosition().y == 4.0f && p.targetPosition().z == 5.0f, "표적: 유한하지 않은 값은 무시");
+        p.update(16 * MS);
+        q.update(16 * MS);
+        expect(hash(p) == hash(q), "표적: 파티클에는 영향 없음");
+        p.stop();
+        p.play(7);
+        expect(p.hasTarget(), "표적: stop·play 뒤에도 남음");
+        p.clearTarget();
+        expect(!p.hasTarget(), "표적: 지움");
+        q.setTarget(vec3(nan, nan, nan));
+        expect(!q.hasTarget(), "표적: 틀린 값만 주면 없는 그대로");
+
+        expect(p.particleRandom(0, 1) == q.particleRandom(0, 1), "난수: 같은 시드면 같음");
+        const uint64_t base = p.particleRandom(0, 1).next();
+        expect(base != p.particleRandom(0, 0).next() && base != p.particleRandom(1, 1).next() && base != other.particleRandom(0, 1).next(), "난수: 순번·이미터·시드마다 다름");
+        p.update(500 * MS);
+        expect(p.particleRandom(0, 1) == q.particleRandom(0, 1), "난수: 시간이 지나도 그대로");
+    }
+}
+
 int main() {
     determinism();
     totals();
@@ -814,6 +854,7 @@ int main() {
     rejections();
     hugeSteps();
     strips();
+    beams();
     if (failures) { std::printf("%d failed\n", failures); return 1; }
     std::printf("effect: all passed\n");
     return 0;

@@ -22,6 +22,10 @@
       { "type": "Text", "font": "fx/font", "text": "slash", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
   { "key": "label.wave", "parts": [ { "type": "Transform2D", "position": [10, -100] },
       { "type": "Text", "font": "fx/font", "text": "wave", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
+  { "key": "label.laser", "parts": [ { "type": "Transform2D", "position": [10, -100] },
+      { "type": "Text", "font": "fx/font", "text": "laser", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
+  { "key": "label.lightning", "parts": [ { "type": "Transform2D", "position": [10, -100] },
+      { "type": "Text", "font": "fx/font", "text": "lightning", "size": 16, "color": [1, 0.85, 0.4, 1], "sortPriority": 100 } ] },
   { "key": "flame", "parts": [ { "type": "Transform2D", "position": [240, 170] }, { "type": "Effect2D", "effect": "fx/flame.yreffect", "autoplay": false } ] },
   { "key": "puff", "parts": [ { "type": "Transform2D", "position": [240, 140] }, { "type": "Effect2D", "effect": "fx/puff.yreffect", "autoplay": false } ] },
   { "key": "hit", "parts": [ { "type": "Transform2D", "position": [240, 140] }, { "type": "Effect2D", "effect": "fx/hit.yreffect", "autoplay": false } ] },
@@ -33,5 +37,7 @@
       { "type": "Effect2D", "effect": "fx/run.yreffect", "autoplay": false } ] },
   { "key": "bolt", "parts": [ { "type": "Transform2D", "position": [240, 135] }, { "type": "Effect2D", "effect": "fx/bolt.yreffect", "autoplay": false } ] },
   { "key": "slash", "parts": [ { "type": "Transform2D", "position": [220, 150] }, { "type": "Effect2D", "effect": "fx/slash.yreffect", "autoplay": false } ] },
-  { "key": "wave", "parts": [ { "type": "Transform2D", "position": [90, 140] }, { "type": "Effect2D", "effect": "fx/wave.yreffect", "autoplay": false } ] }
+  { "key": "wave", "parts": [ { "type": "Transform2D", "position": [90, 140] }, { "type": "Effect2D", "effect": "fx/wave.yreffect", "autoplay": false } ] },
+  { "key": "laser", "parts": [ { "type": "Transform2D", "position": [70, 150] }, { "type": "Effect2D", "effect": "fx/laser.yreffect", "autoplay": false } ] },
+  { "key": "lightning", "parts": [ { "type": "Transform2D", "position": [240, 60] }, { "type": "Effect2D", "effect": "fx/lightning.yreffect", "autoplay": false } ] }
 ] }

@@ -9,6 +9,13 @@
 //            (stop·반복 없는 이미터의 끝) 떨어집니다. 보통 WORLD 공간에 거리당 뿌리기(perDistance), 속도 0 으로 씁니다.
 //   칼자국   EffectEmission::edged 면 점마다 적힌 두 끝을 폭으로 씁니다. 크기의 세로는 배율(1 이면 그대로). 제자리에서 휘두르면 움직인 거리가
 //            없으므로 초당(rate) 뿌리기로 씁니다.
+//   빔       (spec-68 FX2c) beam 이면 파티클 하나가 띠 하나로, 파티클의 자리에서 끝까지 곧게 잇습니다. 띠 이미터가 아니어도 됩니다. 끝은
+//            EffectPlayer::setTarget 의 자리, 준 적이 없으면 end(이미터 좌표 — 지금의 자세를 따름). 시작이 이미터를 따라가려면 LOCAL 공간을
+//            씁니다(WORLD 면 태어난 자리에 남음). 계속 켜진 레이저는 수명 = 한 바퀴인 loop, 번개 여러 가닥은 파티클 여럿.
+//            jitter(px)가 있으면 사이를 points 개의 점으로 나눠 옆으로 흔듭니다: 두 끝은 그대로, 가운데로 갈수록 크게 jitter 까지. 모양은
+//            (시드, 순번, 몇 번째)에서 바로 나와 늘 같고, jitterNs 마다 새로 뽑습니다(파티클의 나이로 셈, 0 이면 그대로).
+//            widthJitter(0~1)는 점마다 굵기를 (1 − widthJitter)배까지 가늘게 합니다(두 끝도, 같은 때에 새로 뽑음). jitter 없이도 됩니다.
+//            그림의 왼쪽이 시작입니다. tile·무늬는 시작에서 곧게 잰 거리로 세므로 흔들려도 미끄러지지 않습니다. trail 은 보지 않습니다.
 //   매끈함   smooth 가 2 이상이면 점 사이를 지나는 곡선(간격을 재는 에르미트 — 점이 고르지 않아도 출렁이지 않음)으로 그만큼 나눕니다.
 //   그림     컷 하나. 왼쪽이 꼬리(먼저 태어난 쪽), 오른쪽이 머리이고 오른쪽으로 갈 때 위가 위입니다. 칼자국은 edgeB 가 위.
 //            tile(px)이 0 이면 띠 하나에 한 번 늘이고, 있으면 그 길이마다 되풀이합니다. 되풀이는 태어난 자리의 길이(EffectColumn::PATH)로
@@ -39,6 +46,14 @@ namespace yr {
         float tile = 0.0f;
         /// 무늬를 쓰는 머티리얼이면 그 속도(EffectScroll2D::rate).
         vec4 scrollRate{ 0, 0, 0, 0 };
+        /// 빔(머리말).
+        static constexpr uint32_t MAX_POINTS = 256;
+        bool beam = false;
+        vec3 end;
+        /// 흔들 때의 점의 수(두 끝도 셈, 2 ~ MAX_POINTS).
+        uint32_t points = 16;
+        float jitter = 0.0f, widthJitter = 0.0f;
+        uint64_t jitterNs = 50000000ull;
     };
 
     /// 이미터 하나의 띠를 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨).
@@ -57,8 +72,8 @@ namespace yr {
         EffectStripBatch2D(const EffectStripBatch2D&) = delete;
         EffectStripBatch2D& operator=(const EffectStripBatch2D&) = delete;
 
-        /// 재생기의 이미터 하나로 내용을 통째로 바꿉니다. 메시는 처음에 (최대 개수 × smooth)만큼 만들고, 되풀이로 더 필요하면 키웁니다.
-        /// 없는 이미터·띠가 아닌 이미터·시트 밖의 컷·맞지 않는 값은 알린 뒤 false, 메시 생성·갱신 실패도 false(DEVICE_LOST 는 조용히).
+        /// 재생기의 이미터 하나로 내용을 통째로 바꿉니다. 메시는 처음에 (최대 개수 × smooth, 흔드는 빔은 × 점 사이의 수)만큼 만들고, 되풀이로 더 필요하면 키웁니다.
+        /// 없는 이미터·띠가 아닌 이미터(빔은 아무 이미터나)·시트 밖의 컷·맞지 않는 값은 알린 뒤 false, 메시 생성·갱신 실패도 false(DEVICE_LOST 는 조용히).
         /// false 면 이전 내용 그대로입니다.
         bool update(const EffectPlayer& player, uint32_t emitter, const EffectStripDraw2D& draw = EffectStripDraw2D());
         /// EffectBatch2D::apply 와 같습니다.

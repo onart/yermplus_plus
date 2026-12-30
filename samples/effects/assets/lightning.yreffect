@@ -1,0 +1,30 @@
+// 번개: 굵은 줄기 하나와 가는 가닥 셋이 60 ms 마다 모양을 바꾸며 표적에 꽂힘. 표적은 앱이 EffectPlayer::setTarget 으로 옮김.
+{
+  "emitters": [
+    {
+      "name": "strands", "max": 8, "duration_ms": 900, "loop": true, "space": "local",
+      "spawn": { "bursts": [{ "ms": 0, "count": 3 }, { "ms": 90, "count": 1 }] },
+      "start": { "life_ms": { "range": [160, 300] }, "size": { "range": [5, 10] }, "color": [0.45, 0.55, 1, 0.75] },
+      "modules": [
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [0.5, [1, 1, 1, 0.9]], [1, [1, 1, 1, 0]]] } }
+      ],
+      "draw": { "type": "beam", "end": [0, 180], "points": 18, "jitter": 42, "jitter_ms": 60, "width_jitter": 0.8, "sheet": "fx/beam.sheet", "sprite": "body", "additive": 1, "priority": 0 }
+    },
+    {
+      "name": "trunk", "max": 8, "duration_ms": 900, "loop": true, "space": "local",
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }, { "ms": 90, "count": 1 }] },
+      "start": { "life_ms": 280, "size": 21, "color": [0.75, 0.85, 1, 1] },
+      "modules": [
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [0.5, [1, 1, 1, 0.9]], [1, [1, 1, 1, 0]]] } }
+      ],
+      "draw": { "type": "beam", "end": [0, 180], "points": 22, "jitter": 26, "jitter_ms": 60, "width_jitter": 0.8, "sheet": "fx/beam.sheet", "sprite": "body", "additive": 1, "priority": 1 }
+    },
+    {
+      "name": "flash", "max": 2, "duration_ms": 900, "loop": true, "space": "local",
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 260, "size": 90, "color": [0.55, 0.65, 1, 0.8] },
+      "modules": [ { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [1, [1, 1, 1, 0]]] } } ],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "priority": 2 }
+    }
+  ]
+}

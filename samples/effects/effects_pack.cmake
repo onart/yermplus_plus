@@ -3,7 +3,7 @@
 # 시험 앱이 이 팩을 링크하므로 gputest 앱 고리보다 먼저 src/CMakeLists.txt 가 넣습니다(YERM_EFFECT 일 때만). PNG 는 assets/make_textures.py 가 만듭니다.
 set(_fx_dir ${CMAKE_CURRENT_LIST_DIR})
 yr_add_textures(effects_textures ROOT ${_fx_dir}/assets
-    SOURCES basic.texbake puff.texbake puff_motion.texbake aura.texbake swirl.texbake card.texbake star.texbake runner.texbake strip.texbake wave.texbake energy.texbake)
+    SOURCES basic.texbake puff.texbake puff_motion.texbake aura.texbake swirl.texbake card.texbake star.texbake runner.texbake strip.texbake wave.texbake energy.texbake beam.texbake)
 yr_add_pack(effects_pack OUTPUT effects_pack.yrpack EMBED
     ROOT ${effects_textures_OUTPUT_DIR} DEPENDS effects_textures
     ENTRIES
@@ -18,6 +18,8 @@ yr_add_pack(effects_pack OUTPUT effects_pack.yrpack EMBED
         "fx none TEXTURE fx/strip.tex strip.ktx2"
         "fx none TEXTURE fx/wave.tex wave.ktx2"
         "fx none TEXTURE fx/energy.tex energy.ktx2"
+        "fx none TEXTURE fx/beam.tex beam.ktx2"
+        "fx none SPRITE_SHEET fx/beam.sheet ${_fx_dir}/assets/beam.sheet.json"
         "fx none SPRITE_SHEET fx/wave.sheet ${_fx_dir}/assets/wave.sheet.json"
         "fx none SPRITE_SHEET fx/basic.sheet ${_fx_dir}/assets/basic.sheet.json"
         "fx none SPRITE_SHEET fx/puff.sheet ${_fx_dir}/assets/puff.sheet.json"
@@ -37,4 +39,6 @@ yr_add_pack(effects_pack OUTPUT effects_pack.yrpack EMBED
         "fx none EFFECT fx/bolt.yreffect ${_fx_dir}/assets/bolt.yreffect"
         "fx none EFFECT fx/slash.yreffect ${_fx_dir}/assets/slash.yreffect"
         "fx none EFFECT fx/wave.yreffect ${_fx_dir}/assets/wave.yreffect"
+        "fx none EFFECT fx/laser.yreffect ${_fx_dir}/assets/laser.yreffect"
+        "fx none EFFECT fx/lightning.yreffect ${_fx_dir}/assets/lightning.yreffect"
 )

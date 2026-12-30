@@ -466,6 +466,12 @@ namespace yr {
         void setAngle(float radians);
         /// 지나온 길 없이 옮깁니다(거리당 뿌리기·사이 자리 나누기 없음).
         void warp(const vec3& p);
+        /// 빔이 닿을 자리(그리는 좌표, yr_effect_strip2d.h "빔"). 주면 그리는 법에 적힌 끝 대신 쓰고, play·stop 뒤에도 남습니다.
+        /// 유한하지 않은 값은 알린 뒤 무시.
+        void setTarget(const vec3& p);
+        void clearTarget() noexcept { aimed = false; }
+        bool hasTarget() const noexcept { return aimed; }
+        const vec3& targetPosition() const noexcept { return aim; }
         /// 이미터 회전의 세 축(월드 방향). LOCAL 파티클의 월드 자리 = position() + axisX()·x + axisY()·y + axisZ()·z.
         const vec3& axisX() const noexcept { return rotation.x; }
         const vec3& axisY() const noexcept { return rotation.y; }
@@ -489,6 +495,8 @@ namespace yr {
         const EffectParticles& particles(uint32_t i) const { return states[i].particles; }
         /// 이미터 i 의 시계(µs, u32 로 감김). 나이 = clock − birth.
         uint32_t clock(uint32_t i) const { return uint32_t(states[i].clockNs / 1000); }
+        /// 이미터 i 의 파티클(EffectParticles::ordinal)마다의 난수. 그리기가 하위 스트림(split)을 뽑아 씁니다 — 그대로 쓰면 태어날 때의 값과 겹칩니다.
+        Rng particleRandom(uint32_t i, uint32_t ordinal) const { return states[i].random.split(ordinal); }
         /// play 뒤 뿌린 수(못 뿌린 것 포함).
         uint64_t emitted(uint32_t i) const { return states[i].emitted; }
         /// 그 가운데 자리가 없어 못 뿌린 수.
@@ -541,6 +549,8 @@ namespace yr {
         Array<State> states;
         Basis rotation;                     // 원점은 쓰지 않음
         vec3 previous, target;
+        vec3 aim;                           // setTarget 의 것(aimed 일 때)
+        bool aimed = false;
         Basis previousRotation;             // 지난 update 끝의 것
         vec3 turnAxis;                      // previousRotation → rotation 의 축과 각(띠의 칼자국만 봄)
         float turnAngle = 0.0f;

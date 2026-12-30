@@ -491,6 +491,15 @@ namespace yr {
         target = p;
     }
 
+    void EffectPlayer::setTarget(const vec3& p) {
+        if (!Finite::all(p)) {
+            YR_DEBUG_ALERT("effect: 표적이 유한하지 않음");
+            return;
+        }
+        aim = p;
+        aimed = true;
+    }
+
     void EffectPlayer::warp(const vec3& p) {
         if (!Finite::all(p)) {
             YR_DEBUG_ALERT("effect: 자리가 유한하지 않음");

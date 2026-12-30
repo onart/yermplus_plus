@@ -1,0 +1,6 @@
+# 견본 이펙트: 빔의 그림(가운데가 밝은 빛줄기, 두 끝이 둥글게 옅어짐)
+inputs = beam.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

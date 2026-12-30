@@ -244,3 +244,13 @@ def wave(x, y):
 
 png("energy.png", 128, 128, energy)
 png("wave.png", 256, 192, wave)
+
+
+def beam(x, y):
+    """빔: 가운데 줄이 밝고 두 끝이 옅어짐."""
+    u, v = (x + 0.5) / 128, (y + 0.5) / 16 - 1.0
+    ends = clamp(min(u, 1.0 - u) * 24)
+    return 255, 255, 255, byte((0.75 * math.exp(-(v * 3.2) ** 2) + 0.5 * clamp(1.0 - v * v) ** 2) * ends)
+
+
+png("beam.png", 128, 32, beam)

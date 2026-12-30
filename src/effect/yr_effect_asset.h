@@ -35,7 +35,7 @@
 //             …: bounce·friction·particle_radius·kill·frame
 //           size_over_life(scale*) color_over_life(color*) rotation_over_life(speed_deg*) frame_over_life(frame*) dissolve_over_life(amount*)
 //           frame 은 emitter | world(gravity 만 기본이 world), 적은 순서대로 돕니다.
-//   draw    type 은 sprite·ribbon·afterimage(화면을 읽는 계열은 아직 없음 — UNKNOWN_DRAW). sheet·sprite 가 없으면 흰 네모. frames 는 시트에서 sprite 부터
+//   draw    type 은 sprite·ribbon·beam·afterimage(화면을 읽는 계열은 아직 없음 — UNKNOWN_DRAW). sheet·sprite 가 없으면 흰 네모. frames 는 시트에서 sprite 부터
 //           이어진 컷 수, priority 는 이미터끼리 앞뒤를 정하는 값(장 부품의 sortPriority 에 더함).
 //           flow·dissolve 의 뜻은 yr_effect_draw2d.h "흐름"·"녹음". 텍스처는 TEXTURE 애셋이고 없어도 됩니다.
 //             flow { type: flipbook, texture, strength(texture 가 있으면 꼭) } — frames 가 2 이상이어야 함
@@ -46,6 +46,10 @@
 //           ribbon(띠, yr_effect_strip2d.h): sheet·sprite·additive·priority·dissolve·scroll 과 trail(머리를 이미터에 붙임, 기본 false)·smooth(1~16, 기본 4)·
 //             tile_px(되풀이 길이, 기본 0 = 띠 하나에 한 번)·edge([[x, y], [x, y]] — 칼자국의 두 끝, 이미터 좌표, 둘째가 그림의 위).
 //             폭은 size 의 세로이고, edge 가 있으면 size 는 배율(기본 1)입니다.
+//           beam(빔·번개, yr_effect_strip2d.h "빔"): ribbon 의 칸에서 trail·edge 를 빼고 end*([x, y] — 이미터 좌표, 코드로는 EffectPlayer::setTarget)·
+//             points(2~256, 기본 16)·jitter(px, 기본 0 = 곧음)·jitter_ms(모양을 새로 뽑는 사이, 기본 50, 0 이면 그대로)·
+//             width_jitter(0~1, 기본 0: 점마다 굵기를 이만큼까지 가늘게). smooth 의 기본은 1(꺾인 선).
+//             파티클 하나 = 빔 하나. 노드를 따라가게 하려면 space 를 local 로.
 //           afterimage(2D 잔상, yr_afterimage2d.h): silhouette·additive·priority·dissolve 만. space 는 world, start 의 size 는 찍은 모습에
 //             곱하는 배율(기본 1). 찍을 모습은 앱이 StageEffect2D::setLook 으로 줍니다.
 //   이름    이미터·신호의 id = timelineId(이름)(scene/yr_timeline.h). 이미터끼리·신호끼리 다른 이름이 같은 id 면 거절, 이미터는 같은
@@ -110,7 +114,7 @@ namespace yr {
             EffectDraw2D draw;
             /// 잔상(draw 는 쓰지 않음).
             bool afterimage = false;
-            /// 띠(draw 대신 strip — sheet·sprite 는 attachSheets 가 채움). surface.strip 도 켜집니다.
+            /// 띠·빔(draw 대신 strip — sheet·sprite 는 attachSheets 가 채움). surface.strip 도 켜집니다.
             bool ribbon = false;
             EffectStripDraw2D strip;
             int32_t priority = 0;

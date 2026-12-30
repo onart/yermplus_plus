@@ -1,4 +1,4 @@
-// 이펙트의 띠(spec-68 FX2a). 뜻은 yr_effect_strip2d.h 머리 주석.
+// 이펙트의 띠(spec-68 FX2a)와 빔(FX2c). 뜻은 yr_effect_strip2d.h 머리 주석.
 #include "yr_effect_strip2d.h"
 #include "yr_effect.h"
 #include "../core/yr_algorithm.h"
@@ -168,7 +168,7 @@ namespace yr {
         // 1. 인자.
         if (emitter >= player.emitterCount()) { YR_DEBUG_ALERT("EffectStripBatch2D::update: 없는 이미터", emitter); return false; }
         const EffectParticles& p = player.particles(emitter);
-        if (!p.hasStrip()) { YR_DEBUG_ALERT("EffectStripBatch2D::update: 띠가 아닌 이미터(EffectEmission::strip)", emitter); return false; }
+        if (!draw.beam && !p.hasStrip()) { YR_DEBUG_ALERT("EffectStripBatch2D::update: 띠가 아닌 이미터(EffectEmission::strip)", emitter); return false; }
         vec4 cell(0, 0, 1, 1);
         if (draw.sheet) {
             const Array<SpriteSheet::Entry>& all = draw.sheet->sprites();
@@ -178,6 +178,11 @@ namespace yr {
         }
         if (draw.smooth < 1 || draw.smooth > EffectStripDraw2D::MAX_SMOOTH || !std::isfinite(draw.tile + draw.scrollRate.x + draw.scrollRate.y + draw.scrollRate.z + draw.scrollRate.w) || draw.tile < 0.0f) {
             YR_DEBUG_ALERT("EffectStripBatch2D::update: smooth·tile·무늬 속도가 맞지 않음", draw.smooth);
+            return false;
+        }
+
+        if (draw.beam && (draw.points < 2 || draw.points > EffectStripDraw2D::MAX_POINTS || !(draw.jitter >= 0.0f) || !(draw.widthJitter >= 0.0f && draw.widthJitter <= 1.0f) || !std::isfinite(draw.jitter + draw.end.x + draw.end.y + draw.end.z))) {
+            YR_DEBUG_ALERT("EffectStripBatch2D::update: 빔의 칸이 맞지 않음", draw.points);
             return false;
         }
 
@@ -209,7 +214,47 @@ namespace yr {
         staging.clear();
         points.clear();
         building = AABB2D();
-        for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t spans = draw.beam && (draw.jitter > 0.0f || draw.widthJitter > 0.0f) ? draw.points - 1 : 1;
+        if (draw.beam) {   // 파티클마다 띠 하나
+            EffectStripDraw2D straight = draw;
+            if (spans == 1) { straight.smooth = 1; }
+            const uint32_t clock = player.clock(emitter);
+            const vec2 to = player.hasTarget() ? vec2(player.targetPosition().x, player.targetPosition().y) : place(draw.end, true, pose);
+            for (uint32_t i = 0; i < count; ++i) {
+                const vec2 from = place(vec3(px[i], py[i], pz[i]), local, pose), d = to - from;
+                const float length = std::sqrt(d.x * d.x + d.y * d.y);
+                if (!std::isfinite(length + size[i])) { YR_DEBUG_ALERT("EffectStripBatch2D::update: 유한하지 않은 값", i); return false; }
+                if (!(length > 0.0f)) { continue; }
+                const vec2 side = vec2(d.y, -d.x) * (1.0f / length);
+                // 흔들림: 성긴 굽이(마디 COARSE 개)와 점마다의 떨림을 더해 [-1, 1].
+                constexpr uint32_t COARSE = 5;
+                const uint64_t shape = draw.jitterNs ? uint64_t(clock - p.birth()[i]) * 1000 / draw.jitterNs : 0;
+                Rng random = player.particleRandom(emitter, p.ordinal()[i]).split(shape);
+                Rng widths = random.split(0);   // 굵기를 켜도 굽이는 그대로
+                const auto wobble = [&random]() { return float(random.next() >> 40) * (2.0f / 16777216.0f) - 1.0f; };
+                float coarse[COARSE + 1];
+                for (float& c : coarse) { c = wobble(); }
+                for (uint32_t k = 0; k <= spans; ++k) {
+                    const float t = float(k) / float(spans);
+                    Point q;
+                    q.position = k == spans ? to : from + d * t;
+                    if (k && k < spans) {
+                        const float at = t * float(COARSE), w = 2.0f * t - 1.0f;
+                        const uint32_t c = yr::min(uint32_t(at), COARSE - 1);
+                        const float bend = coarse[c] + (coarse[c + 1] - coarse[c]) * (at - float(c));
+                        q.position += side * ((bend * 0.65f + wobble() * 0.35f) * draw.jitter * (1.0f - w * w * w * w));
+                    }
+                    q.half = vec2(0, 0);
+                    q.width = size[i] * (1.0f - draw.widthJitter * (float(widths.next() >> 40) * (1.0f / 16777216.0f)));
+                    q.path = length * t;
+                    for (uint32_t c = 0; c < 6; ++c) { q.value[c] = value[c][i]; }
+                    points.pushBack(q);
+                }
+                append(straight, cell, false, uint8_t((p.ordinal()[i] * 0x9E3779B1u) >> 24), scroll);
+                points.clear();
+            }
+        }
+        for (uint32_t i = 0; i < count && !draw.beam; ++i) {
             Point q;
             q.position = place(vec3(px[i], py[i], pz[i]), local, pose);
             q.half = place(vec3(ex[i], ey[i], ez[i]), local, vec3(0, 0, 0));
@@ -241,7 +286,7 @@ namespace yr {
         Mesh m = instances;
         uint32_t cap = instanceCapacity;
         if (!m || segments > cap) {
-            cap = yr::max(yr::max(p.capacity() * draw.smooth, segments), cap * 2);
+            cap = yr::max(yr::max(p.capacity() * draw.smooth * spans, segments), cap * 2);
             MeshCreationOptions mo;
             mo.vertexCount = cap;
             mo.vertexStride = INSTANCE_STRIDE;

@@ -1,0 +1,48 @@
+// 레이저: 계속 켜진 빔 두 겹(결이 흐르는 바깥, 흰 심)과 시작·닿은 자리의 빛. 모두 노드를 따라감.
+{
+  "emitters": [
+    {
+      "name": "glow", "max": 1, "duration_ms": 1000, "loop": true, "space": "local",
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 1000, "size": 46 },
+      "draw": {
+        "type": "beam", "end": [330, 0], "sheet": "fx/beam.sheet", "sprite": "body", "additive": 0.9,
+        "scroll": {
+          "patterns": [
+            { "texture": "fx/energy.tex", "tile_px": [160, 46], "speed": [620, 0] },
+            { "texture": "fx/energy.tex", "tile_px": [230, 70], "speed": [380, 12] }
+          ],
+          "distort": 0.05, "gradient": [[0, [0.5, 0, 0.1, 0]], [0.12, [1, 0.1, 0.15, 0.8]], [0.4, [1, 0.45, 0.2, 1]], [0.8, [1, 0.95, 0.8, 1]]]
+        }
+      }
+    },
+    {
+      "name": "core", "max": 1, "duration_ms": 1000, "loop": true, "space": "local",
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }] },
+      "start": { "life_ms": 1000, "size": 11, "color": [1, 0.92, 0.85, 1] },
+      "draw": { "type": "beam", "end": [330, 0], "sheet": "fx/beam.sheet", "sprite": "body", "additive": 1, "priority": 1 }
+    },
+    {
+      "name": "muzzle", "max": 12, "duration_ms": 1000, "loop": true, "space": "local",
+      "spawn": { "rate": 40 },
+      "start": { "life_ms": 120, "size": { "range": [26, 40] }, "color": [1, 0.35, 0.2, 0.35] },
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "priority": 2 }
+    },
+    {
+      "name": "impact", "max": 12, "duration_ms": 1000, "loop": true, "space": "local",
+      "spawn": { "rate": 40, "shape": { "type": "point", "center": [330, 0] } },
+      "start": { "life_ms": 120, "size": { "range": [36, 62] }, "color": [1, 0.4, 0.2, 0.35], "rotation_deg": { "range": [0, 90] } },
+      "draw": { "type": "sprite", "sheet": "fx/star.sheet", "sprite": "star", "additive": 1, "priority": 2 }
+    },
+    {
+      "name": "sparks", "max": 48, "duration_ms": 1000, "loop": true,
+      "spawn": { "rate": 70, "shape": { "type": "point", "center": [326, 0] } },
+      "start": { "life_ms": { "range": [120, 320] }, "direction_deg": { "range": [100, 260] }, "speed": { "range": [80, 260] }, "size": [7, 5] },
+      "modules": [
+        { "type": "gravity", "force": [0, 400] },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 0.95, 0.7, 1]], [1, [1, 0.25, 0.1, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/star.sheet", "sprite": "spark", "additive": 1, "stretch": 0.06, "priority": 1 }
+    }
+  ]
+}

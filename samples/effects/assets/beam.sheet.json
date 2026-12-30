@@ -1,0 +1,4 @@
+{
+  "texture": "fx/beam.tex",
+  "sprites": { "body": { "rect": [0, 0, 128, 32] } }
+}

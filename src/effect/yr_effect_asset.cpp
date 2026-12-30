@@ -444,17 +444,18 @@ namespace yr {
 
         /// textures: [0] 흐름, [1] 녹음, [2]·[3] 무늬.
         bool readDraw(EffectReader& r, const Json& o, const At& at, EffectEmitterDesc* d, EffectAsset::Draw* out, StringView* sheet, StringView* textures) {
-            static const char* const TYPES[] = { "sprite", "afterimage", "ribbon" };
+            static const char* const TYPES[] = { "sprite", "afterimage", "ribbon", "beam" };
             static const char* const SORTS[] = { "none", "birth", "back_to_front" };
             static const char* const KEYS[] = { "type", "sheet", "sprite", "frames", "additive", "sort", "stretch", "pivot", "priority", "flow", "scroll", "dissolve" };
             static const char* const AFTERIMAGE[] = { "type", "silhouette", "additive", "priority", "dissolve" };
             static const char* const RIBBON[] = { "type", "sheet", "sprite", "additive", "priority", "scroll", "dissolve", "trail", "smooth", "tile_px", "edge" };
+            static const char* const BEAM[] = { "type", "sheet", "sprite", "additive", "priority", "scroll", "dissolve", "smooth", "tile_px", "end", "points", "jitter", "jitter_ms", "width_jitter" };
             if (!o.isObject()) { return r.fail(R::BAD_VALUE, at); }
             uint32_t type = 0, sort = 0;
             int64_t frames = 1, priority = 0;
             vec3 pivot(0.5f, 0.5f, 0);
             StringView sprite;
-            if (!r.choice(o, at, "type", TYPES, &type, true, R::UNKNOWN_DRAW) || !(type == 1 ? r.only(o, at, AFTERIMAGE) : type == 2 ? r.only(o, at, RIBBON) : r.only(o, at, KEYS)) || !r.text(o, at, "sheet", sheet) ||
+            if (!r.choice(o, at, "type", TYPES, &type, true, R::UNKNOWN_DRAW) || !(type == 1 ? r.only(o, at, AFTERIMAGE) : type == 2 ? r.only(o, at, RIBBON) : type == 3 ? r.only(o, at, BEAM) : r.only(o, at, KEYS)) || !r.text(o, at, "sheet", sheet) ||
                 !r.text(o, at, "sprite", &sprite, sheet->size() != 0) || !r.integer(o, at, "frames", 1, 65536, &frames) ||
                 !r.value(o, at, "additive", NUMBER, &d->additive) || !r.choice(o, at, "sort", SORTS, &sort) ||
                 !r.number(o, at, "stretch", &out->draw.stretch) || !r.vector(o, at, "pivot", 2, &pivot) ||
@@ -464,14 +465,24 @@ namespace yr {
             EffectSurface2D& s = out->surface;
             out->afterimage = type == 1;
             if (out->afterimage && !r.flag(o, at, "silhouette", &s.silhouette)) { return false; }
-            if (type == 2) {
-                int64_t smooth = out->strip.smooth;
+            if (type >= 2) {
+                int64_t smooth = type == 3 ? 1 : out->strip.smooth;
                 const Json* edge = nullptr;
-                out->ribbon = s.strip = d->strip = true;
+                out->ribbon = s.strip = true;
+                d->strip = type == 2;
                 if (!r.flag(o, at, "trail", &out->strip.trail) || !r.integer(o, at, "smooth", 1, EffectStripDraw2D::MAX_SMOOTH, &smooth) ||
                     !r.number(o, at, "tile_px", &out->strip.tile) || !r.list(o, at, "edge", &edge)) { return false; }
                 if (out->strip.tile < 0.0f) { return r.fail(R::BAD_VALUE, at, "tile_px"); }
                 out->strip.smooth = uint32_t(smooth);
+                if (type == 3) {
+                    int64_t points = out->strip.points;
+                    out->strip.beam = true;
+                    if (!r.vector(o, at, "end", 2, &out->strip.end, true) || !r.integer(o, at, "points", 2, EffectStripDraw2D::MAX_POINTS, &points) ||
+                        !r.number(o, at, "jitter", &out->strip.jitter) || !r.time(o, at, "jitter_ms", &out->strip.jitterNs) || !r.number(o, at, "width_jitter", &out->strip.widthJitter)) { return false; }
+                    if (out->strip.jitter < 0.0f) { return r.fail(R::BAD_VALUE, at, "jitter"); }
+                    if (out->strip.widthJitter < 0.0f || out->strip.widthJitter > 1.0f) { return r.fail(R::BAD_VALUE, at, "width_jitter"); }
+                    out->strip.points = uint32_t(points);
+                }
                 if (edge) {
                     const At f{ &at, "edge", 0 };
                     if (edge->size() != 2) { return r.fail(R::BAD_VALUE, f); }

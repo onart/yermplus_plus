@@ -260,6 +260,22 @@ namespace {
         expect(f.strip && f.edged && f.edgeA.y == -10.0f && f.edgeB.x == 2.0f && f.edgeB.y == -60.0f && f.size.low[1] == 1.0f, "ribbon: 칼자국은 배율 1");
     }
 
+    void beam() {
+        EffectAsset a;
+        const char* text = R"({"emitters":[
+            {"name":"bolt","draw":{"type":"beam","end":[30,-40],"points":24,"jitter":12.5,"jitter_ms":80,"width_jitter":0.75,"smooth":2,"tile_px":16,"additive":1,"priority":3}},
+            {"name":"laser","draw":{"type":"beam","end":[0,200],"scroll":{"patterns":[{"tile_px":[8,4],"speed":[16,0]}]}}}]})";
+        expect(EffectAsset::parse(text, std::strlen(text), &a, nullptr) == R::OK, "beam: 읽기");
+        if (a.draws().size() != 2) { return; }
+        const EffectAsset::Draw& t = a.draws()[0];
+        expect(t.ribbon && t.surface.strip && t.strip.beam && t.strip.end.x == 30.0f && t.strip.end.y == -40.0f && t.strip.points == 24 && t.strip.jitter == 12.5f &&
+               t.strip.jitterNs == 80 * MS && t.strip.widthJitter == 0.75f && t.strip.smooth == 2 && t.strip.tile == 16.0f, "beam: 칸");
+        const EffectAsset::Draw& l = a.draws()[1];
+        expect(l.strip.beam && l.strip.points == 16 && l.strip.jitter == 0.0f && l.strip.widthJitter == 0.0f && l.strip.jitterNs == 50 * MS && l.strip.smooth == 1 &&
+               l.surface.scroll.patternCount == 1 && l.strip.scrollRate.x == 2.0f, "beam: 기본값과 무늬");
+        expect(!a.effect().emitters()[0].strip && !a.effect().emitters()[1].strip, "beam: 띠 이미터가 아님");
+    }
+
     void scroll() {
         EffectAsset a;
         const char* text = R"({"emitters":[
@@ -361,6 +377,17 @@ namespace {
             { R"({"emitters":[{"name":"a","draw":{"type":"afterimage","silhouette":1}}]})", R::BAD_VALUE, "emitters[0].draw.silhouette" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","silhouette":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.silhouette" },
             { R"({"emitters":[{"name":"a","space":"local","draw":{"type":"afterimage"}}]})", R::BAD_VALUE, "emitters[0].space" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam"}}]})", R::MISSING, "emitters[0].draw.end" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1]}}]})", R::BAD_VALUE, "emitters[0].draw.end" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"points":1}}]})", R::BAD_VALUE, "emitters[0].draw.points" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"points":257}}]})", R::BAD_VALUE, "emitters[0].draw.points" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"jitter":-1}}]})", R::BAD_VALUE, "emitters[0].draw.jitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"jitter_ms":-5}}]})", R::BAD_VALUE, "emitters[0].draw.jitter_ms" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"width_jitter":1.5}}]})", R::BAD_VALUE, "emitters[0].draw.width_jitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"width_jitter":-0.1}}]})", R::BAD_VALUE, "emitters[0].draw.width_jitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"trail":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.trail" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"edge":[[0,0],[1,1]]}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.edge" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","jitter":3}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.jitter" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":3}}]})", R::BAD_VALUE, "emitters[0].draw.scroll" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{}}}]})", R::MISSING, "emitters[0].draw.scroll.patterns" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.patterns" },
@@ -724,6 +751,7 @@ int main() {
     flame();
     everyField();
     ribbon();
+    beam();
     scroll();
     rejections();
     surfaces();
