@@ -846,7 +846,7 @@ node HAIR_STYLE_ASSET
 node HAIR_BATCH
   what  헤어 묶음(spec-33 H1~H3): 머리 여럿의 헤어를 머리 수와 상관없는 디스패치·콜 수로 움직이고 그림. 컴퓨트로 기준 가닥을 움직이고(FTL·DFTL, 머리 좌표 상태, 바람, 묶음 자리는 이어진 마디들에서 — 단계 전부가 디스패치 하나) 섞고 다발로 모아 촘촘함을 재고, 띠로 그림 — 촘촘한 다발은 한 덩어리로(합침), 겹친 가닥의 앞뒤는 뿌리 고도 깊이 보정. 움직임 제한 HairLimit(잘린 타원체 — 모자는 가둠, 목·어깨·손은 밂), 깊이 제한 HairCover(2D 그림의 마스크로 마디마다 앞뒤를 정해 뒤 → 그림 → 앞으로 나눠 그림). 카툰 HairToon(단계 색)과 외곽선 HairOutline(SHELL 굵힌 띠, SCREEN 화면에서 경계 찾기 — HairLines). 색 셰이더는 HairMaterial 로 응용이 갈아 끼움(틀 hair_*_surface.glsl 에 함수 하나, 세트 2 와 머리마다의 custom 값) — 콜은 머티리얼마다 (빌드 옵션 YERM_HAIR)
   needs HAIR_GROOM COMPUTE GFX LOG CONTAINERS MATH OWNERSHIP
-  file  src/physvis/yr_hair_batch.h src/physvis/yr_hair_batch.cpp src/physvis/yr_hair_lines.h src/physvis/yr_hair_lines.cpp src/physvis/yr_hair_material.h src/physvis/yr_hair_material.cpp src/shaders/physvis/hair_*
+  file  src/physvis/yr_hair_batch.h src/physvis/yr_hair_batch.cpp src/physvis/yr_hair_draw_sim.h src/physvis/yr_hair_draw_sim.cpp src/physvis/yr_hair_lines.h src/physvis/yr_hair_lines.cpp src/physvis/yr_hair_material.h src/physvis/yr_hair_material.cpp src/shaders/physvis/hair_*
   test  # 없음(빈틈) — H1·H2 는 헤어 보드 눈 확인
   work  PV
 node TIMELINE_BEHAVIOR

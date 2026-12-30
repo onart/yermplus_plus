@@ -3,6 +3,7 @@
 #include "yr_hair_groom.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
+#include "physvis/hair_draw_copy_comp_yrsh.h"
 #include "physvis/hair_sim_comp_yrsh.h"
 #include "physvis/hair_sim_hat_comp_yrsh.h"
 #include "physvis/hair_sim_limit_comp_yrsh.h"
@@ -196,6 +197,15 @@ namespace yr {
         limitFragment = std::move(lf);
         pipelines.clear();
         idPipelines.clear();
+        drawSim.reset();
+        if (drawSimWanted) {
+            copyShader = Graphics::createShaderModule({ hair_draw_copy_comp_yrsh, hair_draw_copy_comp_yrsh_size });
+            co.computeShader = &copyShader;
+            if (copyShader) { copyPipeline = Graphics::createComputePipeline(co); }
+            if (!copyPipeline) { YR_DEBUG_ALERT("HairBatch::create: 상태 옮기기", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+            drawSim = makeUnique<HairDrawSim>();
+            if (!drawSim->create()) { return false; }
+        }
         return true;
     }
 
@@ -523,6 +533,7 @@ namespace yr {
             StorageBuffer made = Graphics::createStorageBuffer(bo);
             bo.dynamic = false;
             if (!made) { return failed("원본 버퍼"); }
+            if (drawSim && !drawSim->setSource(all.data(), uint32_t(all.size()))) { return failed("원본 텍스처"); }
             one[0] = &made;
             so.storageBuffers = nullptr;
             so.storageBufferCount = 0;
@@ -587,10 +598,18 @@ namespace yr {
             ShaderResourceSet read = Graphics::createShaderResourceSet(so);
             if (!write || !read) { return failed("시뮬 세트"); }
             simSet = std::move(write);
+            simBuffer = std::move(made);
             simReadSet = std::move(read);
             simCapacity = headCapacity;
             simCells = simNeed;
             for (Head& h : heads) { if (h.used) { rest(&h); } }
+        }
+        if (drawSim) {
+            uint32_t guides = 0;
+            for (const Style& s : styles) { guides = s.counts[2] > guides ? s.counts[2] : guides; }
+            bool remade = false;
+            if (!drawSim->reserve(headCapacity, guides, sizeof(HeadData) / 16, &remade)) { return failed("그리기 시뮬"); }
+            if (remade) { for (Head& h : heads) { if (h.used) { rest(&h); } } }
         }
         if (uint32_t(shown.size()) > pointCapacity || pointNeed > pointCells) {
             const uint32_t capacity = uint32_t(shown.size()) > pointCapacity ? uint32_t(shown.size()) : pointCapacity;
@@ -756,6 +775,33 @@ namespace yr {
             }
         }
         if (!running.empty() && !headBuffer.update(data.data(), 0, 0, uint32_t(data.size() * sizeof(HeadData)))) { return failed("머리 값 올리기"); }
+        if (drawSim) {
+            uint32_t steps = 0;
+            bool moving = false, ties = false;
+            for (uint32_t n = 0; n < running.size(); ++n) {
+                steps = data[n].run[0] > steps ? data[n].run[0] : steps;
+                moving = moving || data[n].run[0] > 0 || (data[n].run[1] & 1u) != 0;
+            }
+            if (!moving) { drawSim->idle(this); }
+            else {
+                // 줄은 머리 번호 순서. 돌지 않는 머리도 묶음 자리를 다시 모으므로 어디를 읽을지는 알아야 함.
+                Array<HeadData> rows;
+                rows.resize(heads.size());
+                for (uint32_t i = 0; i < heads.size(); ++i) {
+                    rows[i] = HeadData();
+                    if (!heads[i].used) { continue; }
+                    const Style& s = styles[heads[i].style];
+                    for (uint32_t k = 0; k < 4; ++k) { rows[i].counts[k] = s.counts[k]; }
+                    rows[i].cells[0] = s.cell;
+                    rows[i].cells[1] = i * simCells;
+                    ties = ties || s.counts[3] > 0;
+                }
+                for (uint32_t n = 0; n < running.size(); ++n) { rows[running[n]] = data[n]; }
+                const uint32_t guides = drawSim->guides();
+                for (HeadData& r : rows) { std::memcpy(&r.vary.w, &guides, sizeof(guides)); }   // hair_draw_copy.comp
+                if (!drawSim->commit(this, rows.data(), uint32_t(rows.size()), steps, ties)) { return failed("그리기 시뮬의 할 일"); }
+            }
+        }
 
         if (shown.size() > viewCapacity) {
             bo.size = uint32_t(shown.size() * sizeof(ViewData));
@@ -877,7 +923,33 @@ namespace yr {
             h.simLimitCount = h.limitCount;
             h.hatSettled = h.hatSettles;
         }
-        if (moving) {
+        if (moving && drawSim) {
+            // 상태의 벌은 패스들이 돌고 나서야 정해지므로 여기서 묶음.
+            const Texture place = drawSim->place(), speed = drawSim->speed(), tie = drawSim->tie();
+            const Texture* const textures[3][2] = { { &drawSim->source(), &drawSim->headRows() }, { &place, &speed }, { &tie, nullptr } };
+            ShaderResourceSetCreationOptions so;
+            so.shader = &copyShader;
+            for (uint32_t i = 0; i < 3; ++i) {
+                so.set = i;
+                so.textures = textures[i];
+                so.textureCount = i < 2 ? 2 : 1;
+                copySets[i] = Graphics::createShaderResourceSet(so);
+            }
+            const StorageBuffer* const to[1] = { &simBuffer };
+            so.set = 3;
+            so.textures = nullptr;
+            so.textureCount = 0;
+            so.storageBuffers = to;
+            so.storageBufferCount = 1;
+            copySets[3] = Graphics::createShaderResourceSet(so);
+            pass.bindPipeline(copyPipeline);
+            for (uint32_t i = 0; i < 4; ++i) { pass.bindSet(i, copySets[i]); }
+            pass.dispatch(uint32_t(heads.size()));
+            pass.memoryBarrier();
+            pass.bindSet(0, sourceSet, &slot, 1);
+            pass.bindSet(1, headSet);
+        }
+        else if (moving) {
             pass.bindSet(2, simSet);
             pass.bindPipeline(pushed ? simLimitPipeline : limited ? simHatPipeline : simPipeline);
             pass.dispatch(uint32_t(running.size()));

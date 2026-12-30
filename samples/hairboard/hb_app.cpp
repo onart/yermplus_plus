@@ -117,6 +117,7 @@ namespace yr::hb {
             float uneven = 0.0f;      // --uneven: --shot 의 프레임 시간을 이 비율까지 흔듦(실제 프레임처럼). --clip 은 이어진 프레임을 찍음
             float at = 0.0f;       // --at: --shot 을 찍기 전에 보낼 시간(초)
             uint32_t clip = 1;     // --clip: 1/30 초마다 이어 찍을 장수
+            bool drawSim = false;      // --draw-sim: 시뮬을 컴퓨트 대신 그리기로(HairBatch::setDrawSim)
             bool gpu = false;          // --gpu: GPU 측정을 켬(환경 변수 YR_GPU_PROFILE·COMPARE=1 과 같음 — 폰은 환경 변수를 못 줌)
             uint32_t crowd = 0;        // --crowd: 재기용 — 가운데 머리 대신 이만큼의 머리를 창 밖 타깃에
             uint32_t tile = 175;       // --tile: 머리 하나의 한 변(px)
@@ -662,6 +663,7 @@ namespace yr::hb {
                 }
                 if (gArgs.limits == LIMITS_COUNT) { gArgs.limits = uint32_t(modelReady && gArgs.crowd == 0 ? Limits::BODY : Limits::NONE); }
                 hair = makeUnique<HairBatch>();
+                hair->setDrawSim(gArgs.drawSim);
                 if (!hair->create()) { fail("hair renderer"); return false; }
                 if (!hat.create()) { fail("hat"); return false; }
                 if (!dye.create()) { fail("dye"); return false; }
@@ -1992,6 +1994,7 @@ namespace yr::hb {
             if (s == "--resume") { a.resume = true; continue; }
             if (s == "--toon") { a.toon = true; continue; }
             if (s == "--gpu") { a.gpu = true; continue; }
+            if (s == "--draw-sim") { a.drawSim = true; continue; }
             if (s == "--together") { a.together = true; continue; }
             if (i + 1 >= argc) { a.error = "unknown argument or missing value: " + s; break; }
             const char* v = argv[++i];

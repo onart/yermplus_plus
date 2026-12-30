@@ -1,0 +1,6 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
+// 그리기로 도는 시뮬, 묶음에 모으고 꼬리. 본문은 hair_draw_sim.glsl.
+#define HAIR_TAIL 1
+#include "hair_draw_sim.glsl"

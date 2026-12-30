@@ -61,6 +61,7 @@
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
 #include "../math/yr_math.h"
+#include "yr_hair_draw_sim.h"
 #include "yr_hair_material.h"
 
 #include <cstdint>
@@ -264,6 +265,9 @@ namespace yr {
 
         /// 셰이더·컴퓨트 파이프라인을 만듭니다. 실패는 알리고 false.
         bool create();
+        /// 시뮬을 컴퓨트 대신 그리기로 돌림(HairDrawSim — 컴퓨트 없는 백엔드의 길을 다른 데서 맞대 보고 재는 용도). create 앞에서.
+        /// 아직 움직임 제한과 덮개는 이 길에서 듣지 않습니다.
+        void setDrawSim(bool on) noexcept { drawSimWanted = on; }
 
         /// 머리 모양을 더합니다(기른 뒤 뿌린 것). 쓸 수 없는 모양이면 알리고 NONE.
         uint32_t addStyle(const HairGroom& groom);
@@ -415,12 +419,17 @@ namespace yr {
         // 버퍼는 세트가 쥠(머리 값만 매 프레임 갱신).
         ShaderResourceSet sourceSet, headSet, simSet, simReadSet, pointSet;
         ShaderResourceSet drawSet, drawHeadSet, viewSet;   // 가닥 점 + 원본, 원본만(머리 바탕), 보기
-        StorageBuffer sourceBuffer, pointBuffer, headBuffer, viewBuffer;
+        StorageBuffer sourceBuffer, simBuffer, pointBuffer, headBuffer, viewBuffer;
         uint32_t headCapacity = 0;                    // headBuffer 의 머리 수
         uint32_t simCapacity = 0, simCells = 0;       // 상태 버퍼의 머리 수, 머리 하나의 칸 수
         uint32_t pointCapacity = 0, pointCells = 0;   // 가닥 점 버퍼의 칸
         uint32_t viewCapacity = 0;                    // viewBuffer 의 머리 수
         bool sourceDirty = false;
+        UniquePtr<HairDrawSim> drawSim;               // 그리기로 돌 때만
+        ShaderModule copyShader;                      // 그 상태를 시뮬 버퍼로(가닥 펴기가 아직 버퍼를 읽는 동안)
+        ComputePipeline copyPipeline;
+        ShaderResourceSet copySets[4];
+        bool drawSimWanted = false;
 
         // commit 이 정하고 record 가 도는 것.
         Array<uint32_t> running;                      // 머리 번호. 앞의 builds 개는 가닥도 폄
