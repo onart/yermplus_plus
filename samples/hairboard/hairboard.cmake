@@ -43,7 +43,7 @@ yr_add_fonts(hairboard_fonts ROOT ${_hb_font_cfg} SOURCES hb_ui.fontbake)
 yr_add_shaders(hairboard_shaders
     ROOT    ${_hb_dir}/shaders
     INCLUDE ${_hb_dir}/../../src/shaders/physvis ${_hb_dir}/../../src/shaders/include
-    SOURCES hb_model.vert hb_model.frag hb_hat.vert hb_hat.frag hb_dye.frag hb_dye_side.frag hb_dye_band.frag
+    SOURCES hb_model.vert hb_model_skin.vert hb_model.frag hb_hat.vert hb_hat.frag hb_dye.frag hb_dye_side.frag hb_dye_band.frag
 )
 
 # 팩 하나(EMBED): 글꼴·UI 문서·UI 스타일·사람 모델.

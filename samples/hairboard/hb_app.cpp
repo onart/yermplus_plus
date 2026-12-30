@@ -82,6 +82,13 @@ namespace yr::hb {
         const char* const OUTLINE_NAMES[] = { "none", "shell", "screen" };
         constexpr uint32_t OUTLINE_COUNT = 3;
 
+        // 화면 패스 깊이: GLES·WebGL 은 화면 버퍼가 정수 깊이라 D24_UNORM_S8_UINT, 나머지는 D32_FLOAT.
+#if defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
+        constexpr TextureFormat SCREEN_DEPTH = TextureFormat::D24_UNORM_S8_UINT;
+#else
+        constexpr TextureFormat SCREEN_DEPTH = TextureFormat::D32_FLOAT;
+#endif
+
         /// 색을 정하는 셰이더(판과 --look). ENGINE = 엔진의 것(기본·카툰), DYE = 보드의 것(hb_dye.h), MIX = --crowd 의 머리마다 돌아가며 기본·카툰·보드.
         enum class Look : uint32_t { ENGINE, DYE, MIX };
         const char* const LOOK_NAMES[] = { "engine", "dye", "mix" };
@@ -638,14 +645,14 @@ namespace yr::hb {
 
                 RenderPassCreationOptions po;
                 po.color[0].clear[0] = 0.20f; po.color[0].clear[1] = 0.21f; po.color[0].clear[2] = 0.25f; po.color[0].clear[3] = 1.0f;
-                po.depth.format = TextureFormat::D32_FLOAT;
+                po.depth.format = SCREEN_DEPTH;
                 po.sampleCount = 4;
                 present = makeUnique<PresentGraph>(Window::getMainWindow());
                 present->setDebugName("present");
                 present->setPassOptions(po);
                 present->setRecorder(this);
                 if (!HairBatch::supported()) {
-                    LOGWITH("[hairboard] backend", backendName(), "has no compute or storage buffer - hair locked");
+                    LOGWITH("[hairboard] backend", backendName(), "cannot run hair");
                     if (!gArgs.shot.empty()) { fail("shot without hair"); return false; }
                     return true;
                 }
@@ -653,7 +660,7 @@ namespace yr::hb {
                     AssetReceipt<Blob> slot;
                     assets->order<Blob>("hb/model", &slot);
                     assets->wait(slot.order());
-                    modelReady = slot.status() == AssetReceipt<Blob>::Status::RECEIVED && model.load(slot.ref()->bytes) && model.fit(&groom);
+                    modelReady = slot.status() == AssetReceipt<Blob>::Status::RECEIVED && model.load(slot.ref()->bytes, gArgs.drawSim) && model.fit(&groom);
                     if (!modelReady) { fail("model"); return false; }
                     gSettings.view.scalpOnly = gArgs.crowd == 0;
                 }

@@ -6,6 +6,7 @@
 #include "../../src/physvis/yr_hair_groom.h"
 #include "../../src/scene/yr_gltf_importer.h"
 #include "hb_model_vert_yrsh.h"
+#include "hb_model_skin_vert_yrsh.h"
 #include "hb_model_frag_yrsh.h"
 
 #include <cmath>
@@ -20,8 +21,8 @@ namespace yr::hb {
         vec3 pointToHead(const vec3& m) { return toHead().rotate(m - CENTER) * SCALE; }
     }
 
-    bool HeadModel::load(const Array<uint8_t>& glb) {
-        if (!Skinning::supported()) { LOGERROR("[hairboard] model: no compute skinning"); return false; }
+    bool HeadModel::load(const Array<uint8_t>& glb, bool inVertex) {
+        vertexSkin = inVertex || !Skinning::supported();
         GltfImportResult r;
         GltfImporter importer(0);
         GltfImportOptions options;
@@ -58,8 +59,24 @@ namespace yr::hb {
 
         source = r.meshes[0].mesh;
         color = image->texture;
-        job = skinning.add(source->mesh(), source->vertexCount(), source->vertexStride(), source->indexCount(), source->indexSize(), uint32_t(rig.skin(0).joints.size()));
-        if (job == Skinning::NONE) { LOGERROR("[hairboard] model: skinning", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+        const uint32_t joints = uint32_t(rig.skin(0).joints.size());
+        if (vertexSkin) {
+            if (joints > MAX_JOINTS || source->vertexStride() != SKIN_SOURCE_STRIDE) { LOGERROR("[hairboard] model: joints", joints, "stride", source->vertexStride()); return false; }
+            UniformBufferCreationOptions uo;
+            uo.size = MAX_JOINTS * 48;
+            palette = Graphics::createUniformBuffer(uo);
+            vertex = Graphics::createShaderModule({ hb_model_skin_vert_yrsh, hb_model_skin_vert_yrsh_size });
+            const UniformBuffer* one[1] = { &palette };
+            ShaderResourceSetCreationOptions so;
+            so.shader = &vertex;
+            so.set = 1;
+            so.uniformBuffers = one;
+            so.uniformBufferCount = 1;
+            if (palette && vertex) { paletteSet = Graphics::createShaderResourceSet(so); }
+            if (!paletteSet) { LOGERROR("[hairboard] model: palette", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+        }
+        else { job = skinning.add(source->mesh(), source->vertexCount(), source->vertexStride(), source->indexCount(), source->indexSize(), joints); }
+        if (!vertexSkin && job == Skinning::NONE) { LOGERROR("[hairboard] model: skinning", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
         turn(quat());
         points.resize(source->vertexCount());
         for (uint32_t i = 0; i < source->vertexCount(); ++i) {
@@ -71,7 +88,7 @@ namespace yr::hb {
 
         SamplerCreationOptions sampling;
         sampler = Graphics::createSampler(sampling);
-        vertex = Graphics::createShaderModule({ hb_model_vert_yrsh, hb_model_vert_yrsh_size });
+        if (!vertexSkin) { vertex = Graphics::createShaderModule({ hb_model_vert_yrsh, hb_model_vert_yrsh_size }); }
         fragment = Graphics::createShaderModule({ hb_model_frag_yrsh, hb_model_frag_yrsh_size });
         if (sampler && fragment) {
             const Texture* one[1] = { color.get() };
@@ -96,7 +113,8 @@ namespace yr::hb {
         for (uint32_t i = 0; i < 4; ++i) { value.rotation[i] = local.entry[i]; }
         player.write(neck, value, AnimPlayer::WRITE_ROTATION);
         player.build();
-        if (!skinning.setPalette(job, player.skinMatrices(0), uint32_t(rig.skin(0).joints.size()))) { YR_DEBUG_ALERT("HeadModel::turn: 관절 행렬"); }
+        const uint32_t joints = uint32_t(rig.skin(0).joints.size());
+        if (!(vertexSkin ? palette.update(player.skinMatrices(0), 0, 0, joints * 48) : skinning.setPalette(job, player.skinMatrices(0), joints))) { YR_DEBUG_ALERT("HeadModel::turn: 관절 행렬"); }
         return pivot - rotation.rotate(pivot);
     }
 
@@ -129,16 +147,18 @@ namespace yr::hb {
         size_t at = 0;
         while (at < pipelines.size() && !(pipelines[at].layout == layout)) { ++at; }
         if (at == pipelines.size()) {
-            // Skinning 의 출력 꼴.
-            const VertexAttribute attributes[3] = {
+            // Skinning 의 출력 꼴. 뒤의 둘은 원본에만 있음.
+            const VertexAttribute attributes[5] = {
                 { 0, 0, 3, VertexType::F32, false },
                 { 1, 12, 3, VertexType::F32, false },
                 { 2, 24, 2, VertexType::F32, false },
+                { 3, 48, 4, VertexType::U16, false },
+                { 4, 56, 4, VertexType::U16, true },
             };
             PipelineCreationOptions po;
             po.vertexAttributes = attributes;
-            po.vertexAttributeCount = 3;
-            po.vertexStride = SKIN_OUTPUT_STRIDE;
+            po.vertexAttributeCount = vertexSkin ? 5 : 3;
+            po.vertexStride = vertexSkin ? SKIN_SOURCE_STRIDE : SKIN_OUTPUT_STRIDE;
             po.vertexShader = &vertex;
             po.fragmentShader = &fragment;
             po.cullMode = Culling::NONE;
@@ -154,6 +174,7 @@ namespace yr::hb {
         if (!pipelines[at].pipeline) { return; }
         const ClipConvention clip = pass.clipConvention();
         const float flip = clip == ClipConvention::Y_FLIPPED || clip == ClipConvention::Z_MINUS1_Y_FLIPPED ? -1.0f : 1.0f;
+        const bool twoSided = clip == ClipConvention::Z_MINUS1 || clip == ClipConvention::Z_MINUS1_Y_FLIPPED;   // 깊이가 -w ~ w
         const bool srgb = layout.color[0] == TextureFormat::RGBA8_SRGB || layout.color[0] == TextureFormat::BGRA8_SRGB;
         // hair_view.glsl 의 project 와 같은 식.
         const vec3 x = v.right * (1.0f / v.tanX) + v.forward * v.shiftX, y = (v.up * (1.0f / v.tanY) + v.forward * v.shiftY) * flip;
@@ -161,14 +182,16 @@ namespace yr::hb {
         const vec3 r0 = rotation.rotate(vec3(SCALE, 0.0f, 0.0f)), r1 = rotation.rotate(vec3(0.0f, SCALE, 0.0f)), r2 = rotation.rotate(vec3(0.0f, 0.0f, SCALE));
         const vec3 to = position + pointToHead(vec3(0.0f, 0.0f, 0.0f));
         const vec4 push[8] = {
-            vec4(x, -x.dot(v.eye)), vec4(y, -y.dot(v.eye)), vec4(0.0f, 0.0f, 0.0f, v.nearPlane), vec4(v.forward, -v.forward.dot(v.eye)),
+            vec4(x, -x.dot(v.eye)), vec4(y, -y.dot(v.eye)),
+            twoSided ? vec4(-v.forward, 2.0f * v.nearPlane + v.forward.dot(v.eye)) : vec4(0.0f, 0.0f, 0.0f, v.nearPlane), vec4(v.forward, -v.forward.dot(v.eye)),
             vec4(r0.x, r1.x, r2.x, to.x), vec4(r0.y, r1.y, r2.y, to.y), vec4(r0.z, r1.z, r2.z, to.z),
             vec4(v.light, (srgb ? 1.0f : 0.0f) + (v.toon.enabled ? 2.0f : 0.0f)),
         };
         DrawItem item;
         item.pipeline = &pipelines[at].pipeline;
         item.sets[0] = &set;
-        item.mesh = &skinning.output(job);
+        if (vertexSkin) { item.sets[1] = &paletteSet; }
+        item.mesh = vertexSkin ? &source->mesh() : &skinning.output(job);
         item.push = push;
         item.pushSize = sizeof(push);
         pass.record(item);

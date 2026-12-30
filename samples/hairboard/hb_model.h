@@ -31,7 +31,8 @@ namespace yr::hb {
     class HeadModel {
     public:
         static constexpr const char* NECK_BONE = "Bone_012";
-        bool load(const Array<uint8_t>& glb);
+        /// inVertex 면 컴퓨트 대신 정점 셰이더가 뼈대를 따라 옮김(컴퓨트 스키닝이 없는 백엔드는 저절로).
+        bool load(const Array<uint8_t>& glb, bool inVertex);
         /// 머리 좌표의 회전. 돌려주는 값 = 머리 한가운데가 옮겨진 만큼.
         vec3 turn(const quat& rotation);
         ComputeGraph* node() noexcept { return &skinning; }
@@ -48,6 +49,10 @@ namespace yr::hb {
         AnimRig rig;
         AnimPlayer player;
         Skinning skinning;
+        static constexpr uint32_t MAX_JOINTS = 64;   // hb_model_skin.vert
+        bool vertexSkin = false;
+        UniformBuffer palette;
+        ShaderResourceSet paletteSet;
         uint32_t job = Skinning::NONE, neck = AnimPlayer::NONE;
         quat neckRest, neckParent;      // 뼈의 쉴 때 회전(부모 기준), 부모의 회전(모델 기준)
         vec3 pivot;                     // 뼈의 자리(머리 좌표)
