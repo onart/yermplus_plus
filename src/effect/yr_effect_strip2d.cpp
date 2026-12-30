@@ -1,6 +1,5 @@
 // 이펙트의 띠(spec-68 FX2a)와 빔(FX2c). 뜻은 yr_effect_strip2d.h 머리 주석.
 #include "yr_effect_strip2d.h"
-#include "yr_effect.h"
 #include "../core/yr_algorithm.h"
 #include "../core/yr_gfx.h"
 #include "../scene/yr_sprite_sheet.h"
@@ -254,7 +253,18 @@ namespace yr {
                 points.clear();
             }
         }
-        for (uint32_t i = 0; i < count && !draw.beam; ++i) {
+        const bool tails = e.child && !draw.beam;   // 부모마다의 띠가 목록에 섞여 있음
+        order.clear();
+        heads.clear();
+        if (tails) {
+            for (uint32_t i = 0; i < count; ++i) { order.pushBack((uint64_t(uint32_t(strip[i])) << 32) | i); }
+            sort(order.begin(), order.end());
+            if (draw.trail) { player.heads(emitter, &heads); }
+            sort(heads.begin(), heads.end(), [](const EffectStripHead& a, const EffectStripHead& b) { return a.strip < b.strip; });
+        }
+        size_t head = 0;
+        for (uint32_t k = 0; k < count && !draw.beam; ++k) {
+            const uint32_t i = tails ? uint32_t(order[k]) : k;
             Point q;
             q.position = place(vec3(px[i], py[i], pz[i]), local, pose);
             q.half = place(vec3(ex[i], ey[i], ez[i]), local, vec3(0, 0, 0));
@@ -266,8 +276,14 @@ namespace yr {
                 return false;
             }
             points.pushBack(q);
-            const bool last = i + 1 == count;
-            if (!last && strip[i + 1] == strip[i]) { continue; }
+            const bool last = k + 1 == count;
+            if (!last && strip[tails ? uint32_t(order[k + 1]) : k + 1] == strip[i]) { continue; }
+            while (head < heads.size() && heads[head].strip < strip[i]) { ++head; }
+            if (head < heads.size() && heads[head].strip == strip[i]) {   // 부모의 지금 자리
+                q.position = place(heads[head].position, local, pose);
+                q.path = heads[head].path;
+                points.pushBack(q);
+            }
             if (last && draw.trail && player.attached(emitter)) {   // 머리
                 vec3 at = e.center;
                 if (e.edged) { at += (e.edgeA + e.edgeB) * 0.5f; }

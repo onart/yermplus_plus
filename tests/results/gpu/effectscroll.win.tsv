@@ -1,7 +1,7 @@
 # testrec=1	test=gpu/effectscroll	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=1ac06ad73091	own=9f69b305716c	tree=fffc9c18f82878dc7a9365e4e6e110d9d8715304
-# commit=e67e2d78836f303f266d53f72bf45491c6124325	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-30T10:19:50	build_s=msvc_vulkan:1	mut=-
+# allow=0	suite=1ac06ad73091	own=9f69b305716c	tree=b954729693a4342f547a4641d47e87e9515a6ca7
+# commit=2a7c4395d5410790c2a5a8ee86eee4de9e4173aa	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-30T10:55:23	build_s=msvc_vulkan:1	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	effectscroll_vulkan_f10	pass	0,0	149,149	0	same	f3cee6632a949260	ref	-	-	same	fffc9c18f828	e67e2d78836f+	2026-12-30
+vulkan	effectscroll_vulkan_f10	pass	0,0	199,187	0	same	f3cee6632a949260	ref	-	-	same	b954729693a4	2a7c4395d541+	2026-12-30

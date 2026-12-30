@@ -769,7 +769,7 @@ node EFFECT_STRIP2D
   what  이펙트의 띠(spec-68 FX2a)와 빔·번개(FX2c, 파티클 하나 = 자리에서 표적까지): EffectStripBatch2D — 파티클을 태어난 순서로 이은 리본·트레일(머리를 이미터에 붙임)·칼자국(점마다 두 끝). 곡선으로 나누기·이음·간 거리로 세는 되풀이(빌드 옵션 YERM_EFFECT)
   needs EFFECT EFFECT_DRAW2D SPRITE SPRITE_ANIM SCENE_2D ALGORITHM CONTAINERS
   file  src/effect/yr_effect_strip2d.h src/effect/yr_effect_strip2d.cpp
-  test  gpu/effectstrip gpu/deviceeffect gpu/effectscroll gpu/effectbeam
+  test  gpu/effectstrip gpu/deviceeffect gpu/effectscroll gpu/effectbeam gpu/effectsub
   work  FX
 
 node AFTERIMAGE2D
@@ -1489,7 +1489,7 @@ node PLATFORMER_APP
   work  PH
 
 node EFFECTS_APP
-  what  이펙트 견본(spec-68 FX1e — samples/effects): 견본 이펙트 열둘(불꽃·연기·맞은 자국·폭발·기운·타는 카드·달리기 잔상·탄 꼬리·칼자국·검기·레이저·번개)을 골라 봄. PC 에서는 assets/*.yreffect 를 저장하면
+  what  이펙트 견본(spec-68 FX1e — samples/effects): 견본 이펙트 열셋(불꽃·연기·맞은 자국·폭발·기운·타는 카드·달리기 잔상·탄 꼬리·칼자국·검기·레이저·번개·불꽃놀이)을 골라 봄. PC 에서는 assets/*.yreffect 를 저장하면
   what  바로 바뀜(글들로 팩을 써서 reattachPack·reload). 팩 effects_pack 은 GPU 시험 블록 effect2d 도 씀(그림 원본은 assets/make_textures.py)
   needs APP APP_ENTRY CONTEXT WINDOW GFX UPDATE SCENE SPRITE SPRITE_ANIM CAMERA_RIG2D STAGE STAGE_SCENE_2D EFFECT_ASSET STAGE_EFFECT2D AFTERIMAGE2D ASSET_MANAGER TEXTURE_ASSET FILE CONTAINERS LOG PACK_TOOL KTX_TOOL
   file  samples/effects/*.cpp samples/effects/*.cmake samples/effects/fonts/* samples/effects/assets/*

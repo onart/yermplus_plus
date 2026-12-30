@@ -1,7 +1,7 @@
 # testrec=1	test=gpu/effectstrip	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=da09714e5ca9	own=35a5b3a5616a	tree=fffc9c18f82878dc7a9365e4e6e110d9d8715304
-# commit=e67e2d78836f303f266d53f72bf45491c6124325	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-12-30T10:19:52	build_s=msvc_vulkan:1	mut=-
+# allow=0	suite=da09714e5ca9	own=35a5b3a5616a	tree=b954729693a4342f547a4641d47e87e9515a6ca7
+# commit=2a7c4395d5410790c2a5a8ee86eee4de9e4173aa	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-30T10:55:24	build_s=msvc_vulkan:1	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	effectstrip_vulkan_f10	pass	0,0	94,95	0	same	3a871358cc01bae0	ref	-	-	same	fffc9c18f828	e67e2d78836f+	2026-12-30
+vulkan	effectstrip_vulkan_f10	pass	0,0	109,112	0	same	3a871358cc01bae0	ref	-	-	same	b954729693a4	2a7c4395d541+	2026-12-30

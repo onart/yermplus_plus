@@ -1,4 +1,4 @@
-// 이펙트 견본 앱(spec-68 FX1e): 견본 이펙트 열둘을 골라 봅니다. 장 하나(fx/viewer.yrstage)에 노드로 놓고 고른 것만 재생합니다.
+// 이펙트 견본 앱(spec-68 FX1e): 견본 이펙트 열셋을 골라 봅니다. 장 하나(fx/viewer.yrstage)에 노드로 놓고 고른 것만 재생합니다.
 //   1~9, 0 고르기(그 뒤의 것은 화살표로) · 왼쪽/오른쪽 앞뒤 · SPACE 처음부터 · 왼쪽 단추를 누른 채 끌면 그 자리로 옮김(run 부터는 스스로 움직이므로 옮기지 않음)
 //   한 번만 도는 이펙트는 끝나면 잠깐 뒤 다시 재생합니다.
 //
@@ -46,8 +46,8 @@
 
 namespace yr::fx {
     namespace {
-        constexpr uint32_t COUNT = 12;
-        const char* const NAMES[COUNT] = { "flame", "puff", "hit", "explosion", "aura", "burn", "run", "bolt", "slash", "wave", "laser", "lightning" };
+        constexpr uint32_t COUNT = 13;
+        const char* const NAMES[COUNT] = { "flame", "puff", "hit", "explosion", "aura", "burn", "run", "bolt", "slash", "wave", "laser", "lightning", "fireworks" };
         constexpr uint32_t RUN = 6, BOLT = 7, SLASH = 8, WAVE = 9, LASER = 10, LIGHTNING = 11;   // 여기부터는 앱이 움직임
         constexpr float VIEW_WIDTH = 480.0f, VIEW_HEIGHT = 270.0f;
 

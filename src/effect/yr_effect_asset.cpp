@@ -583,7 +583,7 @@ namespace yr {
             static const char* const TOP[] = { "offscreen", "signals", "emitters" };
             static const char* const OFFSCREEN[] = { "continue", "pause" };
             static const char* const SIGNAL[] = { "name", "ms" };
-            static const char* const EMITTER[] = { "name", "max", "space", "duration_ms", "loop", "prewarm_ms", "spawn", "start", "modules", "draw" };
+            static const char* const EMITTER[] = { "name", "max", "space", "duration_ms", "loop", "prewarm_ms", "spawn", "start", "modules", "draw", "sub_emitters" };
             static const char* const SPACES[] = { "world", "local" };
             static const char* const SPAWN[] = { "rate", "per_distance", "shape", "bursts" };
             static const char* const BURST[] = { "ms", "count" };
@@ -670,6 +670,38 @@ namespace yr {
                 const At modulesAt{ &at, "modules", 0 };
                 if (!r.list(o, at, "modules", &modules)) { return false; }
                 for (size_t k = 0; modules && k < modules->size(); ++k) { if (!readModule(r, modules->at(k), At{ &modulesAt, nullptr, k }, b, e)) { return false; } }
+            }
+
+            for (size_t i = 0; i < emitters->size(); ++i) {   // 이름을 모두 안 뒤
+                static const char* const EVENTS[] = { "birth", "death", "collide", "distance" };
+                static const char* const COUNTED[] = { "on", "emitter", "count", "inherit_velocity", "inherit_color" };
+                static const char* const COLLIDE[] = { "on", "emitter", "count", "inherit_velocity", "inherit_color", "min_speed" };
+                static const char* const DISTANCE[] = { "on", "emitter", "per_distance", "inherit_velocity", "inherit_color" };
+                const At at{ &emittersAt, nullptr, i };
+                const At subsAt{ &at, "sub_emitters", 0 };
+                const Json* subs = nullptr;
+                if (!r.list(emitters->at(i), at, "sub_emitters", &subs)) { return false; }
+                for (size_t k = 0; subs && k < subs->size(); ++k) {
+                    const Json& o = subs->at(k);
+                    const At subAt{ &subsAt, nullptr, k };
+                    if (!o.isObject()) { return r.fail(R::BAD_VALUE, subAt); }
+                    EffectSubEmitter rule;
+                    uint32_t on = 0;
+                    int64_t count = 1;
+                    StringView child;
+                    if (!r.choice(o, subAt, "on", EVENTS, &on, true) || !(on == 3 ? r.only(o, subAt, DISTANCE) : on == 2 ? r.only(o, subAt, COLLIDE) : r.only(o, subAt, COUNTED)) ||
+                        !r.text(o, subAt, "emitter", &child, true) || !r.integer(o, subAt, "count", 1, EffectBuilder::MAX_PARTICLES, &count, on != 3) ||
+                        !r.number(o, subAt, "per_distance", &rule.perDistance, 1.0, on == 3) || !r.number(o, subAt, "inherit_velocity", &rule.inheritVelocity) ||
+                        !r.number(o, subAt, "inherit_color", &rule.inheritColor) || !r.number(o, subAt, "min_speed", &rule.minSpeed)) { return false; }
+                    size_t to = 0;
+                    while (to < names.size() && !(names[to] == child)) { ++to; }
+                    if (to <= i || to == names.size()) { return r.fail(R::BAD_VALUE, subAt, "emitter"); }
+                    rule.on = EffectSubEvent(on);
+                    rule.emitter = uint32_t(to);
+                    rule.count = uint32_t(count);
+                    b.subEmitter(uint32_t(i), rule);
+                    if (b.result() != EffectBuilder::Result::OK) { return r.fail(R::BUILD, subAt); }
+                }
             }
 
             const Json* signals = nullptr;

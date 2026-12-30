@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 
+#include "../core/yr_algorithm.h"
 #include "../core/yr_log.h"
 
 namespace yr {
@@ -15,6 +16,8 @@ namespace yr {
         /// 초당 뿌리기에서 한 개(0.001 개 단위 × ns).
         constexpr uint64_t RATE_ONE = 1000000000000ull;
         constexpr uint64_t NEVER = UINT64_MAX;
+        /// 하위 이미터의 띠 번호는 여기서 감김(float 로 정확한 정수까지).
+        constexpr uint32_t STRIP_WRAP = 1u << 24;
 
         /// 파티클 하나가 쓰는 무작위의 쓰임 번호. 모듈 m 은 MODULE + m.
         enum Slot : uint32_t { SHAPE_0, SHAPE_1, SHAPE_2, LIFE, DIRECTION, SPEED, SIZE, ROTATION, SPIN, COLOR, ADDITIVE, USER, MODULE = 32 };
@@ -227,6 +230,7 @@ namespace yr {
     void EffectBuilder::burst(uint32_t emitter, uint64_t timeNs, uint32_t count) {
         if (emitter >= pending.size()) { fail(Result::NO_EMITTER); return; }
         if (timeNs > effect.emitters_[emitter].durationNs || count == 0) { fail(Result::BURST); return; }
+        if (effect.emitters_[emitter].child) { fail(Result::SUB_EMITTER); return; }
         Array<EffectBurst>& list = pending[emitter].bursts;
         size_t at = list.size();
         while (at > 0 && list[at - 1].timeNs > timeNs) { --at; }
@@ -234,6 +238,23 @@ namespace yr {
         b.timeNs = timeNs;
         b.count = count;
         list.insert(list.begin() + at, b);
+    }
+
+    void EffectBuilder::subEmitter(uint32_t parent, const EffectSubEmitter& r) {
+        if (parent >= pending.size() || r.emitter >= pending.size()) { fail(Result::NO_EMITTER); return; }
+        const EffectEmitter& p = effect.emitters_[parent];
+        EffectEmitter& c = effect.emitters_[r.emitter];
+        if (r.on != EffectSubEvent::BIRTH && r.on != EffectSubEvent::DEATH && r.on != EffectSubEvent::COLLIDE && r.on != EffectSubEvent::DISTANCE) { fail(Result::SUB_EMITTER); return; }
+        const bool distance = r.on == EffectSubEvent::DISTANCE;
+        if (r.emitter <= parent || c.rateMilli || c.perDistance > 0.0f || !pending[r.emitter].bursts.empty() ||
+            (p.space == EffectSpace::WORLD && c.space == EffectSpace::LOCAL) || c.edged || (c.strip && !distance) ||
+            (distance ? !(r.perDistance > 0.0f && r.perDistance <= MAX_PER_DISTANCE) : r.count == 0 || r.count > MAX_PARTICLES) ||
+            !std::isfinite(r.inheritVelocity) || !(r.inheritColor >= 0.0f && r.inheritColor <= 1.0f) || !(r.minSpeed >= 0.0f) || !std::isfinite(r.minSpeed)) {
+            fail(Result::SUB_EMITTER);
+            return;
+        }
+        c.child = true;
+        pending[parent].subs.pushBack(r);
     }
 
     void EffectBuilder::signal(uint64_t timeNs, uint32_t id) {
@@ -385,7 +406,7 @@ namespace yr {
 
     EffectBuilder::Result EffectBuilder::build(Effect* out) {
         if (effect.emitters_.empty()) { fail(Result::EMITTERS); }
-        for (const EffectEmitter& e : effect.emitters_) { if (e.loop && e.durationNs > effect.signalPeriod_) { effect.signalPeriod_ = e.durationNs; } }
+        for (const EffectEmitter& e : effect.emitters_) { if (e.loop && !e.child && e.durationNs > effect.signalPeriod_) { effect.signalPeriod_ = e.durationNs; } }
         if (effect.signalPeriod_ && !effect.signals_.empty() && effect.signals_.back().timeNs > effect.signalPeriod_) { fail(Result::SIGNAL); }
         const Result result = error;
         if (result == Result::OK) {
@@ -397,6 +418,9 @@ namespace yr {
                 e.firstBurst = uint32_t(effect.bursts_.size());
                 e.burstCount = uint32_t(pending[i].bursts.size());
                 for (const EffectBurst& b : pending[i].bursts) { effect.bursts_.pushBack(b); }
+                e.firstSub = uint32_t(effect.subs_.size());
+                e.subCount = uint32_t(pending[i].subs.size());
+                for (const EffectSubEmitter& r : pending[i].subs) { effect.subs_.pushBack(r); }
             }
             effect.stamp_ = nextStamp.fetch_add(1, std::memory_order_relaxed);
             *out = static_cast<Effect&&>(effect);
@@ -426,7 +450,9 @@ namespace yr {
             const EffectEmitter& e = def->emitters()[i];
             State& s = states[i];
             s.particles.capacity_ = e.maxParticles;
-            s.particles.columns_ = uint32_t(e.strip ? EffectColumn::STRIP_COUNT : EffectColumn::COUNT);
+            s.particles.columns_ = s.particles.subColumn_ = uint32_t(e.strip ? EffectColumn::STRIP_COUNT : EffectColumn::COUNT);
+            for (uint32_t r = 0; r < e.subCount; ++r) { if (def->subEmitters()[e.firstSub + r].on == EffectSubEvent::DISTANCE) { s.particles.columns_ += TRAIL_COUNT; } }
+            if (e.child) { s.queue.reserve(size_t(e.maxParticles) + SUB_QUEUE); }
             s.particles.floats_.resize(size_t(e.maxParticles) * s.particles.columns_);
             s.particles.ints_.resize(size_t(e.maxParticles) * 3);
             s.survivors.resize(e.maxParticles);
@@ -450,7 +476,9 @@ namespace yr {
             s.clockNs = s.cycleNs = s.rateCarry = 0;
             s.distanceCarry = 0.0;
             s.emitted = s.dropped = 0;
-            s.active = s.fresh = s.torn = true;
+            s.active = s.fresh = !def->emitters()[i].child;
+            s.torn = true;
+            s.queue.clear();
             s.killed = false;
             s.pathLength = 0.0;
             s.strips = 0;
@@ -504,6 +532,22 @@ namespace yr {
         if (!Finite::all(p)) {
             YR_DEBUG_ALERT("effect: 자리가 유한하지 않음");
             return;
+        }
+        for (uint32_t i = 0; i < states.size(); ++i) {   // LOCAL 부모가 WORLD 에 남기는 꼬리: 옮긴 곳에서 새 띠로
+            const EffectEmitter& e = def->emitters()[i];
+            EffectParticles& q = states[i].particles;
+            float* f = q.floats_.data() + size_t(q.subColumn_) * q.capacity_;
+            for (uint32_t r = 0; r < e.subCount; ++r) {
+                const EffectSubEmitter& rule = def->subEmitters()[e.firstSub + r];
+                if (rule.on != EffectSubEvent::DISTANCE) { continue; }
+                State& c = states[rule.emitter];
+                for (uint32_t k = 0; k < q.count_ && e.space == EffectSpace::LOCAL && def->emitters()[rule.emitter].space == EffectSpace::WORLD; ++k) {
+                    for (uint32_t a = 0; a < 3; ++a) { f[(LAST_X + a) * size_t(q.capacity_) + k] += p[a] - previous[a]; }
+                    c.strips = c.strips % STRIP_WRAP + 1;
+                    f[TRAIL_STRIP * size_t(q.capacity_) + k] = float(c.strips);
+                }
+                f += size_t(TRAIL_COUNT) * q.capacity_;
+            }
         }
         previous = target = p;
         warped = true;
@@ -590,8 +634,20 @@ namespace yr {
         if (!started) {
             started = true;
             previous = target;
+            uint64_t shared = 0;   // 하위 이미터와 얽힌 것은 함께 돌림
+            for (const EffectEmitter& e : def->emitters()) { if (e.subCount && !e.child && e.prewarmNs > shared) { shared = e.prewarmNs; } }
+            while (shared > 0) {
+                const uint64_t ns = shared < STEP_NS ? shared : STEP_NS;
+                for (uint32_t i = 0; i < states.size(); ++i) {
+                    const EffectEmitter& e = def->emitters()[i];
+                    const uint64_t rest = shared - ns;
+                    if (e.child) { step(i, ns, target, target); }
+                    else if (e.subCount && e.prewarmNs > rest) { step(i, e.prewarmNs - rest < ns ? e.prewarmNs - rest : ns, target, target); }
+                }
+                shared -= ns;
+            }
             for (uint32_t i = 0; i < states.size(); ++i) {
-                uint64_t left = def->emitters()[i].prewarmNs;
+                uint64_t left = def->emitters()[i].subCount || def->emitters()[i].child ? 0 : def->emitters()[i].prewarmNs;
                 while (left > 0) {
                     const uint64_t ns = left < STEP_NS ? left : STEP_NS;
                     step(i, ns, target, target);
@@ -630,7 +686,110 @@ namespace yr {
         if (done) { playing = false; }
     }
 
-    void EffectPlayer::compact(State& s) {
+    vec3 EffectPlayer::toChild(uint32_t index, const EffectSubEmitter& r, const vec3& p, uint64_t ago) const {
+        if (def->emitters()[index].space != EffectSpace::LOCAL || def->emitters()[r.emitter].space != EffectSpace::WORLD) { return p; }
+        return (stepNs > 0 ? lerp(stepTo, stepFrom, float(double(ago) / double(stepNs))) : stepTo) + rotation.direction(p);
+    }
+
+    void EffectPlayer::enqueue(uint32_t index, uint32_t k, const EffectSubEmitter& r, SubSpawn* one) {
+        const EffectParticles& p = states[index].particles;
+        State& c = states[r.emitter];
+        if (c.queue.size() >= size_t(c.particles.capacity_) + SUB_QUEUE) {
+            c.emitted += one->count;
+            c.dropped += one->count;
+            return;
+        }
+        const float* f = p.floats_.data() + k;
+        const size_t stride = p.capacity_;
+        const vec3 v(f[size_t(EffectColumn::VELOCITY_X) * stride], f[size_t(EffectColumn::VELOCITY_Y) * stride], f[size_t(EffectColumn::VELOCITY_Z) * stride]);
+        const bool turn = def->emitters()[index].space == EffectSpace::LOCAL && def->emitters()[r.emitter].space == EffectSpace::WORLD;
+        one->velocity = (turn ? rotation.direction(v) : v) * r.inheritVelocity;
+        for (uint32_t a = 0; a < 4; ++a) { one->color[a] = 1.0f + (f[(size_t(EffectColumn::BIRTH_COLOR_R) + a) * stride] - 1.0f) * r.inheritColor; }
+        one->order = uint32_t(c.queue.size());
+        c.queue.pushBack(*one);
+    }
+
+    void EffectPlayer::notify(uint32_t index, EffectSubEvent on, uint32_t k, const vec3& at, uint64_t ago, float u, float speed) {
+        const EffectEmitter& e = def->emitters()[index];
+        for (uint32_t n = 0; n < e.subCount; ++n) {
+            const EffectSubEmitter& r = def->subEmitters()[e.firstSub + n];
+            if (r.on != on || (on == EffectSubEvent::COLLIDE && speed < r.minSpeed)) { continue; }
+            SubSpawn one;
+            one.ago = ago;
+            one.count = r.count;
+            one.position = toChild(index, r, at, ago);
+            one.u = u;
+            enqueue(index, k, r, &one);
+        }
+    }
+
+    void EffectPlayer::track(uint32_t index, uint32_t k, const vec3& at, uint64_t span, uint64_t ago) {
+        State& s = states[index];
+        const EffectEmitter& e = def->emitters()[index];
+        const size_t stride = s.particles.capacity_;
+        float* f = s.particles.floats_.data() + s.particles.subColumn_ * stride + k;
+        const uint32_t age = uint32_t(s.clockNs / 1000) - s.particles.birth()[k], life = s.particles.life()[k];
+        for (uint32_t n = 0; n < e.subCount; ++n) {
+            const EffectSubEmitter& r = def->subEmitters()[e.firstSub + n];
+            if (r.on != EffectSubEvent::DISTANCE) { continue; }
+            const vec3 last(f[LAST_X * stride], f[LAST_Y * stride], f[LAST_Z * stride]), to = toChild(index, r, at, ago);
+            vec3 d = to - last;
+            if (e.flat) { d.z = 0.0f; }
+            const double length = d.length(), spacing = 1.0 / double(r.perDistance);
+            if (std::isfinite(length) && length > 0.0) {
+                const double carry = f[CARRY * stride], fit = std::floor((carry + length) / spacing);
+                double m = 1.0;
+                if (fit > double(MAX_TRAIL)) {   // 오래된 것부터 버림
+                    const uint64_t over = fit < 1e15 ? uint64_t(fit) - MAX_TRAIL : uint64_t(1e15);
+                    states[r.emitter].emitted += over;
+                    states[r.emitter].dropped += over;
+                    m = fit - double(MAX_TRAIL) + 1.0;
+                }
+                for (uint32_t left = uint32_t(fit - m + 1.0); left > 0; --left, m += 1.0) {
+                    const double t = clamp((m * spacing - carry) / length, 0.0, 1.0);
+                    SubSpawn one;
+                    one.ago = ago + uint64_t(double(span) * (1.0 - t));
+                    one.count = 1;
+                    one.position = last + d * float(t);
+                    const uint64_t since = one.ago / 1000;
+                    one.u = life ? clamp(float(double(age > since ? age - since : 0) / double(life)), 0.0f, 1.0f) : 1.0f;
+                    one.strip = f[TRAIL_STRIP * stride];
+                    one.path = float(double(f[TRAIL_PATH * stride]) + length * t);
+                    enqueue(index, k, r, &one);
+                }
+                const double rest = carry + length - fit * spacing;
+                f[CARRY * stride] = rest > 0.0 ? float(rest) : 0.0f;
+                f[TRAIL_PATH * stride] += float(length);
+            }
+            for (uint32_t a = 0; a < 3; ++a) { f[(LAST_X + a) * stride] = to[a]; }
+            f += size_t(TRAIL_COUNT) * stride;
+        }
+    }
+
+    void EffectPlayer::heads(uint32_t index, Array<EffectStripHead>* out) const {
+        out->clear();
+        for (uint32_t i = 0; i < index && i < states.size(); ++i) {
+            const EffectEmitter& e = def->emitters()[i];
+            const EffectParticles& p = states[i].particles;
+            const size_t stride = p.capacity_;
+            const float* f = p.floats_.data() + p.subColumn_ * stride;
+            for (uint32_t n = 0; n < e.subCount; ++n) {
+                const EffectSubEmitter& r = def->subEmitters()[e.firstSub + n];
+                if (r.on != EffectSubEvent::DISTANCE) { continue; }
+                for (uint32_t k = 0; k < p.count_ && r.emitter == index; ++k) {
+                    EffectStripHead h;
+                    h.position = vec3(f[LAST_X * stride + k], f[LAST_Y * stride + k], f[LAST_Z * stride + k]);
+                    h.strip = f[TRAIL_STRIP * stride + k];
+                    h.path = f[TRAIL_PATH * stride + k];
+                    out->pushBack(h);
+                }
+                f += size_t(TRAIL_COUNT) * stride;
+            }
+        }
+    }
+
+    void EffectPlayer::compact(uint32_t index, uint64_t ns) {
+        State& s = states[index];
         EffectParticles& p = s.particles;
         const uint32_t now = uint32_t(s.clockNs / 1000);
         const uint32_t* birth = p.birth();
@@ -638,6 +797,17 @@ namespace yr {
         uint32_t first = 0;
         while (first < p.count_ && now - birth[first] < life[first]) { ++first; }
         if (first == p.count_) { return; }
+        for (uint32_t i = first; i < p.count_ && def->emitters()[index].subCount; ++i) {
+            if (now - birth[i] < life[i]) { continue; }
+            // 부딪혀 사라진 것(수명 0)은 그 자리에서 지금, 나머지는 수명이 다한 때까지 곧게 더 간 자리에서.
+            const uint64_t ago = life[i] ? uint64_t(now - birth[i] - life[i]) * 1000 : 0, span = life[i] && ns > ago ? ns - ago : 0;
+            const float dt = float(double(span) * 1e-9);
+            const float* f = p.floats_.data() + i;
+            vec3 at;
+            for (uint32_t c = 0; c < 3; ++c) { at[c] = f[(size_t(EffectColumn::POSITION_X) + c) * p.capacity_] + f[(size_t(EffectColumn::VELOCITY_X) + c) * p.capacity_] * dt; }
+            if (span) { track(index, i, at, span, ago); }
+            notify(index, EffectSubEvent::DEATH, i, at, ago, 1.0f);
+        }
         uint32_t kept = 0;
         uint32_t* list = s.survivors.data();
         for (uint32_t i = first + 1; i < p.count_; ++i) { if (now - birth[i] < life[i]) { list[kept++] = i; } }
@@ -671,11 +841,28 @@ namespace yr {
         const EffectEmitter& e = def->emitters()[index];
         s.clockNs += ns;
         s.killed = false;
-        compact(s);
-        if (s.particles.count_ > 0 && ns > 0) { simulate(index, 0, s.particles.count_, float(double(ns) * 1e-9), to); }
+        stepFrom = from;
+        stepTo = to;
+        stepNs = ns;
+        compact(index, ns);
+        if (s.particles.count_ > 0 && ns > 0) {
+            simulate(index, 0, s.particles.count_, float(double(ns) * 1e-9), to);
+            if (s.particles.columns_ > s.particles.subColumn_) {
+                for (uint32_t i = 0; i < s.particles.count_; ++i) {
+                    const float* f = s.particles.floats_.data() + i;
+                    const size_t stride = s.particles.capacity_;
+                    track(index, i, vec3(f[size_t(EffectColumn::POSITION_X) * stride], f[size_t(EffectColumn::POSITION_Y) * stride], f[size_t(EffectColumn::POSITION_Z) * stride]), ns, 0);
+                }
+            }
+        }
         if (s.killed) {   // 사라진 칸을 새 파티클이 쓸 수 있게
-            compact(s);
+            compact(index, 0);
             s.killed = false;
+        }
+        if (e.child) {   // 부모들이 이번 걸음에 넣은 것을 시각 순으로
+            sort(s.queue.begin(), s.queue.end());
+            for (const SubSpawn& one : s.queue) { for (uint32_t k = 0; k < one.count; ++k) { spawn(index, 0, ns, from, to, &one); } }
+            s.queue.clear();
         }
 
         const EffectBurst* bursts = def->bursts().data() + e.firstBurst;
@@ -743,22 +930,23 @@ namespace yr {
                 else { s.active = false; }
             }
         }
-        if (s.killed) { compact(s); }
+        if (s.killed) { compact(index, 0); }
     }
 
-    void EffectPlayer::spawn(uint32_t index, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to) {
+    void EffectPlayer::spawn(uint32_t index, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to, const SubSpawn* parent) {
         State& s = states[index];
         const EffectEmitter& e = def->emitters()[index];
         EffectParticles& p = s.particles;
         const uint64_t ordinal = s.emitted++;
         ParticleRandom random(s.random, ordinal);
-        const float u = float(double(s.cycleNs) / double(e.durationNs));
+        const float u = parent ? parent->u : float(double(s.cycleNs) / double(e.durationNs));
 
-        const uint32_t birth = uint32_t((s.clockNs - ns + offset) / 1000);
+        const uint32_t birth = uint32_t((parent ? s.clockNs - parent->ago : s.clockNs - ns + offset) / 1000);
         const uint32_t age = uint32_t(s.clockNs / 1000) - birth;
         const double lifeUs = double(ValueReader(def->curves(), e.life)(0, u, random(LIFE))) * 1e6 + 0.5;
         const uint32_t life = lifeUs < 1.0 ? 1u : uint32_t(lifeUs);
-        if (age >= life) { return; }   // 이 걸음 안에서 나고 죽음
+        const bool brief = age >= life;   // 이 걸음 안에서 나고 죽음(하위 이미터가 있으면 잠깐 칸을 씀)
+        if (brief && !e.subCount) { return; }
         if (p.count_ == p.capacity_) {
             ++s.dropped;
             return;
@@ -792,13 +980,15 @@ namespace yr {
         vec3 velocity = direction * ValueReader(def->curves(), e.speed)(0, u, random(SPEED));
         float angle = ValueReader(def->curves(), e.rotation)(0, u, random(ROTATION));
         if (e.space == EffectSpace::WORLD) {
-            const vec3 origin = ns > 0 ? lerp(from, to, float(double(offset) / double(ns))) : to;
+            const vec3 origin = parent ? parent->position : ns > 0 ? lerp(from, to, float(double(offset) / double(ns))) : to;
             const Basis pose = e.edged ? poseAt(stepAt + offset) : rotation;
             local = origin + pose.direction(local);
             velocity = pose.direction(velocity);
             edge = pose.direction(edge);
             angle += std::atan2(pose.x.y, pose.x.x);
         }
+        else if (parent) { local += parent->position; }
+        if (parent) { velocity += parent->velocity; }
 
         const uint32_t i = p.count_++;
         const size_t stride = p.capacity_;
@@ -820,12 +1010,17 @@ namespace yr {
             f[(size_t(EffectColumn::BIRTH_SIZE_X) + c) * stride] = v;
         }
         for (uint32_t c = 0; c < 4; ++c) {
-            const float v = color(c, u, colorR);
+            const float v = color(c, u, colorR) * (parent ? parent->color[c] : 1.0f);
             f[(size_t(EffectColumn::COLOR_R) + c) * stride] = v;
             f[(size_t(EffectColumn::BIRTH_COLOR_R) + c) * stride] = v;
             f[(size_t(EffectColumn::USER_0) + c) * stride] = user(c, u, userR);
         }
-        if (e.strip) {
+        if (e.strip && parent) {
+            f[size_t(EffectColumn::PATH) * stride] = parent->path;
+            for (uint32_t c = 0; c < 3; ++c) { f[(size_t(EffectColumn::EDGE_X) + c) * stride] = 0.0f; }
+            f[size_t(EffectColumn::STRIP) * stride] = parent->strip;
+        }
+        else if (e.strip) {
             if (s.torn) { ++s.strips; }
             else {
                 vec3 d = local - s.lastBirth;
@@ -842,7 +1037,39 @@ namespace yr {
         n[0] = birth;
         n[stride] = life;
         n[stride * 2] = uint32_t(ordinal);
-        simulate(index, i, 1, float(double(age) * 1e-6), to);
+        if (!e.subCount) {
+            simulate(index, i, 1, float(double(age) * 1e-6), to);
+            return;
+        }
+        const uint64_t old = uint64_t(age) * 1000, ago = brief ? uint64_t(age - life) * 1000 : 0;
+        float* r = p.floats_.data() + p.subColumn_ * stride + i;
+        for (uint32_t k = 0; k < e.subCount; ++k) {
+            const EffectSubEmitter& rule = def->subEmitters()[e.firstSub + k];
+            if (rule.on != EffectSubEvent::DISTANCE) { continue; }
+            const vec3 at = toChild(index, rule, local, old);
+            for (uint32_t c = 0; c < 3; ++c) { r[(LAST_X + c) * stride] = at[c]; }
+            r[CARRY * stride] = r[TRAIL_STRIP * stride] = r[TRAIL_PATH * stride] = 0.0f;
+            if (def->emitters()[rule.emitter].strip) {   // 꼬리는 태어난 자리에서 시작
+                State& c = states[rule.emitter];
+                c.strips = c.strips % STRIP_WRAP + 1;
+                r[TRAIL_STRIP * stride] = float(c.strips);
+                SubSpawn one;
+                one.ago = old;
+                one.count = 1;
+                one.position = at;
+                one.strip = float(c.strips);
+                enqueue(index, i, rule, &one);
+            }
+            r += size_t(TRAIL_COUNT) * stride;
+        }
+        notify(index, EffectSubEvent::BIRTH, i, local, old, 0.0f);
+        simulate(index, i, 1, float(double(brief ? life : age) * 1e-6), to);
+        const vec3 at(f[size_t(EffectColumn::POSITION_X) * stride], f[size_t(EffectColumn::POSITION_Y) * stride], f[size_t(EffectColumn::POSITION_Z) * stride]);
+        track(index, i, at, old - ago, ago);
+        if (brief && n[stride]) {   // 수명 0 = 부딪혀 사라짐(compact 가 냄)
+            notify(index, EffectSubEvent::DEATH, i, at, ago, 1.0f);
+            --p.count_;
+        }
     }
 
     void EffectPlayer::simulate(uint32_t index, uint32_t first, uint32_t count, float dt, const vec3& origin) {
@@ -1048,15 +1275,19 @@ namespace yr {
                     }
                 }
                 if (!(depth > 0.0f)) { continue; }
-                if (mod.flags & EffectModule::FLAG_KILL) {
+                px[i] += n.x * depth;
+                py[i] += n.y * depth;
+                pz[i] += n.z * depth * flatZ;
+                const bool kill = (mod.flags & EffectModule::FLAG_KILL) != 0;
+                const float into = vx[i] * n.x + vy[i] * n.y + vz[i] * n.z;
+                if (e.subCount && life[i] && (kill || into < 0.0f)) {
+                    notify(index, EffectSubEvent::COLLIDE, i, vec3(px[i], py[i], pz[i]), 0, clamp(float(now - birth[i]) / float(life[i]), 0.0f, 1.0f), kill ? INFINITY : -into);
+                }
+                if (kill) {
                     life[i] = 0;
                     s.killed = true;
                     continue;
                 }
-                px[i] += n.x * depth;
-                py[i] += n.y * depth;
-                pz[i] += n.z * depth * flatZ;
-                const float into = vx[i] * n.x + vy[i] * n.y + vz[i] * n.z;
                 if (into >= 0.0f) { continue; }
                 const float keep = 1.0f - friction;
                 vx[i] = (vx[i] - n.x * into) * keep - n.x * into * bounce;

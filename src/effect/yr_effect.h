@@ -32,6 +32,14 @@
 //           자리들을 차례로 이은 길이라 앞의 점이 사라져도, 프레임을 어떻게 쪼개도(뿌린 자리가 같으면) 그대로입니다. warp 와 play 는 띠를 끊습니다.
 //           edged(칼자국)면 점마다 이미터 좌표의 선분 edgeA ~ edgeB 를 태어난 때의 자세로 옮겨 적습니다(파티클의 자리는 그 가운데). 이때만
 //           이미터의 회전도 지난 자세에서 이 자세까지 고르게 돈 것으로 셉니다(짧은 쪽으로 — 한 update 에 반 바퀴를 넘으면 반대로 읽힘).
+//   하위 이미터(FX2d)  부모 파티클의 태어남·죽음·부딪힘에서 정한 개수를, 또는 부모가 움직인 거리당 하나씩 다른 이미터(자식)가 뿌립니다.
+//           자식은 목록에서 부모보다 뒤이고 스스로는 뿌리지 않습니다(duration·loop·prewarm 은 안 봄). 때와 자리는 걸음 안에서 나눕니다 — 죽음은
+//           수명이 다한 바로 그때·그 자리. 부모의 자리에 shape 의 자리를 더하고, 태어날 때 값의 곡선은 부모의 나이 / 수명으로 읽습니다.
+//           속도는 부모의 지금 속도 × inheritVelocity 를 더하고, 색은 부모가 태어날 때의 색을 inheritColor 만큼 곱합니다.
+//           죽음은 부딪혀 사라진 것도 셉니다(clear 는 안 셈). 부딪힘은 면 쪽 속력이 minSpeed 이상일 때만(바닥에 놓인 것이 걸음마다 내지 않게).
+//           stop 뒤에도 살아 있는 부모는 끝까지 냅니다. 부모가 LOCAL 이고 자식이 WORLD 면 월드에서 잰 자리·거리입니다(반대는 안 됨).
+//           한 걸음에 자식 최대 개수 + SUB_QUEUE 번, 부모 하나가 거리로 MAX_TRAIL 개를 넘으면 넘는 것은 dropped 로 셉니다.
+//           꼬리: DISTANCE 의 자식이 띠 이미터면 부모마다 띠 하나이고, 부모가 태어난 자리에도 점을 놓습니다. 띠는 DISTANCE 로만 됩니다.
 //   모듈 틀 점·방향을 갖는 모듈은 EMITTER(이미터를 따라감) 또는 WORLD 틀로 적습니다. 틀은 걸음 끝의 자세입니다.
 //
 // 바이트 배치(FX4 의 컴퓨트가 같은 것을 읽을 약속 — 포인터 없음):
@@ -161,6 +169,25 @@ namespace yr {
         float high[4] = {};
     };
 
+    /// 하위 이미터를 부르는 일(머리말 "하위 이미터").
+    enum class EffectSubEvent : uint32_t { BIRTH, DEATH, COLLIDE, DISTANCE };
+
+    /// 하위 이미터 규칙 하나.
+    struct EffectSubEmitter {
+        EffectSubEvent on = EffectSubEvent::DEATH;
+        /// 자식 이미터의 번호.
+        uint32_t emitter = 0;
+        /// 한 번에 뿌리는 수(DISTANCE 는 안 봄).
+        uint32_t count = 1;
+        /// DISTANCE: 부모가 움직인 1 px 당 개수.
+        float perDistance = 0.0f;
+        float inheritVelocity = 0.0f;
+        /// 0 ~ 1.
+        float inheritColor = 0.0f;
+        /// COLLIDE: px/s.
+        float minSpeed = 50.0f;
+    };
+
     /// 정한 때에 한 번에 뿌림.
     struct EffectBurst {
         uint64_t timeNs = 0;
@@ -246,6 +273,10 @@ namespace yr {
         /// Effect::modules()·bursts() 의 [first, first + count).
         uint32_t firstModule = 0, moduleCount = 0;
         uint32_t firstBurst = 0, burstCount = 0;
+        /// Effect::subEmitters() 의 것.
+        uint32_t firstSub = 0, subCount = 0;
+        /// 다른 이미터의 하위 이미터.
+        bool child = false;
     };
 
     /// 이펙트 정의(머리말).
@@ -264,6 +295,7 @@ namespace yr {
         const Array<EffectModule>& modules() const noexcept { return modules_; }
         /// 이미터 안에서 시각 순(같은 시각은 넣은 순서).
         const Array<EffectBurst>& bursts() const noexcept { return bursts_; }
+        const Array<EffectSubEmitter>& subEmitters() const noexcept { return subs_; }
         const Array<float>& curves() const noexcept { return curves_; }
         /// 시각 순(같은 시각은 넣은 순서).
         const Array<EffectSignal>& signals() const noexcept { return signals_; }
@@ -277,6 +309,7 @@ namespace yr {
         Array<EffectEmitter> emitters_;
         Array<EffectModule> modules_;
         Array<EffectBurst> bursts_;
+        Array<EffectSubEmitter> subs_;
         Array<float> curves_;
         Array<EffectSignal> signals_;
         uint64_t signalPeriod_ = 0;
@@ -314,6 +347,9 @@ namespace yr {
             SPACE,
             /// 신호가 MAX_SIGNALS 를 넘거나, 시각이 1 시간 또는 되풀이하는 길이(머리말 "신호")를 넘음.
             SIGNAL,
+            /// 하위 이미터: 없거나 부모보다 앞인 자식, 스스로 뿌리는 자식, LOCAL 자식의 WORLD 부모, 칼자국이거나 DISTANCE 가 아닌 띠 자식,
+            /// 범위를 벗어난 개수·거리당 개수·비율·속력.
+            SUB_EMITTER,
         };
         static constexpr uint32_t MAX_SIGNALS = 256;
         static constexpr uint32_t MAX_EMITTERS = 64;
@@ -325,6 +361,8 @@ namespace yr {
         /// 이미터를 더하고 번호를 돌려줍니다.
         uint32_t emitter(const EffectEmitterDesc& desc);
         void burst(uint32_t emitter, uint64_t timeNs, uint32_t count);
+        /// parent 의 파티클이 규칙대로 자식을 뿌립니다. 두 이미터를 모두 더한 뒤에 부릅니다. 같은 자식을 여럿이 써도 됩니다.
+        void subEmitter(uint32_t parent, const EffectSubEmitter& rule);
         /// 이펙트 전체의 신호.
         void signal(uint64_t timeNs, uint32_t id);
 
@@ -356,6 +394,7 @@ namespace yr {
         struct Pending {
             Array<EffectModule> modules;
             Array<EffectBurst> bursts;
+            Array<EffectSubEmitter> subs;
         };
         /// 첫 잘못만 기억합니다.
         void fail(Result r) noexcept { if (error == Result::OK) { error = r; } }
@@ -406,7 +445,7 @@ namespace yr {
         uint32_t capacity() const noexcept { return capacity_; }
         /// 띠의 열은 띠 이미터에만 있습니다(hasStrip).
         const float* column(EffectColumn c) const noexcept { return floats_.data() + size_t(c) * capacity_; }
-        bool hasStrip() const noexcept { return columns_ > uint32_t(EffectColumn::COUNT); }
+        bool hasStrip() const noexcept { return subColumn_ > uint32_t(EffectColumn::COUNT); }
         /// 태어난 때(이미터 시계 µs, u32 로 감김).
         const uint32_t* birth() const noexcept { return ints_.data(); }
         /// 수명(µs).
@@ -420,6 +459,17 @@ namespace yr {
         Array<uint32_t> ints_;
         uint32_t count_ = 0, capacity_ = 0;
         uint32_t columns_ = uint32_t(EffectColumn::COUNT);
+        /// DISTANCE 규칙마다의 열(EffectPlayer::Trail)이 시작하는 곳.
+        uint32_t subColumn_ = uint32_t(EffectColumn::COUNT);
+    };
+
+    /// 하위 이미터의 띠가 이어질 부모의 지금 자리(EffectPlayer::heads).
+    struct EffectStripHead {
+        /// 자식 이미터의 좌표.
+        vec3 position;
+        /// EffectColumn::STRIP 의 값.
+        float strip = 0.0f;
+        float path = 0.0f;
     };
 
     /// 이펙트 재생기(머리말). 복사하지 않습니다(옮기기는 됨).
@@ -433,6 +483,8 @@ namespace yr {
         static constexpr uint64_t MAX_UPDATE_NS = 3600000000000ull;
         /// 한 update 의 signals() 상한.
         static constexpr uint32_t MAX_HITS = 4096;
+        /// 하위 이미터의 한 걸음 상한(머리말).
+        static constexpr uint32_t SUB_QUEUE = 1024, MAX_TRAIL = 4096;
 
         EffectPlayer() = default;
         EffectPlayer(EffectPlayer&&) noexcept = default;
@@ -503,6 +555,8 @@ namespace yr {
         uint64_t dropped(uint32_t i) const { return states[i].dropped; }
         /// 이미터 i 의 띠가 이미터의 지금 자리까지 이어지는지: 아직 뿌리는 중이고 마지막 파티클 뒤로 warp 하지 않음(띠 이미터만).
         bool attached(uint32_t i) const { return states[i].active && !states[i].torn; }
+        /// 하위 이미터 i 의 띠마다 살아 있는 부모의 자리(띠 번호 순이 아닐 수 있음). 하위 이미터가 아니면 비웁니다.
+        void heads(uint32_t i, Array<EffectStripHead>* out) const;
         /// 살아 있는 파티클 수의 합.
         uint32_t aliveCount() const noexcept;
 
@@ -512,6 +566,18 @@ namespace yr {
             vec3 origin, x{ 1, 0, 0 }, y{ 0, 1, 0 }, z{ 0, 0, 1 };
             vec3 direction(const vec3& v) const { return x * v.x + y * v.y + z * v.z; }
             vec3 point(const vec3& v) const { return origin + direction(v); }
+        };
+        /// DISTANCE 규칙 하나가 부모 파티클마다 갖는 열: 지난 자리(자식의 좌표), 거리의 나머지, 띠 번호, 간 거리.
+        enum Trail : uint32_t { LAST_X, LAST_Y, LAST_Z, CARRY, TRAIL_STRIP, TRAIL_PATH, TRAIL_COUNT };
+        /// 하위 이미터가 이번 걸음에 뿌릴 것.
+        struct SubSpawn {
+            uint64_t ago = 0;               // 걸음 끝에서 거꾸로 잰 때(ns)
+            uint32_t order = 0, count = 0;
+            vec3 position, velocity;        // 자식의 좌표(velocity 는 물려받는 만큼)
+            vec4 color{ 1, 1, 1, 1 };
+            float u = 0.0f;                 // 부모의 나이 / 수명
+            float strip = 0.0f, path = 0.0f;
+            bool operator<(const SubSpawn& o) const { return ago != o.ago ? ago > o.ago : order < o.order; }
         };
         struct State {
             EffectParticles particles;
@@ -530,20 +596,30 @@ namespace yr {
             uint32_t strips = 0;            // 지금까지의 띠 수
             double pathLength = 0.0;        // 마지막 파티클의 PATH
             vec3 lastBirth;                 // 마지막 파티클이 태어난 자리
+            Array<SubSpawn> queue;          // 부모가 넣고 이 이미터의 걸음이 비움(잡아 둔 만큼만 — 할당하지 않음)
         };
 
         /// 이미터 i 를 ns 만큼, 자리 from → to.
         void step(uint32_t i, uint64_t ns, const vec3& from, const vec3& to);
         /// 이미터 i 의 파티클 하나를 이번 걸음의 offset(ns)에. from·to·ns 는 step 의 것.
-        void spawn(uint32_t i, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to);
+        /// parent 가 있으면 하위 이미터의 것.
+        void spawn(uint32_t i, uint64_t offset, uint64_t ns, const vec3& from, const vec3& to, const SubSpawn* parent = nullptr);
         /// 이번 update 가 시작하고 ns 뒤의 자세(지난 자세 → rotation, 원점은 쓰지 않음).
         Basis poseAt(uint64_t ns) const;
         /// 파티클 [first, first + count) 를 dt(초)만큼.
         void simulate(uint32_t i, uint32_t first, uint32_t count, float dt, const vec3& origin);
         /// 신호 시계를 ns 만큼 옮기며 hits 에 싣습니다.
         void stepSignals(uint64_t ns);
-        /// 수명이 다한 칸을 순서를 지키며 뺍니다.
-        void compact(State& s);
+        /// 수명이 다한 칸을 순서를 지키며 뺍니다. ns 는 지난 자리에서 흐른 때(죽은 자리를 셈).
+        void compact(uint32_t i, uint64_t ns);
+        /// 이미터 i 의 좌표 p(걸음 끝에서 ago 전)를 규칙 r 의 자식 좌표로.
+        vec3 toChild(uint32_t i, const EffectSubEmitter& r, const vec3& p, uint64_t ago) const;
+        /// 이미터 i 의 파티클 k 에 일어난 일을 그 규칙의 자식 줄에 넣습니다. p 는 i 의 좌표, speed 는 부딪힌 속력.
+        void notify(uint32_t i, EffectSubEvent on, uint32_t k, const vec3& p, uint64_t ago, float u, float speed = 0.0f);
+        /// 파티클 k 가 지난 자리에서 p 까지 span(ns) 동안 온 것을 DISTANCE 규칙마다 셉니다. 끝은 걸음 끝에서 ago 전.
+        void track(uint32_t i, uint32_t k, const vec3& p, uint64_t span, uint64_t ago);
+        /// 규칙 r 의 자식 줄에. 넘치면 dropped.
+        void enqueue(uint32_t i, uint32_t k, const EffectSubEmitter& r, SubSpawn* one);
 
         const Effect* def = nullptr;
         Array<State> states;
@@ -554,6 +630,8 @@ namespace yr {
         Basis previousRotation;             // 지난 update 끝의 것
         vec3 turnAxis;                      // previousRotation → rotation 의 축과 각(띠의 칼자국만 봄)
         float turnAngle = 0.0f;
+        vec3 stepFrom, stepTo;              // 지금 걸음의 from·to·ns(하위 이미터의 자리)
+        uint64_t stepNs = 0;
         uint64_t updateNs = 0, stepAt = 0;  // 이번 update 의 길이, 이번 걸음이 시작한 때
         uint64_t timeNs = 0;
         uint64_t speedCarry = 0;

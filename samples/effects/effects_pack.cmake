@@ -41,4 +41,5 @@ yr_add_pack(effects_pack OUTPUT effects_pack.yrpack EMBED
         "fx none EFFECT fx/wave.yreffect ${_fx_dir}/assets/wave.yreffect"
         "fx none EFFECT fx/laser.yreffect ${_fx_dir}/assets/laser.yreffect"
         "fx none EFFECT fx/lightning.yreffect ${_fx_dir}/assets/lightning.yreffect"
+        "fx none EFFECT fx/fireworks.yreffect ${_fx_dir}/assets/fireworks.yreffect"
 )

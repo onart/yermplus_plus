@@ -53,6 +53,7 @@ namespace yr {
     GpuTestBlock* createEffectBeamBlock();
     GpuTestBlock* createEffectScrollBlock();
     GpuTestBlock* createEffectStripBlock();
+    GpuTestBlock* createEffectSubBlock();
     GpuTestBlock* createDeviceEffectBlock();
 #endif
     GpuTestBlock* createScriptBlock();
@@ -297,6 +298,7 @@ namespace yr {
         { "effectbeam", "FX2c beams and lightning (EffectStripDraw2D::beam), 640x360: straight beams to end/rotated end/target, scrolling pattern against a CPU model, jitter bounds, same seed and age gives the same shape, width jitter, rejects", createEffectBeamBlock },
         { "effectscroll", "FX2b scrolling patterns under a mask (EffectScroll2D), 640x360: one/two patterns, speed, gradient, flipped and rotated cuts, sizes, strips after the tail died and around bends against a CPU model; distortion bound; with dissolve", createEffectScrollBlock },
         { "effectstrip", "FX2a 2D effect strips (EffectStripBatch2D), 640x360: every pixel of straight, curved and blade strips painted once, uv across a widening segment, tiles that stay when the tail dies, trail heads, sharp turns, dissolve", createEffectStripBlock },
+        { "effectsub", "FX2d sub emitters drawn (EffectSubEmitter), 640x360: one ribbon tail per parent particle, joined to a live parent and let go on death, children at the place of death", createEffectSubBlock },
         { "deviceeffect", "device recreate (spec-62, debug builds): 2D effects and afterimages (built-in noise for dissolve and flow, sheets and flipbook motion from assets, stage part Effect2D) draw the same image after the loss without help from the app", createDeviceEffectBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },

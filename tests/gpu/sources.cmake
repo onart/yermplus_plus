@@ -93,6 +93,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_effectperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_effectscroll.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_effectstrip.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_effectsub.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics2dreplay.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_physics3d.cpp

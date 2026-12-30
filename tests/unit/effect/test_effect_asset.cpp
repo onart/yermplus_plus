@@ -260,6 +260,25 @@ namespace {
         expect(f.strip && f.edged && f.edgeA.y == -10.0f && f.edgeB.x == 2.0f && f.edgeB.y == -60.0f && f.size.low[1] == 1.0f, "ribbon: 칼자국은 배율 1");
     }
 
+    void subEmitters() {
+        EffectAsset a;
+        const char* text = R"({"emitters":[
+            {"name":"shell","draw":{"type":"sprite"},"sub_emitters":[
+                {"on":"death","emitter":"star","count":12,"inherit_velocity":0.25,"inherit_color":0.5},
+                {"on":"distance","emitter":"tail","per_distance":0.125},
+                {"on":"collide","emitter":"star","count":2,"min_speed":80},{"on":"birth","emitter":"star","count":1}]},
+            {"name":"tail","draw":{"type":"ribbon","trail":true}},
+            {"name":"star","draw":{"type":"sprite"},"sub_emitters":[]}]})";
+        expect(EffectAsset::parse(text, std::strlen(text), &a, nullptr) == R::OK, "sub_emitters: 읽기");
+        const Array<EffectSubEmitter>& s = a.effect().subEmitters();
+        if (s.size() != 4) { expect(false, "sub_emitters: 수"); return; }
+        expect(s[0].on == EffectSubEvent::DEATH && s[0].emitter == 2 && s[0].count == 12 && s[0].inheritVelocity == 0.25f && s[0].inheritColor == 0.5f, "sub_emitters: 죽음");
+        expect(s[1].on == EffectSubEvent::DISTANCE && s[1].emitter == 1 && s[1].perDistance == 0.125f && s[1].inheritColor == 0.0f, "sub_emitters: 거리");
+        expect(s[2].on == EffectSubEvent::COLLIDE && s[2].minSpeed == 80.0f && s[2].count == 2 && s[3].on == EffectSubEvent::BIRTH && s[3].minSpeed == 50.0f, "sub_emitters: 부딪힘·태어남");
+        const Array<EffectEmitter>& e = a.effect().emitters();
+        expect(e[0].subCount == 4 && !e[0].child && e[1].child && e[2].child && e[2].subCount == 0, "sub_emitters: 이미터");
+    }
+
     void beam() {
         EffectAsset a;
         const char* text = R"({"emitters":[
@@ -388,6 +407,21 @@ namespace {
             { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"trail":true}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.trail" },
             { R"({"emitters":[{"name":"a","draw":{"type":"beam","end":[1,0],"edge":[[0,0],[1,1]]}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.edge" },
             { R"({"emitters":[{"name":"a","draw":{"type":"ribbon","jitter":3}}]})", R::UNKNOWN_FIELD, "emitters[0].draw.jitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":3},{"name":"b","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "emitters[0].sub_emitters" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[3]},{"name":"b","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "emitters[0].sub_emitters[0]" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"emitter":"b","count":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::MISSING, "emitters[0].sub_emitters[0].on" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"dead","emitter":"b","count":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "emitters[0].sub_emitters[0].on" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","count":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::MISSING, "emitters[0].sub_emitters[0].emitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"z","count":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "emitters[0].sub_emitters[0].emitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"a","count":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "emitters[0].sub_emitters[0].emitter" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"b"}]},{"name":"b","draw":{"type":"sprite"}}]})", R::MISSING, "emitters[0].sub_emitters[0].count" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"b","count":0}]},{"name":"b","draw":{"type":"sprite"}}]})", R::BAD_VALUE, "emitters[0].sub_emitters[0].count" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"distance","emitter":"b"}]},{"name":"b","draw":{"type":"sprite"}}]})", R::MISSING, "emitters[0].sub_emitters[0].per_distance" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"distance","emitter":"b","per_distance":1,"count":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::UNKNOWN_FIELD, "emitters[0].sub_emitters[0].count" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"b","count":1,"min_speed":1}]},{"name":"b","draw":{"type":"sprite"}}]})", R::UNKNOWN_FIELD, "emitters[0].sub_emitters[0].min_speed" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"b","count":1},{"on":"birth","emitter":"b","count":1,"inherit_color":2}]},{"name":"b","draw":{"type":"sprite"}}]})", R::BUILD, "emitters[0].sub_emitters[1]" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"b","count":1}]},{"name":"b","spawn":{"rate":3},"draw":{"type":"sprite"}}]})", R::BUILD, "emitters[0].sub_emitters[0]" },
+            { R"({"emitters":[{"name":"a","draw":{"type":"sprite"},"sub_emitters":[{"on":"death","emitter":"b","count":1}]},{"name":"b","draw":{"type":"ribbon"}}]})", R::BUILD, "emitters[0].sub_emitters[0]" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":3}}]})", R::BAD_VALUE, "emitters[0].draw.scroll" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{}}}]})", R::MISSING, "emitters[0].draw.scroll.patterns" },
             { R"({"emitters":[{"name":"a","draw":{"type":"sprite","scroll":{"patterns":[]}}}]})", R::BAD_VALUE, "emitters[0].draw.scroll.patterns" },
@@ -752,6 +786,7 @@ int main() {
     everyField();
     ribbon();
     beam();
+    subEmitters();
     scroll();
     rejections();
     surfaces();

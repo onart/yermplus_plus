@@ -7,6 +7,7 @@
 //   리본     파티클을 잇습니다. 폭은 파티클 크기의 세로(SIZE_Y), 색·더하기·녹는 정도는 점마다의 것을 사이에서 섞습니다. 회전은 안 봅니다.
 //   트레일   trail 이면 띠의 머리를 이미터의 지금 자리(와 자세)까지 잇습니다. 머리의 폭·색은 마지막 파티클의 것이고, 뿌리기를 그치면
 //            (stop·반복 없는 이미터의 끝) 떨어집니다. 보통 WORLD 공간에 거리당 뿌리기(perDistance), 속도 0 으로 씁니다.
+//   꼬리     하위 이미터(DISTANCE)의 띠는 부모 파티클마다 따로 잇습니다. trail 이면 머리를 부모의 지금 자리까지 잇고, 부모가 죽으면 떨어집니다.
 //   칼자국   EffectEmission::edged 면 점마다 적힌 두 끝을 폭으로 씁니다. 크기의 세로는 배율(1 이면 그대로). 제자리에서 휘두르면 움직인 거리가
 //            없으므로 초당(rate) 뿌리기로 씁니다.
 //   빔       (spec-68 FX2c) beam 이면 파티클 하나가 띠 하나로, 파티클의 자리에서 끝까지 곧게 잇습니다. 띠 이미터가 아니어도 됩니다. 끝은
@@ -29,6 +30,7 @@
 // 띠끼리(EffectColumn::STRIP — play·warp 가 끊음)는 잇지 않고, 자리가 같은 이웃 점은 하나로 칩니다. 점이 둘 미만이면 그리지 않습니다.
 // tick 스레드 전용. 빌드 옵션 YERM_EFFECT 를 끄면 없습니다.
 
+#include "yr_effect.h"
 #include "yr_effect_draw2d.h"
 
 namespace yr {
@@ -101,6 +103,8 @@ namespace yr {
         Mesh instances;
         Array<uint8_t> staging;
         Array<Point> points, curve;
+        Array<uint64_t> order;              // 하위 이미터의 띠: (띠 번호, 칸) 순
+        Array<EffectStripHead> heads;
         AABB2D localBounds, building;
         uint32_t instanceCount = 0;
         uint32_t instanceCapacity = 0;

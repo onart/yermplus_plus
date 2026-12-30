@@ -1,0 +1,66 @@
+// 불꽃놀이: 쏘아 올린 탄(rockets)이 꼬리를 남기며 올라가 수명이 다하면 터짐 — 섬광 하나, 저마다 꼬리를 끄는 별 여럿.
+// 별이 죽을 때 잔불꽃이 몇 개 튐. 색은 탄이 태어날 때 정한 것을 물려받음.
+{
+  "emitters": [
+    {
+      "name": "rockets", "max": 8, "duration_ms": 2600, "loop": true,
+      "spawn": { "bursts": [{ "ms": 0, "count": 1 }, { "ms": 700, "count": 1 }, { "ms": 1300, "count": 2 }], "shape": { "type": "box", "half": [70, 0] } },
+      "start": { "life_ms": { "range": [800, 1050] }, "direction_deg": { "range": [-102, -78] }, "speed": { "range": [300, 350] }, "size": 9,
+                 "color": { "curves": [[[0, [1, 0.35, 0.2, 1]], [0.4, [0.35, 1, 0.45, 1]], [1, [1, 0.8, 0.25, 1]]], [[0, [1, 0.75, 0.2, 1]], [0.4, [0.3, 0.6, 1, 1]], [1, [1, 0.35, 0.85, 1]]]] } },
+      "modules": [ { "type": "gravity", "force": [0, 260] } ],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "priority": 2 },
+      "sub_emitters": [
+        { "on": "distance", "emitter": "smoke", "per_distance": 0.12, "inherit_color": 0.5 },
+        { "on": "death", "emitter": "flash", "count": 1, "inherit_color": 0.7 },
+        { "on": "death", "emitter": "stars", "count": 44, "inherit_velocity": 0.3, "inherit_color": 1 }
+      ]
+    },
+    {
+      "name": "smoke", "max": 256,
+      "start": { "life_ms": 420, "size": 7, "color": [1, 0.85, 0.6, 0.7] },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 1], [1, 0.1]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 1]], [1, [1, 0.5, 0.3, 0]]] } }
+      ],
+      "draw": { "type": "ribbon", "sheet": "fx/strip.sheet", "sprite": "streak", "trail": true, "additive": 1 }
+    },
+    {
+      "name": "flash", "max": 8,
+      "start": { "life_ms": 260, "size": 150 },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 0.4], [0.3, 1], [1, 1.1]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 0.9]], [1, [1, 1, 1, 0]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1 }
+    },
+    {
+      "name": "stars", "max": 400,
+      "start": { "life_ms": { "range": [750, 1150] }, "direction_deg": { "range": [0, 360] }, "speed": { "range": [70, 230] }, "size": 6 },
+      "modules": [
+        { "type": "drag", "amount": 1.6 },
+        { "type": "gravity", "force": [0, 90] },
+        { "type": "color_over_life", "color": { "curve": [[0, [1.6, 1.6, 1.6, 1]], [0.25, [1, 1, 1, 1]], [0.75, [1, 1, 1, 0.9]], [1, [1, 1, 1, 0.2]]] } }
+      ],
+      "draw": { "type": "sprite", "sheet": "fx/basic.sheet", "sprite": "soft", "additive": 1, "priority": 2 },
+      "sub_emitters": [
+        { "on": "distance", "emitter": "tails", "per_distance": 0.16, "inherit_color": 1 },
+        { "on": "death", "emitter": "crackle", "count": 2, "inherit_velocity": 0.4, "inherit_color": 0.4 }
+      ]
+    },
+    {
+      "name": "tails", "max": 6000,
+      "start": { "life_ms": 380, "size": { "curve": [[0, 5], [1, 2.5]] } },
+      "modules": [
+        { "type": "size_over_life", "scale": { "curve": [[0, 1], [1, 0.3]] } },
+        { "type": "color_over_life", "color": { "curve": [[0, [1, 1, 1, 0.85]], [1, [1, 0.6, 0.5, 0]]] } }
+      ],
+      "draw": { "type": "ribbon", "sheet": "fx/strip.sheet", "sprite": "streak", "trail": true, "smooth": 2, "additive": 1, "priority": 1 }
+    },
+    {
+      "name": "crackle", "max": 600,
+      "start": { "life_ms": { "range": [90, 260] }, "direction_deg": { "range": [0, 360] }, "speed": { "range": [20, 90] }, "size": { "range": [6, 12] }, "rotation_deg": { "range": [0, 90] } },
+      "modules": [ { "type": "size_over_life", "scale": { "curve": [[0, 1], [1, 0]] } } ],
+      "draw": { "type": "sprite", "sheet": "fx/star.sheet", "sprite": "star", "additive": 1, "priority": 3 }
+    }
+  ]
+}

@@ -35,6 +35,10 @@
 //             …: bounce·friction·particle_radius·kill·frame
 //           size_over_life(scale*) color_over_life(color*) rotation_over_life(speed_deg*) frame_over_life(frame*) dissolve_over_life(amount*)
 //           frame 은 emitter | world(gravity 만 기본이 world), 적은 순서대로 돕니다.
+//   sub_emitters  이미터의 칸: [ { "on"*: "birth" | "death" | "collide" | "distance", "emitter"*: 이름, "count"*, "inherit_velocity": 0,
+//             "inherit_color": 0 } ]. distance 는 count 대신 per_distance*(부모가 움직인 1 px 당), collide 는 min_speed(px/s, 기본 50)도.
+//             자식은 목록에서 부모보다 뒤이고 rate·per_distance·bursts 를 갖지 않습니다. 뜻은 yr_effect.h "하위 이미터".
+//             파티클마다의 꼬리 = distance + 자식의 draw 가 ribbon(trail 이면 부모에 붙음).
 //   draw    type 은 sprite·ribbon·beam·afterimage(화면을 읽는 계열은 아직 없음 — UNKNOWN_DRAW). sheet·sprite 가 없으면 흰 네모. frames 는 시트에서 sprite 부터
 //           이어진 컷 수, priority 는 이미터끼리 앞뒤를 정하는 값(장 부품의 sortPriority 에 더함).
 //           flow·dissolve 의 뜻은 yr_effect_draw2d.h "흐름"·"녹음". 텍스처는 TEXTURE 애셋이고 없어도 됩니다.

@@ -1,0 +1,7 @@
+# testrec=1	test=gpu/effectsub	platform=win	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=0
+# allow=0	suite=b96e10031a9a	own=db7b302f1da0	tree=b954729693a4342f547a4641d47e87e9515a6ca7
+# commit=2a7c4395d5410790c2a5a8ee86eee4de9e4173aa	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-12-30T10:55:26	build_s=msvc_vulkan:1	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	effectsub_vulkan_f10	pass	0,0	101,112	0	same	2bcd934ca4f594fb	ref	-	-	new	b954729693a4	2a7c4395d541+	2026-12-30

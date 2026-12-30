@@ -2,6 +2,7 @@
 // 본 것: 같은 시드·dt 열 같은 결과, dt 를 쪼개도 같은 총 개수, 최대 개수에서 멈추고 셈, 수명 끝에 정확히 사라짐, 곡선 양 끝·사이, 모듈마다
 // 손으로 셈한 값, 프레임 안 나눠 뿌리기(자리·나이), 거리당 뿌리기, 공간·틀, 태어난 순서, 최대 개수와 무관한 무작위, 모양, 미리 돌리기·
 // 멈춤·속도·끝남, 빌더 거절, NaN 없음. 띠(FX2a): 거리 열이 프레임 나눔과 무관, 칼자국 두 끝이 그때의 자세, warp·play 가 끊음. 빔(FX2c): 표적, 파티클마다의 난수.
+// 하위 이미터(FX2d): 네 사건의 때·자리·수와 프레임 나눔, 물려받기, 이어진 세 단, 꼬리, 넘침, 거절.
 #include "../../../src/effect/yr_effect.h"
 
 #include <cmath>
@@ -838,6 +839,427 @@ namespace {
     }
 }
 
+namespace {
+    using Sub = EffectSubEvent;
+
+    EffectSubEmitter rule(Sub on, uint32_t child, uint32_t count = 1, float perDistance = 0.0f) {
+        EffectSubEmitter r;
+        r.on = on;
+        r.emitter = child;
+        r.count = count;
+        r.perDistance = perDistance;
+        return r;
+    }
+    /// 스스로 뿌리지 않는 이미터.
+    EffectEmitterDesc quiet(float life = 10.0f) {
+        EffectEmitterDesc d;
+        d.life = life;
+        return d;
+    }
+    /// ms 를 dt 씩(마지막은 나머지) 진행합니다.
+    void run(EffectPlayer& p, uint32_t ms, uint32_t dt) {
+        for (uint32_t at = 0; at < ms; at += dt) { p.update((ms - at < dt ? ms - at : dt) * MS); }
+    }
+    constexpr uint32_t SPLITS[] = { 1, 7, 16, 50, 500 };
+
+    /// 사건마다의 때·자리·수.
+    void subEvents() {
+        const EffectKey shrink[2] = { { 0.0f, 5.0f }, { 1.0f, 1.0f } };
+        for (uint32_t dt : SPLITS) {
+            EffectBuilder b;
+            EffectEmitterDesc d = single(100);
+            d.life = 0.25f;
+            const uint32_t e = b.emitter(d);
+            EffectEmitterDesc c = quiet();
+            c.size = EffectValue::curve(shrink, 2);
+            c.center = vec3(0, 3, 0);
+            const uint32_t death = b.emitter(c), birth = b.emitter(c), trail = b.emitter(c);
+            b.burst(e, 100 * MS, 1);
+            EffectSubEmitter r = rule(Sub::DEATH, death, 3);
+            r.inheritVelocity = 0.5f;
+            b.subEmitter(e, r);
+            b.subEmitter(e, rule(Sub::BIRTH, birth, 2));
+            b.subEmitter(e, rule(Sub::DISTANCE, trail, 1, 0.1f));
+            Effect fx;
+            expect(b.build(&fx) == R::OK, "sub: 정의");
+            EffectPlayer p;
+            p.setEffect(&fx);
+            p.play(3);
+            run(p, 500, dt);
+            // 100 ms 에 나서 350 ms 에 (125, 50) 에서 죽음. 자식은 거기서 50 px/s 로 150 ms.
+            expect(p.particles(0).count() == 0 && p.particles(death).count() == 3 && p.emitted(death) == 3, "sub: 죽음의 수");
+            for (uint32_t i = 0; i < p.particles(death).count(); ++i) {
+                expect(p.particles(death).birth()[i] == 350000u, "sub: 죽은 때");
+                expectNear(at(p, C::POSITION_X, i, death), 132.5, 0.01, "sub: 죽은 자리 + 물려받은 속도");
+                expectNear(at(p, C::POSITION_Y, i, death), 53, 0.001, "sub: 자식의 center");
+                expectNear(at(p, C::SIZE_X, i, death), 1, 1e-4, "sub: 죽음은 곡선의 끝");
+            }
+            expect(p.particles(birth).count() == 2 && p.particles(birth).birth()[0] == 100000u, "sub: 태어남");
+            expectNear(at(p, C::POSITION_X, 0, birth), 100, 0.001, "sub: 태어난 자리");
+            expectNear(at(p, C::SIZE_X, 1, birth), 5, 1e-4, "sub: 태어남은 곡선의 처음");
+            // 25 px 을 가며 10 px 마다: 200·300 ms.
+            expect(p.particles(trail).count() == 2, "sub: 거리당 수");
+            for (uint32_t i = 0; i < p.particles(trail).count(); ++i) {
+                expectNear(p.particles(trail).birth()[i], 200000.0 + 100000.0 * i, 3, "sub: 거리당 때");
+                expectNear(at(p, C::POSITION_X, i, trail), 110.0 + 10.0 * i, 0.01, "sub: 거리당 자리");
+                expectNear(at(p, C::SIZE_X, i, trail), 5.0 - 4.0 * (0.4 + 0.4 * i), 0.001, "sub: 부모의 나이로 읽는 곡선");
+            }
+        }
+    }
+
+    /// 부모 여럿이 저마다 다른 때에 죽어도 순번·때·자리가 프레임 나눔과 무관. 세 단으로 이어짐.
+    void subChain() {
+        EffectBuilder b;
+        EffectEmitterDesc d = single();
+        d.maxParticles = 64;
+        d.speed = EffectValue::range(50, 200);
+        d.direction = EffectValue::range(0, 6);
+        d.life = EffectValue::range(0.02f, 0.3f);
+        const uint32_t e = b.emitter(d);
+        b.burst(e, 0, 40);
+        EffectEmitterDesc m = quiet();
+        m.maxParticles = 256;
+        m.life = EffectValue::range(0.005f, 0.2f);
+        m.speed = 100;
+        m.direction = EffectValue::range(0, 6);
+        const uint32_t middle = b.emitter(m);
+        EffectEmitterDesc l = quiet();
+        l.maxParticles = 1024;
+        l.speed = EffectValue::range(10, 20);
+        const uint32_t last = b.emitter(l);
+        b.subEmitter(e, rule(Sub::DEATH, middle, 3));
+        b.subEmitter(middle, rule(Sub::DEATH, last, 2));
+        Effect fx;
+        expect(b.build(&fx) == R::OK, "chain: 정의");
+        EffectPlayer fine, coarse;
+        fine.setEffect(&fx);
+        fine.play(11);
+        run(fine, 600, 1);
+        expect(fine.particles(last).count() == 240 && fine.emitted(middle) == 120 && fine.emitted(last) == 240, "chain: 40 → 120 → 240");
+        for (uint32_t dt : SPLITS) {
+            coarse.setEffect(&fx);
+            coarse.play(11);
+            run(coarse, 600, dt);
+            const EffectParticles& p = fine.particles(last);
+            const EffectParticles& q = coarse.particles(last);
+            bool same = p.count() == q.count();
+            float off = 0.0f;
+            for (uint32_t i = 0; same && i < p.count(); ++i) {
+                same = p.birth()[i] == q.birth()[i] && p.ordinal()[i] == q.ordinal()[i] && at(fine, C::VELOCITY_X, i, last) == at(coarse, C::VELOCITY_X, i, last);
+                off = std::fmax(off, std::fabs(at(fine, C::POSITION_X, i, last) - at(coarse, C::POSITION_X, i, last)) + std::fabs(at(fine, C::POSITION_Y, i, last) - at(coarse, C::POSITION_Y, i, last)));
+            }
+            expect(same, "chain: 때·순번이 프레임 나눔과 무관");
+            expectNear(off, 0, 0.02, "chain: 자리도");
+            expect(finite(coarse), "chain: 유한");
+        }
+        // 끝남: 마지막 자식까지 사라진 뒤.
+        coarse.update(9300 * MS);
+        expect(!coarse.finished() && coarse.aliveCount() > 0, "chain: 자식이 있으면 안 끝남");
+        coarse.update(1000 * MS);
+        expect(coarse.finished() && coarse.aliveCount() == 0, "chain: 끝남");
+    }
+
+    void subCollide() {
+        for (uint32_t k = 0; k < 4; ++k) {   // 0 튐, 1 문턱 위, 2 사라짐, 3 바닥에 놓임
+            EffectBuilder b;
+            EffectEmitterDesc d = single(k == 3 ? 0.0f : 100.0f);
+            d.direction = 1.5707963f;
+            d.life = 5.0f;
+            const uint32_t e = b.emitter(d);
+            b.burst(e, 0, 1);
+            const uint32_t hit = b.emitter(quiet()), gone = b.emitter(quiet());
+            EffectBounce w;
+            w.bounce = k == 3 ? 0.0f : 0.8f;
+            w.kill = k == 2;
+            if (k == 3) { b.force(e, vec3(0, 400, 0)); }
+            b.collidePlane(e, vec3(0, 100, 0), vec3(0, -1, 0), w);
+            EffectSubEmitter r = rule(Sub::COLLIDE, hit, 2);
+            r.minSpeed = k == 1 ? 150.0f : k == 2 ? 1000.0f : 50.0f;
+            b.subEmitter(e, r);
+            b.subEmitter(e, rule(Sub::DEATH, gone));
+            Effect fx;
+            expect(b.build(&fx) == R::OK, "collide: 정의");
+            EffectPlayer p;
+            p.setEffect(&fx);
+            p.play(1);
+            run(p, 2000, 16);
+            expect(p.emitted(hit) == (k == 1 ? 0u : 2u), k == 3 ? "collide: 놓인 것은 처음 한 번" : k == 2 ? "collide: 사라지는 것은 문턱과 무관" : "collide: 문턱");
+            expect(p.emitted(gone) == (k == 2 ? 1u : 0u), "collide: 사라짐도 죽음");
+            for (uint32_t i = 0; i < p.particles(hit).count(); ++i) {
+                expectNear(at(p, C::POSITION_Y, i, hit), 100, 0.001, "collide: 면 위");
+                expectNear(p.particles(hit).birth()[i], 500000, 16000, "collide: 때");
+            }
+        }
+    }
+
+    /// 물려받기, 짧은 부모, 그침·지움, 미리 돌리기.
+    void subLife() {
+        for (uint32_t k = 0; k < 3; ++k) {
+            EffectBuilder b;
+            EffectEmitterDesc d = single(1000);
+            d.life = 0.01f;   // 걸음보다 짧음
+            d.color = vec4(0.5f, 1, 0.25f, 1);
+            const uint32_t e = b.emitter(d);
+            b.burst(e, 20 * MS, 1);
+            EffectEmitterDesc c = quiet();
+            c.color = vec4(1, 0.5f, 1, 0.5f);
+            const uint32_t f = b.emitter(c), g = b.emitter(quiet());
+            EffectSubEmitter r = rule(Sub::DEATH, f);
+            r.inheritColor = float(k) * 0.5f;
+            b.subEmitter(e, r);
+            b.subEmitter(e, rule(Sub::DISTANCE, g, 1, 0.4f));
+            Effect fx;
+            b.build(&fx);
+            EffectPlayer p;
+            p.setEffect(&fx);
+            p.play(1);
+            p.update(50 * MS);
+            expect(p.particles(e).count() == 0 && p.particles(f).count() == 1 && p.particles(g).count() == 4, "짧은 부모: 자식의 수");
+            if (p.particles(f).count() != 1) { return; }
+            expect(p.particles(f).birth()[0] == 30000u, "짧은 부모: 죽은 때");
+            expectNear(at(p, C::POSITION_X, 0, f), 110, 0.01, "짧은 부모: 죽은 자리");
+            const float part = float(k) * 0.5f;
+            expectNear(at(p, C::COLOR_R, 0, f), 1.0f - 0.5f * part, 1e-5, "색 물려받기 r");
+            expectNear(at(p, C::COLOR_G, 0, f), 0.5, 1e-5, "색 물려받기 g");
+            expectNear(at(p, C::COLOR_B, 0, f), 1.0f - 0.75f * part, 1e-5, "색 물려받기 b");
+        }
+
+        EffectBuilder b;
+        EffectEmitterDesc d = single(100);
+        d.life = 0.2f;
+        const uint32_t e = b.emitter(d);
+        b.burst(e, 0, 1);
+        EffectEmitterDesc c = quiet(0.1f);
+        c.loop = true;   // 안 봄
+        const uint32_t f = b.emitter(c);
+        b.subEmitter(e, rule(Sub::DEATH, f));
+        Effect fx;
+        b.build(&fx);
+        EffectPlayer p;
+        p.setEffect(&fx);
+        p.play(1);
+        p.update(100 * MS);
+        p.stop();
+        p.update(120 * MS);
+        expect(p.particles(f).count() == 1 && !p.finished(), "stop 뒤에도 살아 있던 부모는 냄");
+        p.update(100 * MS);
+        expect(p.finished(), "자식의 loop 는 안 봄");
+        p.play(1);
+        p.update(100 * MS);
+        p.clear();
+        p.update(200 * MS);
+        expect(p.emitted(f) == 0 && p.finished(), "clear 는 죽음이 아님");
+
+        // 미리 돌리기 = 그만큼 먼저 돌린 것.
+        Effect warm, cold;
+        for (uint32_t k = 0; k < 2; ++k) {
+            EffectBuilder w;
+            EffectEmitterDesc a = single(100);
+            a.maxParticles = 64;
+            a.loop = true;
+            a.rate = 30;
+            a.life = 0.3f;
+            a.direction = EffectValue::range(0, 6);
+            a.prewarmNs = k ? 0 : 1000 * MS;
+            const uint32_t i = w.emitter(a);
+            EffectEmitterDesc t = quiet(0.4f);
+            t.maxParticles = 512;
+            t.speed = EffectValue::range(10, 50);
+            const uint32_t j = w.emitter(t);
+            w.subEmitter(i, rule(Sub::DEATH, j, 2));
+            w.subEmitter(i, rule(Sub::DISTANCE, j, 1, 0.1f));
+            expect(w.build(k ? &cold : &warm) == R::OK, "prewarm: 정의");
+        }
+        EffectPlayer x, y;
+        x.setEffect(&warm);
+        y.setEffect(&cold);
+        x.play(5);
+        y.play(5);
+        for (uint32_t k = 0; k < 20; ++k) { y.update(50 * MS); }
+        x.update(100 * MS);
+        y.update(100 * MS);
+        expect(x.particles(1).count() > 20 && hash(x) == hash(y), "prewarm: 먼저 돌린 것과 같음");
+        expect(x.time() == 100 * MS, "prewarm: 재생 시각에는 안 듦");
+    }
+
+    /// LOCAL 부모 → WORLD 자식, warp.
+    void subSpaces() {
+        EffectBuilder b;
+        EffectEmitterDesc d;
+        d.space = EffectSpace::LOCAL;
+        d.center = vec3(100, 0, 0);
+        d.speed = 100;
+        d.life = 0.1f;
+        const uint32_t e = b.emitter(d);
+        b.burst(e, 0, 1);
+        const uint32_t f = b.emitter(quiet());
+        EffectEmitterDesc l = quiet();
+        l.space = EffectSpace::LOCAL;
+        const uint32_t g = b.emitter(l);
+        EffectSubEmitter r = rule(Sub::DEATH, f);
+        r.inheritVelocity = 1.0f;
+        b.subEmitter(e, r);
+        r.emitter = g;
+        b.subEmitter(e, r);
+        Effect fx;
+        expect(b.build(&fx) == R::OK, "space: 정의");
+        EffectPlayer p;
+        p.setEffect(&fx);
+        p.setPosition(vec3(10, 0, 0));
+        p.setAngle(1.5707963f);
+        p.play(1);
+        p.update(100 * MS);
+        expect(p.particles(f).count() == 1 && p.particles(g).count() == 1, "space: 수");
+        expectNear(at(p, C::POSITION_X, 0, f), 10, 0.001, "space: 월드 x");
+        expectNear(at(p, C::POSITION_Y, 0, f), 110, 0.001, "space: 월드 y");
+        expectNear(at(p, C::VELOCITY_Y, 0, f), 100, 0.001, "space: 월드 속도");
+        expectNear(at(p, C::POSITION_X, 0, g), 110, 0.001, "space: LOCAL 자식은 이미터 좌표");
+
+        // 제자리에 있는 LOCAL 부모가 이미터를 따라 움직이며 월드에 꼬리를 남김.
+        EffectBuilder t;
+        EffectEmitterDesc o;
+        o.space = EffectSpace::LOCAL;
+        o.life = 100.0f;
+        const uint32_t i = t.emitter(o);
+        t.burst(i, 0, 1);
+        EffectEmitterDesc s = quiet(100.0f);
+        s.strip = true;
+        const uint32_t j = t.emitter(s);
+        t.subEmitter(i, rule(Sub::DISTANCE, j, 1, 0.1f));
+        Effect tail;
+        expect(t.build(&tail) == R::OK, "warp: 정의");
+        EffectPlayer q;
+        q.setEffect(&tail);
+        q.play(1);
+        q.update(0);
+        q.setPosition(vec3(35, 0, 0));
+        q.update(100 * MS);
+        expect(q.particles(j).count() == 4, "warp: 0·10·20·30");
+        q.warp(vec3(1000, 0, 0));
+        q.update(16 * MS);
+        expect(q.particles(j).count() == 4, "warp: 건너뛴 길에는 없음");
+        q.setPosition(vec3(1010, 0, 0));
+        q.update(100 * MS);
+        expect(q.particles(j).count() == 5, "warp: 이어 셈");
+        expectNear(at(q, C::POSITION_X, 4, j), 1005, 0.01, "warp: 나머지 거리");
+        expect(at(q, C::STRIP, 3, j) == 1.0f && at(q, C::STRIP, 4, j) == 2.0f, "warp: 새 띠");
+    }
+
+    void subTails() {
+        for (uint32_t dt : SPLITS) {
+            EffectBuilder b;
+            EffectEmitterDesc d = single(100);
+            d.shape = EffectShape::LINE;
+            d.end = vec3(100, 90, 0);
+            const uint32_t e = b.emitter(d);
+            b.burst(e, 0, 2);
+            EffectEmitterDesc c = quiet(0.2f);
+            c.strip = true;
+            const uint32_t f = b.emitter(c);
+            b.subEmitter(e, rule(Sub::DISTANCE, f, 1, 0.1f));
+            Effect fx;
+            expect(b.build(&fx) == R::OK, "tail: 정의");
+            EffectPlayer p;
+            p.setEffect(&fx);
+            p.play(2);
+            Array<EffectStripHead> heads;
+            run(p, 55, dt);
+            p.heads(f, &heads);
+            expect(p.particles(f).count() == 2 && at(p, C::PATH, 0, f) == 0.0f, "tail: 태어난 자리에 점");
+            run(p, 400, dt);   // 455 ms: 앞의 점(255 ms 전)은 사라짐, 30·40 px 의 것이 남음
+            const EffectParticles& q = p.particles(f);
+            expect(q.hasStrip() && q.count() == 4 && p.emitted(f) == 10, "tail: 점의 수");
+            p.heads(f, &heads);
+            expect(heads.size() == 2, "tail: 머리의 수");
+            for (uint32_t i = 0; i < q.count(); ++i) {
+                const float strip = at(p, C::STRIP, i, f), path = at(p, C::PATH, i, f);
+                const uint32_t k = strip == 1.0f ? 0 : 1;
+                expect(strip == 1.0f || strip == 2.0f, "tail: 띠 번호");
+                expectNear(at(p, C::POSITION_Y, i, f), at(p, C::POSITION_Y, k, e), 0.001, "tail: 제 부모의 줄");
+                expectNear(at(p, C::POSITION_X, i, f), 100.0 + path, 0.01, "tail: 간 거리");
+                expectNear(path, i < 2 ? 30 : 40, 0.01, "tail: 사라져도 그대로인 거리");
+            }
+            for (uint32_t i = 0; i < heads.size(); ++i) {
+                expect(heads[i].strip == float(i + 1), "tail: 머리의 띠");
+                expectNear(heads[i].path, 45.5, 0.01, "tail: 머리의 거리");
+                expectNear(heads[i].position.x, at(p, C::POSITION_X, i, e), 0.001, "tail: 머리의 자리");
+            }
+            p.heads(e, &heads);
+            expect(heads.empty(), "tail: 하위 이미터가 아니면 없음");
+        }
+    }
+
+    void subLimits() {
+        for (uint32_t k = 0; k < 3; ++k) {
+            EffectBuilder b;
+            EffectEmitterDesc d = single(k == 2 ? 1e6f : 0.0f);
+            d.maxParticles = 3000;
+            d.life = k == 2 ? 1.0f : 0.01f;
+            const uint32_t e = b.emitter(d);
+            b.burst(e, 0, k == 1 ? 2000 : 1);
+            EffectEmitterDesc c = quiet();
+            c.maxParticles = k == 0 ? 2 : 1;
+            const uint32_t f = b.emitter(c);
+            b.subEmitter(e, k == 2 ? rule(Sub::DISTANCE, f, 1, 1.0f) : rule(Sub::DEATH, f, k == 0 ? 5 : 1));
+            Effect fx;
+            expect(b.build(&fx) == R::OK, "limit: 정의");
+            EffectPlayer p;
+            p.setEffect(&fx);
+            p.play(1);
+            p.update(50 * MS);
+            const uint64_t want = k == 0 ? 5 : k == 1 ? 2000 : 50000;
+            const uint32_t alive = p.particles(f).count();
+            expect(alive == c.maxParticles, "limit: 최대 개수");
+            expectNear(double(p.emitted(f)), double(want), k == 2 ? 2 : 0, "limit: 넘친 것도 셈");
+            expect(p.dropped(f) + alive == p.emitted(f), "limit: 못 뿌린 수");
+        }
+    }
+
+    void subRejections() {
+        for (uint32_t k = 0; k < 17; ++k) {
+            EffectBuilder b;
+            EffectEmitterDesc d = single(), c = quiet();
+            EffectSubEmitter r = rule(k == 5 || k == 6 || k == 7 || k == 16 ? Sub::DISTANCE : Sub::DEATH, 1, 1, k == 5 ? 0.0f : k == 6 ? 1000.0f : 0.1f);
+            uint32_t parent = 0;
+            if (k == 0) { r.emitter = 0; }
+            else if (k == 1) { parent = 1; r.emitter = 0; }
+            else if (k == 2) { r.emitter = 9; }
+            else if (k == 3) { c.rate = 1; }
+            else if (k == 4) { r.count = 0; }
+            else if (k == 7) { c.perDistance = 1; }
+            else if (k == 8) { c.space = EffectSpace::LOCAL; }
+            else if (k == 9) { c.strip = true; }
+            else if (k == 10) { r.inheritColor = 1.5f; }
+            else if (k == 11) { r.inheritVelocity = std::numeric_limits<float>::infinity(); }
+            else if (k == 12) { r.minSpeed = -1; }
+            else if (k == 13) { r.on = Sub(9); }
+            else if (k == 16) {
+                c.edged = true;
+                c.edgeB = vec3(0, 9, 0);
+            }
+            b.emitter(d);
+            b.emitter(c);
+            if (k == 14) { b.burst(1, 0, 1); }
+            b.subEmitter(parent, r);
+            if (k == 15) { b.burst(1, 0, 1); }
+            Effect fx;
+            const R got = b.build(&fx);
+            if (got != (k == 2 ? R::NO_EMITTER : R::SUB_EMITTER)) { std::printf("FAIL sub 거절 %u: %u\n", k, uint32_t(got)); ++failures; }
+        }
+        // 띠 자식은 거리당이면 됨, 같은 자식을 부모 둘이 씀.
+        EffectBuilder b;
+        b.emitter(single());
+        b.emitter(single());
+        EffectEmitterDesc c = quiet();
+        c.strip = true;
+        b.emitter(c);
+        b.subEmitter(0, rule(Sub::DISTANCE, 2, 1, 0.1f));
+        b.subEmitter(1, rule(Sub::DISTANCE, 2, 1, 0.1f));
+        Effect fx;
+        expect(b.build(&fx) == R::OK && fx.subEmitters().size() == 2 && fx.emitters()[2].child && !fx.emitters()[1].child, "sub: 부모 둘");
+    }
+}
+
 int main() {
     determinism();
     totals();
@@ -855,6 +1277,14 @@ int main() {
     hugeSteps();
     strips();
     beams();
+    subEvents();
+    subChain();
+    subCollide();
+    subLife();
+    subSpaces();
+    subTails();
+    subLimits();
+    subRejections();
     if (failures) { std::printf("%d failed\n", failures); return 1; }
     std::printf("effect: all passed\n");
     return 0;
