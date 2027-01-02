@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/hairform_drawsim	platform=win	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=0
+# allow=0	suite=b7ec02950ba1	own=cfba9ff9f5fd	tree=487f94dd45c26b81b49cd4dc0732c2c1c83ed692
+# commit=a2163b92bf68bba5f651d7658ce8af0da76a7398	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2027-01-02T18:30:13	build_s=msvc_vulkan:83,msvc_d3d11:18,msvc_d3d12:42,msvc_gl3:42	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	hairform_vulkan_f10	pass	0,0	2557,498	0	same	b90a2266d925cb77	ref	-	-	new	487f94dd45c2	a2163b92bf68	2027-01-02
+d3d11	hairform_d3d11_f10	pass	0,0	316,328	0	same	b90a2266d925cb77	same	0	0	new	487f94dd45c2	a2163b92bf68	2027-01-02
+d3d12	hairform_d3d12_f10	pass	0,0	1679,431	0	same	b90a2266d925cb77	same	0	0	new	487f94dd45c2	a2163b92bf68	2027-01-02
+gl3	hairform_opengl3_f10	pass	0,0	3407,334	0	same	b90a2266d925cb77	same	0	0	new	487f94dd45c2	a2163b92bf68	2027-01-02
