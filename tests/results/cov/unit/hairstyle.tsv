@@ -1,5 +1,5 @@
-# testrec_cov=1	test=unit/hairstyle	tree=d1a224f3228d7ba1776a55adb5c53861eb6c5357	commit=ce8832df3f7104cc3ba8992d4864970b004fe161
-# files=50
+# testrec_cov=1	test=unit/hairstyle	tree=a751f930e1bd43c47eb49f82e609977fff91f0ba	commit=82e74b4e32243c70e930b09f376176fdd3c587de
+# files=51
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
 src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
@@ -10,8 +10,8 @@ src/core/yr_engine_dll.h	whole	7b368ba27a09421d54a21cac35849d77a759ee1e	-	-
 src/core/yr_exec_graph.h	whole	716e8ccab4a15b2e8a442f7247fbbe6490b15b57	-	-
 src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
 src/core/yr_gfx.h	whole	f6369ccb9f97850ff696c6541bb5bada22f065f8	-	-
-src/core/yr_gfx_pass.h	whole	bde559b2cf92a7946c4254faed4dafd644a2cbc1	-	-
-src/core/yr_gfx_resource.h	whole	dfb456617ded577ff5bbb094b967d600d374f8d5	-	-
+src/core/yr_gfx_pass.h	whole	3bc4baacbaeebbad001093ae16d29474256f52ca	-	-
+src/core/yr_gfx_resource.h	whole	5ffbf328b7d1cd519418c8d738888c0e4273b3f3	-	-
 src/core/yr_gpu_capture_abi.h	whole	46df984c29133d2ef4a0186dc550397bf05f4bb7	-	-
 src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
 src/core/yr_hash_map.cpp	whole	a35742cbf0ccca40316ea8150acef3e4a4672365	-	-
@@ -21,7 +21,7 @@ src/core/yr_json.h	whole	d01b3bb34f1634a489874ea4f6dfc53ef3065d3a	-	-
 src/core/yr_log.cpp	whole	c1e6e81d7292236c3228b9e1191342570fba6c16	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
 src/core/yr_map.h	whole	096e6fea84c53fb070e6a01dfc13e741b0c352de	-	-
-src/core/yr_pack_format.h	whole	303f70de7a3a4b149fb68910ba2487143f671d7f	-	-
+src/core/yr_pack_format.h	whole	8cc76529defaec20f9bec6549e21aa873711039e	-	-
 src/core/yr_pair.h	whole	58cd484f7ce6ffdb263bdd40d566a7c2954e0529	-	-
 src/core/yr_published.cpp	whole	d0015923a61fdc7c0c0f3c057e02b611ba0a391a	-	-
 src/core/yr_published.h	whole	ebb8155b16d5abf54a943c29c7e73d7d4cd887a7	-	-
@@ -42,12 +42,13 @@ src/math/yr_random.h	whole	c0b79abfd5a8bf909b3947619bc007e14c1f3815	-	-
 src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
 src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
 src/math/yr_volume.h	whole	241d3d39ac6241e76ea5110bafb9a383b3df68f1	-	-
-src/physvis/yr_hair_batch.h	whole	7ae04148772d7b828c21ec594d4c693435448a0f	-	-
+src/physvis/yr_hair_batch.h	whole	4e51282df379903b33a57e9e5684ede35e348745	-	-
+src/physvis/yr_hair_draw_sim.h	whole	8b1d50d8a7f75275285a7c422c38c73df0574d2a	-	-
 src/physvis/yr_hair_groom.cpp	whole	f661e0c72ba828627a1214e4c38304cc1853697c	-	-
 src/physvis/yr_hair_groom.h	whole	fb213284a6e3af4d525597e9c8f49287b0311f42	-	-
-src/physvis/yr_hair_material.h	whole	6e137ebae8f254dca44ff7eff25ad9dba255a931	-	-
-src/physvis/yr_hair_style_asset.cpp	whole	96668300e15758b65a62b578ff1fb80a9b3a3d83	-	-
-src/physvis/yr_hair_style_asset.h	whole	ca111b421e4221f804890f9285e60358f83cb922	-	-
+src/physvis/yr_hair_material.h	whole	5ae8efb20879188fab56d5b4bb0d1ebe29bdb3b2	-	-
+src/physvis/yr_hair_style_asset.cpp	whole	74b0603fec235f88151dcfa4d3fb9e92bbd35367	-	-
+src/physvis/yr_hair_style_asset.h	whole	e297d2d911ea87d5cb2f68c90f9cbf46cf71f91c	-	-
 src/shaders/yr_shader_format.h	whole	1d97e388e1233bf5cf73df0da9df0e472f1c4c63	-	-
 tests/unit/hairstyle/build.bat	whole	9829ab3876d5f04fd833615d0daa9c0a367d23b8	-	-
-tests/unit/hairstyle/test_hair_style.cpp	whole	840b0ef507b1f82cd4bfffc088bec1699ea8c088	-	-
+tests/unit/hairstyle/test_hair_style.cpp	whole	a3be1006fa684b46eb8dc4c904fd47c6e91e8cea	-	-

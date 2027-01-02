@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=ea74020d5278afebcd65b071afc14424897b0ca8	commit=a1add37e12406a057a635daabca9e1436bbf7475
-# dirty=1	date=2027-01-02T20:47:06
+# testrec_trust=1	platform=win	tree=a751f930e1bd43c47eb49f82e609977fff91f0ba	commit=82e74b4e32243c70e930b09f376176fdd3c587de
+# dirty=1	date=2027-01-02T21:29:35
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
 gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 45
@@ -23,8 +23,8 @@ gpu/effectbeam	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/
 gpu/effectscroll	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/effectstrip	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/effectsub	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/hairform	ran	ea74020d5278	a1add37e1240+	2027-01-02	-	이 트리에서 돎
-gpu/hairform_drawsim	ran	ea74020d5278	a1add37e1240+	2027-01-02	-	이 트리에서 돎
+gpu/hairform	ran	a751f930e1bd	82e74b4e3224+	2027-01-02	-	이 트리에서 돎
+gpu/hairform_drawsim	ran	a751f930e1bd	82e74b4e3224+	2027-01-02	-	이 트리에서 돎
 gpu/effectperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/hl_lit	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/hl_shadow	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp
@@ -241,7 +241,7 @@ unit/scriptdiff	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바�
 unit/scriptjail	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/unit/scriptjail/build.bat
 unit/scriptfuzz	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/unit/scriptfuzz/build.bat
 unit/scriptperf	excluded	42db94010793	1b3884320433+	2026-12-20	-	기본 제외(perf)
-unit/hairstyle	stale	d1a224f3228d	ce8832df3f71+	2026-12-30	-	노드 GFX ← src/core/yr_gfx_pass.h 외 4
+unit/hairstyle	ran	a751f930e1bd	82e74b4e3224+	2027-01-02	-	이 트리에서 돎
 unit/vectrace	stale	63908adfbb86	784508c38ed4+	2026-12-06	-	감사: 구조는 믿음, 커버리지는 닿음 — src/core/yr_engine_dll.h 바뀜
 gpu/lighting_cluster	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
 tool/capture	stale	9b9dcf954f5c	be29b08e7656+	2026-12-15	-	자기 파일 바뀜(지문 다름) — tests/tool/sample_game/assets/stages/demo.yrstage
