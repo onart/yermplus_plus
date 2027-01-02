@@ -9,6 +9,8 @@
 //   앞뒤   ⑥ 덮개 없이 BEHIND·FRONT 로 나눠 그린 것 = 한 번에 그린 것(결 있는 셰이더와 없는 셰이더, 성분 차 2 까지).
 //   MSAA   ⑦ 표본 4 로 ① 의 기본 음영. 바이트로는 못 견줌 — 같은 것을 다시 그려도 가장자리의 몇 ~ 백 몇십 픽셀이 실행마다 흔들림(2027-01 d3d11·NVIDIA.
 //          표본 1 이면 늘 같고, 알파 투 커버리지를 꺼도 남고, 표본 8 이면 가닥 꼴도 그럼). 그래서 나머지는 모두 표본 1 이고 여기서만 수에 상한을 둠.
+//   애니   덩어리 꼴(HairForm::LOCKS)을 setLook 이 고르는 그대로: 가닥·다발과 한 패스에 섞은 것(기본 음영과 애니, 표본 4 도), 덩어리뿐인 배치, 다발 → 덩어리 → 가닥으로
+//          바꾸기, 높이를 안 타는 것, 앞뒤로 나눈 것(덮개를 씌워서도), 다발·가닥과 다른 그림인 것, 전용 색을 쓰는 것.
 //   알림이 늘지 않음. 찍는 그림은 지우기만.
 // 환경 변수 YR_HAIRFORM_DRAWSIM=1 이면 시뮬과 펴기를 그리기로 돕니다(GLES 3.0·WebGL 2 는 늘 그 길).
 #if defined(YR_HAIR)
@@ -18,6 +20,10 @@
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/physvis/yr_hair_batch.h"
 #include "../../src/physvis/yr_hair_groom.h"
+#include "../../src/physvis/yr_hair_material.h"
+#include "physvis/hair_strand_frag_yrsh.h"
+#include "physvis/hair_strand_toon_frag_yrsh.h"
+#include "physvis/hair_strand_toon_side_frag_yrsh.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -70,22 +76,72 @@ namespace yr {
                 }
                 mixed.add(DOWN, view(HairForm::CLUMPS, -0.5f), LOOKS * 3);
                 mixed.add(PONY, view(HairForm::STRANDS, 0.5f), LOOKS * 3 + 1);
+                // 애니 덩어리를 가닥·다발과. 차례: 섞은 것 둘, 저마다 따로 넷, 기본 음영으로 섞은 것과 덩어리만(다발 쪽은 ① 의 것).
+                const HairView lockLeft = styled(HairLook::ANIME, false, -0.5f), lockRight = styled(HairLook::ANIME, false, 0.5f);
+                const HairView clumpLeft = styled(HairLook::TOON, true, -0.5f), strandRight = styled(HairLook::TOON, false, 0.5f);
+                mixed.add(DOWN, lockLeft, LOCK_STRAND);
+                mixed.add(PONY, strandRight, LOCK_STRAND);
+                mixed.add(DOWN, clumpLeft, CLUMP_LOCK);
+                mixed.add(PONY, lockRight, CLUMP_LOCK);
+                mixed.add(DOWN, lockLeft, DOWN_LOCKS);
+                mixed.add(PONY, strandRight, PONY_TOON);
+                mixed.add(DOWN, clumpLeft, DOWN_TOON_CLUMPS);
+                mixed.add(PONY, lockRight, PONY_LOCKS);
+                mixed.add(DOWN, styled(HairLook::TOON, false, -0.5f), DOWN_TOON);
+                mixed.add(DOWN, view(HairForm::LOCKS, -0.5f), PLAIN_LOCK_CLUMP);
+                mixed.add(PONY, view(HairForm::CLUMPS, 0.5f), PLAIN_LOCK_CLUMP);
+                mixed.add(DOWN, view(HairForm::LOCKS, -0.5f), PLAIN_LOCKS);
+                scenes[LOCKS_ONLY].add(DOWN, lockLeft, 0);
+                scenes[LOCKS_ONLY].add(PONY, lockRight, 1);
+                scenes[LOCK_SWITCHED].add(DOWN, clumpLeft, 0);
+                scenes[LOCK_SWITCHED].add(PONY, lockRight, 1);
                 // ② 다발뿐.
                 scenes[CLUMPS_ONLY].add(DOWN, view(HairForm::CLUMPS, -0.5f), 0);
                 scenes[CLUMPS_ONLY].add(PONY, view(HairForm::CLUMPS, 0.5f), 1);
                 // ③ 푼 머리의 꼴을 update 가 바꿈.
                 scenes[SWITCHED].add(DOWN, view(HairForm::CLUMPS, -0.5f), 0);
                 scenes[SWITCHED].add(PONY, view(HairForm::CLUMPS, 0.5f), 1);
+                // 덩어리의 전용 색과 견줄 머티리얼 둘: 카툰 가닥의 색에 전용 색만 기본 음영의 것, 전용 색이 아예 없는 것.
+                const ShaderModule toonStrand = Graphics::createShaderModule({ hair_strand_toon_frag_yrsh, hair_strand_toon_frag_yrsh_size });
+                const ShaderModule toonSide = Graphics::createShaderModule({ hair_strand_toon_side_frag_yrsh, hair_strand_toon_side_frag_yrsh_size });
+                const ShaderModule plainStrand = Graphics::createShaderModule({ hair_strand_frag_yrsh, hair_strand_frag_yrsh_size });
+                HairMaterialOptions mo;
+                mo.strand = &toonStrand;
+                mo.strandSide = &toonSide;
+                if (!toonStrand || !toonSide || !plainStrand || !noLockMaterial.create(mo)) { YR_LOG("[hairform] material\n"); return false; }
+                mo.lock = &plainStrand;
+                if (!otherLockMaterial.create(mo)) { YR_LOG("[hairform] material with a lock color\n"); return false; }
+                // 덮개: 모두 덮는 네모 그림을 머리 가운데 높이에 — 그 높이의 마디는 뒤, 위아래는 앞.
+                const uint8_t solid[4] = { 255, 255, 255, 255 };
+                HairCover picture;
+                picture.mask = solid;
+                picture.width = picture.height = 2;
+                picture.center = vec3(0.0f, 0.3f, 1.2f);
+                picture.right = vec3(1.6f, 0.0f, 0.0f);
+                picture.up = vec3(0.0f, 0.5f, 0.0f);
+                Scene& covered = scenes[COVERED];
+                const uint32_t cover = covered.hair.batch->addCover(picture);
+                if (cover == HairBatch::NONE) { YR_LOG("[hairform] cover\n"); return false; }
+                for (uint32_t i = 0; i < COVERED_VIEWS; ++i) {
+                    HairView v = styled(HairLook::ANIME, true, -0.5f);
+                    if (i >= BEHIND_NO_LOCK) { v.material = &noLockMaterial; }
+                    covered.add(DOWN, v, i);
+                    covered.hair.batch->setCovers(covered.heads[i].head, &cover, 1);
+                }
                 // ⑤·⑥ 결. 찍는 높이는 늘 H 이고 알려 주는 높이만 바꿈.
                 for (uint32_t i = 0; i < GRAIN_VIEWS; ++i) {
                     HairView v = view(HairForm::CLUMPS, -0.5f);
                     v.targetHeight = grainHeights[i];
                     v.toon.enabled = i == TOON_LARGE || i == TOON_SMALL;
+                    if (i >= LOCK_LARGE) {
+                        v.setLook(HairLook::ANIME, i != LOCK_SHELL && i != SPLIT_SHELL);
+                        if (i == LOCK_OTHER_COLOR) { v.material = &otherLockMaterial; }
+                    }
                     scenes[GRAIN].add(DOWN, v, i);
                 }
 
                 // 배치마다 그룹 하나에 타깃 하나.
-                const uint32_t groups[ROWS] = { MIXED_GROUPS, 2, 2, GRAIN_VIEWS, 3 };
+                const uint32_t groups[ROWS] = { MIXED_GROUPS, 2, 2, 2, 2, GRAIN_VIEWS, COVERED_VIEWS, 6 };
                 int key = 0;
                 for (uint32_t s = 0; s < ROWS; ++s) {
                     HairBatch* const hair = scenes[s == SMOOTHED ? uint32_t(MIXED) : s].hair.batch.get();
@@ -104,8 +160,12 @@ namespace yr {
                         p.copy = pass ? Graphics::createColorCopyTarget(pass, 0, CopyTargetKind::BUFFER) : CopyTarget();
                         if (!p.copy) { YR_LOG("[hairform] target (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                         p.recorder.hair = hair;
-                        p.recorder.group = g;
-                        p.recorder.split = s == GRAIN && (g == SPLIT_GRAIN || g == SPLIT_SMOOTH);
+                        p.recorder.group = s == SMOOTHED ? smoothedGroups[g] : g;
+                        p.recorder.split = s == GRAIN && (g == SPLIT_GRAIN || g == SPLIT_SMOOTH || g == SPLIT_LOCKS || g == SPLIT_SHELL);
+                        if (s == COVERED) {
+                            p.recorder.split = g == COVERED_SPLIT;
+                            p.recorder.side = g == BEHIND_ONLY || g == BEHIND_NO_LOCK ? HairSide::BEHIND : g == FRONT_ONLY || g == FRONT_NO_LOCK ? HairSide::FRONT : HairSide::BOTH;
+                        }
                         p.node = makeUnique<PassGraph>(pass, &p.recorder);
                         p.node->setPredecessor(0, hair);
                         target.setPredecessor(key++, p.node.get());
@@ -122,13 +182,14 @@ namespace yr {
                 if (stage >= STAGES && pending == 0) { finish(); return; }
                 Scene& switched = scenes[SWITCHED];
                 switched.heads[0].view.form = stage == 1 ? HairForm::STRANDS : HairForm::CLUMPS;
+                scenes[LOCK_SWITCHED].heads[0].view = stage == 0 ? styled(HairLook::TOON, true, -0.5f) : styled(stage == 1 ? HairLook::ANIME : HairLook::TOON, false, -0.5f);
                 for (Scene& s : scenes) {
                     for (const Shown& h : s.heads) { s.hair.batch->show(h.head, h.view, h.group); }
                     if (!s.hair.batch->commit()) { YR_LOG("[hairform] commit, frame %u\n", frame); ok = false; }
                 }
                 if (step != 2 || stage >= STAGES) { return; }
                 for (uint32_t s = 0; s < ROWS; ++s) {
-                    if (stage > 0 && s != SWITCHED) { continue; }
+                    if (stage > 0 && s != SWITCHED && s != LOCK_SWITCHED) { continue; }
                     for (Picture& p : pictures[s]) {
                         if (p.node) { p.node->copyColorAfter(0, p.copy); }
                     }
@@ -140,13 +201,19 @@ namespace yr {
 
         private:
             static constexpr uint32_t W = 512, H = 256, LOOKS = 3, STAGES = 3;
-            static constexpr uint32_t MIXED_GROUPS = LOOKS * 3 + 2, MAX_GROUPS = MIXED_GROUPS;
+            /// 배치 MIXED 에서 애니 덩어리의 그룹들(앞은 ① 과 ② 의 것).
+            enum LockGroup : uint32_t { LOCK_STRAND = LOOKS * 3 + 2, CLUMP_LOCK, DOWN_LOCKS, PONY_TOON, DOWN_TOON_CLUMPS, PONY_LOCKS, DOWN_TOON, PLAIN_LOCK_CLUMP, PLAIN_LOCKS, MIXED_GROUPS };
+            static constexpr uint32_t MAX_GROUPS = MIXED_GROUPS;
+            static constexpr uint32_t smoothedGroups[6] = { 0, 1, 2, LOCK_STRAND, DOWN_LOCKS, PONY_TOON };
             enum StyleId : uint32_t { DOWN, PONY, STYLES };
             /// SMOOTHED 는 배치 MIXED 를 표본 4 로 한 번 더 그린 줄(⑦).
-            enum SceneId : uint32_t { MIXED, CLUMPS_ONLY, SWITCHED, GRAIN, SCENES, SMOOTHED = SCENES, ROWS };
+            enum SceneId : uint32_t { MIXED, CLUMPS_ONLY, SWITCHED, LOCK_SWITCHED, LOCKS_ONLY, GRAIN, COVERED, SCENES, SMOOTHED = SCENES, ROWS };
             /// 결의 보기들. 0 은 높이를 안 알려 준 것(늘 결을 넣음).
-            enum GrainView : uint32_t { UNKNOWN, LARGE, LARGER, SMALL, SMALLER, TOON_LARGE, TOON_SMALL, SPLIT_GRAIN, SPLIT_SMOOTH, GRAIN_VIEWS };
-            static constexpr float grainHeights[GRAIN_VIEWS] = { 0.0f, 200.0f, 400.0f, 175.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f };
+            enum GrainView : uint32_t { UNKNOWN, LARGE, LARGER, SMALL, SMALLER, TOON_LARGE, TOON_SMALL, SPLIT_GRAIN, SPLIT_SMOOTH,
+                                        LOCK_LARGE, LOCK_SMALL, SPLIT_LOCKS, LOCK_SHELL, SPLIT_SHELL, LOCK_OTHER_COLOR, GRAIN_VIEWS };
+            /// 덮개를 쓴 덩어리의 보기들. 뒤의 둘은 전용 색이 없는 머티리얼(가닥의 앞뒤 셰이더로 나뉨).
+            enum CoveredView : uint32_t { COVERED_BOTH, COVERED_SPLIT, BEHIND_ONLY, FRONT_ONLY, BEHIND_NO_LOCK, FRONT_NO_LOCK, COVERED_VIEWS };
+            static constexpr float grainHeights[GRAIN_VIEWS] = { 0.0f, 200.0f, 400.0f, 175.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f, 400.0f, 256.0f, 256.0f, 400.0f };
             using Image = Array<uint8_t>;
 
             struct Hair {
@@ -173,8 +240,9 @@ namespace yr {
                 HairBatch* hair = nullptr;
                 uint32_t group = 0;
                 bool split = false;
+                HairSide side = HairSide::BOTH;
                 void record(RenderPass& pass) override {
-                    if (!split) { hair->draw(pass, group); return; }
+                    if (!split) { hair->draw(pass, group, side); return; }
                     hair->draw(pass, group, HairSide::BEHIND);
                     hair->draw(pass, group, HairSide::FRONT);
                 }
@@ -200,13 +268,19 @@ namespace yr {
                 return v;
             }
 
+            static HairView styled(HairLook look, bool light, float shiftX) {
+                HairView v = view(HairForm::STRANDS, shiftX);
+                v.setLook(look, light);
+                return v;
+            }
+
             void read(uint32_t stage) {
                 for (uint32_t s = 0; s < ROWS; ++s) {
-                    if (stage > 0 && s != SWITCHED) { continue; }
+                    if (stage > 0 && s != SWITCHED && s != LOCK_SWITCHED) { continue; }
                     for (uint32_t g = 0; g < MAX_GROUPS; ++g) {
                         if (!pictures[s][g].node) { continue; }
                         Read& q = reads[requested++];
-                        q = { this, s == SWITCHED ? &switchedImages[stage][g] : &images[s][g] };
+                        q = { this, s == SWITCHED || s == LOCK_SWITCHED ? &switchedImages[s == SWITCHED ? 0 : 1][stage][g] : &images[s][g] };
                         ++pending;
                         Graphics::readback(pictures[s][g].copy, &HairFormBlock::onRead, &q);
                     }
@@ -269,11 +343,11 @@ namespace yr {
                 const Image &downStrands = m[1], &ponyClumps = m[2], &downClumps = m[LOOKS * 3], &ponyStrands = m[LOOKS * 3 + 1];
                 same(images[CLUMPS_ONLY][0], downClumps, "clumps only (small point buffer) = mixed batch, loose hair");
                 same(images[CLUMPS_ONLY][1], ponyClumps, "clumps only (small point buffer) = mixed batch, tied hair");
-                same(switchedImages[0][0], downClumps, "before the switch: clumps");
-                same(switchedImages[1][0], downStrands, "switched to strands");
-                same(switchedImages[1][1], ponyClumps, "the other head while the first is strands");
-                same(switchedImages[2][0], downClumps, "switched back to clumps");
-                same(switchedImages[2][1], ponyClumps, "the other head after switching back");
+                same(switchedImages[0][0][0], downClumps, "before the switch: clumps");
+                same(switchedImages[0][1][0], downStrands, "switched to strands");
+                same(switchedImages[0][1][1], ponyClumps, "the other head while the first is strands");
+                same(switchedImages[0][2][0], downClumps, "switched back to clumps");
+                same(switchedImages[0][2][1], ponyClumps, "the other head after switching back");
 
                 const Image* const pairs[2][2] = { { &downStrands, &downClumps }, { &ponyStrands, &ponyClumps } };
                 for (const auto& p : pairs) {
@@ -300,7 +374,58 @@ namespace yr {
                 const uint32_t withGrain = differ(g[SPLIT_GRAIN], g[LARGER], 2), without = differ(g[SPLIT_SMOOTH], g[SMALLER], 2);
                 expect(withGrain == 0, "behind + front = both, grain", withGrain);
                 expect(without == 0, "behind + front = both, no grain", without);
+
+                // 애니 덩어리.
+                const Image &downLocks = m[DOWN_LOCKS], &ponyLocks = m[PONY_LOCKS];
+                const uint32_t lockStray = hairPixels(downLocks, W / 2, W) + hairPixels(ponyLocks, 0, W / 2);
+                const uint32_t lockLeast = hairPixels(downLocks, 0, W / 2) < hairPixels(ponyLocks, W / 2, W) ? hairPixels(downLocks, 0, W / 2) : hairPixels(ponyLocks, W / 2, W);
+                expect(lockStray == 0, "locks stay in their half", lockStray);
+                expect(lockLeast > 5000, "locks are drawn", lockLeast);
+                uint32_t n = differ(m[LOCK_STRAND], downLocks, 0, 0, W / 2) + differ(m[LOCK_STRAND], m[PONY_TOON], 0, W / 2, W);
+                expect(n == 0, "locks beside toon strands in one pass = each alone", n);
+                n = differ(m[CLUMP_LOCK], m[DOWN_TOON_CLUMPS], 0, 0, W / 2) + differ(m[CLUMP_LOCK], ponyLocks, 0, W / 2, W);
+                expect(n == 0, "locks beside toon clumps in one pass = each alone", n);
+                n = differ(m[PLAIN_LOCK_CLUMP], m[PLAIN_LOCKS], 0, 0, W / 2) + differ(m[PLAIN_LOCK_CLUMP], ponyClumps, 0, W / 2, W);
+                expect(n == 0, "locks beside clumps, plain shading", n);
+                same(images[LOCKS_ONLY][0], downLocks, "locks only (small point buffer) = mixed batch, loose hair");
+                same(images[LOCKS_ONLY][1], ponyLocks, "locks only (small point buffer) = mixed batch, tied hair");
+                same(switchedImages[1][0][0], m[DOWN_TOON_CLUMPS], "before the switch: toon clumps");
+                same(switchedImages[1][1][0], downLocks, "switched to locks");
+                same(switchedImages[1][2][0], m[DOWN_TOON], "switched from locks to toon strands");
+                for (uint32_t stage = 0; stage < STAGES; ++stage) { same(switchedImages[1][stage][1], ponyLocks, "locks while the other head switches"); }
+                const Image* const others[] = { &m[DOWN_TOON_CLUMPS], &m[DOWN_TOON] };
+                for (const Image* o : others) {
+                    n = differ(downLocks, *o, 8);
+                    expect(n > 1000, "locks are not the picture of the other forms", n);
+                }
+                n = differ(m[PLAIN_LOCKS], downClumps, 8);
+                expect(n > 1000, "locks are not clumps in plain shading", n);
+                same(g[LOCK_LARGE], g[LOCK_SMALL], "locks do not depend on the height");
+                n = differ(g[SPLIT_LOCKS], g[LOCK_LARGE], 2);
+                expect(n == 0, "behind + front = both, locks", n);
+                n = differ(g[SPLIT_SHELL], g[LOCK_SHELL], 2);
+                expect(n == 0, "behind + front = both, locks with outline", n);
+                n = differ(g[LOCK_LARGE], g[LOCK_OTHER_COLOR], 8);
+                expect(n > 1000, "locks use the lock color of the material", n);
+                n = differ(g[LOCK_SHELL], g[LOCK_LARGE], 8);
+                expect(n > 200, "the outline of locks is drawn", n);
+
+                // 덮개로 나눈 것. 나뉘는 자리는 전용 색이 없는 머티리얼(가닥의 앞뒤 셰이더)과 같아야 함.
+                const Image* const c = images[COVERED];
+                n = differ(c[COVERED_SPLIT], c[COVERED_BOTH], 2);
+                expect(n == 0, "behind + front = both, covered locks", n);
+                for (uint32_t i = 0; i < 2; ++i) {
+                    const Image &half = c[BEHIND_ONLY + i], &other = c[BEHIND_NO_LOCK + i];
+                    const uint32_t some = hairPixels(half, 0, W), all = hairPixels(c[COVERED_BOTH], 0, W);
+                    expect(some > 500 && some + 500 < all, i ? "front of the cover is a part" : "behind the cover is a part", some);
+                    uint32_t apart = 0;
+                    for (uint32_t y = 0; y < H; ++y) { for (uint32_t x = 0; x < W; ++x) { apart += isHair(half, x, y) != isHair(other, x, y) ? 1 : 0; } }
+                    expect(!half.empty() && !other.empty() && apart <= 50, i ? "front part ends where strands would" : "behind part ends where strands would", apart);
+                }
+
                 const Image* const e = images[SMOOTHED];
+                const uint32_t lockWobble = differ(e[3], e[4], 2, 0, W / 2) + differ(e[3], e[5], 2, W / 2, W);
+                expect(lockWobble <= 500, "locks beside toon strands with 4 samples, pixels off by more than 2", lockWobble);
                 const uint32_t wobble = differ(e[0], e[1], 2, 0, W / 2) + differ(e[0], e[2], 2, W / 2, W);
                 expect(wobble <= 500, "mixed forms with 4 samples, pixels off by more than 2", wobble);
                 const uint32_t alerts = debugAlertCount() - alertsBefore;
@@ -310,10 +435,11 @@ namespace yr {
             bool skipped = false, finished = false, ok = true, drawSim = false;
             uint32_t alertsBefore = 0, pending = 0, requested = 0;
             HairGroom grooms[STYLES];
+            HairMaterial noLockMaterial, otherLockMaterial;
             Scene scenes[SCENES];
             Picture pictures[ROWS][MAX_GROUPS];   // 노드는 배치를 가리킴 — 배치보다 먼저 지워짐
-            Image images[ROWS][MAX_GROUPS], switchedImages[STAGES][2];
-            Read reads[ROWS * MAX_GROUPS + STAGES * 2] = {};
+            Image images[ROWS][MAX_GROUPS], switchedImages[2][STAGES][2];
+            Read reads[ROWS * MAX_GROUPS + STAGES * 4] = {};
         };
     }
 
