@@ -347,6 +347,7 @@ namespace yr {
             Array<vec4> packed;        // 원본(hair_data.glsl)
             uint32_t counts[4] = {};   // 다발, 가닥, 기준 가닥, 묶음
             uint32_t cell = 0;         // 원본 버퍼에서 처음 칸
+            uint32_t clumpStep = 1;    // 다발 띠로 그릴 때 가닥을 몇 개마다 하나만 펴는가
             vec3 radii;
             float hairline[8] = {};
             float spacing = 0.0f;      // 가장 긴 기준 가닥의 고른 마디 사이

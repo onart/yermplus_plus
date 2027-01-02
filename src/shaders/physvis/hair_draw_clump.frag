@@ -16,7 +16,7 @@ void main() {
     uint step = run.z, first = rest.z, count = rest.w & 0xFFFFu, used = 0u;
     float sum = 0.0;
     for (uint n = (step - first % step) % step; n < count; n += step) {
-        vec3 o = uintBitsToFloat(texelFetch(fromTexture, strandTexel(cells.z, first + n, own.y), 0).xyz);
+        vec3 o = uintBitsToFloat(texelFetch(fromTexture, strandTexel(cells.z, (first + n) / step, own.y), 0).xyz);
         sum += dot(o, o);
         ++used;
     }

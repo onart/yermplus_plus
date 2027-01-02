@@ -7,6 +7,6 @@ void main() {
     if (strand >= counts.y || k >= POINTS) { return; }
     vec4 point, offset;
     strandPoint(strand, k, point, offset);
-    result[pointCell(counts, cells, strand, k)] = point;
-    result[pointCell(counts, cells, strand, k) + 1u] = offset;
+    result[pointCell(counts, cells, gl_WorkGroupID.x, k)] = point;
+    result[pointCell(counts, cells, gl_WorkGroupID.x, k) + 1u] = offset;
 }

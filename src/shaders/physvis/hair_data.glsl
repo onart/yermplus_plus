@@ -20,7 +20,8 @@ const uint TIE_NODE = 8u;             // HairGroom::TIE_NODE
 //   시뮬 vec4    (머리마다) 기준 가닥의 자리(기준 가닥마다 POINTS, w = 뿌리에서 여기까지 모자 안인가) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp 가 씀
 //   점 vec4      (이번 프레임에 그릴 머리마다) 다발 한가운데(다발마다 POINTS — 길이 줄이기 전)
 //              | 다발 상태(다발마다 POINTS — 굵기(반지름), 촘촘함, 합침 m, 합친 띠의 반폭)
-//              | 가닥 점(가닥마다 POINTS × 2 — 자리, 다발 한가운데에서 벗어난 만큼과 w = 뒤로 판정한 덮개의 비트들) | 묶음 자리(그리기용 사본)
+//              | 묶음 자리(그리기용 사본) | 가닥 점(편 가닥마다 POINTS × 2 — 자리, 다발 한가운데에서 벗어난 만큼과 w = 뒤로 판정한 덮개의 비트들)
+//              가닥을 step 개마다 하나만 펴면 편 것끼리 붙여 놓음: built = 가닥 번호 / step
 uint clumpCell(uvec4 cells, uint clump) { return cells.x + clump * 3u; }
 uint strandCell(uvec4 counts, uvec4 cells, uint strand) { return cells.x + (counts.x + strand) * 3u; }
 uint guideCell(uvec4 counts, uvec4 cells, uint guide, uint k) { return cells.x + (counts.x + counts.y) * 3u + guide * POINTS + k; }
@@ -51,8 +52,8 @@ uint simTieCell(uvec4 counts, uvec4 cells, uint tie) { return cells.y + counts.z
 
 uint centerCell(uvec4 cells, uint clump, uint k) { return cells.z + clump * POINTS + k; }
 uint stateCell(uvec4 counts, uvec4 cells, uint clump, uint k) { return cells.z + (counts.x + clump) * POINTS + k; }
-uint pointCell(uvec4 counts, uvec4 cells, uint strand, uint k) { return cells.z + (counts.x + strand) * POINTS * 2u + k * 2u; }
-uint tiePointCell(uvec4 counts, uvec4 cells, uint tie) { return cells.z + (counts.x + counts.y) * POINTS * 2u + tie; }
+uint pointCell(uvec4 counts, uvec4 cells, uint built, uint k) { return cells.z + (counts.x + built) * POINTS * 2u + counts.w + k * 2u; }
+uint tiePointCell(uvec4 counts, uvec4 cells, uint tie) { return cells.z + counts.x * POINTS * 2u + tie; }
 
 const uint MAX_STEPS = 8u;            // HairBatch 의 MAX_SIM_STEPS
 struct HairStep {

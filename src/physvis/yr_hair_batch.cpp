@@ -284,6 +284,8 @@ namespace yr {
         }
         out->packed = std::move(packed);
         out->counts[0] = clumps; out->counts[1] = strands; out->counts[2] = guides; out->counts[3] = ties;
+        out->clumpStep = strands / (clumps * MIN_CLUMP_STRANDS);
+        if (out->clumpStep == 0) { out->clumpStep = 1; }
         out->radii = groom.headRadii;
         out->spacing = spacing;
         for (uint32_t i = 0; i < HairGroom::HAIRLINE_KNOTS; ++i) { out->hairline[i] = groom.hairline[i]; }
@@ -602,9 +604,14 @@ namespace yr {
             sourceDirty = false;
         }
 
-        uint32_t simNeed = 0, pointNeed = 0;
+        // 다발 띠뿐이면 펴는 가닥만큼만 잡음. 가닥으로 그리는 머리가 있으면 가까이 왔을 때 다 펴므로 전부 — 그때마다 새로 만들지 않게.
+        bool strandForm = false;
+        for (uint32_t i : shown) { strandForm = strandForm || heads[i].view.form == HairForm::STRANDS; }
+        uint32_t simNeed = 0, pointNeed = 0, strandNeed = 0;
         for (const Style& s : styles) {
-            const uint32_t sim = s.counts[2] * POINTS * 2 + s.counts[3], points = (s.counts[0] + s.counts[1]) * POINTS * 2 + s.counts[3];
+            const uint32_t step = strandForm ? 1 : s.clumpStep, built = (s.counts[1] + step - 1) / step;
+            strandNeed = built > strandNeed ? built : strandNeed;
+            const uint32_t sim = s.counts[2] * POINTS * 2 + s.counts[3], points = (s.counts[0] + built) * POINTS * 2 + s.counts[3];
             simNeed = sim > simNeed ? sim : simNeed;
             pointNeed = points > pointNeed ? points : pointNeed;
         }
@@ -651,10 +658,9 @@ namespace yr {
             for (Head& h : heads) { if (h.used) { rest(&h); } }
         }
         if (drawSim) {
-            uint32_t clumps = 0, strands = 0, guides = 0;
+            uint32_t clumps = 0, guides = 0;
             for (const Style& s : styles) {
                 clumps = s.counts[0] > clumps ? s.counts[0] : clumps;
-                strands = s.counts[1] > strands ? s.counts[1] : strands;
                 guides = s.counts[2] > guides ? s.counts[2] : guides;
             }
             bool remade = false;
@@ -664,7 +670,7 @@ namespace yr {
                 drawSet = ShaderResourceSet();   // 묶음 자리
             }
             if (uint32_t(shown.size()) > pointCapacity) { pointCapacity = uint32_t(shown.size()); }
-            if (!drawSim->reservePoints(pointCapacity, clumps, strands, &remade)) { return failed("가닥 점 텍스처"); }
+            if (!drawSim->reservePoints(pointCapacity, clumps, strandNeed, &remade)) { return failed("가닥 점 텍스처"); }
             if (remade) {
                 while (slots.size() < pointCapacity) { slots.pushBack(uint32_t(NONE)); }
                 for (Head& h : heads) { h.dirty = h.dirty || h.slot != NONE; }
@@ -746,10 +752,7 @@ namespace yr {
                 while (strandStep < most && pixels * float(strandStep + 1) <= h.view.strandPixels) { ++strandStep; }
             }
             // 다발 띠는 굵기를 잴 몇 가닥이면 됨.
-            if (h.view.form == HairForm::CLUMPS) {
-                const uint32_t most = s.counts[1] / (s.counts[0] * MIN_CLUMP_STRANDS);
-                strandStep = most > 1 ? most : 1;
-            }
+            if (h.view.form == HairForm::CLUMPS) { strandStep = s.clumpStep; }
             if (strandStep != h.strandStep) { h.strandStep = strandStep; h.dirty = true; }
             if (!h.dirty) { continue; }
             running.pushBack(i);

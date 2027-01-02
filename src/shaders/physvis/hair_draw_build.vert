@@ -13,7 +13,8 @@ void main() {
     vHead = headBits(uint(gl_InstanceIndex), HEAD_VARY).z;
     uvec4 counts = headBits(vHead, HEAD_COUNTS), cells = headBits(vHead, HEAD_CELLS_AT);
     uint first = pc.build.x != 0u ? cells.z & 0xFFFFu : cells.z >> 16u;
-    uint rows = pc.build.x != 0u ? (counts.y + STRANDS_ROW - 1u) / STRANDS_ROW : (counts.x + CLUMPS_ROW - 1u) / CLUMPS_ROW;
+    uint step = headBits(vHead, HEAD_RUN).z, built = (counts.y + step - 1u) / step;   // 편 가닥끼리 붙여 놓음
+    uint rows = pc.build.x != 0u ? (built + STRANDS_ROW - 1u) / STRANDS_ROW : (counts.x + CLUMPS_ROW - 1u) / CLUMPS_ROW;
     float y = float(first + (gl_VertexIndex >= 2 ? rows : 0u)) / float(pc.build.y) * 2.0 - 1.0;
     gl_Position = vec4((gl_VertexIndex & 1) != 0 ? 1.0 : -1.0, pc.build.z != 0u ? y : -y, 0.0, 1.0);
 }

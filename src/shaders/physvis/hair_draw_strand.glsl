@@ -9,9 +9,10 @@ void main() {
     loadHead();
     outPoint = outOffset = uvec4(0u);
     uvec2 own = ownStrand();
-    if (own.x >= counts.y || own.x % run.z != 0u) { return; }
+    uint strand = own.x * run.z;
+    if (strand >= counts.y) { return; }
     vec4 point, offset;
-    strandPoint(own.x, own.y, point, offset);
+    strandPoint(strand, own.y, point, offset);
     outPoint = floatBitsToUint(point);
     outOffset = floatBitsToUint(offset);
 }
