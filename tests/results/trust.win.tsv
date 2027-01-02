@@ -1,5 +1,5 @@
-# testrec_trust=1	platform=win	tree=a7621ec1aeffd226baf037d09b228b71927f0515	commit=d7e21a53fd8a0e1a9b680a40738644513e4451a5
-# dirty=1	date=2027-01-02T19:01:43
+# testrec_trust=1	platform=win	tree=ea74020d5278afebcd65b071afc14424897b0ca8	commit=a1add37e12406a057a635daabca9e1436bbf7475
+# dirty=1	date=2027-01-02T20:47:06
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	787127c24bd2	1a1305c86fcd+	2026-12-10	-	노드 APP ← src/core/yr_app.cpp 외 29
 gpu/shadow	stale	6edfa58e3470	cce50fc58d35	2026-12-25	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 45
@@ -23,8 +23,8 @@ gpu/effectbeam	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/
 gpu/effectscroll	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/effectstrip	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 16
 gpu/effectsub	stale	8cffaae63be8	ba3575d48794+	2026-12-30	-	노드 APP ← src/core/yr_app.cpp 외 16
-gpu/hairform	ran	a7621ec1aeff	d7e21a53fd8a+	2027-01-02	-	이 트리에서 돎
-gpu/hairform_drawsim	ran	a7621ec1aeff	d7e21a53fd8a+	2027-01-02	-	이 트리에서 돎
+gpu/hairform	ran	ea74020d5278	a1add37e1240+	2027-01-02	-	이 트리에서 돎
+gpu/hairform_drawsim	ran	ea74020d5278	a1add37e1240+	2027-01-02	-	이 트리에서 돎
 gpu/effectperf	excluded	-	-	-	-	기본 제외(perf)
 gpu/hl_lit	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 49
 gpu/hl_shadow	stale	cab81a0b5bb4	3f1043a9773b	2026-12-24	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_hl_shadow.cpp

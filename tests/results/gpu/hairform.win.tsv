@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/hairform	platform=win	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=0
-# allow=0	suite=b3a87b304f69	own=cfba9ff9f5fd	tree=a7621ec1aeffd226baf037d09b228b71927f0515
-# commit=d7e21a53fd8a0e1a9b680a40738644513e4451a5	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2027-01-02T18:59:11	build_s=msvc_vulkan:37,msvc_d3d11:24,msvc_d3d12:25,msvc_gl3:26	mut=-
+# allow=0	suite=b3a87b304f69	own=cfba9ff9f5fd	tree=ea74020d5278afebcd65b071afc14424897b0ca8
+# commit=a1add37e12406a057a635daabca9e1436bbf7475	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2027-01-02T20:42:05	build_s=msvc_vulkan:3,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	hairform_vulkan_f10	pass	0,0	2133,822	0	same	b90a2266d925cb77	ref	-	-	same	a7621ec1aeff	d7e21a53fd8a+	2027-01-02
-d3d11	hairform_d3d11_f10	pass	0,0	762,634	0	same	b90a2266d925cb77	same	0	0	same	a7621ec1aeff	d7e21a53fd8a+	2027-01-02
-d3d12	hairform_d3d12_f10	pass	0,0	1437,711	0	same	b90a2266d925cb77	same	0	0	same	a7621ec1aeff	d7e21a53fd8a+	2027-01-02
-gl3	hairform_opengl3_f10	pass	0,0	2707,741	0	same	b90a2266d925cb77	same	0	0	same	a7621ec1aeff	d7e21a53fd8a+	2027-01-02
+vulkan	hairform_vulkan_f10	pass	0,0	4724,1847	0	same	b90a2266d925cb77	ref	-	-	same	ea74020d5278	a1add37e1240+	2027-01-02
+d3d11	hairform_d3d11_f10	pass	0,0	844,765	0	same	b90a2266d925cb77	same	0	0	same	ea74020d5278	a1add37e1240+	2027-01-02
+d3d12	hairform_d3d12_f10	pass	0,0	1224,880	0	same	b90a2266d925cb77	same	0	0	same	ea74020d5278	a1add37e1240+	2027-01-02
+gl3	hairform_opengl3_f10	pass	0,0	2279,912	0	same	b90a2266d925cb77	same	0	0	same	ea74020d5278	a1add37e1240+	2027-01-02
