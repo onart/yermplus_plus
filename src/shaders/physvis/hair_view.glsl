@@ -81,11 +81,17 @@ vec4 project(vec3 world) {
     return vec4(dot(v, view.right.xyz) / view.right.w + view.eye.w * z, sign(pc.target.x) * (dot(v, view.up.xyz) / view.forward.w + view.order.y * z), clipDepth(z, 0.0), z);
 }
 
+// 제한 i 가 깊이 보정을 막을 수 있는 공(한가운데, 반지름²): 제한을 감싸고 보정이 닿는 거리만큼 더한 것.
+vec4 viewReach(uint i) { return uintBitsToFloat(viewBits(25u + MAX_LIMITS * 4u + i)); }
+
 // p 에서 눈 쪽(단위 방향)으로 깊이를 당길 수 있는 만큼: 그 사이에 제한의 면(모자의 안쪽, 손의 뒤쪽)이 있으면 거기까지만 — 뿌리 고도 보정이
 // 머리카락을 모자 밖으로 꺼내지 않게.
 float limitShift(vec3 p, vec3 toEye, float shift) {
-    uint count = view.limitBits.x & LIMIT_COUNT;
+    uint count = shift > 0.0 ? view.limitBits.x & LIMIT_COUNT : 0u;   // 멀리 미는 보정은 막을 것이 없음
     for (uint i = 0u; i < count; ++i) {
+        vec4 reach = viewReach(i);
+        vec3 apart = p - reach.xyz;
+        if (dot(apart, apart) > reach.w) { continue; }
         HairLimit l = viewLimit(i);
         vec3 q = limitSpace(l, p), d = vec3(dot(l.row0.xyz, toEye), dot(l.row1.xyz, toEye), dot(l.row2.xyz, toEye));
         float a = dot(d, d), b = dot(q, d), c = dot(q, q) - 1.0, root = b * b - a * c;

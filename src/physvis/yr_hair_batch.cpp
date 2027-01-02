@@ -81,8 +81,9 @@ namespace yr {
             float v[21][4];
             uint32_t limitBits[4];
             vec4 limits[HairBatch::MAX_LIMITS][4];
+            vec4 reach[HairBatch::MAX_LIMITS];
         };
-        static_assert(sizeof(ViewData) == 400 + 64 * HairBatch::MAX_LIMITS);
+        static_assert(sizeof(ViewData) == 400 + 80 * HairBatch::MAX_LIMITS);
         static_assert(HairGroom::MAX_TIES == 8 && MAX_SIM_STEPS == 8, "hair_sim.glsl");
         static_assert(HairGroom::TIE_NODE > 1 && HairGroom::TIE_NODE < HairGuide::SEGMENTS, "hair_sim.glsl");
         static_assert(HairBatch::MAX_COVERS * HairGroom::MAX_TIES <= 32, "HairView 의 cells.w");
@@ -971,6 +972,14 @@ namespace yr {
             for (uint32_t i = 0; i < h.limitCount; ++i) {
                 const LimitData now = place(h, h.limits[i]);
                 std::memcpy(views[n].limits[i], &now, sizeof(now));
+                // limitShift 는 눈 쪽으로 보정 / 0.7 안에 있는 면만 봄. 보정은 가닥이 rootOrder 의 1.2 배, 머리끈이 그 아래(hair_strand_vert·hair_band_vert.glsl).
+                float shortest = 1.0e30f;
+                for (const vec4& r : now.row) {
+                    const float square = r.x * r.x + r.y * r.y + r.z * r.z;
+                    shortest = square < shortest ? square : shortest;
+                }
+                const float radius = 1.01f / std::sqrt(shortest) + 1.2f / 0.7f * (v.rootOrder > 0.0f ? v.rootOrder : 0.0f);
+                views[n].reach[i] = vec4(now.center.x, now.center.y, now.center.z, radius * radius);
             }
         }
         if (!views.empty() && !viewTexture.updateRegion(views.data(), 0, 0, 0, 0, sizeof(ViewData) / 16, uint32_t(views.size()))) { return failed("보기 올리기"); }
