@@ -213,7 +213,7 @@ namespace yr {
         // 배치는 hair_data.glsl.
         const size_t clumpBytes = size_t(clumps) * sizeof(HairRoot), strandBytes = size_t(strands) * sizeof(HairRoot);
         Array<vec4> packed;
-        packed.resize((clumpBytes + strandBytes) / sizeof(vec4) + size_t(guides) * POINTS + size_t(ties) * 2 + size_t(HairGroom::HEAD_CELLS) * HairGroom::HEAD_CELLS);
+        packed.resize((clumpBytes + strandBytes) / sizeof(vec4) + size_t(guides) * POINTS + size_t(ties) * 2 + size_t(HairGroom::HEAD_CELLS) * HairGroom::HEAD_CELLS + size_t(strands) * POINTS);
         std::memcpy(packed.data(), bare ? &none : groom.clumps().data(), clumpBytes);
         if (strands) { std::memcpy(packed.data() + clumpBytes / sizeof(vec4), groom.strands().data(), strandBytes); }
         vec4* to = packed.data() + (clumpBytes + strandBytes) / sizeof(vec4);
@@ -233,6 +233,39 @@ namespace yr {
         }
         for (uint32_t y = 0; y < HairGroom::HEAD_CELLS; ++y) {
             for (uint32_t x = 0; x < HairGroom::HEAD_CELLS; ++x) { *to++ = vec4(groom.headNode(x, y), groom.headNode(x + 1, y), groom.headNode(x, y + 1), groom.headNode(x + 1, y + 1)); }
+        }
+        // 정지 자세의 벌어짐. 다발의 곡선은 가닥들이 함께 쓰므로 다발마다 한 번(가닥은 다발 차례로 놓임).
+        struct Curve {
+            vec3 points[POINTS], offset;   // offset = 섞은 기준 가닥의 뿌리에서 제 뿌리까지
+            void blend(const HairGroom& g, const HairRoot& r) {
+                vec3 sum[POINTS];
+                float total = 0.0f;
+                for (uint32_t k = 0; k < POINTS; ++k) { sum[k] = vec3(0.0f, 0.0f, 0.0f); }
+                for (uint32_t i = 0; i < HairRoot::GUIDES; ++i) {
+                    const float w = float(r.weight[i]);
+                    if (w <= 0.0f) { continue; }
+                    const HairGuide& from = g.guides()[r.guide[i]];
+                    for (uint32_t k = 0; k < POINTS; ++k) { sum[k] += from.points[k] * w; }
+                    total += w;
+                }
+                total = total > 1.0f ? total : 1.0f;
+                offset = vec3(r.x, r.y, r.z) - sum[0] * (1.0f / total);
+                // hair_build.glsl 의 looseOf.
+                const uint32_t tied = r.tieNode;
+                for (uint32_t k = 0; k < POINTS; ++k) {
+                    constexpr float TIED = 0.22f;
+                    const float loose = tied == 0 ? 1.0f : k < tied ? 1.0f + (TIED - 1.0f) * float(k) / float(tied) : TIED + 0.35f * float(k - tied) / float(HairGuide::SEGMENTS - tied);
+                    points[k] = sum[k] * (1.0f / total) + offset * loose;
+                }
+            }
+        };
+        Curve center, own;
+        uint32_t blended = ~0u;
+        for (const HairRoot& r : groom.strands()) {
+            if (r.first != blended) { center.blend(groom, groom.clumps()[r.first]); blended = r.first; }
+            own.blend(groom, r);
+            *to++ = vec4(own.offset, 0.0f);
+            for (uint32_t k = 1; k < POINTS; ++k) { *to++ = vec4(own.points[k] - center.points[k], 0.0f); }
         }
         out->packed = std::move(packed);
         out->counts[0] = clumps; out->counts[1] = strands; out->counts[2] = guides; out->counts[3] = ties;
@@ -254,12 +287,12 @@ namespace yr {
         if (style >= styles.size()) { YR_DEBUG_ALERT("HairBatch::setStyle: 없는 머리 모양", style); return false; }
         Style made;
         if (!pack(groom, &made)) { return false; }
-        // 뿌리들 뒤(기준 가닥·묶음·겉면)가 그대로면 시뮬 상태도 맞음.
+        // 뿌리들과 가닥마다의 벌어짐 사이(기준 가닥·묶음·겉면)가 그대로면 시뮬 상태도 맞음.
         Style& old = styles[style];
         const size_t from = (size_t(old.counts[0]) + old.counts[1]) * 3, to = (size_t(made.counts[0]) + made.counts[1]) * 3;
         const bool same = old.counts[2] == made.counts[2] && old.counts[3] == made.counts[3] && old.radii.x == made.radii.x && old.radii.y == made.radii.y &&
-                          old.radii.z == made.radii.z && old.packed.size() - from == made.packed.size() - to &&
-                          std::memcmp(old.packed.data() + from, made.packed.data() + to, (made.packed.size() - to) * sizeof(vec4)) == 0;
+                          old.radii.z == made.radii.z &&
+                          std::memcmp(old.packed.data() + from, made.packed.data() + to, (made.packed.size() - size_t(made.counts[1]) * POINTS - to) * sizeof(vec4)) == 0;
         old = std::move(made);
         sourceDirty = true;
         committed = false;

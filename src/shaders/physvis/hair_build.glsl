@@ -36,20 +36,19 @@ float looseOf(uint tied, uint k) {
     return k < tied ? mix(1.0, TIED, float(k) / float(tied)) : TIED + 0.35 * float(k - tied) / float(SEGMENTS - tied);
 }
 
-// 뿌리 r 의 가닥에서 k 번째 점: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음. rest 면 정지 자세. w = 모자 안에서 이어져 온 정도(rest 가 아닐 때만 뜻이 있음).
-vec4 blendGuides(HairRoot r, uint k, bool rest) {
-    vec4 sum = vec4(0.0);
-    vec3 base = vec3(0.0);
+// 뿌리 r 의 가닥에서 k 번째 점의 정지 자세: 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음.
+vec3 blendRest(HairRoot r, uint k) {
+    vec3 sum = vec3(0.0), base = vec3(0.0);
     float total = 0.0;
     for (uint i = 0u; i < 6u; ++i) {
         float w = float(weightOf(r, i));
-        uint guide = guideOf(r, i), at = guideCell(counts, cells, guide, 0u);
-        sum += w * (rest ? vec4(uintBitsToFloat(sourceAt(at + k).xyz), 0.0) : simAt(guide, k));
+        uint at = guideCell(counts, cells, guideOf(r, i), 0u);
+        sum += w * uintBitsToFloat(sourceAt(at + k).xyz);
         base += w * uintBitsToFloat(sourceAt(at).xyz);
         total += w;
     }
     total = max(total, 1.0);
-    return vec4(sum.xyz / total + (r.root.xyz - base / total) * looseOf(r.rest.w >> 24u, k), sum.w / total);
+    return sum / total + (r.root.xyz - base / total) * looseOf(r.rest.w >> 24u, k);
 }
 
 // 다발 한가운데의 곡선. 섞는 기준 가닥들이 움직이다 갈라지면(머리의 앞과 뒤로 나뉘어 떨어지는 등) 섞은 곡선은 그 사이 — 머릿속을 지납니다. 다발은 어느
@@ -100,26 +99,38 @@ void strandPoint(uint strand, uint k, out vec4 point, out vec4 offset) {
     float t = s * len * float(SEGMENTS);
     uint i = min(uint(t), SEGMENTS - 1u);
     float f = t - float(i);
-    vec4 blended = mix(blendGuides(r, i, false), blendGuides(r, i + 1u, false), f);
+    // 기준 가닥마다 뿌리에서 벗어난 만큼을 무게로 섞음. 제 뿌리까지의 몫과 정지 자세의 벌어짐은 움직이지 않으므로 구워 둔 것(HairBatch::pack).
+    // w = 모자 안에서 이어져 온 정도.
+    uint baked = restApartCell(counts, cells, strand, 0u), tied = r.rest.w >> 24u;
+    vec4 blended = vec4(0.0);
+    float total = 0.0;
+    for (uint n = 0u; n < 6u; ++n) {
+        float w = float(weightOf(r, n));
+        uint guide = guideOf(r, n);
+        blended += w * mix(simAt(guide, i), simAt(guide, i + 1u), f);
+        total += w;
+    }
+    blended /= max(total, 1.0);
+    blended.xyz += uintBitsToFloat(sourceAt(baked).xyz) * mix(looseOf(tied, i), looseOf(tied, i + 1u), f);
     vec3 p = blended.xyz;
     vec4 center = mix(centerAt(clump, i), centerAt(clump, i + 1u), f);
     vec3 c = center.xyz;
     // 다발 안에서는 정지 자세보다 크게 벌어지지 않게. 움직이다 기준 가닥끼리 갈라지면 그 사이의 가닥이 얇은 부채처럼 펴지는데, 다발은 뭉쳐
     // 다니므로 틈은 다발과 다발 사이에 나야 합니다.
     HairRoot own = loadRoot(clumpCell(cells, clump));
-    vec3 restSelf = mix(blendGuides(r, i, true), blendGuides(r, i + 1u, true), f).xyz, restCenter = mix(blendGuides(own, i, true), blendGuides(own, i + 1u, true), f).xyz;
     // 갈라져 한쪽 기준 가닥을 따라간 다발(center.w)은 제 가닥들의 섞은 자리를 믿을 수 없으므로 그 가닥과 나란히 — 뿌리 사이의 간격 그대로.
     // 정지 자세의 벌어짐을 쓰면, 정수리처럼 사방으로 퍼지며 난 다발은 한쪽으로 넘어간 뒤에도 그 부챗살이 허공에 남음.
-    vec3 restApart = restSelf - restCenter, beside = (r.root.xyz - own.root.xyz) * looseOf(r.rest.w >> 24u, i);
+    vec3 rootApart = r.root.xyz - own.root.xyz, beside = rootApart * looseOf(tied, i);
+    vec3 restApart = mix(i == 0u ? rootApart : uintBitsToFloat(sourceAt(baked + i).xyz), uintBitsToFloat(sourceAt(baked + i + 1u).xyz), f);
     vec3 apart = mix(p - c, beside, min(center.w * 4.0, 1.0));
     float widest = 1.2 * length(restApart) + shape.w;
     apart *= widest / max(length(apart), widest);
     // 둥근 단면: 뿌리의 원판을 흐르는 쪽에 수직으로 세움. 흐르는 쪽으로 벌어진 만큼(띠에서는 앞뒤 어긋남)이 두께가 됨.
-    uint tied = r.rest.w >> 24u, round = own.rest.w >> 16u & 0xFFu;
+    uint round = own.rest.w >> 16u & 0xFFu;
     if (round != 0u) {
-        vec3 from = blendGuides(own, tied, true).xyz, out0 = normalize(own.root.xyz / (radii.xyz * radii.xyz));
+        vec3 from = blendRest(own, tied), out0 = normalize(own.root.xyz / (radii.xyz * radii.xyz));
         // 뿌리에서의 틀: 너비(side)와 흐르는 쪽(along). 흐르는 쪽은 정지 자세의 가운데까지로 잡아 움직여도 그대로.
-        vec3 along0 = normalize(blendGuides(own, (tied + SEGMENTS) / 2u, true).xyz - from + vec3(0.0, -1e-4, 0.0));
+        vec3 along0 = normalize(blendRest(own, (tied + SEGMENTS) / 2u) - from + vec3(0.0, -1e-4, 0.0));
         vec3 side0 = cross(along0, out0);
         side0 = dot(side0, side0) > 1e-4 ? normalize(side0) : normalize(cross(along0, abs(along0.x) < 0.7 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
         // 이 마디의 틀: along0 을 지금의 접선으로 가장 적게 돌림.
@@ -127,10 +138,9 @@ void strandPoint(uint strand, uint k, out vec4 point, out vec4 offset) {
         along = dot(along, along) > 1e-10 ? normalize(along) : along0;
         vec3 side = side0 - (along0 + along) * (dot(along, side0) / max(1.0 + dot(along0, along), 0.05));
         side = normalize(side - along * dot(along, side));
-        vec3 rel = r.root.xyz - own.root.xyz;
-        vec3 disk = (side * dot(rel, side0) + cross(along, side) * dot(rel, cross(side0, out0))) * looseOf(tied, i);
+        vec3 disk = (side * dot(rootApart, side0) + cross(along, side) * dot(rootApart, cross(side0, out0))) * looseOf(tied, i);
         // 구역 지름의 세 배를 지나는 동안 서서히(묶였으면 묶음을 나와서부터). 거리는 정지 자세의 것이라 움직여도 떨리지 않음.
-        float came = max(t - float(tied), 0.0) * distance(blendGuides(own, tied + 1u, true).xyz, from);
+        float came = max(t - float(tied), 0.0) * distance(blendRest(own, tied + 1u), from);
         apart = mix(apart, disk, smoothstep(0.0, 6.0 * float(round) / 255.0, came));
     }
     float gathered = (1.0 - shape.x * pow(s, shape.y)) * (1.0 + shape.z * s * s);
@@ -144,10 +154,10 @@ void strandPoint(uint strand, uint k, out vec4 point, out vec4 offset) {
     if ((bits & LIMIT_COUNT) != 0u && k > 0u) {
         HairLimit first = limitOf(0u);
         uint begin = 0u;
-        if ((bits & LIMIT_KEEPS) != 0u && (blended.w > 0.0 || i < r.rest.w >> 24u)) {
+        if ((bits & LIMIT_KEEPS) != 0u && (blended.w > 0.0 || i < tied)) {
             begin = 1u;
             // 가닥은 기준 가닥보다 위에서 났을 수 있어, 갓 챙 밑으로 나온 마디가 챙보다 높으면 챙 밑으로.
-            if (blended.w > 0.83 || i < r.rest.w >> 24u) { p = pullIn(first, p); }
+            if (blended.w > 0.83 || i < tied) { p = pullIn(first, p); }
             else if (limitSpace(first, p).y > first.center.w) { p = leaveBelow(first, p); }
         }
         for (uint n = begin; n < (bits & LIMIT_COUNT); ++n) { p = pushOut(limitOf(n), p); }
@@ -157,6 +167,7 @@ void strandPoint(uint strand, uint k, out vec4 point, out vec4 offset) {
     uint behind = 0u;
 #if HAIR_COVERS
     // 정지 자세의 이 점을 덮는 덮개들.
+    vec3 restCenter = mix(blendRest(own, i), blendRest(own, i + 1u), f);
     for (uint n = 0u; n < cells.w; ++n) {
         uvec3 bit = coverAt(coverOf(n), restCenter + restApart * gathered);
         if (bit.x != 0xFFFFFFFFu && (sourceAt(bit.x)[bit.y] >> bit.z & 1u) != 0u) { behind |= 1u << n; }

@@ -14,6 +14,7 @@ const uint TIE_NODE = 8u;             // HairGroom::TIE_NODE
 //   cells   원본의 처음, 시뮬 상태의 처음, 가닥 점의 처음
 //   원본 uvec4   (스타일마다) 다발 뿌리(3 칸씩) | 가닥 뿌리(3 칸씩) | 기준 가닥의 정지 자세(float 비트, 기준 가닥마다 POINTS — 자리, 층)
 //              | 묶음(2 칸씩 — 정지 자세의 자리, 축 xyz 와 굵기 w) | 머리 겉면의 표(HEAD_CELLS² 칸, 칸마다 네 귀의 값 — HairGroom::headRatio)
+//              | 가닥마다 POINTS — 정지 자세에서 다발 한가운데로부터 벗어난 만큼. 첫 칸은 대신(그것은 뿌리 둘의 차이) 섞은 기준 가닥의 뿌리에서 제 뿌리까지
 //              스타일들 뒤에 덮개(HairCover)의 마스크(픽셀마다 비트 하나, 위 줄부터)
 //              기준 가닥의 뿌리 점의 w 는 층 대신 (묶음 번호 + 1) << 8 | 묶인 마디, 안 묶이면 0.
 //   시뮬 vec4    (머리마다) 기준 가닥의 자리(기준 가닥마다 POINTS, w = 뿌리에서 여기까지 모자 안인가) | 그 속도(같은 꼴) | 묶음 자리 — hair_sim.comp 가 씀
@@ -29,6 +30,7 @@ uint tieCell(uvec4 counts, uvec4 cells, uint tie) { return guideCell(counts, cel
 //   vec2 f; uint cell = headAt(q, f);  float ratio = headMix(source[headCell(counts, cells) + cell], f);
 const uint HEAD_CELLS = 32u;          // HairGroom::HEAD_CELLS
 uint headCell(uvec4 counts, uvec4 cells) { return tieCell(counts, cells, counts.w); }
+uint restApartCell(uvec4 counts, uvec4 cells, uint strand, uint k) { return headCell(counts, cells) + HEAD_CELLS * HEAD_CELLS + strand * POINTS + k; }
 uint headAt(vec3 q, out vec2 f) {
     q /= max(abs(q.x) + abs(q.y) + abs(q.z), 1e-6);
     vec2 o = q.y < 0.0 ? (1.0 - abs(q.zx)) * vec2(q.x < 0.0 ? -1.0 : 1.0, q.z < 0.0 ? -1.0 : 1.0) : q.xz;
