@@ -72,6 +72,8 @@ static HairStyleAsset changed() {
     a.view.gloss = 0.6f; a.view.glossPower = 20.0f; a.view.clumpRound = 0.5f; a.view.rootOrder = 0.05f;
     a.view.toon.enabled = true; a.view.toon.shadow = vec3(0.2f, third, 0.1f); a.view.toon.gloss = vec3(1.0f, 0.9f, 0.8f);
     a.view.toon.shadowEdge = 0.3f; a.view.toon.lightEdge = 0.7f; a.view.toon.glossEdge = 0.95f; a.view.toon.softness = 0.05f;
+    a.view.form = HairForm::LOCKS;
+    a.view.paint.enabled = true; a.view.paint.bristle = 0.4f; a.view.paint.variety = 1.6f; a.view.paint.dry = 0.0f;
     a.view.outlineColor = vec3(0.1f, 0.0f, third); a.view.outlineWidth = 2.5f; a.view.outlineDepth = 0.1f;
     return a;
 }
@@ -101,6 +103,7 @@ static void testRoundTrip() {
     CHECK(b.view.toon.enabled && b.view.toon.shadow.y == a.view.toon.shadow.y && b.view.toon.gloss.x == 1.0f && b.view.toon.light.x == -1.0f);
     CHECK(b.view.toon.shadowEdge == 0.3f && b.view.toon.lightEdge == 0.7f && b.view.toon.glossEdge == 0.95f && b.view.toon.softness == 0.05f);
     CHECK(b.view.outlineColor.z == a.view.outlineColor.z && b.view.outlineWidth == 2.5f && b.view.outlineDepth == 0.1f);
+    CHECK(b.view.form == HairForm::LOCKS && b.view.paint.enabled && b.view.paint.bristle == 0.4f && b.view.paint.variety == 1.6f && b.view.paint.dry == 0.0f);
     CHECK(a.build() && b.build());
     CHECK(a.groom.strands().size() > 500);
     CHECK(sameBytes(a.groom.guides(), b.groom.guides()));
@@ -115,6 +118,14 @@ static void testDefaults() {
     CHECK(a.write().view() == fresh.view());
     // 일부만 적으면 나머지는 기본값. 주석 됨.
     CHECK(parse("{ // 짧은 머리\n \"grow\": { \"length\": 1 } }", &a) == Result::OK);
+    // 꼴과 그림체가 없던 때의 파일은 가닥, 꼴의 이름은 셋.
+    CHECK(a.view.form == HairForm::STRANDS && !a.view.paint.enabled);
+    static const char* const FORMS[] = { "strands", "clumps", "locks" };
+    for (uint32_t i = 0; i < HAIR_FORM_COUNT; ++i) {
+        HairStyleAsset f;
+        const String text = String("{ \"look\": { \"form\": \"") + FORMS[i] + "\" } }";
+        CHECK(parse(text.cStr(), &f) == Result::OK && f.view.form == HairForm(i));
+    }
     CHECK(a.grow.length == 1.0f && a.grow.frontLength == HairGrowOptions().frontLength && a.groom.ties.empty());
 }
 
@@ -282,6 +293,9 @@ static void testRejects() {
         { "{ \"head\": { \"hairline\": [0, 0, 0] } }", Result::BAD_VALUE },
         { "{ \"bangs\": { \"enabled\": 1 } }", Result::BAD_VALUE },
         { "{ \"look\": { \"hairColor\": [0, 0, 2] } }", Result::BAD_VALUE },
+        { "{ \"look\": { \"form\": \"braid\" } }", Result::BAD_VALUE },
+        { "{ \"paint\": { \"dry\": -1 } }", Result::BAD_VALUE },
+        { "{ \"paint\": { \"wet\": 1 } }", Result::NOT_OBJECT },
     };
     for (const auto& c : CASES) {
         HairStyleAsset a = changed();

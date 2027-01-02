@@ -31,6 +31,9 @@ namespace yr {
 
         /// HairPlant::Form 의 차례.
         constexpr const char* FORMS[] = { "ribbon", "round" };
+        /// HairForm 의 차례.
+        constexpr const char* HAIR_FORMS[] = { "strands", "clumps", "locks" };
+        static_assert(sizeof(HAIR_FORMS) / sizeof(HAIR_FORMS[0]) == HAIR_FORM_COUNT, "꼴의 이름");
 
         /// 파일의 칸 전부. 읽기(Reader)와 쓰기(Writer)가 같은 목록을 돎 — 칸을 더할 때는 여기만.
         class Fields {
@@ -87,6 +90,7 @@ namespace yr {
                 v.numbers("inertia", &a.motion.inertia, 1, 0.0f, 1.0f);
                 v.end();
                 v.begin("look");
+                v.choice("form", &a.view.form, HAIR_FORMS, HAIR_FORM_COUNT);
                 v.numbers("hairColor", &a.view.hairColor.x, 3, 0.0f, 1.0f);
                 v.numbers("bandColor", &a.view.bandColor.x, 3, 0.0f, 1.0f);
                 v.numbers("clumpTone", &a.view.clumpTone, 1, 0.0f, BIG);
@@ -109,6 +113,12 @@ namespace yr {
                 v.numbers("outlineColor", &a.view.outlineColor.x, 3, -1.0f, 1.0f);
                 v.numbers("outlineWidth", &a.view.outlineWidth, 1, 0.0f, 64.0f);
                 v.numbers("outlineDepth", &a.view.outlineDepth, 1, 0.0f, BIG);
+                v.end();
+                v.begin("paint");
+                v.flag("enabled", &a.view.paint.enabled);
+                v.numbers("bristle", &a.view.paint.bristle, 1, 0.0f, BIG);
+                v.numbers("variety", &a.view.paint.variety, 1, 0.0f, BIG);
+                v.numbers("dry", &a.view.paint.dry, 1, 0.0f, BIG);
                 v.end();
             }
             template<class V, class T> static void tie(V& v, T& t) {

@@ -184,6 +184,7 @@ namespace yr::hb {
             s.view.clumpTone = a.view.clumpTone; s.view.strandTone = a.view.strandTone;
             s.view.gloss = a.view.gloss; s.view.glossPower = a.view.glossPower;
             s.view.clumpRound = a.view.clumpRound; s.view.rootOrder = a.view.rootOrder;
+            s.view.form = a.view.form; s.view.paint = a.view.paint;
             s.view.toon = a.view.toon; s.view.outlineColor = a.view.outlineColor;
             s.view.outlineWidth = a.view.outlineWidth; s.view.outlineDepth = a.view.outlineDepth;
             s.headRadii = a.groom.headRadii;
@@ -851,7 +852,9 @@ namespace yr::hb {
             void syncPanel() {
                 syncing = true;
                 if (frame == 0) { return; }   // 아직 등록 전이라 처음 값으로 들어감
+                DebugParam::request<HairForm>(P_FORM, gSettings.view.form);
                 DebugParam::request<bool>(P_TOON, gSettings.view.toon.enabled);
+                DebugParam::request<bool>(P_PAINT, gSettings.view.paint.enabled);
                 for (const Knob& k : KNOBS) { DebugParam::request<Ranged<float>>(k.path, { k.low, k.high, *k.value, k.step }); }
                 DebugParam::request<HairStyle>(P_STYLE, style);
                 DebugParam::request<BangsStyle>(P_BANGS, bangs);
@@ -1112,7 +1115,7 @@ namespace yr::hb {
                     Array<uint8_t> bytes;
                     if (readFile(resumePath().cStr(), &bytes)) {
                         const String error = loadStyle(resumePath().cStr());
-                        if (error.empty()) { gArgs.style = uint32_t(HairStyle::CUSTOM); gArgs.bangs = uint32_t(BangsStyle::CUSTOM); gArgs.toon = gSettings.view.toon.enabled; say("지난번 작업을 이어서 엽니다"); }
+                        if (error.empty()) { gArgs.style = uint32_t(HairStyle::CUSTOM); gArgs.bangs = uint32_t(BangsStyle::CUSTOM); gArgs.toon = gSettings.view.toon.enabled; gArgs.form = uint32_t(gSettings.view.form); gArgs.paint = gSettings.view.paint.enabled; say("지난번 작업을 이어서 엽니다"); }
                         else { LOGERROR("[hairboard] resume", error); }
                     }
                 }
@@ -2165,6 +2168,8 @@ namespace yr::hb {
                 a.load = v;
                 a.error = loadStyle(v);
                 a.toon = gSettings.view.toon.enabled;
+                a.form = uint32_t(gSettings.view.form);
+                a.paint = gSettings.view.paint.enabled;
                 a.style = uint32_t(HairStyle::CUSTOM);
                 a.bangs = uint32_t(BangsStyle::CUSTOM);
             }

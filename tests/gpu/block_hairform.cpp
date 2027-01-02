@@ -11,6 +11,8 @@
 //          표본 1 이면 늘 같고, 알파 투 커버리지를 꺼도 남고, 표본 8 이면 가닥 꼴도 그럼). 그래서 나머지는 모두 표본 1 이고 여기서만 수에 상한을 둠.
 //   애니   덩어리 꼴(HairForm::LOCKS)을 setLook 이 고르는 그대로: 가닥·다발과 한 패스에 섞은 것(기본 음영과 애니, 표본 4 도), 덩어리뿐인 배치, 다발 → 덩어리 → 가닥으로
 //          바꾸기, 높이를 안 타는 것, 앞뒤로 나눈 것(덮개를 씌워서도), 다발·가닥과 다른 그림인 것, 전용 색을 쓰는 것.
+//   그림체 setLook(PAINT) 의 마른 끝과 가벼운 판: 애니·서로와 한 패스에 섞은 것, 높이를 안 타는 것, 값 셋(결·색 차·마른 끝)이 저마다 먹는 것, 가닥 꼴에서는 카툰과 같은 것,
+//          덮개로 앞뒤를 나눈 것.
 //   알림이 늘지 않음. 찍는 그림은 지우기만.
 // 환경 변수 YR_HAIRFORM_DRAWSIM=1 이면 시뮬과 펴기를 그리기로 돕니다(GLES 3.0·WebGL 2 는 늘 그 길).
 #if defined(YR_HAIR)
@@ -91,6 +93,15 @@ namespace yr {
                 mixed.add(DOWN, view(HairForm::LOCKS, -0.5f), PLAIN_LOCK_CLUMP);
                 mixed.add(PONY, view(HairForm::CLUMPS, 0.5f), PLAIN_LOCK_CLUMP);
                 mixed.add(DOWN, view(HairForm::LOCKS, -0.5f), PLAIN_LOCKS);
+                // 그림체를 애니와, 그리고 마른 끝과 가벼운 판을 함께(셰이더가 셋).
+                const HairView paintLeft = styled(HairLook::PAINT, false, -0.5f), paintRight = styled(HairLook::PAINT, false, 0.5f), lightLeft = styled(HairLook::PAINT, true, -0.5f);
+                mixed.add(DOWN, paintLeft, PAINT_LOCK);
+                mixed.add(PONY, lockRight, PAINT_LOCK);
+                mixed.add(DOWN, lightLeft, PAINT_PAIR);
+                mixed.add(PONY, paintRight, PAINT_PAIR);
+                mixed.add(DOWN, paintLeft, DOWN_PAINT);
+                mixed.add(DOWN, lightLeft, DOWN_PAINT_LIGHT);
+                mixed.add(PONY, paintRight, PONY_PAINT);
                 scenes[LOCKS_ONLY].add(DOWN, lockLeft, 0);
                 scenes[LOCKS_ONLY].add(PONY, lockRight, 1);
                 scenes[LOCK_SWITCHED].add(DOWN, clumpLeft, 0);
@@ -124,7 +135,8 @@ namespace yr {
                 if (cover == HairBatch::NONE) { YR_LOG("[hairform] cover\n"); return false; }
                 for (uint32_t i = 0; i < COVERED_VIEWS; ++i) {
                     HairView v = styled(HairLook::ANIME, true, -0.5f);
-                    if (i >= BEHIND_NO_LOCK) { v.material = &noLockMaterial; }
+                    if (i == BEHIND_NO_LOCK || i == FRONT_NO_LOCK) { v.material = &noLockMaterial; }
+                    if (i >= PAINT_BOTH) { v.setLook(HairLook::PAINT, i >= LIGHT_BOTH); }
                     covered.add(DOWN, v, i);
                     covered.hair.batch->setCovers(covered.heads[i].head, &cover, 1);
                 }
@@ -133,7 +145,13 @@ namespace yr {
                     HairView v = view(HairForm::CLUMPS, -0.5f);
                     v.targetHeight = grainHeights[i];
                     v.toon.enabled = i == TOON_LARGE || i == TOON_SMALL;
-                    if (i >= LOCK_LARGE) {
+                    if (i >= PAINT_LARGE) {
+                        v.setLook(HairLook::PAINT, i == PAINT_LIGHT);
+                        if (i == PAINT_NO_BRISTLE) { v.paint.bristle = 0.0f; }
+                        if (i == PAINT_NO_VARIETY) { v.paint.variety = 0.0f; }
+                        if (i == PAINT_DRIER) { v.paint.dry = 1.8f; }
+                        if (i >= PAINT_STRANDS) { v.form = HairForm::STRANDS; v.paint.enabled = i == PAINT_STRANDS; }
+                    } else if (i >= LOCK_LARGE) {
                         v.setLook(HairLook::ANIME, i != LOCK_SHELL && i != SPLIT_SHELL);
                         if (i == LOCK_OTHER_COLOR) { v.material = &otherLockMaterial; }
                     }
@@ -163,8 +181,9 @@ namespace yr {
                         p.recorder.group = s == SMOOTHED ? smoothedGroups[g] : g;
                         p.recorder.split = s == GRAIN && (g == SPLIT_GRAIN || g == SPLIT_SMOOTH || g == SPLIT_LOCKS || g == SPLIT_SHELL);
                         if (s == COVERED) {
-                            p.recorder.split = g == COVERED_SPLIT;
-                            p.recorder.side = g == BEHIND_ONLY || g == BEHIND_NO_LOCK ? HairSide::BEHIND : g == FRONT_ONLY || g == FRONT_NO_LOCK ? HairSide::FRONT : HairSide::BOTH;
+                            p.recorder.split = g == COVERED_SPLIT || g == PAINT_SPLIT || g == LIGHT_SPLIT;
+                            p.recorder.side = g == BEHIND_ONLY || g == BEHIND_NO_LOCK || g == PAINT_BEHIND || g == LIGHT_BEHIND ? HairSide::BEHIND
+                                            : g == FRONT_ONLY || g == FRONT_NO_LOCK || g == PAINT_FRONT || g == LIGHT_FRONT ? HairSide::FRONT : HairSide::BOTH;
                         }
                         p.node = makeUnique<PassGraph>(pass, &p.recorder);
                         p.node->setPredecessor(0, hair);
@@ -202,7 +221,8 @@ namespace yr {
         private:
             static constexpr uint32_t W = 512, H = 256, LOOKS = 3, STAGES = 3;
             /// 배치 MIXED 에서 애니 덩어리의 그룹들(앞은 ① 과 ② 의 것).
-            enum LockGroup : uint32_t { LOCK_STRAND = LOOKS * 3 + 2, CLUMP_LOCK, DOWN_LOCKS, PONY_TOON, DOWN_TOON_CLUMPS, PONY_LOCKS, DOWN_TOON, PLAIN_LOCK_CLUMP, PLAIN_LOCKS, MIXED_GROUPS };
+            enum LockGroup : uint32_t { LOCK_STRAND = LOOKS * 3 + 2, CLUMP_LOCK, DOWN_LOCKS, PONY_TOON, DOWN_TOON_CLUMPS, PONY_LOCKS, DOWN_TOON, PLAIN_LOCK_CLUMP, PLAIN_LOCKS,
+                                        PAINT_LOCK, PAINT_PAIR, DOWN_PAINT, DOWN_PAINT_LIGHT, PONY_PAINT, MIXED_GROUPS };
             static constexpr uint32_t MAX_GROUPS = MIXED_GROUPS;
             static constexpr uint32_t smoothedGroups[6] = { 0, 1, 2, LOCK_STRAND, DOWN_LOCKS, PONY_TOON };
             enum StyleId : uint32_t { DOWN, PONY, STYLES };
@@ -210,10 +230,13 @@ namespace yr {
             enum SceneId : uint32_t { MIXED, CLUMPS_ONLY, SWITCHED, LOCK_SWITCHED, LOCKS_ONLY, GRAIN, COVERED, SCENES, SMOOTHED = SCENES, ROWS };
             /// 결의 보기들. 0 은 높이를 안 알려 준 것(늘 결을 넣음).
             enum GrainView : uint32_t { UNKNOWN, LARGE, LARGER, SMALL, SMALLER, TOON_LARGE, TOON_SMALL, SPLIT_GRAIN, SPLIT_SMOOTH,
-                                        LOCK_LARGE, LOCK_SMALL, SPLIT_LOCKS, LOCK_SHELL, SPLIT_SHELL, LOCK_OTHER_COLOR, GRAIN_VIEWS };
-            /// 덮개를 쓴 덩어리의 보기들. 뒤의 둘은 전용 색이 없는 머티리얼(가닥의 앞뒤 셰이더로 나뉨).
-            enum CoveredView : uint32_t { COVERED_BOTH, COVERED_SPLIT, BEHIND_ONLY, FRONT_ONLY, BEHIND_NO_LOCK, FRONT_NO_LOCK, COVERED_VIEWS };
-            static constexpr float grainHeights[GRAIN_VIEWS] = { 0.0f, 200.0f, 400.0f, 175.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f, 400.0f, 256.0f, 256.0f, 400.0f };
+                                        LOCK_LARGE, LOCK_SMALL, SPLIT_LOCKS, LOCK_SHELL, SPLIT_SHELL, LOCK_OTHER_COLOR,
+                                        PAINT_LARGE, PAINT_SMALL, PAINT_LIGHT, PAINT_NO_BRISTLE, PAINT_NO_VARIETY, PAINT_DRIER, PAINT_STRANDS, TOON_STRANDS, GRAIN_VIEWS };
+            /// 덮개를 쓴 덩어리의 보기들. NO_LOCK 둘은 전용 색이 없는 머티리얼(가닥의 앞뒤 셰이더로 나뉨).
+            enum CoveredView : uint32_t { COVERED_BOTH, COVERED_SPLIT, BEHIND_ONLY, FRONT_ONLY, BEHIND_NO_LOCK, FRONT_NO_LOCK,
+                                          PAINT_BOTH, PAINT_SPLIT, PAINT_BEHIND, PAINT_FRONT, LIGHT_BOTH, LIGHT_SPLIT, LIGHT_BEHIND, LIGHT_FRONT, COVERED_VIEWS };
+            static constexpr float grainHeights[GRAIN_VIEWS] = { 0.0f, 200.0f, 400.0f, 175.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f, 400.0f, 100.0f, 400.0f, 256.0f, 256.0f, 400.0f,
+                                                                 400.0f, 100.0f, 400.0f, 400.0f, 400.0f, 400.0f, 256.0f, 256.0f };
             using Image = Array<uint8_t>;
 
             struct Hair {
@@ -421,6 +444,39 @@ namespace yr {
                     uint32_t apart = 0;
                     for (uint32_t y = 0; y < H; ++y) { for (uint32_t x = 0; x < W; ++x) { apart += isHair(half, x, y) != isHair(other, x, y) ? 1 : 0; } }
                     expect(!half.empty() && !other.empty() && apart <= 50, i ? "front part ends where strands would" : "behind part ends where strands would", apart);
+                }
+
+                // 그림체.
+                const Image &downPaint = m[DOWN_PAINT], &downLight = m[DOWN_PAINT_LIGHT], &ponyPaint = m[PONY_PAINT];
+                n = differ(m[PAINT_LOCK], downPaint, 0, 0, W / 2) + differ(m[PAINT_LOCK], ponyLocks, 0, W / 2, W);
+                expect(n == 0, "paint beside anime locks in one pass = each alone", n);
+                n = differ(m[PAINT_PAIR], downLight, 0, 0, W / 2) + differ(m[PAINT_PAIR], ponyPaint, 0, W / 2, W);
+                expect(n == 0, "light paint beside paint in one pass = each alone", n);
+                n = hairPixels(downPaint, 0, W / 2);
+                expect(n > 5000, "paint is drawn", n);
+                n = differ(downPaint, downLocks, 8);
+                expect(n > 1000, "paint is not the anime picture", n);
+                same(g[PAINT_LARGE], g[PAINT_SMALL], "paint does not depend on the height");
+                n = differ(g[PAINT_NO_BRISTLE], g[PAINT_LARGE], 8);
+                expect(n > 1000, "bristle changes paint", n);
+                n = differ(g[PAINT_NO_VARIETY], g[PAINT_LARGE], 2);
+                expect(n > 1000, "variety changes paint", n);
+                // 마른 끝은 깎기만 함: 가벼운 판 > 기본 > 더 마른 것.
+                const uint32_t whole = hairPixels(g[PAINT_LIGHT], 0, W), torn = hairPixels(g[PAINT_LARGE], 0, W), drier = hairPixels(g[PAINT_DRIER], 0, W);
+                expect(whole > torn + 50, "dry tips cut the light picture", whole - torn);
+                expect(torn > drier + 50, "drier cuts more", torn - drier);
+                same(g[PAINT_STRANDS], g[TOON_STRANDS], "paint on strands = toon");
+                static const char* const paintNames[2][3] = { { "behind + front = both, covered paint", "behind the cover is a part, paint", "front of the cover is a part, paint" },
+                                                              { "behind + front = both, covered light paint", "behind the cover is a part, light paint", "front of the cover is a part, light paint" } };
+                for (uint32_t i = 0; i < 2; ++i) {
+                    const Image* const p = &c[i ? LIGHT_BOTH : PAINT_BOTH];
+                    n = differ(p[1], p[0], 2);
+                    expect(n == 0, paintNames[i][0], n);
+                    const uint32_t all = hairPixels(p[0], 0, W);
+                    for (uint32_t k = 0; k < 2; ++k) {
+                        const uint32_t some = hairPixels(p[2 + k], 0, W);
+                        expect(some > 500 && some + 500 < all, paintNames[i][1 + k], some);
+                    }
                 }
 
                 const Image* const e = images[SMOOTHED];

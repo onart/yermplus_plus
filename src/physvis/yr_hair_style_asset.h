@@ -14,8 +14,9 @@
 //     "scatter": { "strands": 9000, "clumps": 190, "seed": 3 },
 //     "shape": { "clump": 0.86, ... },                                                      // HairShape 의 칸 그대로
 //     "motion": { "drag": 3, "hold": 400, "bend": 100, "follow": 0.9, "inertia": 1 },       // HairMotion 가운데 머리카락의 성질
-//     "look": { "hairColor": [0.47, 0.26, 0.15], "bandColor": [...], "clumpTone": 0.25, ... },  // HairView 가운데 머리카락의 겉보기(색은 sRGB)
-//     "toon": { "enabled": true, "shadow": [-1, -1, -1], ..., "outlineColor": [...], "outlineWidth": 1.5, "outlineDepth": 0.06 }   // HairToon 과 외곽선의 겉보기(-1 = 자동)
+//     "look": { "form": "strands", "hairColor": [0.47, 0.26, 0.15], "bandColor": [...], "clumpTone": 0.25, ... },  // HairView 가운데 머리카락의 겉보기(색은 sRGB). form 은 "strands"·"clumps"·"locks"(HairForm)
+//     "toon": { "enabled": true, "shadow": [-1, -1, -1], ..., "outlineColor": [...], "outlineWidth": 1.5, "outlineDepth": 0.06 },  // HairToon 과 외곽선의 겉보기(-1 = 자동)
+//     "paint": { "enabled": false, "bristle": 1, "variety": 1, "dry": 1 }                   // HairPaint(그림체) — 켜면 form 은 "locks" 로
 //   }
 //
 //   없는 칸은 그 구조체의 기본값입니다(write 는 모든 칸을 적으므로 나중에 기본값이 바뀌어도 그대로). 모르는 칸은 NOT_OBJECT,
