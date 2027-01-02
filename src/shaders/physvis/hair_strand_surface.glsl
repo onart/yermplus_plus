@@ -53,6 +53,9 @@ float grainAt(float x, float across) {
 
 void main() {
     loadView(vHead);
+#if HAIR_CLUMP
+    float fine = fwidth(vVary.w);   // 결의 좌표(hair_clump_vert.glsl). WebGPU 는 discard 뒤에서 미분을 못 부름
+#endif
 #if HAIR_SIDE
     // 앞뒤 가운데 이번에 그리는 쪽만. discard 가 있기만 해도 폰의 깊이 거르기가 꺼지므로 셰이더를 따로 둠.
     if (pc.draw.w == 1u ? vCover.z <= 1e-4 : vCover.z > 1e-4) { discard; }
@@ -64,7 +67,6 @@ void main() {
     h.merge = vVary.y;
     h.clumpRandom = vVary.z;
 #if HAIR_CLUMP
-    float fine = fwidth(vVary.w);   // 결의 좌표(hair_clump_vert.glsl)
     h.strandRandom = clamp(0.5 + 0.9 * (grainAt(vVary.w, fine) - 0.5) + 0.7 * (grainAt(vVary.w * 2.3, fine * 2.3) - 0.5), 0.0, 1.0);
 #else
     h.strandRandom = vVary.w;
