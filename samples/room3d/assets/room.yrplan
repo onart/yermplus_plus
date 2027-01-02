@@ -1,0 +1,14 @@
+// 방의 패스 구성(--plan). 코드로 엮는 길(r3_app.cpp)과 같은 그림입니다. 형식은 src/scene/yr_render_plan.h.
+{
+  "plan": 1,
+  "lit": { "output": "TONEMAPPED" },
+  "targets": {
+    "screen": { "clear": [0.36, 0.56, 0.78, 1], "depth": "AUTO" }
+  },
+  "passes": [
+    { "name": "main",
+      "draw": ["lit.depthPrepass", "lit.opaque", "lit.transparent", "debug.draw"],
+      "write": { "color": ["screen"], "depth": "screen" } }
+  ],
+  "unused": ["lit.shadow"]
+}

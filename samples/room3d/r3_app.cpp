@@ -9,6 +9,7 @@
 #include "../../src/platform/yr_gui.h"
 #include "../../src/platform/yr_input_record.h"
 #include "../../src/scene/yr_input_replay.h"
+#include "../../src/scene/yr_render_plan.h"
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
@@ -40,7 +41,7 @@ namespace yr::r3 {
 
         int gExit = 0;
         uint32_t gWidth = 960, gHeight = 540;
-        bool gHidden = false, gScript = false;
+        bool gHidden = false, gScript = false, gPlan = false;
         int64_t gFrames = 0;   // 0 = 손으로 닫을 때까지
         Mode gMode = Mode::PLAY;
         String gFile;
@@ -93,13 +94,6 @@ namespace yr::r3 {
             bool create() {
                 Window& w = Window::getMainWindow();
                 screen = makeUnique<PresentGraph>(w);
-                RenderPassCreationOptions so;
-                so.color[0].clear[0] = 0.36f;
-                so.color[0].clear[1] = 0.56f;
-                so.color[0].clear[2] = 0.78f;
-                so.color[0].clear[3] = 1.0f;
-                so.depth.format = SCREEN_DEPTH;   // forward Lit 은 깊이 타깃이 있어야 함(역 Z)
-                screen->setPassOptions(so);
                 if (!lit.create(LitOutput::TONEMAPPED)) { YR_LOG("[room3d] LitPipeline (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 if (!draw.create() || !draw.addTo(&scene)) { YR_LOG("[room3d] DebugDraw3D (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 scene.setAmbient(vec3(0.35f, 0.4f, 0.5f), vec3(0.15f, 0.13f, 0.1f));
@@ -109,11 +103,32 @@ namespace yr::r3 {
                 if (!game->create(assets, &scene, &draw)) { return false; }
                 if (!game->applyCamera(view)) { YR_LOG("[room3d] camera\n"); return false; }
                 view.setExposure(0.9f);
-                ScenePass passes[LitPipeline::PASS_COUNT + 1];
-                for (uint32_t i = 0; i < LitPipeline::PASS_COUNT; ++i) { passes[i] = lit.passes()[i]; }
-                passes[LitPipeline::PASS_COUNT] = draw.pass();
-                if (!view.addScene(&scene) || !view.addTarget(screen.get(), 0, passes, LitPipeline::PASS_COUNT + 1)) { YR_LOG("[room3d] view\n"); return false; }
-                targetAdded = true;
+                if (!view.addScene(&scene)) { YR_LOG("[room3d] view\n"); return false; }
+                if (gPlan) {
+                    // 구성 파일로: 종류에 이름을 붙이고, 파일을 읽어 겁니다
+                    if (!lit.registerNames() || !draw.pass().registerName("debug.draw")) { YR_LOG("[room3d] pass names\n"); return false; }
+                    assets.addLoader<RenderPlanAsset>();
+                    AssetReceipt<RenderPlanAsset> slot;
+                    assets.order<RenderPlanAsset>("r3/room.yrplan", &slot);
+                    assets.wait(slot.order());
+                    if (slot.status() != AssetReceipt<RenderPlanAsset>::Status::RECEIVED) { YR_LOG("[room3d] room.yrplan (%u)\n", slot.detail()); return false; }
+                    const RenderPlan::Result r = plan.build(*slot.ref(), &view, screen.get(), 0, &lit);
+                    if (r != RenderPlan::Result::OK) { YR_LOG("[room3d] plan %s %s\n", RenderPlan::resultName(r), plan.failedName().cStr()); return false; }
+                }
+                else {
+                    RenderPassCreationOptions so;
+                    so.color[0].clear[0] = 0.36f;
+                    so.color[0].clear[1] = 0.56f;
+                    so.color[0].clear[2] = 0.78f;
+                    so.color[0].clear[3] = 1.0f;
+                    so.depth.format = SCREEN_DEPTH;   // forward Lit 은 깊이 타깃이 있어야 함(역 Z)
+                    screen->setPassOptions(so);
+                    ScenePass passes[LitPipeline::PASS_COUNT + 1];
+                    for (uint32_t i = 0; i < LitPipeline::PASS_COUNT; ++i) { passes[i] = lit.passes()[i]; }
+                    passes[LitPipeline::PASS_COUNT] = draw.pass();
+                    if (!view.addTarget(screen.get(), 0, passes, LitPipeline::PASS_COUNT + 1)) { YR_LOG("[room3d] view\n"); return false; }
+                    targetAdded = true;
+                }
 
                 if (gScript) {
                     buildDemoScript(&script);
@@ -229,6 +244,7 @@ namespace yr::r3 {
             LitPipeline lit;
             Scene3D<> scene;
             View3D view;
+            RenderPlan plan;   // --plan
             DebugDraw3D draw;
             AssetManager assets{ 1 };
             UniquePtr<RoomGame> game;
@@ -290,6 +306,7 @@ namespace yr::r3 {
                 if (!parseSize(argv[++i], &gWidth, &gHeight)) { YR_LOG("[room3d] bad --size\n"); gExit = 1; }
             }
             else if (!std::strcmp(argv[i], "--hidden")) { gHidden = true; }
+            else if (!std::strcmp(argv[i], "--plan")) { gPlan = true; }
             else if (!std::strcmp(argv[i], "--script")) { gScript = true; }
             else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) {
                 gFrames = std::strtoll(argv[++i], nullptr, 10);

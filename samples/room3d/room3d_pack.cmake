@@ -7,6 +7,7 @@ yr_add_pack(room3d OUTPUT room3d.yrpack EMBED
     ROOT ${_r3_dir}/assets
     ENTRIES
         "r3 none STAGE r3/room.yrstage room.yrstage"
+        "r3 none RENDER_PLAN r3/room.yrplan room.yrplan"
         "r3 none MATERIAL r3/mats/floor mats/floor.txt"
         "r3 none MATERIAL r3/mats/wall mats/wall.txt"
         "r3 none MATERIAL r3/mats/stone mats/stone.txt"
