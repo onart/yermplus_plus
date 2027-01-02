@@ -3,6 +3,8 @@
 #include "../../src/core/yr_gfx.h"
 #include "hb_dye_frag_yrsh.h"
 #include "hb_dye_side_frag_yrsh.h"
+#include "hb_dye_clump_frag_yrsh.h"
+#include "hb_dye_clump_side_frag_yrsh.h"
 #include "hb_dye_band_frag_yrsh.h"
 
 namespace yr::hb {
@@ -10,8 +12,10 @@ namespace yr::hb {
     bool Dye::create() {
         const ShaderModule strand = Graphics::createShaderModule({ hb_dye_frag_yrsh, hb_dye_frag_yrsh_size });
         const ShaderModule side = Graphics::createShaderModule({ hb_dye_side_frag_yrsh, hb_dye_side_frag_yrsh_size });
+        const ShaderModule clump = Graphics::createShaderModule({ hb_dye_clump_frag_yrsh, hb_dye_clump_frag_yrsh_size });
+        const ShaderModule clumpSide = Graphics::createShaderModule({ hb_dye_clump_side_frag_yrsh, hb_dye_clump_side_frag_yrsh_size });
         const ShaderModule band = Graphics::createShaderModule({ hb_dye_band_frag_yrsh, hb_dye_band_frag_yrsh_size });
-        if (!strand || !side || !band) { return false; }
+        if (!strand || !side || !clump || !clumpSide || !band) { return false; }
         // 어두운 쪽은 보랏빛, 밝은 쪽은 따뜻하게. 끝에서만 흰빛을 더함(알파).
         constexpr uint32_t WIDTH = 64;
         uint8_t pixels[WIDTH * 4];
@@ -39,6 +43,8 @@ namespace yr::hb {
         HairMaterialOptions o;
         o.strand = &strand;
         o.strandSide = &side;
+        o.clump = &clump;
+        o.clumpSide = &clumpSide;
         o.band = &band;
         o.set = &set;
         return material.create(o);

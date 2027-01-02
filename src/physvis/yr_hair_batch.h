@@ -51,6 +51,9 @@
 //   SHELL   draw 가 가닥을 굵혀 뒤에 한 번 더 그림. 따로 할 일이 없고 덮개 사이에도 그대로 되지만 가닥 그리기가 두 번.
 //   SCREEN  HairLines(yr_hair_lines.h)가 다발 번호를 따로 그린 뒤 화면에서 경계를 찾음. 굵기가 고르지만 화면 크기의 타깃과 패스가 하나씩 더 듦.
 //
+// 꼴(HairView::form): STRANDS 는 가닥마다 띠, CLUMPS 는 다발마다 띠 하나 — 같은 스타일의 가벼운 판입니다. 가닥은 다발의 굵기를 재는 몇 개만 펴므로
+// 가닥이 아주 적은 다발은 빠질 수 있습니다(가닥 합치기와 같음).
+//
 // 색을 응용의 셰이더로: HairMaterial(yr_hair_material.h)을 만들어 HairView::material 에 둡니다. 기본 음영과 카툰도 같은 꼴의 엔진 것입니다.
 //
 // 패스: 깊이 타깃이 있어야 합니다(역 Z). MSAA 면 한 픽셀보다 가는 가닥을 덮은 만큼만 칠합니다(알파 투 커버리지).
@@ -180,6 +183,13 @@ namespace yr {
 
     enum class HairOutline : uint32_t { NONE, SHELL, SCREEN };
 
+    /// 머리카락을 그리는 꼴. 색(기본·카툰·HairMaterial)·외곽선·덮개는 어느 쪽에서나 같습니다.
+    enum class HairForm : uint32_t {
+        STRANDS,
+        /// 다발 하나를 띠 하나로. 정점과 펴는 가닥이 크게 줄고, 가닥의 결 대신 매끈한 덩어리로 보입니다.
+        CLUMPS,
+    };
+
     enum class HairViewMode : uint32_t {
         SHADED,
         /// 합침 정도(파랑 = 가닥, 주황 = 덩어리).
@@ -220,6 +230,7 @@ namespace yr {
         HairMaterial* material = nullptr;
         /// 응용의 셰이더가 머리마다 읽는 값(셰이더의 view.custom0·custom1). 뜻은 응용이 정함.
         vec4 custom[2];
+        HairForm form = HairForm::STRANDS;
         HairOutline outline = HairOutline::NONE;
         /// 외곽선의 색(HairToon::automatic() 이면 머리색을 아주 어둡게), 굵기(픽셀 — targetHeight 와 상관없이 그리는 타깃의 것),
         /// 겹친 다발 사이에도 선이 생기는 깊이 차(길이 단위, 클수록 바깥 윤곽만).
@@ -321,8 +332,8 @@ namespace yr {
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들(색은 HairMaterial 의 것).
         struct Pipelines {
             TargetLayout layout;
-            Pipeline limit, shell, shellSide, bandShell;   // 처음 쓸 때 만듦
-            bool limitMade = false, shellMade = false;
+            Pipeline limit, shell[2], shellSide[2], bandShell;   // 처음 쓸 때 만듦. shell 은 HairForm 마다
+            bool limitMade = false, shellMade[2] = {};
         };
 
     private:
@@ -355,7 +366,7 @@ namespace yr {
             uint32_t style = 0;
             uint32_t slot = NONE;           // 가닥 점 칸
             uint32_t strandStep = 1;        // 가닥을 몇 개마다 하나만 쓰는가
-            uint32_t group = 0, order = 0;   // order = 이번 commit 에서 머티리얼의 차례
+            uint32_t group = 0, order = 0;   // order = 이번 commit 에서 머티리얼과 꼴의 차례(머티리얼 × 2 + 꼴)
             HairShape shape;
             HairMotion motion;
             HairLimit limits[MAX_LIMITS];
@@ -380,11 +391,12 @@ namespace yr {
             } pace, nextPace;               // 지금까지, 올린 단계를 다 돌고 나서
             float windTime = 0.0f, nextWindTime = 0.0f;   // 지금까지, 올린 단계를 다 돌고 나서
         };
-        /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간. 같은 id 라도 머티리얼마다 하나.
+        /// 함께 그릴 머리들: 보기 버퍼에서 이어진 구간. 같은 id 라도 머티리얼과 꼴마다 하나.
         struct Group {
             HairMaterial* material = nullptr;
             uint32_t id = 0, first = 0, count = 0;
-            uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값
+            HairForm form = HairForm::STRANDS;
+            uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값(strands = 가닥이나 다발의 띠)
             bool head = false, scalp = false, shell = false, strand = false, band = false, limit = false;
             float detail = 0.0f;                 // 마디 사이 길이 / 허용 길이, 타깃 높이 1 픽셀마다(가장 큰 머리의 것)
         };
@@ -403,15 +415,18 @@ namespace yr {
         ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, simPushPipeline, centerPipeline, strandPipeline, strandLimitPipeline, strandCoverPipeline, clumpPipeline;
         ShaderModule strandVertex, headVertex, bandVertex, limitVertex, limitFragment;
         ShaderModule strandShellVertex, bandShellVertex, shellFragment, shellSideFragment, strandIdVertex, bandIdVertex, idFragment;
+        ShaderModule clumpVertex, clumpShellVertex, clumpIdVertex;
         HairMaterial plain, toon, debug;               // 엔진의 음영
         Array<Pipelines> pipelines;
         struct IdPipelines {
             TargetLayout layout;
-            Pipeline strand, band;
+            Pipeline strand, clump, band;
         };
         Array<IdPipelines> idPipelines;
         /// 가닥을 몇 마디마다 하나 그리는가.
         static uint32_t segmentStep(const Group& group, uint32_t height);
+        /// 띠 하나의 정점 수. 다발 띠는 뿌리 쪽이 한 쌍 더(hair_clump_vert.glsl).
+        static uint32_t ribbonVertices(const Group& group, uint32_t step);
 
         Array<Style> styles;
         Array<Cover> covers;

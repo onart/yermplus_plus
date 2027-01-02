@@ -15,6 +15,8 @@
 #include "physvis/hair_strand_vert_yrsh.h"
 #include "physvis/hair_strand_frag_yrsh.h"
 #include "physvis/hair_strand_side_frag_yrsh.h"
+#include "physvis/hair_strand_clump_frag_yrsh.h"
+#include "physvis/hair_strand_clump_side_frag_yrsh.h"
 #include "physvis/hair_strand_toon_frag_yrsh.h"
 #include "physvis/hair_strand_toon_side_frag_yrsh.h"
 #include "physvis/hair_strand_debug_frag_yrsh.h"
@@ -36,6 +38,12 @@
 #include "physvis/hair_scalp_frag_yrsh.h"
 #include "physvis/hair_limit_vert_yrsh.h"
 #include "physvis/hair_limit_frag_yrsh.h"
+#include "physvis/hair_clump_vert_yrsh.h"
+#include "physvis/hair_clump_tex_vert_yrsh.h"
+#include "physvis/hair_clump_shell_vert_yrsh.h"
+#include "physvis/hair_clump_shell_tex_vert_yrsh.h"
+#include "physvis/hair_clump_id_vert_yrsh.h"
+#include "physvis/hair_clump_id_tex_vert_yrsh.h"
 #include "physvis/hair_strand_tex_vert_yrsh.h"
 #include "physvis/hair_strand_shell_tex_vert_yrsh.h"
 #include "physvis/hair_strand_id_tex_vert_yrsh.h"
@@ -145,6 +153,9 @@ namespace yr {
             { &strandShellVertex, { hair_strand_shell_vert_yrsh, hair_strand_shell_vert_yrsh_size }, { hair_strand_shell_tex_vert_yrsh, hair_strand_shell_tex_vert_yrsh_size } },
             { &bandShellVertex, { hair_band_shell_vert_yrsh, hair_band_shell_vert_yrsh_size }, { hair_band_shell_tex_vert_yrsh, hair_band_shell_tex_vert_yrsh_size } },
             { &strandIdVertex, { hair_strand_id_vert_yrsh, hair_strand_id_vert_yrsh_size }, { hair_strand_id_tex_vert_yrsh, hair_strand_id_tex_vert_yrsh_size } },
+            { &clumpVertex, { hair_clump_vert_yrsh, hair_clump_vert_yrsh_size }, { hair_clump_tex_vert_yrsh, hair_clump_tex_vert_yrsh_size } },
+            { &clumpShellVertex, { hair_clump_shell_vert_yrsh, hair_clump_shell_vert_yrsh_size }, { hair_clump_shell_tex_vert_yrsh, hair_clump_shell_tex_vert_yrsh_size } },
+            { &clumpIdVertex, { hair_clump_id_vert_yrsh, hair_clump_id_vert_yrsh_size }, { hair_clump_id_tex_vert_yrsh, hair_clump_id_tex_vert_yrsh_size } },
             { &bandIdVertex, { hair_band_id_vert_yrsh, hair_band_id_vert_yrsh_size }, { hair_band_id_tex_vert_yrsh, hair_band_id_tex_vert_yrsh_size } },
         };
         for (const auto& v : vertices) {
@@ -168,19 +179,20 @@ namespace yr {
         // 엔진의 음영들. 들여다보기의 바탕·머리끈은 기본 음영의 것.
         const struct {
             HairMaterial* to;
-            ShaderModuleCreationOptions head, scalp, strand, strandSide, band;
+            ShaderModuleCreationOptions head, scalp, strand, strandSide, band, clump, clumpSide;
         } looks[] = {
             { &plain, { hair_head_frag_yrsh, hair_head_frag_yrsh_size }, { hair_scalp_frag_yrsh, hair_scalp_frag_yrsh_size }, { hair_strand_frag_yrsh, hair_strand_frag_yrsh_size },
-              { hair_strand_side_frag_yrsh, hair_strand_side_frag_yrsh_size }, { hair_band_frag_yrsh, hair_band_frag_yrsh_size } },
+              { hair_strand_side_frag_yrsh, hair_strand_side_frag_yrsh_size }, { hair_band_frag_yrsh, hair_band_frag_yrsh_size },
+              { hair_strand_clump_frag_yrsh, hair_strand_clump_frag_yrsh_size }, { hair_strand_clump_side_frag_yrsh, hair_strand_clump_side_frag_yrsh_size } },
             { &toon, { hair_head_toon_frag_yrsh, hair_head_toon_frag_yrsh_size }, { hair_scalp_toon_frag_yrsh, hair_scalp_toon_frag_yrsh_size }, { hair_strand_toon_frag_yrsh, hair_strand_toon_frag_yrsh_size },
-              { hair_strand_toon_side_frag_yrsh, hair_strand_toon_side_frag_yrsh_size }, { hair_band_toon_frag_yrsh, hair_band_toon_frag_yrsh_size } },
-            { &debug, {}, {}, { hair_strand_debug_frag_yrsh, hair_strand_debug_frag_yrsh_size }, { hair_strand_debug_side_frag_yrsh, hair_strand_debug_side_frag_yrsh_size }, {} },
+              { hair_strand_toon_side_frag_yrsh, hair_strand_toon_side_frag_yrsh_size }, { hair_band_toon_frag_yrsh, hair_band_toon_frag_yrsh_size }, {}, {} },
+            { &debug, {}, {}, { hair_strand_debug_frag_yrsh, hair_strand_debug_frag_yrsh_size }, { hair_strand_debug_side_frag_yrsh, hair_strand_debug_side_frag_yrsh_size }, {}, {}, {} },
         };
         for (const auto& l : looks) {
-            const ShaderModuleCreationOptions* const from[HairMaterial::PART_COUNT] = { &l.head, &l.scalp, &l.strand, &l.strandSide, &l.band };
+            const ShaderModuleCreationOptions* const from[HairMaterial::PART_COUNT] = { &l.head, &l.scalp, &l.strand, &l.strandSide, &l.band, &l.clump, &l.clumpSide };
             ShaderModule made[HairMaterial::PART_COUNT];
             HairMaterialOptions mo;
-            const ShaderModule** const to[HairMaterial::PART_COUNT] = { &mo.head, &mo.scalp, &mo.strand, &mo.strandSide, &mo.band };
+            const ShaderModule** const to[HairMaterial::PART_COUNT] = { &mo.head, &mo.scalp, &mo.strand, &mo.strandSide, &mo.band, &mo.clump, &mo.clumpSide };
             for (uint32_t i = 0; i < HairMaterial::PART_COUNT; ++i) {
                 if (!from[i]->data) { continue; }
                 made[i] = Graphics::createShaderModule(*from[i]);
@@ -510,9 +522,11 @@ namespace yr {
             if (!heads[i].shown) { continue; }
             Head& h = heads[i];
             HairMaterial* const m = h.view.mode != HairViewMode::SHADED ? &debug : h.view.material ? h.view.material : h.view.toon.enabled ? &toon : &plain;
-            for (h.order = 0; h.order < materials.size() && materials[h.order] != m; ++h.order) {}
-            if (h.order == materials.size()) { materials.pushBack(m); }
-            // 무리끼리, 그 안에서는 머티리얼끼리 이어지게 끼워 넣음.
+            uint32_t look = 0;
+            while (look < materials.size() && materials[look] != m) { ++look; }
+            if (look == materials.size()) { materials.pushBack(m); }
+            h.order = look * 2 + uint32_t(h.view.form);
+            // 무리끼리, 그 안에서는 머티리얼과 꼴끼리 이어지게 끼워 넣음.
             shown.pushBack(i);
             for (size_t k = shown.size() - 1; k > 0; --k) {
                 const Head& before = heads[shown[k - 1]];
@@ -731,6 +745,11 @@ namespace yr {
                 const uint32_t most = s.counts[1] / (s.counts[0] * MIN_CLUMP_STRANDS);
                 while (strandStep < most && pixels * float(strandStep + 1) <= h.view.strandPixels) { ++strandStep; }
             }
+            // 다발 띠는 굵기를 잴 몇 가닥이면 됨.
+            if (h.view.form == HairForm::CLUMPS) {
+                const uint32_t most = s.counts[1] / (s.counts[0] * MIN_CLUMP_STRANDS);
+                strandStep = most > 1 ? most : 1;
+            }
             if (strandStep != h.strandStep) { h.strandStep = strandStep; h.dirty = true; }
             if (!h.dirty) { continue; }
             running.pushBack(i);
@@ -912,16 +931,17 @@ namespace yr {
             const quat toHead = h.rotation.conjugate();
             const vec3 eye = toHead.rotate(v.eye - h.position), forward = toHead.rotate(v.forward), right = toHead.rotate(v.right), up = toHead.rotate(v.up);
             const vec3 light = toHead.rotate(v.light);
-            if (groups.empty() || groups[groups.size() - 1].id != h.group || groups[groups.size() - 1].material != materials[h.order]) {
+            if (groups.empty() || groups[groups.size() - 1].id != h.group || groups[groups.size() - 1].material != materials[h.order / 2] || groups[groups.size() - 1].form != v.form) {
                 Group g;
                 g.id = h.group;
-                g.material = materials[h.order];
+                g.material = materials[h.order / 2];
+                g.form = v.form;
                 g.first = n;
                 groups.pushBack(g);
             }
             Group& g = groups[groups.size() - 1];
             ++g.count;
-            const uint32_t strands = (s.counts[1] + h.strandStep - 1) / h.strandStep;
+            const uint32_t strands = v.form == HairForm::CLUMPS ? s.counts[0] : (s.counts[1] + h.strandStep - 1) / h.strandStep;
             g.strands = strands > g.strands ? strands : g.strands;
             g.ties = s.counts[3] > g.ties ? s.counts[3] : g.ties;
             // 눈에서 머리 한가운데까지의 깊이로 잼.
@@ -958,14 +978,14 @@ namespace yr {
                 { s.hairline[0], s.hairline[1], s.hairline[2], s.hairline[3] },
                 { s.hairline[4], s.hairline[5], s.hairline[6], s.hairline[7] },
                 { v.hairColor.x, v.hairColor.y, v.hairColor.z, v.clumpTone },
-                { v.skinColor.x, v.skinColor.y, v.skinColor.z, v.strandTone / std::sqrt(float(h.strandStep)) },
+                { v.skinColor.x, v.skinColor.y, v.skinColor.z, v.form == HairForm::CLUMPS ? v.strandTone : v.strandTone / std::sqrt(float(h.strandStep)) },   // 띠의 결은 줄인 가닥의 평균이 아님
                 { v.gloss, v.glossPower, v.clumpRound, float(uint32_t(v.mode)) },
                 { v.bandColor.x, v.bandColor.y, v.bandColor.z, 0.0f },
                 { v.rootOrder, v.shiftY, 0.0f, 0.0f },
                 { toonShadow.x, toonShadow.y, toonShadow.z, v.toon.shadowEdge },
                 { toonLight.x, toonLight.y, toonLight.z, v.toon.lightEdge },
                 { toonGloss.x, toonGloss.y, toonGloss.z, v.toon.glossEdge },
-                { 0.0f, v.toon.softness, 0.0f, 0.0f },
+                { materials[h.order / 2]->shaders[HairMaterial::CLUMP] ? 1.0f : 0.0f, v.toon.softness, 0.0f, 0.0f },
                 { line.x, line.y, line.z, shell ? v.outlineWidth : 0.0f },
                 { v.outlineDepth, 0.0f, 0.0f, 0.0f },
                 { v.custom[0].x, v.custom[0].y, v.custom[0].z, v.custom[0].w },
@@ -1057,6 +1077,10 @@ namespace yr {
         return step;
     }
 
+    uint32_t HairBatch::ribbonVertices(const Group& g, uint32_t step) {
+        return (HairGuide::SEGMENTS / step + (g.form == HairForm::CLUMPS ? 2 : 1)) * 2;
+    }
+
     void HairBatch::drawIds(RenderPass& pass, uint32_t group) {
         if (!committed) { return; }
         size_t which = 0;
@@ -1081,9 +1105,11 @@ namespace yr {
             po.fragmentShader = &idFragment;
             po.vertexShader = &strandIdVertex;
             made.strand = Graphics::createPipeline(po);
+            po.vertexShader = &clumpIdVertex;
+            made.clump = Graphics::createPipeline(po);
             po.vertexShader = &bandIdVertex;
             made.band = Graphics::createPipeline(po);
-            if (!made.strand || !made.band) { YR_DEBUG_ALERT("HairBatch::drawIds: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+            if (!made.strand || !made.clump || !made.band) { YR_DEBUG_ALERT("HairBatch::drawIds: 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             idPipelines.pushBack(std::move(made));   // 실패해도 넣어 매 프레임 다시 만들지 않음
         }
         const ClipConvention clip = pass.clipConvention();
@@ -1094,7 +1120,7 @@ namespace yr {
             const Group& g = groups[which];
             const uint32_t step = segmentStep(g, pass.height());
             for (uint32_t i = 0; i < 2; ++i) {
-                const Pipeline& pipeline = i == 0 ? idPipelines[at].strand : idPipelines[at].band;
+                const Pipeline& pipeline = i != 0 ? idPipelines[at].band : g.form == HairForm::CLUMPS ? idPipelines[at].clump : idPipelines[at].strand;
                 const uint32_t perHead = i == 0 ? g.strands : g.ties;
                 if (!pipeline || !(i == 0 ? g.strand : g.band) || perHead == 0) { continue; }
                 const struct {
@@ -1109,7 +1135,7 @@ namespace yr {
                 item.dynamicIndexCount = drawSim ? 0 : 1;
                 item.push = &push;
                 item.pushSize = sizeof(push);
-                item.count = i == 0 ? (HairGuide::SEGMENTS / step + 1) * 2 : BAND_VERTICES;
+                item.count = i == 0 ? ribbonVertices(g, step) : BAND_VERTICES;
                 item.instanceCount = perHead * g.count;
                 pass.record(item);
             }
@@ -1160,26 +1186,31 @@ namespace yr {
                 m.pipelines.pushBack(std::move(made));
             }
             HairMaterial::Pipelines& pipe = m.pipelines[look];
-            const HairMaterial::Part strandPart = half ? HairMaterial::STRAND_SIDE : HairMaterial::STRAND;
+            const bool clumps = g.form == HairForm::CLUMPS;
+            // 색 셰이더. 다발 띠라도 결을 넣는 것이 없는 머티리얼은 가닥의 것으로(정점 셰이더가 view.toon.x 를 보고 맞춤).
+            const bool grain = clumps && m.shaders[HairMaterial::CLUMP];
+            const HairMaterial::Part strandPart = grain ? half ? HairMaterial::CLUMP_SIDE : HairMaterial::CLUMP : half ? HairMaterial::STRAND_SIDE : HairMaterial::STRAND;
+            const HairMaterial::Part strandPipe = !clumps ? strandPart : half ? HairMaterial::CLUMP_SIDE : HairMaterial::CLUMP;
             const struct {
                 bool on;
                 HairMaterial::Part part;
+                HairMaterial::Part pipeline;
                 const ShaderModule* vertex;
             } needs[4] = {
-                { behind && g.head, HairMaterial::HEAD, &headVertex },
-                { behind && g.scalp, HairMaterial::SCALP, &headVertex },
-                { g.strand, strandPart, &strandVertex },
-                { g.band, HairMaterial::BAND, &bandVertex },
+                { behind && g.head, HairMaterial::HEAD, HairMaterial::HEAD, &headVertex },
+                { behind && g.scalp, HairMaterial::SCALP, HairMaterial::SCALP, &headVertex },
+                { g.strand, strandPart, strandPipe, clumps ? &clumpVertex : &strandVertex },
+                { g.band, HairMaterial::BAND, HairMaterial::BAND, &bandVertex },
             };
             for (const auto& n : needs) {
-                if (!n.on || pipe.made[n.part]) { continue; }
-                pipe.made[n.part] = true;
-                if (!m.shaders[n.part] && n.part == HairMaterial::STRAND_SIDE) { YR_DEBUG_ALERT("HairBatch::draw: 머티리얼에 strandSide 가 없어 기본 음영으로 그림"); }
+                if (!n.on || pipe.made[n.pipeline]) { continue; }
+                pipe.made[n.pipeline] = true;
+                if (!m.shaders[n.part] && (n.part == HairMaterial::STRAND_SIDE || n.part == HairMaterial::CLUMP_SIDE)) { YR_DEBUG_ALERT("HairBatch::draw: 머티리얼에 strandSide(결이 있으면 clumpSide)가 없어 기본 음영으로 그림"); }
                 po.vertexShader = n.vertex;
                 po.fragmentShader = m.shaders[n.part] ? &m.shaders[n.part] : &plain.shaders[n.part];
                 po.alphaToCoverage = (n.part == strandPart || n.part == HairMaterial::SCALP) && layout.samples > 1;
-                pipe.parts[n.part] = Graphics::createPipeline(po);
-                if (!pipe.parts[n.part]) { YR_DEBUG_ALERT("HairBatch::draw: 색 파이프라인", unsigned(n.part), unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+                pipe.parts[n.pipeline] = Graphics::createPipeline(po);
+                if (!pipe.parts[n.pipeline]) { YR_DEBUG_ALERT("HairBatch::draw: 색 파이프라인", unsigned(n.part), unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             }
             po.alphaToCoverage = false;
             if (behind && g.limit && !own.limitMade) {
@@ -1189,17 +1220,18 @@ namespace yr {
                 own.limit = Graphics::createPipeline(po);
                 if (!own.limit) { YR_DEBUG_ALERT("HairBatch::draw: 제한 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             }
-            if (g.shell && !own.shellMade) {
-                own.shellMade = true;
-                po.vertexShader = &strandShellVertex;
+            const uint32_t form = uint32_t(g.form);
+            if (g.shell && !own.shellMade[form]) {
+                own.shellMade[form] = true;
+                po.vertexShader = clumps ? &clumpShellVertex : &strandShellVertex;
                 po.fragmentShader = &shellFragment;
-                own.shell = Graphics::createPipeline(po);
+                own.shell[form] = Graphics::createPipeline(po);
                 po.fragmentShader = &shellSideFragment;
-                own.shellSide = Graphics::createPipeline(po);
+                own.shellSide[form] = Graphics::createPipeline(po);
                 po.vertexShader = &bandShellVertex;
                 po.fragmentShader = &shellFragment;
-                own.bandShell = Graphics::createPipeline(po);
-                if (!own.shell || !own.shellSide || !own.bandShell) { YR_DEBUG_ALERT("HairBatch::draw: 외곽선 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+                if (!own.bandShell) { own.bandShell = Graphics::createPipeline(po); }
+                if (!own.shell[form] || !own.shellSide[form] || !own.bandShell) { YR_DEBUG_ALERT("HairBatch::draw: 외곽선 파이프라인", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
             }
             const uint32_t step = segmentStep(g, pass.height());
             const ShaderResourceSet* const resources = m.resources ? &m.resources : nullptr;
@@ -1211,10 +1243,10 @@ namespace yr {
             } calls[7] = {
                 { behind && g.head, &drawHeadSet, resources, &pipe.parts[HairMaterial::HEAD], HEAD_VERTICES, 1, 1 },
                 { behind && g.scalp, &drawHeadSet, resources, &pipe.parts[HairMaterial::SCALP], HEAD_VERTICES, 1, 2 },
-                { g.strand, &drawSet, resources, &pipe.parts[strandPart], (HairGuide::SEGMENTS / step + 1) * 2, g.strands, half },
+                { g.strand, &drawSet, resources, &pipe.parts[strandPipe], ribbonVertices(g, step), g.strands, half },
                 { g.band, &drawSet, resources, &pipe.parts[HairMaterial::BAND], BAND_VERTICES, g.ties, half },
                 // 외곽선은 뒤로 밀린 것이라 가닥 다음에 — 대부분 깊이에서 걸러짐.
-                { g.shell, &drawSet, nullptr, half ? &own.shellSide : &own.shell, (HairGuide::SEGMENTS / step + 1) * 2, g.strands, half },
+                { g.shell, &drawSet, nullptr, half ? &own.shellSide[form] : &own.shell[form], ribbonVertices(g, step), g.strands, half },
                 { g.shell && g.band, &drawSet, nullptr, &own.bandShell, BAND_VERTICES, g.ties, half },
                 { behind && g.limit, nullptr, nullptr, &own.limit, HEAD_VERTICES, g.limits, 0 },
             };

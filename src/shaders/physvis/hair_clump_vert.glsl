@@ -1,0 +1,157 @@
+// 다발 띠(HairForm::CLUMPS): 다발 하나를 띠 하나로. 다발의 단면을 두피에 누운 납작한 타원으로 보고, 띠의 양옆을 눈에서 본 그 타원의 윤곽에 둡니다 —
+// 늘 화면을 향하면서도 머리 옆에서는 두피에 붙어 부풀지 않습니다. HAIR_PASS 와 넘기는 값은 hair_strand_vert.glsl 과 같아 가닥의 조각 셰이더를 그대로 씁니다(결까지 넣으려면 HAIR_CLUMP 1 로 구운 것).
+// 합침은 가닥으로 그릴 때의 것 그대로라 음영도 같고, 결을 넣으면 가닥마다의 난수 자리에 띠를 가로지르는 결의 좌표를 넘깁니다. 인스턴스 = 다발, 정점 = 그리는 마디마다 양옆 둘, 그 앞에 뿌리 둘. 한가운데는 편 가닥 하나가 제 벗어난 만큼을 물린 자리 — 다발의 길이와
+// 덮개의 앞뒤도 그 가닥의 것입니다.
+#include "hair_data.glsl"
+#include "hair_view.glsl"
+
+#include "hair_points.glsl"
+
+#if HAIR_PASS == 0
+layout(location = 0) out vec3 vPosition;
+layout(location = 1) out vec3 vTangent;
+layout(location = 2) out vec3 vOffset;
+layout(location = 3) out vec4 vVary;
+layout(location = 4) out vec4 vCover;
+
+layout(location = 5) flat out uint vHead;
+#elif HAIR_PASS == 1
+layout(location = 0) out vec4 vLine;
+#else
+layout(location = 0) out vec3 vId;
+#endif
+
+// 모자(first) 안을 지나는 다발의 점 p 를 모자 안으로. 띠는 넓고 마디가 성겨, 챙 밑에서도 바로 풀지 않고 내려간 만큼만 벌어지게 합니다 — 챙을 걸치는
+// 칸이 모자의 면을 뚫고 나오지 않게.
+vec3 underHat(HairLimit hat, vec3 p) {
+    vec3 q = limitSpace(hat, p);
+    float e = length(q), most = KEEP_SCALE + max(hat.center.w - q.y, 0.0);
+    return e <= most ? p : hat.center.xyz + (p - hat.center.xyz) * (most / e);
+}
+
+// 다발 한가운데. 가닥의 자리는 움직임 제한을 거친 것이지만 벗어난 만큼은 그 앞의 것이라, 한가운데도 같은 제한을 거치게 합니다(hair_build.glsl 의 strandPoint).
+vec3 middleAt(uint strand, uint k) {
+    vec3 p = pointAt(strand, k).xyz, c = p - offsetAt(strand, k).xyz;
+    bool keeps = (view.limitBits.x & LIMIT_KEEPS) != 0u;
+    if (keeps) {
+        HairLimit hat = viewLimit(0u);
+        if (length(limitSpace(hat, p)) < 0.98) { c = underHat(hat, c); }
+    }
+    for (uint i = keeps ? 1u : 0u; i < (view.limitBits.x & LIMIT_COUNT); ++i) { c = pushOut(viewLimit(i), c); }
+    return c;
+}
+
+// from(두피 위)에서 to 로 가다가 두피 끝을 넘으면 거기까지의 비율. 높이를 둘로만 재어 잇는 어림.
+float inScalp(vec3 from, vec3 to) {
+    float a = max(scalpHeight(normalize(from / view.headRadii.xyz)), 0.0), b = scalpHeight(normalize(to / view.headRadii.xyz));
+    return b < 0.0 ? a / (a - b) : 1.0;
+}
+
+void main() {
+    loadView(pc.draw.x + uint(gl_InstanceIndex) / pc.draw.y);
+#if HAIR_PASS == 0
+    vHead = viewIndex;
+    vPosition = vec3(0.0);
+    vTangent = vec3(0.0, -1.0, 0.0);
+    vOffset = vec3(0.0);
+    vVary = vec4(0.0);
+    vCover = vec4(0.0);
+#elif HAIR_PASS == 1
+    vLine = vec4(0.0);
+    if (view.line.w <= 0.0) { gl_Position = nowhere(); return; }
+#else
+    vId = vec3(0.0);
+#endif
+    uint clump = uint(gl_InstanceIndex) % pc.draw.y, v = uint(gl_VertexIndex);
+    if (view.flags.y == 0u || clump >= view.counts.x) { gl_Position = nowhere(); return; }
+    uint cell = clumpCell(view.cells, clump), every = view.flags.w;
+    vec4 root = uintBitsToFloat(sourceAt(cell));
+    uvec2 rest = sourceAt(cell + 2u).zw;
+    // 편 가닥(every 개마다 하나)이 없는 작은 다발은 그리지 않음.
+    uint strand = rest.x + (every - rest.x % every) % every;
+    if (strand >= rest.x + (rest.y & 0xFFFFu)) { gl_Position = nowhere(); return; }
+    // 첫 둘은 뿌리 구역이 가는 쪽의 반대로 둥글게 나온 몫 — 없으면 띠의 시작이 네모나게 섬.
+    bool lead = v < 2u;
+    uint k = lead ? 0u : (v / 2u - 1u) * pc.draw.z;
+    float u = v % 2u == 0u ? 1.0 : -1.0, s = float(k) / float(SEGMENTS);
+    vec3 p = middleAt(strand, k), t = normalize(middleAt(strand, min(k + 1u, SEGMENTS)) - middleAt(strand, k > 0u ? k - 1u : 0u) + vec3(0.0, -1e-6, 0.0));
+    vec4 state = clumpAt(clump, k);
+    float thick = state.x;
+    // 이웃 다발과 겹칠 만큼 넓게, 끝은 둥글게 모아 뾰족하게.
+    thick *= 1.25 * sqrt(clamp((1.0 - s) * 3.0, 0.0, 1.0));
+    bool grain = view.toon.x > 0.5;
+    float solid = lead && grain ? 0.0 : 1.0;   // MSAA 면 띠의 시작과 두피 끝에서 덮는 만큼을 줄여 두피로 스며들게
+    if (lead) {
+        vec3 back = t * (thick * 0.8);
+        p -= back * inScalp(p, p - back);
+        thick *= 0.4;
+    }
+    vec3 toEye = view.eye.xyz - p, eyeward = normalize(toEye), outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
+    vec3 look = cross(t, toEye);
+    look /= max(length(look), 1e-6);
+    // 단면: 너비는 두피를 따라, 두께는 바깥쪽으로(둥근 단면으로 심은 다발은 너비와 같게).
+    vec3 wide = cross(t, outward);
+    wide = dot(wide, wide) > 1e-4 ? normalize(wide) : look;
+    vec3 deep = cross(wide, t);
+    float flatness = (rest.y >> 16u & 0xFFu) != 0u ? 1.0 : mix(0.12, 0.45, smoothstep(0.1, 0.7, s));
+    float a = dot(look, wide), b = dot(look, deep) * flatness, reach = max(sqrt(a * a + b * b), 1e-4);
+    // 타원이 look 쪽으로 가장 나온 점(길이 단위는 너비의 반).
+    vec3 side = (wide * a + deep * (b * flatness)) / reach;
+    float width = thick * reach;
+    float pixel = dot(-toEye, view.forward.xyz) * view.forward.w / max(pc.target.z, 1.0);
+    float drawn = max(width, pixel * 0.6);
+#if HAIR_PASS == 1
+    float line = pixel * 2.0 * view.line.w * smoothstep(0.03, 0.2, s);
+    drawn += line;
+    if (k == SEGMENTS) { p += t * line; }
+#endif
+    vec3 middle = p;
+    float behind = 0.0;
+    if (pc.draw.w != 0u) {
+        // 나눠 그리기: hair_strand_vert.glsl 과 같음.
+        uint covers = view.limitBits.z, step = pc.draw.z;
+        bool here = (uint(offsetAt(strand, k).w) & covers) != 0u;
+        bool before = here || (uint(offsetAt(strand, k >= step ? k - step : 0u).w) & covers) != 0u;
+        bool after = here || (uint(offsetAt(strand, min(k + step, SEGMENTS)).w) & covers) != 0u;
+        if (pc.draw.w == 1u ? !before && !after : pc.draw.w == 2u && before && after) { drawn = 0.0; }
+        behind = here ? 1.0 : 0.0;
+    }
+    vec3 apart = side * (drawn / reach * u);
+    // 뿌리와, 묶이기 전에 두피에 누운 마디는 두피 끝을 넘지 않게 — 가닥은 그 안에서만 나므로. 늘어진 마디는 넘는 것이 맞음.
+    if (k < max(rest.y >> 24u, 1u)) {
+        float inside = inScalp(middle, middle + apart);
+        apart *= inside;
+        if (grain) { solid *= inside * inside; }
+    }
+    p += apart;
+    // 모자 안인가는 가닥의 자리로 — 뿌리 쪽으로 나온 몫은 제 자리가 이미 모자 밖일 수 있음.
+    if ((view.limitBits.x & LIMIT_KEEPS) != 0u && length(limitSpace(viewLimit(0u), pointAt(strand, k).xyz)) < 0.98) { p = underHat(viewLimit(0u), p); }
+    gl_Position = project(p);
+    // 앞뒤 순서는 가닥과 같은 뿌리 고도로.
+    float height = clamp(root.y / view.headRadii.y * 0.5 + 0.5, 0.0, 1.0);
+    float lying = clamp(-t.y * 1.5, -1.0, 1.0);
+    float layer = 0.5 + 0.5 * lying * (height * 2.0 - 1.0) + 0.2 * root.w;
+    float facing = dot(outward, eyeward), shift = view.order.x * layer * facing;
+    // 띠의 시작은 이웃 다발의 밑으로 — 정수리에서는 고도가 비슷해 시작 끝이 위로 드러남.
+    shift *= lead ? 0.0 : smoothstep(-0.05, 0.2, s);
+    shift = limitShift(p, eyeward, shift);
+    // 띠의 한 칸은 넓어 챙을 비스듬히 걸침 — 모자 안과 챙 가까이에서는 당기지 않고, 밑으로 갈수록 서서히.
+    if ((view.limitBits.x & LIMIT_KEEPS) != 0u) { shift *= smoothstep(0.1, 0.6, viewLimit(0u).center.w - limitSpace(viewLimit(0u), p).y); }
+#if HAIR_PASS == 1
+    shift -= view.lineDepth.x;
+#endif
+    gl_Position.z = clipDepth(gl_Position.w, shift);
+#if HAIR_PASS == 1
+    vLine = vec4(view.line.xyz, behind);
+#elif HAIR_PASS == 2
+    vId = vec3(root.w, behind, s);
+#else
+    vPosition = p;
+    vTangent = t;
+    // 띠 하나가 관처럼 둥글어 보이지 않게 법선을 눕힘. 카툰은 단계가 갈리게 그대로.
+    vOffset = wide * ((a < 0.0 ? -u : u) * (grain ? 0.35 : 1.0));
+    // 결의 칸은 머리에 견준 길이로 재어, 띠가 좁아지면 결이 좁아지지 않고 수가 줄어듦(좁히면 삼각형마다 꺾여 물결침).
+    vVary = vec4(s, state.z, root.w, grain ? 64.0 + root.w * 64.0 + u * thick / (view.headRadii.x * 0.02) : 0.5);
+    vCover = vec4(width / max(drawn, 1e-6) * solid, height, behind, u);
+#endif
+}

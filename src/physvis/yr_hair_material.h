@@ -27,6 +27,10 @@ namespace yr {
         const ShaderModule* strand = nullptr;
         /// 앞뒤를 나눠 그릴 때의 가닥 색(HAIR_SIDE 1). 없으면 HairSide 를 나눈 그리기에서 가닥을 기본 음영으로 그리고 알립니다.
         const ShaderModule* strandSide = nullptr;
+        /// 다발 띠(HairForm::CLUMPS)에 가닥의 결까지 넣는 색(HAIR_CLUMP 1)과 그 앞뒤를 나눠 그릴 때의 것(HAIR_SIDE 1 도). 없으면 strand·strandSide 로
+        /// 결 없이 매끈하게 그림.
+        const ShaderModule* clump = nullptr;
+        const ShaderModule* clumpSide = nullptr;
         /// 머리 바탕(HAIR_BASE 0), 두피만 칠하는 바탕(HAIR_BASE 1), 머리끈. 없으면 기본 음영.
         const ShaderModule* head = nullptr;
         const ShaderModule* scalp = nullptr;
@@ -49,7 +53,7 @@ namespace yr {
 
     private:
         friend class HairBatch;
-        enum Part : uint32_t { HEAD, SCALP, STRAND, STRAND_SIDE, BAND, PART_COUNT };
+        enum Part : uint32_t { HEAD, SCALP, STRAND, STRAND_SIDE, BAND, CLUMP, CLUMP_SIDE, PART_COUNT };
 
         struct Pipelines {
             TargetLayout layout;

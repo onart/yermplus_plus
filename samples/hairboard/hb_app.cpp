@@ -93,6 +93,8 @@ namespace yr::hb {
         enum class Look : uint32_t { ENGINE, DYE, MIX };
         const char* const LOOK_NAMES[] = { "engine", "dye", "mix" };
         constexpr uint32_t LOOK_COUNT = 3;
+        const char* const FORM_NAMES[] = { "strands", "clumps" };
+        constexpr uint32_t FORM_COUNT = 2;
 
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
@@ -117,6 +119,7 @@ namespace yr::hb {
             bool toon = false;
             uint32_t outline = 0;
             uint32_t look = 0;
+            uint32_t form = 0;     // --form: 머리카락을 그리는 꼴(HairForm)
             bool model = true;     // --head model|plain: 사람 모델 · 타원체
             float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
             float move = 0.0f;     // --move: 이만큼(초) 움직인 뒤 머리를 처음 자리로 돌려 멈춤(0 = 계속)
@@ -414,6 +417,7 @@ namespace yr::hb {
         const char* const P_HAIR_COLOR = "색/머리색";
         const char* const P_BAND_COLOR = "색/머리끈 색";
         const char* const P_LOOK = "색/셰이더";
+        const char* const P_FORM = "가닥/그리는 꼴";
         const char* const P_DYE_COLOR = "색/물들일 색";
         const char* const P_TOON = "카툰/음영";
         const char* const P_OUTLINE = "카툰/외곽선";
@@ -740,6 +744,7 @@ namespace yr::hb {
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
                 hairLook = DebugParam::get<Look, UiDropdown>(P_LOOK, Look(gArgs.look), 82);
+                gSettings.view.form = DebugParam::get<HairForm, UiDropdown>(P_FORM, HairForm(gArgs.form), 8);
                 dyePick = DebugParam::get<vec4, UiColor>(P_DYE_COLOR, dyePick, 83);
                 gSettings.view.toon.enabled = DebugParam::get<bool, UiCheck>(P_TOON, gArgs.toon, 60);
                 gSettings.view.outline = DebugParam::get<HairOutline, UiDropdown>(P_OUTLINE, HairOutline(gArgs.outline), 61);
@@ -2055,6 +2060,11 @@ namespace yr::hb {
                 a.outline = 0;
                 while (a.outline < OUTLINE_COUNT && std::strcmp(v, OUTLINE_NAMES[a.outline]) != 0) { ++a.outline; }
                 if (a.outline == OUTLINE_COUNT) { a.outline = 0; a.error = String("bad --outline ") + v; }
+            }
+            else if (s == "--form") {
+                a.form = 0;
+                while (a.form < FORM_COUNT && std::strcmp(v, FORM_NAMES[a.form]) != 0) { ++a.form; }
+                if (a.form == FORM_COUNT) { a.form = 0; a.error = String("bad --form ") + v; }
             }
             else if (s == "--look") {
                 a.look = 0;
