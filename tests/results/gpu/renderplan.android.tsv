@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/renderplan	platform=android	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=1e-06
+# allow=0	suite=92154a509a7e	own=b4730bd859b0	tree=6628ff47686a83665323fa2341952dfff3a11e6e
+# commit=193509764ae2db60e93c708d5b7f271c42192ee9	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2027-01-02T16:31:39	build_s=msvc_vulkan:1,apk:7	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	renderplan_vulkan_f10	pass	0,0	828,844	3	same	b90a2266d925cb77	vulkan:same	0	0	new	6628ff47686a	193509764ae2	2027-01-02
+gles3	renderplan_opengles3_f10	pass	0,0	760,730	3	same	b90a2266d925cb77	vulkan:same	0	0	new	6628ff47686a	193509764ae2	2027-01-02
