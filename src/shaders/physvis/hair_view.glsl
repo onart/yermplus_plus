@@ -84,6 +84,10 @@ vec4 project(vec3 world) {
 // 제한 i 가 깊이 보정을 막을 수 있는 공(한가운데, 반지름²): 제한을 감싸고 보정이 닿는 거리만큼 더한 것.
 vec4 viewReach(uint i) { return uintBitsToFloat(viewBits(25u + MAX_LIMITS * 4u + i)); }
 
+#ifndef HAIR_BRIM_MARGIN
+#define HAIR_BRIM_MARGIN 0.18   // limitShift 가 챙 밑 얼마까지 막는가. 챙에 꼭짓점을 맞추는 다발 띠는 0
+#endif
+
 // p 에서 눈 쪽(단위 방향)으로 깊이를 당길 수 있는 만큼: 그 사이에 제한의 면(모자의 안쪽, 손의 뒤쪽)이 있으면 거기까지만 — 뿌리 고도 보정이
 // 머리카락을 모자 밖으로 꺼내지 않게.
 float limitShift(vec3 p, vec3 toEye, float shift) {
@@ -98,7 +102,7 @@ float limitShift(vec3 p, vec3 toEye, float shift) {
         if (root <= 0.0) { continue; }
         root = sqrt(root);
         // 정점 사이에서 깊이가 섞이므로 한 마디 남짓 밑에서부터 막음 — 챙 바로 밑 정점이 다 당겨지면 그 위의 픽셀이 모자 앞으로 나옴.
-        float cut = l.center.w - 0.18;
+        float cut = l.center.w - HAIR_BRIM_MARGIN;
         // 가까운 면이 앞에 있으면 그것, 이미 안이면 나가는 면. 잘려 없는 쪽이면 지나침.
         float enter = (-b - root) / a, leave = (-b + root) / a;
         if (enter > 0.0 && q.y + d.y * enter > cut) { shift = min(shift, enter * 0.7); }
