@@ -75,9 +75,11 @@ void main() {
     h.tangent = normalize(vTangent);
     h.outward = normalize(vPosition / (view.headRadii.xyz * view.headRadii.xyz));
 #if HAIR_CLUMP
-    // 결마다 방향이 조금씩 달라 윤기 띠가 가닥처럼 어긋나고, 띠의 가장자리도 결을 따라 풀림.
+    // 결마다 방향이 조금씩 달라 윤기 띠가 가닥처럼 어긋나고, 띠의 가장자리와 시작도 결을 따라 풀림.
     h.tangent = normalize(h.tangent + h.outward * (0.15 * (h.strandRandom - 0.5)));
-    float solid = vCover.x * (1.0 - smoothstep(0.7, 1.0, abs(vCover.w) + 0.3 * (h.strandRandom - 0.5)));
+    float solid = clamp((vCover.x - 0.75 * h.strandRandom) * 4.0, 0.0, 1.0) * (1.0 - smoothstep(0.7, 1.0, abs(vCover.w) + 0.3 * (h.strandRandom - 0.5)));
+    // 깊이도 결마다 조금씩 뒤로 물려, 띠끼리 엇갈리는 자리가 반듯한 줄이 아니라 가닥처럼 들쭉날쭉하게. 창의 깊이 = 가까운 면 / 눈에서의 거리(clipDepth).
+    gl_FragDepth = view.up.w / (view.up.w / max(gl_FragCoord.z, 1e-7) + 0.07 * h.strandRandom);
 #else
     float solid = vCover.x;
 #endif

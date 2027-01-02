@@ -80,11 +80,14 @@ void main() {
     // 이웃 다발과 겹칠 만큼 넓게, 끝은 둥글게 모아 뾰족하게.
     thick *= 1.25 * sqrt(clamp((1.0 - s) * 3.0, 0.0, 1.0));
     bool grain = view.toon.x > 0.5;
-    float solid = lead && grain ? 0.0 : 1.0;   // MSAA 면 띠의 시작과 두피 끝에서 덮는 만큼을 줄여 두피로 스며들게
+    // 결을 넣으면 띠의 시작(뿌리 구역을 지나는 동안)과 두피 끝에서 덮는 만큼을 줄임 — 조각 셰이더가 결마다 다른 자리에서 시작하게 함(MSAA).
+    float solid = !grain ? 1.0 : lead ? 0.0 : 1.0;
     if (lead) {
-        vec3 back = t * (thick * 0.8);
+        // 뒤로 나온 몫은 두피를 따라 눕힘 — 가닥은 들려 나오므로 접선을 그대로 거스르면 두피 속에 묻힘.
+        vec3 from = p, back = t * (thick * (grain ? 1.5 : 0.8));
         p -= back * inScalp(p, p - back);
-        thick *= 0.4;
+        p *= length(from / view.headRadii.xyz) / max(length(p / view.headRadii.xyz), 1e-4) * 1.004;
+        thick *= grain ? 0.8 : 0.4;
     }
     vec3 toEye = view.eye.xyz - p, eyeward = normalize(toEye), outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
     vec3 look = cross(t, toEye);
@@ -132,8 +135,9 @@ void main() {
     float lying = clamp(-t.y * 1.5, -1.0, 1.0);
     float layer = 0.5 + 0.5 * lying * (height * 2.0 - 1.0) + 0.2 * root.w;
     float facing = dot(outward, eyeward), shift = view.order.x * layer * facing;
-    // 띠의 시작은 이웃 다발의 밑으로 — 정수리에서는 고도가 비슷해 시작 끝이 위로 드러남.
-    shift *= lead ? 0.0 : smoothstep(-0.05, 0.2, s);
+    // 결이 없으면 띠의 시작은 이웃 다발의 밑으로 — 정수리에서는 고도가 비슷해 반듯한 시작이 위로 드러남. 결이 있으면 결마다 흩어져 시작하므로 그대로
+    // (가라앉히면 이웃 위로 나오는 자리가 반듯한 줄이 됨).
+    if (!grain) { shift *= lead ? 0.0 : smoothstep(-0.05, 0.2, s); }
     shift = limitShift(p, eyeward, shift);
     // 띠의 한 칸은 넓어 챙을 비스듬히 걸침 — 모자 안과 챙 가까이에서는 당기지 않고, 밑으로 갈수록 서서히.
     if ((view.limitBits.x & LIMIT_KEEPS) != 0u) { shift *= smoothstep(0.1, 0.6, viewLimit(0u).center.w - limitSpace(viewLimit(0u), p).y); }
