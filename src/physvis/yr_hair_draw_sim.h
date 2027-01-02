@@ -2,8 +2,8 @@
 #define YR_HAIR_DRAW_SIM_H_
 
 // 그리기로 도는 헤어 시뮬(spec-33, STRUCTURE 노드 HAIR_BATCH): 컴퓨트·저장 버퍼가 없는 백엔드(GLES 3.0·WebGL 2)의 길. HairBatch 가 안에서 씁니다.
-// 상태(자리·속도)를 RGBA32_UINT 텍스처 두 벌에 두고 번갈아 읽고 씁니다. 머리 전부가 한 텍스처라 머리 수와 상관없이 단계마다 패스 하나,
-// 묶인 머리가 있으면 셋(묶음까지 · 묶음 자리 · 모으기와 꼬리)입니다. 식은 컴퓨트와 같은 파일(hair_sim_node.glsl)입니다.
+// 상태(자리·속도)를 RGBA32_UINT 텍스처 두 벌에 두고 번갈아 읽고 씁니다. 머리 전부가 한 텍스처라 머리 수와 상관없이 단계마다 패스 셋
+// (가닥을 SPAN 마디씩), 묶인 머리가 있으면 다섯(묶음까지 · 묶음 자리 · 모으기 · 그 뒤 둘)입니다. 식은 컴퓨트와 같은 파일(hair_sim_node.glsl)입니다.
 // 이어서 이번에 그릴 머리의 가닥을 패스 넷(다발의 갈라짐 · 한가운데 · 가닥 점 · 다발 상태)으로 펴고, 그리기의 정점 셰이더가 그 텍스처를 바로 읽습니다.
 // 움직임 제한과 덮개도 컴퓨트와 같습니다. 셰이더는 필요한 것만큼 나눠 두고 도는 머리에 맞춰 고릅니다(Limits).
 // tick 스레드 전용.
@@ -72,15 +72,17 @@ namespace yr {
         void drawTextures(Texture (&out)[DRAW_TEXTURES]) const;
 
     private:
-        enum class Kind : uint8_t { ROOT, TIE, TAIL, SPLIT, CENTER, STRAND, CLUMP };
+        enum class Kind : uint8_t { ROOT, TIE, TAIL, REST, SPLIT, CENTER, STRAND, CLUMP };
         /// 셰이더와 파이프라인. 제한·덮개의 것은 쓰는 머리가 있을 때만 — 폰은 안 쓰는 갈래도 비쌈(hair_sim.glsl).
-        enum Program : uint32_t { ROOT_NONE, ROOT_HAT, ROOT_PUSH, ROOT_JUDGE, TIES, TAIL_NONE, TAIL_HAT, TAIL_PUSH, SPLITS, CENTERS, STRANDS, STRANDS_LIMIT, STRANDS_COVER, CLUMPS, PROGRAMS };
+        enum Program : uint32_t { ROOT_NONE, ROOT_HAT, ROOT_PUSH, ROOT_JUDGE, TIES, TAIL_NONE, TAIL_HAT, TAIL_PUSH, REST_NONE, REST_HAT, REST_PUSH, COPIES, SPLITS, CENTERS, STRANDS, STRANDS_LIMIT, STRANDS_COVER, CLUMPS, PROGRAMS };
         struct Stage final : PassRecorder {
             HairDrawSim* owner = nullptr;
             Kind kind = Kind::ROOT;
             Program program = ROOT_NONE;
             uint32_t from = 0;                 // 읽는 벌
             uint32_t left = 0;                 // 남은 단계 수
+            uint32_t begin = 1, end = 0;       // 시뮬: 첫 마디와 마지막 마디
+            uint32_t columns[2] = {};          // 시뮬: 셈할 첫 칸과 마지막 칸. 나머지는 그대로 넘김
             uint32_t heads = 0;                // 펼 머리 수
             bool first = false, armed = false;
             Listener* last = nullptr;          // 마지막 패스면 알릴 곳
@@ -114,7 +116,7 @@ namespace yr {
         /// 헤어 노드의 선행 자리. 다른 선행보다 먼저.
         static constexpr int KEY = -0x40000000, READ_KEY = KEY + 0x100;
 
-        ShaderModule vertex, buildVertex, fragments[PROGRAMS];
+        ShaderModule vertex, stripVertex, buildVertex, fragments[PROGRAMS];
         Pipeline pipelines[PROGRAMS];
         Texture sourceTexture, headTexture;
         RenderPass state[2], tiePass;

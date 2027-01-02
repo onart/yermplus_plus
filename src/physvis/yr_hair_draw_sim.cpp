@@ -12,6 +12,11 @@
 #include "physvis/hair_draw_tail_frag_yrsh.h"
 #include "physvis/hair_draw_tail_hat_frag_yrsh.h"
 #include "physvis/hair_draw_tail_limit_frag_yrsh.h"
+#include "physvis/hair_draw_rest_frag_yrsh.h"
+#include "physvis/hair_draw_rest_hat_frag_yrsh.h"
+#include "physvis/hair_draw_rest_limit_frag_yrsh.h"
+#include "physvis/hair_draw_strip_vert_yrsh.h"
+#include "physvis/hair_draw_copy_frag_yrsh.h"
 #include "physvis/hair_draw_build_vert_yrsh.h"
 #include "physvis/hair_draw_split_frag_yrsh.h"
 #include "physvis/hair_draw_center_frag_yrsh.h"
@@ -26,7 +31,10 @@
 namespace yr {
     namespace {
         constexpr uint32_t POINTS = HairGuide::SEGMENTS + 1;
+        // 시뮬의 패스 하나가 도는 마디 수. 조각은 패스의 첫 마디부터 제 마디까지 되풀이하므로 길수록 비쌈.
+        constexpr uint32_t SPAN = 8;
         static_assert(HairDrawSim::MAX_TIES == HairGroom::MAX_TIES);
+        static_assert(SPAN * 3 == HairGuide::SEGMENTS && HairGroom::TIE_NODE <= SPAN, "commit 의 패스 나눔");
     }
 
     bool HairDrawSim::create() {
@@ -39,24 +47,28 @@ namespace yr {
             { Kind::TIE, { hair_draw_tie_frag_yrsh, hair_draw_tie_frag_yrsh_size } },
             { Kind::TAIL, { hair_draw_tail_frag_yrsh, hair_draw_tail_frag_yrsh_size } }, { Kind::TAIL, { hair_draw_tail_hat_frag_yrsh, hair_draw_tail_hat_frag_yrsh_size } },
             { Kind::TAIL, { hair_draw_tail_limit_frag_yrsh, hair_draw_tail_limit_frag_yrsh_size } },
+            { Kind::REST, { hair_draw_rest_frag_yrsh, hair_draw_rest_frag_yrsh_size } }, { Kind::REST, { hair_draw_rest_hat_frag_yrsh, hair_draw_rest_hat_frag_yrsh_size } },
+            { Kind::REST, { hair_draw_rest_limit_frag_yrsh, hair_draw_rest_limit_frag_yrsh_size } },
+            { Kind::REST, { hair_draw_copy_frag_yrsh, hair_draw_copy_frag_yrsh_size } },
             { Kind::SPLIT, { hair_draw_split_frag_yrsh, hair_draw_split_frag_yrsh_size } }, { Kind::CENTER, { hair_draw_center_frag_yrsh, hair_draw_center_frag_yrsh_size } },
             { Kind::STRAND, { hair_draw_strand_frag_yrsh, hair_draw_strand_frag_yrsh_size } }, { Kind::STRAND, { hair_draw_strand_limit_frag_yrsh, hair_draw_strand_limit_frag_yrsh_size } },
             { Kind::STRAND, { hair_draw_strand_cover_frag_yrsh, hair_draw_strand_cover_frag_yrsh_size } },
             { Kind::CLUMP, { hair_draw_clump_frag_yrsh, hair_draw_clump_frag_yrsh_size } },
         };
         vertex = Graphics::createShaderModule({ hair_draw_vert_yrsh, hair_draw_vert_yrsh_size });
+        stripVertex = Graphics::createShaderModule({ hair_draw_strip_vert_yrsh, hair_draw_strip_vert_yrsh_size });
         buildVertex = Graphics::createShaderModule({ hair_draw_build_vert_yrsh, hair_draw_build_vert_yrsh_size });
         for (uint32_t i = 0; i < PROGRAMS; ++i) {
             const Kind kind = programs[i].kind;
             fragments[i] = Graphics::createShaderModule(programs[i].from);
-            if (!vertex || !buildVertex || !fragments[i]) { YR_DEBUG_ALERT("HairDrawSim::create: 셰이더", i, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+            if (!vertex || !stripVertex || !buildVertex || !fragments[i]) { YR_DEBUG_ALERT("HairDrawSim::create: 셰이더", i, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
             PipelineCreationOptions po;
-            po.vertexShader = kind >= Kind::SPLIT ? &buildVertex : &vertex;
+            po.vertexShader = kind >= Kind::SPLIT ? &buildVertex : kind == Kind::TIE ? &vertex : &stripVertex;
             po.fragmentShader = &fragments[i];
-            po.topology = kind >= Kind::SPLIT ? Topology::TRIANGLE_STRIP : Topology::TRIANGLE_LIST;
+            po.topology = kind == Kind::TIE ? Topology::TRIANGLE_LIST : Topology::TRIANGLE_STRIP;
             po.cullMode = Culling::NONE;
             po.targets.color[0] = TextureFormat::RGBA32_UINT;
-            if (kind == Kind::ROOT || kind == Kind::TAIL || kind == Kind::STRAND) { po.targets.color[1] = TextureFormat::RGBA32_UINT; }
+            if (kind == Kind::ROOT || kind == Kind::TAIL || kind == Kind::REST || kind == Kind::STRAND) { po.targets.color[1] = TextureFormat::RGBA32_UINT; }
             pipelines[i] = Graphics::createPipeline(po);
             if (!pipelines[i]) { YR_DEBUG_ALERT("HairDrawSim::create: 파이프라인", i, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
         }
@@ -231,7 +243,7 @@ namespace yr {
             return false;
         }
         if (!headTexture.updateRegion(rows, 0, 0, 0, 0, rowCells, heads)) { YR_DEBUG_ALERT("HairDrawSim::commit: 머리 값 올리기"); return false; }
-        const uint32_t perStep = work.ties ? 3u : 1u, moves = !work.moves ? 0u : work.steps > 0 ? work.steps * perStep : work.ties ? 2u : 1u;
+        const uint32_t perStep = work.ties ? 5u : 3u, moves = !work.moves ? 0u : work.steps > 0 ? work.steps * perStep : work.ties ? 2u : 1u;
         const uint32_t count = moves + (work.builds > 0 ? 4u : 0u);
         while (stages.size() < count) {
             UniquePtr<Stage> s = makeUnique<Stage>();
@@ -244,8 +256,13 @@ namespace yr {
         uint32_t at = current;
         for (uint32_t i = 0; i < count; ++i) {
             Stage& s = *stages[i];
-            s.kind = i < moves ? Kind(i % perStep) : Kind(uint32_t(Kind::SPLIT) + i - moves);
+            const uint32_t part = i % perStep, span = !work.ties ? part : part > 2 ? part - 2 : 0;
+            s.kind = i < moves ? (part == 0 ? Kind::ROOT : span > 0 ? Kind::REST : Kind(part)) : Kind(uint32_t(Kind::SPLIT) + i - moves);
             s.from = at;
+            s.begin = span * SPAN + 1;
+            s.end = (span + 1) * SPAN;
+            s.columns[0] = span * SPAN;   // 앞 마디도 되돌려받는 몫이 있어 셈함
+            s.columns[1] = s.end;
             s.left = i < moves && work.steps > 0 ? work.steps - i / perStep : 0;
             s.heads = work.builds;
             s.first = i == 0;
@@ -255,16 +272,18 @@ namespace yr {
                 case Kind::ROOT: s.program = i == 0 && work.judges ? ROOT_JUDGE : Program(ROOT_NONE + uint32_t(work.limits)); break;
                 case Kind::TIE: s.program = TIES; break;
                 case Kind::TAIL: s.program = Program(TAIL_NONE + uint32_t(work.limits)); break;
+                case Kind::REST: s.program = Program(REST_NONE + uint32_t(work.limits)); break;
                 case Kind::SPLIT: s.program = SPLITS; break;
                 case Kind::CENTER: s.program = CENTERS; break;
                 case Kind::STRAND: s.program = work.buildCovers ? STRANDS_COVER : work.buildLimits ? STRANDS_LIMIT : STRANDS; break;
                 case Kind::CLUMP: s.program = CLUMPS; break;
             }
-            const char* const names[] = { "hair_draw_root", "hair_draw_tie", "hair_draw_tail", "hair_draw_split", "hair_draw_center", "hair_draw_strand", "hair_draw_clump" };
+            const char* const names[] = { "hair_draw_root", "hair_draw_tie", "hair_draw_tail", "hair_draw_rest", "hair_draw_split", "hair_draw_center", "hair_draw_strand", "hair_draw_clump" };
             s.node->setDebugName(names[uint32_t(s.kind)]);
             switch (s.kind) {
                 case Kind::ROOT:
                 case Kind::TAIL:
+                case Kind::REST:
                     at ^= 1;
                     s.node->setPass(state[at]);
                     break;
@@ -375,9 +394,9 @@ namespace yr {
 
     void HairDrawSim::Stage::record(RenderPass& pass) {
         // commit 없이 다시 돌면 시뮬은 나아가지 않고 그대로 옮기기만(타깃의 앞 내용은 버려지므로), 펴기는 같은 것을 다시.
-        const bool building = kind >= Kind::SPLIT;
+        const bool building = kind >= Kind::SPLIT, moving = !building && kind != Kind::TIE;
         const ClipConvention clip = pass.clipConvention();
-        const uint32_t push[4] = {
+        uint32_t push[4] = {
             building ? (kind == Kind::STRAND ? 1u : 0u) : armed ? left : 0u,
             building ? pass.height() : armed && first ? 1u : 0u,
             building ? (clip == ClipConvention::Y_FLIPPED || clip == ClipConvention::Z_MINUS1_Y_FLIPPED ? 1u : 0u) : owner->guidesPerHead, 0,
@@ -388,12 +407,26 @@ namespace yr {
         item.sets[1] = &owner->stateSets[from];
         if (kind == Kind::TAIL) { item.sets[2] = &owner->tieSet; }
         if (kind > Kind::SPLIT) { item.sets[2] = &owner->buildSets[uint32_t(kind) - uint32_t(Kind::CENTER)]; }
-        item.count = building ? 4 : 3;
-        item.instanceCount = building ? heads : 1;
+        item.count = kind == Kind::TIE ? 3 : 4;
+        item.instanceCount = building ? heads : moving ? STATE_GUIDES : 1;
         item.push = push;
         item.pushSize = sizeof(push);
+        if (moving) { push[3] = begin | end << 8 | columns[0] << 16 | columns[1] << 24; }
         pass.record(item);
-        if (kind == Kind::ROOT || kind == Kind::TAIL) { owner->current = from ^ 1; }
+        if (moving) {
+            // 셈하지 않는 칸. 첫 패스는 정지 자세로 되돌리는 머리가 있을 수 있어 같은 셰이더가 맡음(도는 마디가 없어 가벼움).
+            if (!first) {
+                item.pipeline = &owner->pipelines[COPIES];
+                item.sets[2] = nullptr;
+            }
+            const uint32_t others[2][2] = { { 0, columns[0] }, { columns[1] + 1, POINTS } };
+            for (const auto& o : others) {
+                if (o[0] == o[1]) { continue; }
+                push[3] = begin | end << 8 | o[0] << 16 | (o[1] - 1) << 24;
+                pass.record(item);
+            }
+        }
+        if (kind == Kind::ROOT || kind == Kind::TAIL || kind == Kind::REST) { owner->current = from ^ 1; }
         if (armed && last) { last->drawSimRan(); }
         armed = false;
     }
