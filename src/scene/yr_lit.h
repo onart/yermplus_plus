@@ -326,6 +326,12 @@ namespace yr {
         /// G 버퍼 쓰기 모션 판(앞→뒤, 머리말 "G 버퍼", spec-09c RT4a — HDR 출력·LitExtraKind::GBUFFER_MOTION 만, 아니면 빈 값). gbuffer() 대신 이것을 G 버퍼 노드에
         /// 주고, 패스는 gbufferMotionPassOptions(첨부 3 RGBA16_FLOAT)로 만듭니다. passes() 에 들지 않습니다.
         ScenePass gbufferMotion() const noexcept { return gbufferMotionKind; }
+        /// 지금 꼴이 가진 종류들에 이름을 붙입니다(spec-70): "<prefix>.<접근자 이름>" — lit.depthPrepass·lit.opaque·lit.transparent·lit.shadow·
+        /// lit.gbuffer·lit.forwardOnly·lit.depthNormalPrepass 와, 켠 덧 종류의 lit.depthSurfacePrepass·lit.depthNormalMotionPrepass·
+        /// lit.depthSurfaceMotionPrepass·lit.gbufferMotion. 머티리얼의 기술과 패스 구성(RenderPlan)이 이 이름으로 찾습니다. 엔진은 스스로 부르지
+        /// 않습니다 — Lit 이 여럿이면 어느 것이 "lit" 을 가질지 앱이 정하고, 나머지는 다른 prefix 를 줍니다. reset 뒤 다른 꼴로 만들면 다시 부릅니다
+        /// (이미 붙은 것은 그대로). 만들기 전·빈 prefix·다른 종류가 쓰는 이름이면 알린 뒤 false(아무것도 안 바꿈).
+        bool registerNames(const char* prefix = "lit");
 
         /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점", getVertexFormat 판),
         /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면

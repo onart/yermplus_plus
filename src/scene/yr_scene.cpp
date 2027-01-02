@@ -890,14 +890,71 @@ namespace yr {
 
     // ================================================================ ScenePass
 
+    namespace {
+        /// 등록된 종류 전부(번호 차례). 처음 쓸 때 생깁니다.
+        struct ScenePassTable {
+            uint32_t count = 0;
+            ViewSortOrder orders[SCENE_PASS_MAX] = {};
+            String names[SCENE_PASS_MAX];
+
+            static ScenePassTable& get() {
+                static ScenePassTable table;
+                return table;
+            }
+        };
+    }
+
     ScenePass ScenePass::create(ViewSortOrder order) {
-        static uint32_t created = 0;
+        ScenePassTable& table = ScenePassTable::get();
         if (order != ViewSortOrder::NONE && order != ViewSortOrder::FRONT_TO_BACK && order != ViewSortOrder::BACK_TO_FRONT) {
             YR_DEBUG_ALERT("ScenePass::create: 정렬 순서가 열거형 밖", static_cast<uint32_t>(order));
             return {};
         }
-        if (created >= SCENE_PASS_MAX) { YR_DEBUG_ALERT("ScenePass::create: 종류가 상한을 넘음", SCENE_PASS_MAX); return {}; }
-        return ScenePass(static_cast<uint8_t>(created++), order);
+        if (table.count >= SCENE_PASS_MAX) { YR_DEBUG_ALERT("ScenePass::create: 종류가 상한을 넘음", SCENE_PASS_MAX); return {}; }
+        table.orders[table.count] = order;
+        return ScenePass(static_cast<uint8_t>(table.count++), order);
+    }
+
+    ScenePass ScenePass::create(const char* name, ViewSortOrder order) {
+        if (!name || !*name) { YR_DEBUG_ALERT("ScenePass::create: 빈 이름"); return {}; }
+        const ScenePass found = find(name);
+        if (found.isValid()) {
+            if (found.order != order) {
+                YR_DEBUG_ALERT("ScenePass::create: 같은 이름이 다른 정렬 순서로 있음", name, static_cast<uint32_t>(found.order), static_cast<uint32_t>(order));
+                return {};
+            }
+            return found;
+        }
+        const ScenePass made = create(order);
+        if (made.isValid()) { ScenePassTable::get().names[made.id] = name; }
+        return made;
+    }
+
+    ScenePass ScenePass::find(const char* name) noexcept {
+        if (!name || !*name) { return {}; }
+        const ScenePassTable& table = ScenePassTable::get();
+        for (uint32_t i = 0; i < table.count; ++i) {
+            if (table.names[i] == name) { return ScenePass(static_cast<uint8_t>(i), table.orders[i]); }
+        }
+        return {};
+    }
+
+    bool ScenePass::registerName(const char* name) const {
+        if (!isValid() || !name || !*name) { YR_DEBUG_ALERT("ScenePass::registerName: 빈 종류이거나 빈 이름"); return false; }
+        const ScenePass holder = find(name);
+        if (holder.isValid()) {
+            if (holder == *this) { return true; }
+            YR_DEBUG_ALERT("ScenePass::registerName: 다른 종류가 쓰는 이름", name);
+            return false;
+        }
+        String& mine = ScenePassTable::get().names[id];
+        if (!mine.empty()) { YR_DEBUG_ALERT("ScenePass::registerName: 이미 다른 이름이 있음", mine, name); return false; }
+        mine = name;
+        return true;
+    }
+
+    const char* ScenePass::name() const noexcept {
+        return isValid() ? ScenePassTable::get().names[id].cStr() : "";
     }
 
     // ================================================================ View3D

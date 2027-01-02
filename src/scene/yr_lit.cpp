@@ -441,6 +441,29 @@ namespace yr {
         return true;
     }
 
+    bool LitPipeline::registerNames(const char* prefix) {
+        if (!isCreated() || !prefix || !*prefix) { YR_DEBUG_ALERT("LitPipeline::registerNames: 만들기 전이거나 빈 앞말"); return false; }
+        constexpr uint32_t COUNT = PASS_COUNT + 8;
+        const struct { const char* suffix; ScenePass kind; } all[COUNT] = {
+            { ".depthPrepass", kinds[0] }, { ".opaque", kinds[1] }, { ".transparent", kinds[2] }, { ".shadow", shadowKind }, { ".gbuffer", gbufferKind },
+            { ".forwardOnly", forwardOnlyKind }, { ".depthNormalPrepass", depthNormalKind }, { ".depthSurfacePrepass", depthSurfaceKind },
+            { ".depthNormalMotionPrepass", depthNormalMotionKind }, { ".depthSurfaceMotionPrepass", depthSurfaceMotionKind }, { ".gbufferMotion", gbufferMotionKind },
+        };
+        String names[COUNT];
+        for (uint32_t i = 0; i < COUNT; ++i) {
+            if (!all[i].kind.isValid()) { continue; }   // 이 꼴에 없는 종류
+            names[i] = prefix;
+            names[i] += all[i].suffix;
+            const ScenePass holder = ScenePass::find(names[i].cStr());
+            const bool free = holder.isValid() ? holder == all[i].kind : all[i].kind.name()[0] == 0;
+            if (!free) { YR_DEBUG_ALERT("LitPipeline::registerNames: 다른 종류가 쓰는 이름이거나 이미 다른 이름이 있음", names[i]); return false; }
+        }
+        for (uint32_t i = 0; i < COUNT; ++i) {
+            if (all[i].kind.isValid()) { all[i].kind.registerName(names[i].cStr()); }
+        }
+        return true;
+    }
+
     void LitPipeline::reset() {
         if (!isCreated()) { return; }
         // 덧·그림자 종류는 꼴을 따라 비는 접근자라 예비 칸으로(번호는 다음 create 가 다시 씀). 바탕 여섯은 늘 쓰므로 그대로.

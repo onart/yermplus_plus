@@ -168,16 +168,23 @@ namespace yr {
             if (!sampler) { return fail(0, DataPipelineResult::GRAPHICS); }
         }
 
-        // 4. 종류(마지막: 등록은 풀 수 없음)
+        // 4. 종류(마지막: 등록은 풀 수 없음): 이름표 → 등록된 이름, 거절할 것이 없으면 남은 이름을 새로 등록
         Array<ScenePass> kinds(passes.size());
         for (uint32_t i = 0; i < passes.size(); ++i) {
             for (uint32_t b = 0; b < context.builtinCount; ++b) {
                 if (passes[i].kind == context.builtins[b].name) { kinds[i] = context.builtins[b].kind; break; }
             }
-            if (!kinds[i].isValid()) {
-                kinds[i] = ScenePass::create(ViewSortOrder(passes[i].sort));
-                if (!kinds[i].isValid()) { return fail(i, DataPipelineResult::KIND_LIMIT); }
+            if (kinds[i].isValid()) { continue; }
+            kinds[i] = ScenePass::find(passes[i].kind.cStr());
+            if (kinds[i].isValid() && kinds[i].sortOrder() != ViewSortOrder(passes[i].sort)) {
+                LOGWARN("[pipeline]", d.name(), ": 등록된 종류와 정렬 순서가 다름(sort=)", passes[i].kind);
+                return fail(i, DataPipelineResult::KIND_SORT);
             }
+        }
+        for (uint32_t i = 0; i < passes.size(); ++i) {
+            if (kinds[i].isValid()) { continue; }
+            kinds[i] = ScenePass::create(passes[i].kind.cStr(), ViewSortOrder(passes[i].sort));
+            if (!kinds[i].isValid()) { return fail(i, DataPipelineResult::KIND_LIMIT); }
         }
 
         out->modules.assign(passes.size(), DataPipeline::Modules{});

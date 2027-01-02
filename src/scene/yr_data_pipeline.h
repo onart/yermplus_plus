@@ -4,7 +4,8 @@
 // 데이터 주도 파이프라인(spec-07b Q7-2 K6d): 코드 없이 파이프라인 기술 파일(.yrpipe, PIPELINE_DESC) 하나로 패스·세트 2 꼴을 정하고,
 // 범용 변환기 하나가 기술 + 머티리얼 속성 표(.yrmat) → Material 을 만듭니다. 빌트인(Lit 등)은 성능 때문에 코드 그대로입니다(규칙 17).
 //
-//   DataPipelineLoading names;                                       // 빌트인 종류 이름표(윗단이 정함, 예 "lit.opaque" → lit.opaque())
+//   lit.registerNames();                                             // 빌트인 종류의 이름("lit.opaque" 등) — 또는 아래 이름표로
+//   DataPipelineLoading names;                                       // 종류 이름표(윗단이 정함, 비워도 됨. 예 "lit.opaque" → lit.opaque())
 //   assets.addLoader<ShaderAsset>();  assets.addLoader<Texture>();   // 의존의 로더
 //   assets.addLoader<DataPipeline>(names);
 //   assets.load<DataPipeline>("my/toon", ...);                       // 기술 → 셰이더 애셋(의존) → 모듈·종류·대체 텍스처
@@ -12,8 +13,10 @@
 //   assets.load<DataMaterial>("model/materials/0_body", ...);        // 속성 표 → Material
 //   view.addTarget(node, 0, pipeline->kinds(), pipeline->passCount());
 //
-//   패스    기술의 pass 줄마다 종류 하나. 종류 이름이 이름표에 있으면 그 종류(빌트인과 같은 패스에 섞여 그려짐), 없으면 만들 때
-//           ScenePass::create(sort=) 로 새로 등록합니다(전역 상한 SCENE_PASS_MAX, 풀지 않으므로 같은 기술을 다시 불러도 새 종류가 생김).
+//   패스    기술의 pass 줄마다 종류 하나. 종류 이름을 이름표 → 등록된 이름(ScenePass::find) 차례로 찾아 있으면 그 종류(빌트인과 같은 패스에
+//           섞여 그려짐), 없으면 만들 때 ScenePass::create(이름, sort=) 로 새로 등록합니다(전역 상한 SCENE_PASS_MAX). 그래서 같은 이름은 기술이
+//           달라도, 다시 불러도 같은 종류입니다. 등록된 이름의 정렬 순서가 sort=(안 적으면 front)와 다르면 KIND_SORT 로 거절합니다(이름표의
+//           종류는 지금처럼 sort= 를 보지 않음).
 //           정점 꼴은 기술의 vertex 줄(location = 칸 차례). forward+ 판(clusterFragment=)은 GfxFeature::STORAGE_BUFFER 일 때만 만듭니다
 //           (빌트인 Lit 과 같은 조건 — 클러스터 셰이더의 블롭이 저장 버퍼를 쓰므로).
 //   세트 2  block 줄 = 정적 UBO 하나(바인딩 0), slot 줄 = 텍스처 배열, samplers = 샘플러 배열(모두 이 파이프라인의 기본 샘플러:
@@ -80,6 +83,8 @@ namespace yr {
         KIND_LIMIT,
         /// 셰이더 모듈·대체 텍스처·샘플러를 만들지 못함(Graphics::lastResult()·lastReason()).
         GRAPHICS,
+        /// 그 이름으로 등록된 종류의 정렬 순서가 pass 줄의 sort= 와 다름.
+        KIND_SORT,
     };
 
     class DataPipeline;

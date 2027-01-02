@@ -420,6 +420,16 @@ namespace yr {
         constexpr ScenePass() noexcept = default;
         /// 새 종류를 등록합니다. 번호는 0 부터 등록 순서대로입니다. 상한(SCENE_PASS_MAX)을 넘으면 알린 뒤 빈 값. tick 스레드 전용.
         static ScenePass create(ViewSortOrder order);
+        /// 이름 있는 종류(spec-70). 그 이름이 이미 있으면 새로 등록하지 않고 그것을 돌려줍니다(정렬 순서가 다르면 알린 뒤 빈 값). 머티리얼의 기술
+        /// (.yrpipe)과 패스 구성(RenderPlan)이 이 이름으로 같은 종류를 찾습니다. 빈 이름은 알린 뒤 빈 값.
+        static ScenePass create(const char* name, ViewSortOrder order);
+        /// 그 이름으로 등록된 종류. 없으면(nullptr·빈 글도) 조용히 빈 값.
+        static ScenePass find(const char* name) noexcept;
+        /// 이미 있는 종류에 이름을 붙입니다(빌트인처럼 이름 없이 등록한 것). 같은 이름을 다시 붙이면 true. 빈 종류·빈 이름, 다른 종류가 쓰는 이름,
+        /// 이미 다른 이름이 있음은 알린 뒤 false. 이름은 떼지 못합니다.
+        bool registerName(const char* name) const;
+        /// 붙은 이름. 없으면 빈 글(nullptr 아님).
+        const char* name() const noexcept;
 
         bool isValid() const noexcept { return id != INVALID; }
         uint32_t index() const noexcept { return id; }
