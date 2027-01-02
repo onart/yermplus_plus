@@ -56,6 +56,9 @@ namespace yr {
     GpuTestBlock* createEffectSubBlock();
     GpuTestBlock* createDeviceEffectBlock();
 #endif
+#if defined(YR_HAIR)
+    GpuTestBlock* createHairFormBlock();
+#endif
     GpuTestBlock* createScriptBlock();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
@@ -302,6 +305,9 @@ namespace yr {
         { "effectstrip", "FX2a 2D effect strips (EffectStripBatch2D), 640x360: every pixel of straight, curved and blade strips painted once, uv across a widening segment, tiles that stay when the tail dies, trail heads, sharp turns, dissolve", createEffectStripBlock },
         { "effectsub", "FX2d sub emitters drawn (EffectSubEmitter), 640x360: one ribbon tail per parent particle, joined to a live parent and let go on death, children at the place of death", createEffectSubBlock },
         { "deviceeffect", "device recreate (spec-62, debug builds): 2D effects and afterimages (built-in noise for dissolve and flow, sheets and flipbook motion from assets, stage part Effect2D) draw the same image after the loss without help from the app", createDeviceEffectBlock },
+#endif
+#if defined(YR_HAIR)
+        { "hairform", "H7 hair forms (HairForm): strands and clumps mixed in one batch and pass = each alone (plain, toon, shell outline), clumps-only point buffer, switching the form while running, the size where clump grain stops, behind + front = both (YR_HAIRFORM_DRAWSIM=1 simulates by drawing)", createHairFormBlock },
 #endif
         { "script", "spec-37 JIe baked script part Turn (tests/gpu/scripts, unit gputest) turns a box of stages/script.yrstage a fixed number of updates, forward Lit TONEMAPPED", createScriptBlock },
 #if defined(YR_LIGHT3D_ADVANCED)
