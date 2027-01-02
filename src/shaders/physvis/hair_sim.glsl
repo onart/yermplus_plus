@@ -16,7 +16,7 @@
 // 깊이 제한(HairCover): 정지 자세가 마스크에 덮인 마디는 모두 굳힙니다 — 뿌리에서 마지막 뒤 마디까지 통째로(그 사이에 낀 앞 마디는 양 끝이 잡혀 있음). 덮개를
 // 바꾸거나 되돌린 프레임에만 판정해 그 수를 뿌리 속도의 w 에 적고, 그 뒤로는 모자 안(LIMIT_SETTLED)처럼 다음 마디부터 움직입니다.
 // 머리카락끼리의 충돌은 없습니다(겹침의 앞뒤는 그릴 때 뿌리 고도로 정함).
-// 셰이더는 셋: HAIR_LIMITS 0 = 제한 없음, 1 = 모자뿐, 2 = 미는 제한도. 폰(Adreno)은 마디마다의 되풀이 안에 제한을 도는 고리가 있기만 해도 시뮬이
+// 셰이더는 넷: HAIR_LIMITS 0 = 제한 없음, 1 = 모자뿐, 2 = 미는 제한도(HAIR_KEEPS 0 이면 모자 없이 그것만). 폰(Adreno)은 마디마다의 되풀이 안에 제한을 도는 고리가 있기만 해도 시뮬이
 // 두 배로 느려집니다(붙잡기와 모자만으로는 거의 그대로).
 #include "hair_data.glsl"
 
@@ -55,7 +55,7 @@ HairLimit limitAt(uint i) {
 }
 
 // 뿌리에서 이어서 모자나 덮개에 붙잡힌 마디의 수.
-uint stillOf(uint speed) { return covered || (limitBits & LIMIT_KEEPS) != 0u ? uint(state[speed].w) : 0u; }
+uint stillOf(uint speed) { return covered || LIMITS_KEEP ? uint(state[speed].w) : 0u; }
 
 void toRest(uint guide) {
     uint rest = guideCell(counts, cells, guide, 0u), at = simPointCell(cells, guide, 0u), speed = simSpeedCell(counts, cells, guide, 0u);
@@ -97,7 +97,7 @@ void addToTie(uint guide) {
 // 묶인 마디를 모으고 옮겨진 만큼 속도에 더함.
 void gatherGuide(uint rest, uint at, uint speed, uint link, float dt) {
     // 모자에 붙잡혀 굳은 마디는 그대로 두고 그 뒤만.
-    uint fast = stillOf(speed), base = covered || (limitBits & LIMIT_SETTLED) != 0u ? min(fast, tied - 1u) : 0u;
+    uint fast = stillOf(speed), base = covered || LIMITS_SETTLED ? min(fast, tied - 1u) : 0u;
     for (uint k = 0u; k <= tied; ++k) { knot[k] = state[at + k].xyz; }
     gather(rest, link, base);
     for (uint k = base + 1u; k <= tied; ++k) {
@@ -111,7 +111,7 @@ void moveGuide(uint guide, bool tail) {
     uint rest = guideCell(counts, cells, guide, 0u), at = simPointCell(cells, guide, 0u), speed = simSpeedCell(counts, cells, guide, 0u);
     uint link = source[rest].w, first = 1u, last = SEGMENTS;
     readLink(link);
-    bool settled = covered || (limitBits & LIMIT_SETTLED) != 0u;
+    bool settled = covered || LIMITS_SETTLED;
     still = tail || settled ? stillOf(speed) : 0u;
     if (!tail) {
         state[speed] = vec4(0.0, 0.0, 0.0, float(still));

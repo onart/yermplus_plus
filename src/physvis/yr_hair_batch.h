@@ -329,7 +329,7 @@ namespace yr {
         void record(ComputePass& pass) override;
         void drawSimRan() override;
         /// 이번에 돈 머리들이 무엇이었나.
-        struct Ran { bool moving = false, limited = false, pushed = false, covered = false; };   // pushed = 모자 말고도 있음
+        struct Ran { bool moving = false, limited = false, hatted = false, pushed = false, covered = false; };   // hatted = 모자가 있음, pushed = 모자 말고도 있음
         Ran ran();
 
         struct Style {
@@ -398,9 +398,9 @@ namespace yr {
         /// 제한의 지금 자리를 머리 좌표로.
         static LimitData place(const Head& head, const HairLimit& limit);
 
-        ShaderModule simShader, simHatShader, simLimitShader, centerShader, strandShader, strandLimitShader, strandCoverShader, clumpShader;
+        ShaderModule simShader, simHatShader, simLimitShader, simPushShader, centerShader, strandShader, strandLimitShader, strandCoverShader, clumpShader;
         // Limit 이 붙은 것은 이번에 도는 머리 가운데 하나라도 움직임 제한이 있을 때(폰은 안 쓰는 갈래도 비쌈). Hat 은 그 제한이 모두 모자 하나일 때.
-        ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, centerPipeline, strandPipeline, strandLimitPipeline, strandCoverPipeline, clumpPipeline;
+        ComputePipeline simPipeline, simHatPipeline, simLimitPipeline, simPushPipeline, centerPipeline, strandPipeline, strandLimitPipeline, strandCoverPipeline, clumpPipeline;
         ShaderModule strandVertex, headVertex, bandVertex, limitVertex, limitFragment;
         ShaderModule strandShellVertex, bandShellVertex, shellFragment, shellSideFragment, strandIdVertex, bandIdVertex, idFragment;
         HairMaterial plain, toon, debug;               // 엔진의 음영

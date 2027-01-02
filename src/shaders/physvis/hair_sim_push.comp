@@ -1,0 +1,6 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 기준 가닥 시뮬, 미는 제한(목·어깨·손)만 있고 모자를 쓴 머리는 없을 때. 본문은 hair_sim.glsl.
+#define HAIR_LIMITS 2
+#define HAIR_KEEPS 0
+#include "hair_sim.glsl"

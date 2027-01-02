@@ -6,6 +6,7 @@
 #include "physvis/hair_sim_comp_yrsh.h"
 #include "physvis/hair_sim_hat_comp_yrsh.h"
 #include "physvis/hair_sim_limit_comp_yrsh.h"
+#include "physvis/hair_sim_push_comp_yrsh.h"
 #include "physvis/hair_center_comp_yrsh.h"
 #include "physvis/hair_strand_comp_yrsh.h"
 #include "physvis/hair_strand_limit_comp_yrsh.h"
@@ -116,6 +117,7 @@ namespace yr {
             { &simShader, &simPipeline, { hair_sim_comp_yrsh, hair_sim_comp_yrsh_size } },
             { &simHatShader, &simHatPipeline, { hair_sim_hat_comp_yrsh, hair_sim_hat_comp_yrsh_size } },
             { &simLimitShader, &simLimitPipeline, { hair_sim_limit_comp_yrsh, hair_sim_limit_comp_yrsh_size } },
+            { &simPushShader, &simPushPipeline, { hair_sim_push_comp_yrsh, hair_sim_push_comp_yrsh_size } },
             { &centerShader, &centerPipeline, { hair_center_comp_yrsh, hair_center_comp_yrsh_size } },
             { &strandShader, &strandPipeline, { hair_strand_comp_yrsh, hair_strand_comp_yrsh_size } },
             { &strandLimitShader, &strandLimitPipeline, { hair_strand_limit_comp_yrsh, hair_strand_limit_comp_yrsh_size } },
@@ -994,6 +996,7 @@ namespace yr {
         for (uint32_t i : running) {
             Head& h = heads[i];
             r.limited = r.limited || h.limitCount > 0;
+            r.hatted = r.hatted || (h.limitCount > 0 && h.limits[0].kind == HairLimit::Kind::KEEP_IN);
             r.pushed = r.pushed || h.limitCount > 1 || (h.limitCount == 1 && h.limits[0].kind == HairLimit::Kind::KEEP_OUT);
             r.covered = r.covered || h.coverCount > 0;
             r.moving = r.moving || h.judgePending;
@@ -1026,7 +1029,7 @@ namespace yr {
         pass.bindSet(1, headSet);
         if (now.moving) {
             pass.bindSet(2, simSet);
-            pass.bindPipeline(now.pushed ? simLimitPipeline : now.limited ? simHatPipeline : simPipeline);
+            pass.bindPipeline(now.pushed ? (now.hatted ? simLimitPipeline : simPushPipeline) : now.limited ? simHatPipeline : simPipeline);
             pass.dispatch(work);
             pass.memoryBarrier();
         }

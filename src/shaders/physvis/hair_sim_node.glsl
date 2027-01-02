@@ -10,6 +10,18 @@ vec3 tieCenter(uint tie);
 vec3 pushAll(vec3 p);
 #endif
 
+// HAIR_KEEPS 0 = 가두는 제한(모자)이 없는 판(HAIR_LIMITS 2 와만). 모자의 갈래가 있기만 해도 폰에서 느려지므로 셰이더를 따로 둠.
+#ifndef HAIR_KEEPS
+#define HAIR_KEEPS 1
+#endif
+#if HAIR_KEEPS
+#define LIMITS_KEEP ((limitBits & LIMIT_KEEPS) != 0u)
+#define LIMITS_SETTLED ((limitBits & LIMIT_SETTLED) != 0u)
+#else
+#define LIMITS_KEEP false
+#define LIMITS_SETTLED false
+#endif
+
 uvec4 counts, cells;
 vec4 radii, hold;
 HairStep now;
@@ -37,7 +49,11 @@ float headRatio(vec3 p) {
 // 첫 제한(모자)과의 사이: 안에 든 마디, 갓 챙 밑으로 나온 마디(바로 앞이 안), 밖의 마디.
 const uint INSIDE = 0u, LEAVING = 1u, OUTSIDE = 2u;
 vec3 limited(vec3 p, uint place) {
+#if HAIR_KEEPS
     p = place == OUTSIDE ? pushOut(hat, p) : place == INSIDE ? pullIn(hat, p) : leaveBelow(hat, p);
+#else
+    p = pushOut(hat, p);
+#endif
 #if HAIR_LIMITS == 2
     p = pushAll(p);
 #endif
@@ -73,7 +89,7 @@ void gather(uint rest, uint link, uint base) {
             knot[k] = knot[k + 1u] + d * (len[k + 1u] / max(length(d), 1e-6));
             float e = length(knot[k] / (radii.xyz * shell[k])) / headRatio(knot[k]);
             if (e < 1.0) { knot[k] /= max(e, 1e-3); }
-            if (limitBits != 0u) { knot[k] = limited(knot[k], (limitBits & LIMIT_KEEPS) != 0u ? INSIDE : OUTSIDE); }
+            if (limitBits != 0u) { knot[k] = limited(knot[k], LIMITS_KEEP ? INSIDE : OUTSIDE); }
         }
         for (uint k = base + 1u; k <= tied; ++k) {
             vec3 d = knot[k] - knot[k - 1u];
@@ -107,7 +123,7 @@ void beginChain(uint rest, uint first, vec3 p1, vec3 p2, bool tail, bool settled
         restDirection = normalize(restParent - uintBitsToFloat(sourceAt(rest + first - 2u).xyz));
         direction = normalize(parent - p2);
     }
-    bool keeps = (limitBits & LIMIT_KEEPS) != 0u;
+    bool keeps = LIMITS_KEEP;
     held = keeps;
     swell = 1.0e3;
     bound = false;
@@ -164,6 +180,7 @@ void moveNode(uint k, vec3 old, vec3 v) {
     // 모자 안의 마디: 정지 자세의 방향 그대로. 그 자리가 챙 밑이면 여기서부터 자유.
     uint place = held ? LEAVING : OUTSIDE;
     bool before = held;
+#if HAIR_KEEPS
     held = (bound && k <= tied) || (held && limitSpace(hat, parent + restStep).y > hat.center.w);
     if (held) {
         place = INSIDE;
@@ -171,6 +188,7 @@ void moveNode(uint k, vec3 old, vec3 v) {
         if (still + 1u == k) { still = k; }
     }
     swell = held ? 1.01 : swell + 0.012;
+#endif
 
     // 밀기와 길이 맞추기를 번갈아. 길이로 끝나므로 길이는 정확하고, 파고든 만큼은 되풀이로 줄어듦.
     vec3 free = p, shove = vec3(0.0);   // shove = 겉면이 민 몫

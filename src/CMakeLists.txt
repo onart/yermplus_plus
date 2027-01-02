@@ -73,7 +73,7 @@ set(_hair_shaders "")
 if(YERM_HAIR)
     set(_hair_shaders physvis/hair_sim.comp physvis/hair_band.vert physvis/hair_band.frag physvis/hair_center.comp physvis/hair_strand.comp
         physvis/hair_clump.comp physvis/hair_strand.vert physvis/hair_strand.frag physvis/hair_head.vert physvis/hair_head.frag
-        physvis/hair_scalp.frag physvis/hair_sim_hat.comp physvis/hair_sim_limit.comp physvis/hair_strand_limit.comp
+        physvis/hair_scalp.frag physvis/hair_sim_hat.comp physvis/hair_sim_limit.comp physvis/hair_sim_push.comp physvis/hair_strand_limit.comp
         physvis/hair_strand_cover.comp physvis/hair_strand_side.frag physvis/hair_strand_toon.frag physvis/hair_strand_toon_side.frag
         physvis/hair_strand_debug.frag physvis/hair_strand_debug_side.frag physvis/hair_head_toon.frag physvis/hair_scalp_toon.frag
         physvis/hair_band_toon.frag physvis/hair_strand_shell.vert physvis/hair_strand_id.vert physvis/hair_band_shell.vert
