@@ -17,6 +17,10 @@
 #ifndef HAIR_LOCK
 #define HAIR_LOCK 0
 #endif
+// 1 이면 float strandCut(HairStrand h) 도 씀: 그 자리를 남길 만큼 0 ~ 1 — 0.5 아래는 버림(MSAA 면 그만큼만 덮음). 붓질의 갈라진 끝처럼 띠를 뜯어낼 때.
+#ifndef HAIR_CUT
+#define HAIR_CUT 0
+#endif
 #include "hair_view.glsl"
 
 layout(location = 0) in vec3 vPosition;
@@ -40,9 +44,16 @@ struct HairStrand {
     float merge;            // 0 = 가닥 하나하나, 1 = 다발이 한 덩어리로 합쳐짐
     float clumpRandom, strandRandom;   // 0 ~ 1
     float rootHeight;       // 뿌리의 높이 0 ~ 1
+#if HAIR_LOCK
+    float sideways;         // 덩어리 한가운데에서 가로로 벗어난 길이(머리의 가로 반지름이 1). 덩어리가 좁아져도 잔무늬가 눌리지 않게 할 때
+    float fine;             // 한 픽셀이 sideways 로 얼마인가
+#endif
 };
 
 vec3 strandColor(HairStrand h);
+#if HAIR_CUT
+float strandCut(HairStrand h);
+#endif
 
 #if HAIR_CLUMP
 // 다발 띠의 결: 가닥 굵기쯤의 칸마다 다른 값을 부드럽게 이음. 칸이 픽셀보다 촘촘해지면 한가운데 값으로.
@@ -60,6 +71,9 @@ void main() {
 #if HAIR_CLUMP
     float fine = fwidth(vVary.w);   // 결의 좌표(hair_clump_vert.glsl). WebGPU 는 discard 뒤에서 미분을 못 부름
 #endif
+#if HAIR_LOCK
+    float fine = fwidth(vCover.w) / view.headRadii.x;
+#endif
 #if HAIR_SIDE
     // 앞뒤 가운데 이번에 그리는 쪽만. discard 가 있기만 해도 폰의 깊이 거르기가 꺼지므로 셰이더를 따로 둠.
     if (pc.draw.w == 1u ? vCover.z <= 1e-4 : vCover.z > 1e-4) { discard; }
@@ -69,6 +83,8 @@ void main() {
     h.along = vVary.x;
 #if HAIR_LOCK
     h.across = vCover.w / max(vVary.w, 1e-6);
+    h.sideways = vCover.w / view.headRadii.x;
+    h.fine = fine;
 #else
     h.across = vCover.w;
 #endif
@@ -99,5 +115,10 @@ void main() {
     vec3 n = h.outward * 0.55 + vOffset * (1.1 * view.shade.z * smoothstep(0.05, 0.45, h.along));
     n -= h.tangent * dot(n, h.tangent);
     h.normal = n / max(length(n), 1e-4);
+#if HAIR_CUT
+    float kept = strandCut(h);
+    if (pc.target.w > 0.5) { solid *= kept; }
+    else if (kept < 0.5) { discard; }
+#endif
     outColor = vec4(encode(strandColor(h)), pc.target.w > 0.5 ? solid : 1.0);
 }

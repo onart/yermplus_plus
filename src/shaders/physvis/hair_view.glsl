@@ -23,7 +23,7 @@ struct HairView {
     vec4 toonShadow, toonLight, toonGloss;   // 카툰 단계 색(머리색 = 기본), w = 경계(HairToon)
     vec4 toon;          // x = 다발 띠의 결: 0 = 없는 머티리얼(반듯한 띠), 1 = 결이 픽셀보다 가늘어 뺌(꼴은 2 와 같음), 2 = 넣음(HAIR_CLUMP 1 로 구운 셰이더), y = 경계의 부드러움
     vec4 line;          // 외곽선 색, w = 굵기(픽셀 — 굵힌 띠로 그리지 않는 머리는 0)
-    vec4 lineDepth;     // x = 겹친 다발 사이에 선이 생기는 깊이 차
+    vec4 lineDepth;     // x = 겹친 다발 사이에 선이 생기는 깊이 차, yzw = 그림체의 결·색 차·마른 끝(HairPaint)
     vec4 custom0, custom1;       // 응용 셰이더의 것(HairView::custom)
     uvec4 limitBits;    // x = 제한의 수와 꼴(LIMIT_*), y = 그릴 제한의 도형(차례로 비트 하나씩), z = 앞뒤에 치는 덮개(비트들)
 };

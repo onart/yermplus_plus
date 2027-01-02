@@ -19,6 +19,10 @@
 #include "physvis/hair_strand_clump_side_frag_yrsh.h"
 #include "physvis/hair_strand_lock_toon_frag_yrsh.h"
 #include "physvis/hair_strand_lock_toon_side_frag_yrsh.h"
+#include "physvis/hair_strand_lock_paint_frag_yrsh.h"
+#include "physvis/hair_strand_lock_paint_side_frag_yrsh.h"
+#include "physvis/hair_strand_lock_paint_dry_frag_yrsh.h"
+#include "physvis/hair_strand_lock_paint_dry_side_frag_yrsh.h"
 #include "physvis/hair_strand_toon_frag_yrsh.h"
 #include "physvis/hair_strand_toon_side_frag_yrsh.h"
 #include "physvis/hair_strand_debug_frag_yrsh.h"
@@ -191,6 +195,12 @@ namespace yr {
             { &toon, { hair_head_toon_frag_yrsh, hair_head_toon_frag_yrsh_size }, { hair_scalp_toon_frag_yrsh, hair_scalp_toon_frag_yrsh_size }, { hair_strand_toon_frag_yrsh, hair_strand_toon_frag_yrsh_size },
               { hair_strand_toon_side_frag_yrsh, hair_strand_toon_side_frag_yrsh_size }, { hair_band_toon_frag_yrsh, hair_band_toon_frag_yrsh_size }, {}, {},
               { hair_strand_lock_toon_frag_yrsh, hair_strand_lock_toon_frag_yrsh_size }, { hair_strand_lock_toon_side_frag_yrsh, hair_strand_lock_toon_side_frag_yrsh_size } },
+            { &paint, { hair_head_toon_frag_yrsh, hair_head_toon_frag_yrsh_size }, { hair_scalp_toon_frag_yrsh, hair_scalp_toon_frag_yrsh_size }, { hair_strand_toon_frag_yrsh, hair_strand_toon_frag_yrsh_size },
+              { hair_strand_toon_side_frag_yrsh, hair_strand_toon_side_frag_yrsh_size }, { hair_band_toon_frag_yrsh, hair_band_toon_frag_yrsh_size }, {}, {},
+              { hair_strand_lock_paint_frag_yrsh, hair_strand_lock_paint_frag_yrsh_size }, { hair_strand_lock_paint_side_frag_yrsh, hair_strand_lock_paint_side_frag_yrsh_size } },
+            { &paintDry, { hair_head_toon_frag_yrsh, hair_head_toon_frag_yrsh_size }, { hair_scalp_toon_frag_yrsh, hair_scalp_toon_frag_yrsh_size }, { hair_strand_toon_frag_yrsh, hair_strand_toon_frag_yrsh_size },
+              { hair_strand_toon_side_frag_yrsh, hair_strand_toon_side_frag_yrsh_size }, { hair_band_toon_frag_yrsh, hair_band_toon_frag_yrsh_size }, {}, {},
+              { hair_strand_lock_paint_dry_frag_yrsh, hair_strand_lock_paint_dry_frag_yrsh_size }, { hair_strand_lock_paint_dry_side_frag_yrsh, hair_strand_lock_paint_dry_side_frag_yrsh_size } },
             { &debug, {}, {}, { hair_strand_debug_frag_yrsh, hair_strand_debug_frag_yrsh_size }, { hair_strand_debug_side_frag_yrsh, hair_strand_debug_side_frag_yrsh_size }, {}, {}, {}, {}, {} },
         };
         for (const auto& l : looks) {
@@ -528,7 +538,7 @@ namespace yr {
         for (uint32_t i = 0; i < heads.size(); ++i) {
             if (!heads[i].shown) { continue; }
             Head& h = heads[i];
-            HairMaterial* const m = h.view.mode != HairViewMode::SHADED ? &debug : h.view.material ? h.view.material : h.view.toon.enabled ? &toon : &plain;
+            HairMaterial* const m = h.view.mode != HairViewMode::SHADED ? &debug : h.view.material ? h.view.material : h.view.paint.enabled ? h.view.paint.dry > 0.0f ? &paintDry : &paint : h.view.toon.enabled ? &toon : &plain;
             uint32_t look = 0;
             while (look < materials.size() && materials[look] != m) { ++look; }
             if (look == materials.size()) { materials.pushBack(m); }
@@ -1003,7 +1013,7 @@ namespace yr {
                 { v.form != HairForm::CLUMPS ? 0.0f : h.grain ? 2.0f : materials[h.order / 8]->shaders[HairMaterial::CLUMP] ? 1.0f : 0.0f, v.toon.softness,
                   v.form != HairForm::LOCKS ? 0.0f : materials[h.order / 8]->shaders[HairMaterial::LOCK] ? 2.0f : 1.0f, 0.0f },
                 { line.x, line.y, line.z, shell ? v.outlineWidth : 0.0f },
-                { v.outlineDepth, 0.0f, 0.0f, 0.0f },
+                { v.outlineDepth, v.paint.bristle, v.paint.variety, v.paint.dry },
                 { v.custom[0].x, v.custom[0].y, v.custom[0].z, v.custom[0].w },
                 { v.custom[1].x, v.custom[1].y, v.custom[1].z, v.custom[1].w },
             }, { h.limitCount | (h.limitCount > 0 && h.limits[0].kind == HairLimit::Kind::KEEP_IN ? 0x100u : 0u), v.drawLimits, v.covers, 0 }, {} };

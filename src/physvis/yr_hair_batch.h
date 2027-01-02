@@ -184,6 +184,18 @@ namespace yr {
         float softness = 0.015f;
     };
 
+    /// 그림체: 덩어리(HairForm::LOCKS) 하나를 붓질 하나로 칠합니다. 켜면 카툰을 켰는지와 상관없이 이것이고, 단계의 색과 문턱은 HairToon 의 칸들을 씁니다.
+    /// 다른 꼴에서는 카툰과 같음.
+    struct HairPaint {
+        bool enabled = false;
+        /// 붓털 자국의 세기(0 이면 매끈).
+        float bristle = 1.0f;
+        /// 붓질마다의 색 차.
+        float variety = 1.0f;
+        /// 붓질의 끝과 옆이 갈라지는 만큼. 0 이면 뜯지 않는 셰이더로 그려 더 쌈.
+        float dry = 1.0f;
+    };
+
     enum class HairOutline : uint32_t { NONE, SHELL, SCREEN };
 
     /// 머리카락을 그리는 꼴. 색(기본·카툰·HairMaterial)·외곽선·덮개는 어느 쪽에서나 같습니다.
@@ -214,6 +226,8 @@ namespace yr {
         TOON,
         /// 통통하고 끝이 뾰족한 덩어리, 단계 색, 외곽선.
         ANIME,
+        /// 붓으로 그린 그림: 덩어리마다 붓질 하나, 외곽선 없음.
+        PAINT,
     };
 
     /// 보기와 머티리얼(자리·방향은 세계). 색은 화면(sRGB) 값.
@@ -241,6 +255,7 @@ namespace yr {
         /// 덩어리의 둥근 입체감.
         float clumpRound = 1.0f;
         HairToon toon;
+        HairPaint paint;
         /// 색을 정하는 응용의 셰이더. nullptr 이면 엔진 것(toon.enabled 면 카툰). 위의 색·음영 칸들은 그 셰이더가 읽는 만큼만 먹음.
         /// mode 가 SHADED 가 아니면 쓰지 않음.
         HairMaterial* material = nullptr;
@@ -276,11 +291,13 @@ namespace yr {
         uint32_t drawLimits = 0;
 
         /// 스타일 하나를 고름: 꼴·카툰을 켤지·외곽선의 방식만 바꾸고 색과 나머지 값은 그대로 둡니다. 뒤에 칸을 따로 고쳐도 됩니다.
-        /// light = 디테일을 줄인 가벼운 판: PLAIN·TOON 은 가닥 대신 다발 띠로, ANIME 는 외곽선 없이(가닥 그리기가 한 번).
+        /// light = 디테일을 줄인 가벼운 판: PLAIN·TOON 은 가닥 대신 다발 띠로, ANIME 는 외곽선 없이(가닥 그리기가 한 번), PAINT 는 끝을 뜯지 않고.
         void setLook(HairLook look, bool light = false) {
-            form = look == HairLook::ANIME ? HairForm::LOCKS : light ? HairForm::CLUMPS : HairForm::STRANDS;
+            form = look == HairLook::ANIME || look == HairLook::PAINT ? HairForm::LOCKS : light ? HairForm::CLUMPS : HairForm::STRANDS;
             toon.enabled = look != HairLook::PLAIN;
-            outline = look == HairLook::PLAIN || (look == HairLook::ANIME && light) ? HairOutline::NONE : HairOutline::SHELL;
+            paint.enabled = look == HairLook::PAINT;
+            if (paint.enabled) { paint.dry = light ? 0.0f : 1.0f; }
+            outline = look == HairLook::PLAIN || look == HairLook::PAINT || (look == HairLook::ANIME && light) ? HairOutline::NONE : HairOutline::SHELL;
         }
     };
 
@@ -443,7 +460,7 @@ namespace yr {
         ShaderModule strandVertex, headVertex, bandVertex, limitVertex, limitFragment;
         ShaderModule strandShellVertex, bandShellVertex, shellFragment, shellSideFragment, strandIdVertex, bandIdVertex, idFragment;
         ShaderModule clumpVertex, clumpShellVertex, clumpIdVertex;
-        HairMaterial plain, toon, debug;               // 엔진의 음영
+        HairMaterial plain, toon, paint, paintDry, debug;               // 엔진의 음영
         Array<Pipelines> pipelines;
         struct IdPipelines {
             TargetLayout layout;

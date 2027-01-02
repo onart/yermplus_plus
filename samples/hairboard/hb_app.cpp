@@ -95,9 +95,9 @@ namespace yr::hb {
         constexpr uint32_t LOOK_COUNT = 3;
         const char* const FORM_NAMES[] = { "strands", "clumps", "locks" };
         constexpr uint32_t FORM_COUNT = 3;
-        /// 한 번에 고르는 스타일(--preset). 뒤쪽 셋은 가벼운 판.
-        const char* const PRESET_NAMES[] = { "plain", "toon", "anime", "plain-light", "toon-light", "anime-light" };
-        constexpr uint32_t PRESET_COUNT = 6;
+        /// 한 번에 고르는 스타일(--preset). 뒤쪽 넷은 가벼운 판.
+        const char* const PRESET_NAMES[] = { "plain", "toon", "anime", "paint", "plain-light", "toon-light", "anime-light", "paint-light" };
+        constexpr uint32_t PRESET_COUNT = 8;
 
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
@@ -123,6 +123,7 @@ namespace yr::hb {
             uint32_t outline = 0;
             uint32_t look = 0;
             uint32_t preset = 0;   // --preset: 꼴·카툰·외곽선을 한 번에(뒤에 오는 --form·--toon·--outline 이 이김)
+            bool paint = false;    // --preset paint
             uint32_t form = 0;     // --form: 머리카락을 그리는 꼴(HairForm)
             bool model = true;     // --head model|plain: 사람 모델 · 타원체
             float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
@@ -397,6 +398,9 @@ namespace yr::hb {
             { "softness", "카툰/경계 부드러움", 0.0f, 0.3f, 0.0f, &gSettings.view.toon.softness, Redo::NONE },
             { "lineWidth", "카툰/선 굵기(픽셀)", 0.0f, 12.0f, 0.0f, &gSettings.view.outlineWidth, Redo::NONE },
             { "lineDepth", "카툰/선이 생기는 깊이 차", 0.0f, 0.5f, 0.0f, &gSettings.view.outlineDepth, Redo::NONE },
+            { "bristle", "그림체/붓결", 0.0f, 2.0f, 0.0f, &gSettings.view.paint.bristle, Redo::NONE },
+            { "paintVariety", "그림체/붓질마다 색 차", 0.0f, 2.0f, 0.0f, &gSettings.view.paint.variety, Redo::NONE },
+            { "paintDry", "그림체/마른 끝", 0.0f, 2.0f, 0.0f, &gSettings.view.paint.dry, Redo::NONE },
             { "pixel", "픽셀아트/픽셀 크기(0 = 끔)", 0.0f, 16.0f, 1.0f, &gSettings.pixel, Redo::NONE },
             { "pixelSamples", "픽셀아트/표본(한 변)", 1.0f, 4.0f, 1.0f, &gSettings.pixelSamples, Redo::NONE },
             { "pixelLevels", "픽셀아트/색 단계(0 = 없음)", 0.0f, 32.0f, 1.0f, &gSettings.pixelLevels, Redo::NONE },
@@ -426,6 +430,7 @@ namespace yr::hb {
         const char* const P_PRESET_LIGHT = "스타일/가볍게";
         const char* const P_DYE_COLOR = "색/물들일 색";
         const char* const P_TOON = "카툰/음영";
+        const char* const P_PAINT = "그림체/붓으로 칠하기";
         const char* const P_OUTLINE = "카툰/외곽선";
         const char* const P_TOON_COLORS[4] = { "카툰/그늘 색", "카툰/밝음 색", "카툰/반사 색", "카툰/선 색" };
         const char* const P_FILE = "파일/경로";
@@ -752,8 +757,8 @@ namespace yr::hb {
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
                 {
-                    const HairLook pick = DebugParam::get<HairLook, UiDropdown>(P_PRESET, HairLook(gArgs.preset % 3), 0);
-                    const bool light = DebugParam::get<bool, UiCheck>(P_PRESET_LIGHT, gArgs.preset >= 3, 1);
+                    const HairLook pick = DebugParam::get<HairLook, UiDropdown>(P_PRESET, HairLook(gArgs.preset % 4), 0);
+                    const bool light = DebugParam::get<bool, UiCheck>(P_PRESET_LIGHT, gArgs.preset >= 4, 1);
                     if (frame == 0) { preset = pick; presetLight = light; }
                     if (pick != preset || light != presetLight) {
                         preset = pick;
@@ -762,6 +767,8 @@ namespace yr::hb {
                         v.setLook(pick, light);
                         DebugParam::request<HairForm>(P_FORM, v.form);
                         DebugParam::request<bool>(P_TOON, v.toon.enabled);
+                        DebugParam::request<bool>(P_PAINT, v.paint.enabled);
+                        if (v.paint.enabled) { DebugParam::request<float>("그림체/마른 끝", v.paint.dry); }
                         DebugParam::request<HairOutline>(P_OUTLINE, v.outline);
                     }
                 }
@@ -769,6 +776,7 @@ namespace yr::hb {
                 gSettings.view.form = DebugParam::get<HairForm, UiDropdown>(P_FORM, HairForm(gArgs.form), 8);
                 dyePick = DebugParam::get<vec4, UiColor>(P_DYE_COLOR, dyePick, 83);
                 gSettings.view.toon.enabled = DebugParam::get<bool, UiCheck>(P_TOON, gArgs.toon, 60);
+                gSettings.view.paint.enabled = DebugParam::get<bool, UiCheck>(P_PAINT, gArgs.paint, 70);
                 gSettings.view.outline = DebugParam::get<HairOutline, UiDropdown>(P_OUTLINE, HairOutline(gArgs.outline), 61);
                 {
                     // 자동인 색은 보기 좋은 어림으로 띄워 두고, 손대면 그때부터 준 색.
@@ -2088,9 +2096,11 @@ namespace yr::hb {
                 while (a.preset < PRESET_COUNT && std::strcmp(v, PRESET_NAMES[a.preset]) != 0) { ++a.preset; }
                 if (a.preset == PRESET_COUNT) { a.preset = 0; a.error = String("bad --preset ") + v; }
                 HairView chosen;
-                chosen.setLook(HairLook(a.preset % 3), a.preset >= 3);
+                chosen.setLook(HairLook(a.preset % 4), a.preset >= 4);
                 a.form = uint32_t(chosen.form);
                 a.toon = chosen.toon.enabled;
+                a.paint = chosen.paint.enabled;
+                gSettings.view.paint.dry = chosen.paint.dry;
                 a.outline = uint32_t(chosen.outline);
             }
             else if (s == "--form") {
