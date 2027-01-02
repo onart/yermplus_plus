@@ -367,7 +367,8 @@ namespace yr {
             uint32_t style = 0;
             uint32_t slot = NONE;           // 가닥 점 칸
             uint32_t strandStep = 1;        // 가닥을 몇 개마다 하나만 쓰는가
-            uint32_t group = 0, order = 0;   // order = 이번 commit 에서 머티리얼과 꼴의 차례(머티리얼 × 2 + 꼴)
+            uint32_t group = 0, order = 0;   // order = 이번 commit 에서 머티리얼과 꼴의 차례(머티리얼 × 4 + 결 × 2 + 꼴)
+            bool grain = false;              // 다발 띠에 결을 넣는가(이번 commit)
             HairShape shape;
             HairMotion motion;
             HairLimit limits[MAX_LIMITS];
@@ -397,6 +398,7 @@ namespace yr {
             HairMaterial* material = nullptr;
             uint32_t id = 0, first = 0, count = 0;
             HairForm form = HairForm::STRANDS;
+            bool grain = false;
             uint32_t strands = 0, ties = 0, limits = 0;      // 머리 하나의 최댓값(strands = 가닥이나 다발의 띠)
             bool head = false, scalp = false, shell = false, strand = false, band = false, limit = false;
             float detail = 0.0f;                 // 마디 사이 길이 / 허용 길이, 타깃 높이 1 픽셀마다(가장 큰 머리의 것)

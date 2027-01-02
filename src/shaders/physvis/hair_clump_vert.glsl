@@ -79,15 +79,17 @@ void main() {
     float thick = state.x;
     // 이웃 다발과 겹칠 만큼 넓게, 끝은 둥글게 모아 뾰족하게.
     thick *= 1.25 * sqrt(clamp((1.0 - s) * 3.0, 0.0, 1.0));
-    bool grain = view.toon.x > 0.5;
+    // 결이 너무 가늘어 지워지는 크기(toon.x = 1)면 결 없는 셰이더로 그리므로, 결이 풀던 가장자리만큼 좁힘.
+    bool loose = view.toon.x > 0.5, grain = view.toon.x > 1.5;
+    if (loose && !grain) { thick *= 0.87; }
     // 결을 넣으면 띠의 시작(뿌리 구역을 지나는 동안)과 두피 끝에서 덮는 만큼을 줄임 — 조각 셰이더가 결마다 다른 자리에서 시작하게 함(MSAA).
-    float solid = !grain ? 1.0 : lead ? 0.0 : 1.0;
+    float solid = !loose ? 1.0 : lead ? 0.0 : 1.0;
     if (lead) {
         // 뒤로 나온 몫은 두피를 따라 눕힘 — 가닥은 들려 나오므로 접선을 그대로 거스르면 두피 속에 묻힘.
-        vec3 from = p, back = t * (thick * (grain ? 1.5 : 0.8));
+        vec3 from = p, back = t * (thick * (loose ? 1.5 : 0.8));
         p -= back * inScalp(p, p - back);
         p *= length(from / view.headRadii.xyz) / max(length(p / view.headRadii.xyz), 1e-4) * 1.004;
-        thick *= grain ? 0.8 : 0.4;
+        thick *= loose ? 0.8 : 0.4;
     }
     vec3 toEye = view.eye.xyz - p, eyeward = normalize(toEye), outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
     vec3 look = cross(t, toEye);
@@ -124,7 +126,7 @@ void main() {
     if (k < max(rest.y >> 24u, 1u)) {
         float inside = inScalp(middle, middle + apart);
         apart *= inside;
-        if (grain) { solid *= inside * inside; }
+        if (loose) { solid *= inside * inside; }
     }
     p += apart;
     // 모자 안인가는 가닥의 자리로 — 뿌리 쪽으로 나온 몫은 제 자리가 이미 모자 밖일 수 있음.
@@ -137,7 +139,7 @@ void main() {
     float facing = dot(outward, eyeward), shift = view.order.x * layer * facing;
     // 결이 없으면 띠의 시작은 이웃 다발의 밑으로 — 정수리에서는 고도가 비슷해 반듯한 시작이 위로 드러남. 결이 있으면 결마다 흩어져 시작하므로 그대로
     // (가라앉히면 이웃 위로 나오는 자리가 반듯한 줄이 됨).
-    if (!grain) { shift *= lead ? 0.0 : smoothstep(-0.05, 0.2, s); }
+    if (!loose) { shift *= lead ? 0.0 : smoothstep(-0.05, 0.2, s); }
     shift = limitShift(p, eyeward, shift);
     // 띠의 한 칸은 넓어 챙을 비스듬히 걸침 — 모자 안과 챙 가까이에서는 당기지 않고, 밑으로 갈수록 서서히.
     if ((view.limitBits.x & LIMIT_KEEPS) != 0u) { shift *= smoothstep(0.1, 0.6, viewLimit(0u).center.w - limitSpace(viewLimit(0u), p).y); }
@@ -153,7 +155,7 @@ void main() {
     vPosition = p;
     vTangent = t;
     // 띠 하나가 관처럼 둥글어 보이지 않게 법선을 눕힘. 카툰은 단계가 갈리게 그대로.
-    vOffset = wide * ((a < 0.0 ? -u : u) * (grain ? 0.35 : 1.0));
+    vOffset = wide * ((a < 0.0 ? -u : u) * (loose ? 0.35 : 1.0));
     // 결의 칸은 머리에 견준 길이로 재어, 띠가 좁아지면 결이 좁아지지 않고 수가 줄어듦(좁히면 삼각형마다 꺾여 물결침).
     vVary = vec4(s, state.z, root.w, grain ? 64.0 + root.w * 64.0 + u * thick / (view.headRadii.x * 0.02) : 0.5);
     vCover = vec4(width / max(drawn, 1e-6) * solid, height, behind, u);

@@ -71,6 +71,8 @@ namespace yr {
         constexpr uint32_t BUILD_SIZE = 32;
         /// 가닥 합치기: 다발마다 고르게 이만큼은 남김.
         constexpr uint32_t MIN_CLUMP_STRANDS = 4;
+        /// 다발 띠의 결 한 칸이 이보다 넓게 그려질 때만 결을 넣음.
+        constexpr float GRAIN_PIXELS = 1.1f;
         /// 바람의 진동수가 모두 0.1 의 배수라 이만큼 지나면 처음과 같음(hair_sim.glsl).
         constexpr float WIND_PERIOD = 62.83185307f;
 
@@ -527,7 +529,13 @@ namespace yr {
             uint32_t look = 0;
             while (look < materials.size() && materials[look] != m) { ++look; }
             if (look == materials.size()) { materials.pushBack(m); }
-            h.order = look * 2 + uint32_t(h.view.form);
+            // 다발 띠의 결. 결의 한 칸(hair_clump_vert.glsl 의 0.02)이 픽셀만 해지면 hair_strand_surface.glsl 이 이미 지우므로, 조각마다 깊이를 쓰는 셰이더를 안 씀.
+            h.grain = h.view.form == HairForm::CLUMPS && m->shaders[HairMaterial::CLUMP];
+            const float away = h.view.forward.dot(h.position - h.view.eye);
+            if (h.grain && h.view.targetHeight > 0.0f && away > h.view.nearPlane) {
+                h.grain = styles[h.style].radii.x * 0.01f * h.view.targetHeight / (away * h.view.tanY) > GRAIN_PIXELS;
+            }
+            h.order = look * 4 + uint32_t(h.view.form) + (h.grain ? 2 : 0);
             // 무리끼리, 그 안에서는 머티리얼과 꼴끼리 이어지게 끼워 넣음.
             shown.pushBack(i);
             for (size_t k = shown.size() - 1; k > 0; --k) {
@@ -934,11 +942,12 @@ namespace yr {
             const quat toHead = h.rotation.conjugate();
             const vec3 eye = toHead.rotate(v.eye - h.position), forward = toHead.rotate(v.forward), right = toHead.rotate(v.right), up = toHead.rotate(v.up);
             const vec3 light = toHead.rotate(v.light);
-            if (groups.empty() || groups[groups.size() - 1].id != h.group || groups[groups.size() - 1].material != materials[h.order / 2] || groups[groups.size() - 1].form != v.form) {
+            if (groups.empty() || groups[groups.size() - 1].id != h.group || groups[groups.size() - 1].material != materials[h.order / 4] || groups[groups.size() - 1].form != v.form || groups[groups.size() - 1].grain != h.grain) {
                 Group g;
                 g.id = h.group;
-                g.material = materials[h.order / 2];
+                g.material = materials[h.order / 4];
                 g.form = v.form;
+                g.grain = h.grain;
                 g.first = n;
                 groups.pushBack(g);
             }
@@ -988,7 +997,7 @@ namespace yr {
                 { toonShadow.x, toonShadow.y, toonShadow.z, v.toon.shadowEdge },
                 { toonLight.x, toonLight.y, toonLight.z, v.toon.lightEdge },
                 { toonGloss.x, toonGloss.y, toonGloss.z, v.toon.glossEdge },
-                { materials[h.order / 2]->shaders[HairMaterial::CLUMP] ? 1.0f : 0.0f, v.toon.softness, 0.0f, 0.0f },
+                { h.grain ? 2.0f : materials[h.order / 4]->shaders[HairMaterial::CLUMP] ? 1.0f : 0.0f, v.toon.softness, 0.0f, 0.0f },
                 { line.x, line.y, line.z, shell ? v.outlineWidth : 0.0f },
                 { v.outlineDepth, 0.0f, 0.0f, 0.0f },
                 { v.custom[0].x, v.custom[0].y, v.custom[0].z, v.custom[0].w },
@@ -1190,14 +1199,13 @@ namespace yr {
             }
             HairMaterial::Pipelines& pipe = m.pipelines[look];
             const bool clumps = g.form == HairForm::CLUMPS;
-            // 색 셰이더. 다발 띠라도 결을 넣는 것이 없는 머티리얼은 가닥의 것으로(정점 셰이더가 view.toon.x 를 보고 맞춤).
-            const bool grain = clumps && m.shaders[HairMaterial::CLUMP];
-            const HairMaterial::Part strandPart = grain ? half ? HairMaterial::CLUMP_SIDE : HairMaterial::CLUMP : half ? HairMaterial::STRAND_SIDE : HairMaterial::STRAND;
-            const HairMaterial::Part strandPipe = !clumps ? strandPart : half ? HairMaterial::CLUMP_SIDE : HairMaterial::CLUMP;
+            // 색 셰이더. 다발 띠라도 결을 안 넣으면 가닥의 것으로(정점 셰이더가 view.toon.x 를 보고 맞춤).
+            const HairMaterial::Part strandPart = g.grain ? half ? HairMaterial::CLUMP_SIDE : HairMaterial::CLUMP : half ? HairMaterial::STRAND_SIDE : HairMaterial::STRAND;
+            const uint32_t strandPipe = !clumps || g.grain ? uint32_t(strandPart) : half ? HairMaterial::SMOOTH_SIDE : HairMaterial::SMOOTH;
             const struct {
                 bool on;
                 HairMaterial::Part part;
-                HairMaterial::Part pipeline;
+                uint32_t pipeline;
                 const ShaderModule* vertex;
             } needs[4] = {
                 { behind && g.head, HairMaterial::HEAD, HairMaterial::HEAD, &headVertex },

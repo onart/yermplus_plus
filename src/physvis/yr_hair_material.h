@@ -54,11 +54,13 @@ namespace yr {
     private:
         friend class HairBatch;
         enum Part : uint32_t { HEAD, SCALP, STRAND, STRAND_SIDE, BAND, CLUMP, CLUMP_SIDE, PART_COUNT };
+        /// 파이프라인은 부분마다 하나에, 가닥의 색을 다발 띠에 입힌 것 둘(결 없이).
+        enum : uint32_t { SMOOTH = PART_COUNT, SMOOTH_SIDE, PIPELINE_COUNT };
 
         struct Pipelines {
             TargetLayout layout;
-            Pipeline parts[PART_COUNT];
-            bool made[PART_COUNT] = {};   // 실패한 것도 — 매 프레임 다시 만들지 않음
+            Pipeline parts[PIPELINE_COUNT];
+            bool made[PIPELINE_COUNT] = {};   // 실패한 것도 — 매 프레임 다시 만들지 않음
         };
         ShaderModule shaders[PART_COUNT];
         ShaderResourceSet resources;
