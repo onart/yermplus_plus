@@ -941,7 +941,7 @@ namespace yr {
             g.band = g.band || (v.drawStrands && v.drawBands && s.counts[3] > 0);
             uint32_t tieCovers = 0;
             for (uint32_t i = 0; h.coverCount > 0 && i < s.counts[3]; ++i) {
-                const vec4& tie = s.packed[s.packed.size() - size_t(HairGroom::HEAD_CELLS) * HairGroom::HEAD_CELLS - size_t(s.counts[3] - i) * 2];
+                const vec4& tie = s.packed[(size_t(s.counts[0]) + s.counts[1]) * 3 + size_t(s.counts[2]) * POINTS + size_t(i) * 2];   // hair_data.glsl 의 tieCell
                 tieCovers |= coversOver(h, vec3(tie.x, tie.y, tie.z)) << (i * 4);
             }
             views[n] = { { s.counts[0], s.counts[1], s.counts[2], s.counts[3] }, { s.cell, shown[n], drawSim ? drawSim->rowsOf(h.slot) : h.slot * pointCells, tieCovers },
