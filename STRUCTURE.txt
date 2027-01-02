@@ -1135,10 +1135,16 @@ node LIT_ASSET
 
 node DATA_PIPELINE
   what  데이터 주도 파이프라인(DataPipeline·DataMaterial, K6d)
-  needs LIT MATERIAL_ASSET PIPELINE_DESCRIPTOR SHADER_ASSET ASSET_MANAGER
+  needs LIT MATERIAL_ASSET PIPELINE_DESCRIPTOR SHADER_ASSET ASSET_MANAGER MUTEX
   file  src/scene/yr_data_pipeline.h src/scene/yr_data_pipeline.cpp
   test  gpu/datamesh
   work  K6
+
+node RENDER_PLAN
+  what  패스 구성 애셋(spec-70 RP1): 애셋 종류 RENDER_PLAN(.yrplan JSON — 그릴 종류 이름·화면 지우기·깊이), RenderPlanAsset(읽기·거절 이유와 자리·빌트인 lit.forward)·RenderPlan(보기와 화면 노드에 세우기·풀기, 기술이 적은 패스의 짝 없음 경고)
+  needs SCENE LIT DATA_PIPELINE ASSET_MANAGER GFX JSON LOG CONTAINERS
+  file  src/scene/yr_render_plan.h src/scene/yr_render_plan.cpp
+  work  RP
 
 node STAGE_SCENE
   what  장 → 씬 부품(StageTransform·RenderItem·Light·Occluder·Camera, J2·J3)·기본 도형(yr:box·plane·quad·sphere, J4 의 꼭짓점 지정 quad4)·빛 rayShadow·contactShadow 칸(J4 G2)·장 파일 없이 모델 펼치기 spawnModel(GL3)
@@ -1545,7 +1551,7 @@ node ROOM3D_APP
   what  3D 방 견본(spec-59 PJ5 — samples/room3d): 장 파일의 방(계단·경사로·한 방향 발판·오르내리는 키네마틱 발판·상자·센서 구역)을 CharacterController3D 로
   what  걷고 뛰고 내려감(passThrough), Lit forward 그림 위에 디버그 그리기. 보기 각본(--script)·녹화·재생(--record·--replay)으로 자세 해시 맞대기.
   what  게임 몸통 r3_game 은 GPU 시험 블록 physics3dreplay 도 씀. 애셋은 EMBED 팩 room3d(장·글 머티리얼)
-  needs APP CONTEXT WINDOW GFX UPDATE SCENE LIT STAGE STAGE_SCENE PHYSICS_WORLD3D DEBUG_DRAW3D JOLT ASSET_MANAGER FILE INPUT_REPLAY MATH TRANSFORM OWNERSHIP CONTAINERS LOG PACK_TOOL
+  needs APP CONTEXT WINDOW GFX UPDATE SCENE LIT RENDER_PLAN STAGE STAGE_SCENE PHYSICS_WORLD3D DEBUG_DRAW3D JOLT ASSET_MANAGER FILE INPUT_REPLAY MATH TRANSFORM OWNERSHIP CONTAINERS LOG PACK_TOOL
   file  samples/room3d/*.h samples/room3d/*.cpp samples/room3d/assets/**
   test  gpu/physics3dreplay
   work  PJ

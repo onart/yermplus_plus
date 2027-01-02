@@ -13,6 +13,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_nine_slice.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_occlusion.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_pixel_art.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_render_plan.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene_accel.cpp

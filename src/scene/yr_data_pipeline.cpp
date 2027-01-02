@@ -1,6 +1,7 @@
 #include "yr_data_pipeline.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
+#include "../core/yr_mutex.h"
 
 #include <cmath>
 #include <cstring>
@@ -17,6 +18,52 @@ namespace yr {
             if (ps[i].kind == name) { return kinds_[i]; }
         }
         return ScenePass();
+    }
+
+    /// 선 패스 구성들이 그리는 것과 만들어진 파이프라인들. 마지막 핸들은 다른 스레드에서 놓일 수 있어(AssetManagerMT) 잠급니다.
+    struct DataPipeline::Planned {
+        Mutex mutex;
+        bool active = false;
+        uint32_t kinds = 0;
+        Array<String> unused;
+        DataPipeline* first = nullptr;
+
+        /// 처음 쓸 때 만들고 지우지 않습니다(정적 객체가 쥔 파이프라인이 프로그램 끝에 소멸해도 됨).
+        static Planned& get() {
+            static Planned* planned = new Planned;
+            return *planned;
+        }
+    };
+
+    DataPipeline::~DataPipeline() {
+        if (!created) { return; }
+        Planned& planned = Planned::get();
+        LockGuard<Mutex> lock(planned.mutex);
+        (previous ? previous->next : planned.first) = next;
+        if (next) { next->previous = previous; }
+    }
+
+    void DataPipeline::setPlannedPasses(bool active, uint32_t kinds, Array<String>&& unused, bool check) {
+        Planned& planned = Planned::get();
+        LockGuard<Mutex> lock(planned.mutex);
+        planned.active = active;
+        planned.kinds = kinds;
+        planned.unused = std::move(unused);
+        for (DataPipeline* p = check ? planned.first : nullptr; p; p = p->next) { p->reportUnplanned(planned); }
+    }
+
+    void DataPipeline::reportUnplanned(const Planned& planned) {
+        if (!planned.active) { return; }
+        for (size_t i = 0; i < kinds_.size(); ++i) {
+            const uint32_t bit = 1u << kinds_[i].index();
+            if ((planned.kinds | reported) & bit) { continue; }
+            const String& name = desc.passes()[i].kind;
+            bool skip = false;
+            for (const String& u : planned.unused) { skip = skip || u == name; }
+            if (skip) { continue; }
+            reported |= bit;
+            LOGWARN("[plan] no render plan draws this pass - technique:", desc.name(), "pass:", name);
+        }
     }
 
     bool AssetLoader<DataPipeline>::checkContext(const Context& context) {
@@ -208,6 +255,14 @@ namespace yr {
         out->kinds_ = std::move(kinds);
         out->desc = std::move(staged.desc);
         out->created = true;
+        {
+            DataPipeline::Planned& planned = DataPipeline::Planned::get();
+            LockGuard<Mutex> lock(planned.mutex);
+            out->next = planned.first;
+            if (out->next) { out->next->previous = out; }
+            planned.first = out;
+            out->reportUnplanned(planned);
+        }
         *detail = 0;
         return true;
     }

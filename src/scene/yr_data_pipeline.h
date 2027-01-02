@@ -95,6 +95,7 @@ namespace yr {
     class DataPipeline {
     public:
         DataPipeline() = default;
+        ~DataPipeline();
         DataPipeline(const DataPipeline&) = delete;
         DataPipeline& operator=(const DataPipeline&) = delete;
 
@@ -105,6 +106,10 @@ namespace yr {
         const ScenePass* kinds() const noexcept { return kinds_.data(); }
         /// 종류 이름(기술의 pass 줄 첫 칸)의 종류. 없으면 빈 값.
         ScenePass findKind(const char* name) const noexcept;
+
+        /// 패스 구성(RenderPlan)이 부릅니다: 선 구성들이 그리는 종류(비트 = 종류 번호)와 일부러 안 그리는 이름을 둡니다. active 면 그 뒤에 만들어지는
+        /// 파이프라인마다, check 면 지금 있는 것도, 어느 쪽에도 없는 pass 줄을 경고 로그로 알립니다(파이프라인·종류마다 한 번). 관리자 스레드에서.
+        static void setPlannedPasses(bool active, uint32_t kinds, Array<String>&& unused, bool check);
 
     private:
         friend struct AssetLoader<DataPipeline>;
@@ -125,6 +130,13 @@ namespace yr {
         Texture fallbacks[3];
         Sampler sampler;
         bool created = false;
+
+        // 패스 구성과의 짝(setPlannedPasses): 만들어진 파이프라인들의 목록(cpp 의 표가 머리를 듦)과 이미 알린 종류(비트 = 종류 번호)
+        struct Planned;
+        void reportUnplanned(const Planned& planned);
+        DataPipeline* previous = nullptr;
+        DataPipeline* next = nullptr;
+        uint32_t reported = 0;
     };
 
     /// decode → create 사이.

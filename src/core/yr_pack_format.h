@@ -76,8 +76,10 @@ namespace yr {
         EFFECT,
         /// 머리 스타일(.yrhair, JSON 텍스트, HairStyleAsset — 기르는 값·움직임 성질·색). spec-33 H3g.
         HAIR_STYLE,
+        /// 패스 구성(.yrplan, JSON 텍스트, RenderPlanAsset — 그릴 종류 이름·화면 타깃). spec-70 RP1.
+        RENDER_PLAN,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 24;
+    constexpr uint32_t ASSET_TYPE_COUNT = 25;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {
