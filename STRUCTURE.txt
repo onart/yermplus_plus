@@ -1144,6 +1144,7 @@ node RENDER_PLAN
   what  패스 구성 애셋(spec-70 RP1): 애셋 종류 RENDER_PLAN(.yrplan JSON — 그릴 종류 이름·화면 지우기·깊이), RenderPlanAsset(읽기·거절 이유와 자리·빌트인 lit.forward)·RenderPlan(보기와 화면 노드에 세우기·풀기, 기술이 적은 패스의 짝 없음 경고)
   needs SCENE LIT DATA_PIPELINE ASSET_MANAGER GFX JSON LOG CONTAINERS
   file  src/scene/yr_render_plan.h src/scene/yr_render_plan.cpp
+  test  gpu/renderplan
   work  RP
 
 node STAGE_SCENE

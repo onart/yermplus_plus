@@ -155,6 +155,7 @@ namespace yr {
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
     GpuTestBlock* createDataMeshBlock();
+    GpuTestBlock* createRenderPlanBlock();
     GpuTestBlock* createMsaaBlock();
     GpuTestBlock* createMsaaPerfBlock();
     GpuTestBlock* createMsaaResolveBlock();
@@ -275,6 +276,7 @@ namespace yr {
         { "mesh_gltf", "GL3 the same glTF sample imported at runtime (GltfImporter: built-in lit / pack lit_quantized, PNG + mip generation) and placed with GltfImportResult::spawn (StageSceneContext::spawnModel); same probes as mesh, image close to mesh (textures are not the tool UASTC)", createMeshGltfBlock },
 #endif
         { "datamesh", "K6d data-driven pipeline: Lit emulated by a descriptor (AssetLoader<DataPipeline> + AssetLoader<DataMaterial>) vs builtin Lit, pixel diff 0, mismatched descriptors rejected with reasons, new kind, converter build times", createDataMeshBlock },
+        { "renderplan", "spec-70 RP1 render plan (.yrplan): a screen built from a plan gives the same captured commands as one wired in code, parse/build refusals with reasons, named pass kinds, unmatched-pass warnings, window resizing (self check)", createRenderPlanBlock },
         { "msaa", "G9a MSAA: YR_MSAA_SAMPLES (default 4) pass with in-pass MSAA depth + resolve vs standard sample positions, 1-sample reference, alpha to coverage, support queries and failure paths (YR_MSAA_SCREEN=1: screen pass too)", createMsaaBlock },
         { "msaaresolve", "G9b MSAA resolve: depth NEAREST/SAMPLE_ZERO/FARTHEST vs CPU, color SAMPLE_ZERO, depth prepass -> main pass via shareFrom + LOAD (MSAA and 1-sample) vs one-pass reference, failure paths (YR_MSAA_SAMPLES, default 4)", createMsaaResolveBlock },
         { "chainmsaa", "G9c chain MSAA: a 4-sample chain (HDR triangle subpass -> per-sample ToneMapper subpass reading the input per sample, resolved at the chain end) compared with a shader-resolve reference (4-sample pass of pre-tonemapped colors, average resolve) within 1/255, per-sample edge values present, rejections (plain input shader in a multisampled chain, multisample shader in a 1-sample chain, SAMPLE_ZERO result, keepSamples, depth result); CHAIN_MULTISAMPLE false -> 4-sample chain refused (notImplemented/skipped); YR_CHAIN_UNMERGED=1 for the unmerged Vulkan path; size 256x144, frames 2", createChainMsaaBlock },
