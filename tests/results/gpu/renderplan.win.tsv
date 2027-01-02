@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/renderplan	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=92154a509a7e	own=b4730bd859b0	tree=f39dac87cc2de889b73e42199a2c4bcc62bd2230
+# commit=3a665f59f22ae75a9a7e5b78f5eaa055422c0463	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2027-01-02T15:40:09	build_s=msvc_vulkan:41,msvc_d3d11:0,msvc_d3d12:40,msvc_gl3:47	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	renderplan_vulkan_f10	pass	0,0	1440,1560	3	same	b90a2266d925cb77	ref	-	-	new	f39dac87cc2d	3a665f59f22a	2027-01-02
+d3d11	renderplan_d3d11_f10	pass	0,0	1182,1189	3	same	b90a2266d925cb77	same	0	0	same	f39dac87cc2d	3a665f59f22a	2027-01-02
+d3d12	renderplan_d3d12_f10	pass	0,0	1284,1287	3	same	b90a2266d925cb77	same	0	0	new	f39dac87cc2d	3a665f59f22a	2027-01-02
+gl3	renderplan_opengl3_f10	pass	0,0	1278,1286	3	same	b90a2266d925cb77	same	0	0	new	f39dac87cc2d	3a665f59f22a	2027-01-02
