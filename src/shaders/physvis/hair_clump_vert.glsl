@@ -118,8 +118,19 @@ void main() {
     vec3 t = normalize(middleAt(strand, min(k + 1u, SEGMENTS)) - middleAt(strand, k > 0u ? k - 1u : 0u) + vec3(0.0, -1e-6, 0.0));
     vec4 state = clumpAt(clump, k);
     float thick = state.x;
-    // 이웃 다발과 겹칠 만큼 넓게, 끝은 둥글게 모아 뾰족하게.
-    thick *= 1.25 * sqrt(clamp((1.0 - s) * 3.0, 0.0, 1.0));
+    bool lock = view.toon.z > 0.5;
+    float whole = 1.0;   // 좁히기 앞의 폭에 견준 비
+    if (lock) {
+        // 덩어리(HairForm::LOCKS): 다발이 끝으로 모이며 가늘어지는 대신 뿌리 쪽(묶였으면 묶음 아래)의 굵기를 이어 가다가, 아래 절반에서 칼끝처럼 좁아짐.
+        uint tied = rest.y >> 24u, full = tied > 0u ? min(tied + 6u, SEGMENTS) : 5u;
+        float keep = tied > 0u ? smoothstep(float(tied), float(full), float(k)) : smoothstep(0.0, 5.0, float(k));
+        float t = clamp((s - 0.35) / 0.65, 0.0, 1.0);
+        whole = 1.0 - t * t;
+        thick = mix(thick, max(thick, clumpAt(clump, full).x), keep) * 1.3 * whole;
+    } else {
+        // 이웃 다발과 겹칠 만큼 넓게, 끝은 둥글게 모아 뾰족하게.
+        thick *= 1.25 * sqrt(clamp((1.0 - s) * 3.0, 0.0, 1.0));
+    }
     // 결이 너무 가늘어 지워지는 크기(toon.x = 1)면 결 없는 셰이더로 그리므로, 결이 풀던 가장자리만큼 좁힘.
     bool loose = view.toon.x > 0.5, grain = view.toon.x > 1.5;
     if (loose && !grain) { thick *= 0.87; }
@@ -130,7 +141,7 @@ void main() {
         vec3 from = p, back = t * (thick * (loose ? 1.5 : 0.8));
         p -= back * inScalp(p, p - back);
         p *= length(from / view.headRadii.xyz) / max(length(p / view.headRadii.xyz), 1e-4) * 1.004;
-        thick *= loose ? 0.8 : 0.4;
+        thick *= loose || lock ? 0.8 : 0.4;
     }
     vec3 toEye = view.eye.xyz - p, eyeward = normalize(toEye), outward = normalize(p / (view.headRadii.xyz * view.headRadii.xyz));
     vec3 look = cross(t, toEye);
@@ -211,6 +222,9 @@ void main() {
     vOffset = wide * ((a < 0.0 ? -u : u) * (loose ? 0.35 : 1.0));
     // 결의 칸은 머리에 견준 길이로 재어, 띠가 좁아지면 결이 좁아지지 않고 수가 줄어듦(좁히면 삼각형마다 꺾여 물결침).
     vVary = vec4(s, state.z, root.w, grain ? 64.0 + root.w * 64.0 + u * thick / (view.headRadii.x * 0.02) : 0.5);
-    vCover = vec4(width / max(drawn, 1e-6) * solid, height, behind, u);
+    // 덩어리의 끝은 뾰족한 꼴이 이미 좁히므로 덮는 만큼까지 줄이지 않음(줄이면 마지막 칸이 층져 스러짐).
+    vCover = vec4(lock ? min(width / max(whole, 0.05) / max(pixel * 0.6, 1e-6), 1.0) : width / max(drawn, 1e-6) * solid, height, behind, u);
+    // 덩어리의 색 셰이더에는 가로를 폭과 나눠 넘김 — 좁아지는 칸에서 u 를 그대로 이으면 삼각형마다 꺾임.
+    if (view.toon.z > 1.5) { vVary.w = max(drawn, 1e-6); vCover.w = u * vVary.w; }
 #endif
 }

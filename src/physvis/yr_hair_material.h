@@ -31,6 +31,9 @@ namespace yr {
         /// 결 없이 매끈하게 그림.
         const ShaderModule* clump = nullptr;
         const ShaderModule* clumpSide = nullptr;
+        /// 덩어리(HairForm::LOCKS)의 색(HAIR_LOCK 1)과 그 앞뒤를 나눠 그릴 때의 것. 없으면 strand·strandSide 로.
+        const ShaderModule* lock = nullptr;
+        const ShaderModule* lockSide = nullptr;
         /// 머리 바탕(HAIR_BASE 0), 두피만 칠하는 바탕(HAIR_BASE 1), 머리끈. 없으면 기본 음영.
         const ShaderModule* head = nullptr;
         const ShaderModule* scalp = nullptr;
@@ -53,7 +56,7 @@ namespace yr {
 
     private:
         friend class HairBatch;
-        enum Part : uint32_t { HEAD, SCALP, STRAND, STRAND_SIDE, BAND, CLUMP, CLUMP_SIDE, PART_COUNT };
+        enum Part : uint32_t { HEAD, SCALP, STRAND, STRAND_SIDE, BAND, CLUMP, CLUMP_SIDE, LOCK, LOCK_SIDE, PART_COUNT };
         /// 파이프라인은 부분마다 하나에, 가닥의 색을 다발 띠에 입힌 것 둘(결 없이).
         enum : uint32_t { SMOOTH = PART_COUNT, SMOOTH_SIDE, PIPELINE_COUNT };
 

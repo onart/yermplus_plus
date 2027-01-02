@@ -4,7 +4,7 @@
 
 namespace yr {
     bool HairMaterial::create(const HairMaterialOptions& o) {
-        const ShaderModule* const given[PART_COUNT] = { o.head, o.scalp, o.strand, o.strandSide, o.band, o.clump, o.clumpSide };
+        const ShaderModule* const given[PART_COUNT] = { o.head, o.scalp, o.strand, o.strandSide, o.band, o.clump, o.clumpSide, o.lock, o.lockSide };
         for (uint32_t i = 0; i < PART_COUNT; ++i) {
             if (given[i] ? !*given[i] : i == STRAND) { YR_DEBUG_ALERT("HairMaterial::create: 없거나 빈 셰이더", i); return false; }
         }

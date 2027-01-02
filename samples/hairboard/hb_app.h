@@ -8,7 +8,7 @@
 //
 // 손 조작: 왼쪽 끌기 = 돌리기, 오른쪽 끌기 = 옮기기, 가운데 끌기 = 머리 돌리기, 휠 = 다가가기, F = 처음 보기, Tab = 판 숨김/보임.
 //
-// 명령줄: [--size WxH] [--hidden] [--frames N] [--view shaded|merge|clumps|roots] [--yaw 도] [--pitch 도] [--dist D] [--set 키=값]...
+// 명령줄: [--size WxH] [--hidden] [--frames N] [--view shaded|merge|clumps|roots] [--preset plain|toon|anime[-light]] [--yaw 도] [--pitch 도] [--dist D] [--set 키=값]...
 //         [--load 파일.yrhair] [--save 파일.yrhair] [--limits none|hat|body|hatbody|hand [--limits-on 초] [--limits-off 초]] [--cover none|picture|mask]
 //         [--toon] [--look engine|dye|mix](색을 정하는 셰이더 — dye 는 보드의 것) [--outline none|shell|screen] [--set pixel=4](픽셀아트 — 픽셀 하나의 크기)
 //         [--style down|pony|low|halfup|twin] [--bangs none|curtain|full|side]

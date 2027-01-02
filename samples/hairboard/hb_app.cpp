@@ -93,8 +93,11 @@ namespace yr::hb {
         enum class Look : uint32_t { ENGINE, DYE, MIX };
         const char* const LOOK_NAMES[] = { "engine", "dye", "mix" };
         constexpr uint32_t LOOK_COUNT = 3;
-        const char* const FORM_NAMES[] = { "strands", "clumps" };
-        constexpr uint32_t FORM_COUNT = 2;
+        const char* const FORM_NAMES[] = { "strands", "clumps", "locks" };
+        constexpr uint32_t FORM_COUNT = 3;
+        /// 한 번에 고르는 스타일(--preset). 뒤쪽 셋은 가벼운 판.
+        const char* const PRESET_NAMES[] = { "plain", "toon", "anime", "plain-light", "toon-light", "anime-light" };
+        constexpr uint32_t PRESET_COUNT = 6;
 
         /// 머리를 움직이는 꼴(판과 --motion).
         enum class HeadMotion : uint32_t { STILL, TURN, NOD, TILT, WALK, JUMP };
@@ -119,6 +122,7 @@ namespace yr::hb {
             bool toon = false;
             uint32_t outline = 0;
             uint32_t look = 0;
+            uint32_t preset = 0;   // --preset: 꼴·카툰·외곽선을 한 번에(뒤에 오는 --form·--toon·--outline 이 이김)
             uint32_t form = 0;     // --form: 머리카락을 그리는 꼴(HairForm)
             bool model = true;     // --head model|plain: 사람 모델 · 타원체
             float limitsOn = 0.0f, limitsOff = 1.0e9f;   // --limits-on·--limits-off: 제한과 2D 모자를 이때부터·이때까지만(쓰고 벗기 확인)
@@ -418,6 +422,8 @@ namespace yr::hb {
         const char* const P_BAND_COLOR = "색/머리끈 색";
         const char* const P_LOOK = "색/셰이더";
         const char* const P_FORM = "가닥/그리는 꼴";
+        const char* const P_PRESET = "스타일/고르기";
+        const char* const P_PRESET_LIGHT = "스타일/가볍게";
         const char* const P_DYE_COLOR = "색/물들일 색";
         const char* const P_TOON = "카툰/음영";
         const char* const P_OUTLINE = "카툰/외곽선";
@@ -574,6 +580,8 @@ namespace yr::hb {
             HairStyle style = HairStyle::DOWN;
             BangsStyle bangs = BangsStyle::CURTAIN;
             vec4 toonPicks[4];
+            HairLook preset = HairLook::PLAIN;      // 판의 스타일 칸. 바뀐 프레임에만 꼴·카툰·외곽선 칸에 옮겨 적음
+            bool presetLight = false;
             vec4 hairPick, bandPick;                // 판의 색 칸에서 마지막으로 본 값
             String fileResult;
             HeadMotion headMotion = HeadMotion::STILL;
@@ -743,6 +751,20 @@ namespace yr::hb {
                 if (!(hairNow == hairPick)) { hairPick = hairNow; gSettings.view.hairColor = toScreen(hairNow); }
                 const vec4 bandNow = DebugParam::get<vec4, UiColor>(P_BAND_COLOR, bandPick, 81);
                 if (!(bandNow == bandPick)) { bandPick = bandNow; gSettings.view.bandColor = toScreen(bandNow); }
+                {
+                    const HairLook pick = DebugParam::get<HairLook, UiDropdown>(P_PRESET, HairLook(gArgs.preset % 3), 0);
+                    const bool light = DebugParam::get<bool, UiCheck>(P_PRESET_LIGHT, gArgs.preset >= 3, 1);
+                    if (frame == 0) { preset = pick; presetLight = light; }
+                    if (pick != preset || light != presetLight) {
+                        preset = pick;
+                        presetLight = light;
+                        HairView v;
+                        v.setLook(pick, light);
+                        DebugParam::request<HairForm>(P_FORM, v.form);
+                        DebugParam::request<bool>(P_TOON, v.toon.enabled);
+                        DebugParam::request<HairOutline>(P_OUTLINE, v.outline);
+                    }
+                }
                 hairLook = DebugParam::get<Look, UiDropdown>(P_LOOK, Look(gArgs.look), 82);
                 gSettings.view.form = DebugParam::get<HairForm, UiDropdown>(P_FORM, HairForm(gArgs.form), 8);
                 dyePick = DebugParam::get<vec4, UiColor>(P_DYE_COLOR, dyePick, 83);
@@ -2060,6 +2082,16 @@ namespace yr::hb {
                 a.outline = 0;
                 while (a.outline < OUTLINE_COUNT && std::strcmp(v, OUTLINE_NAMES[a.outline]) != 0) { ++a.outline; }
                 if (a.outline == OUTLINE_COUNT) { a.outline = 0; a.error = String("bad --outline ") + v; }
+            }
+            else if (s == "--preset") {
+                a.preset = 0;
+                while (a.preset < PRESET_COUNT && std::strcmp(v, PRESET_NAMES[a.preset]) != 0) { ++a.preset; }
+                if (a.preset == PRESET_COUNT) { a.preset = 0; a.error = String("bad --preset ") + v; }
+                HairView chosen;
+                chosen.setLook(HairLook(a.preset % 3), a.preset >= 3);
+                a.form = uint32_t(chosen.form);
+                a.toon = chosen.toon.enabled;
+                a.outline = uint32_t(chosen.outline);
             }
             else if (s == "--form") {
                 a.form = 0;

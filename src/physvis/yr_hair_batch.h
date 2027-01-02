@@ -51,7 +51,10 @@
 //   SHELL   draw 가 가닥을 굵혀 뒤에 한 번 더 그림. 따로 할 일이 없고 덮개 사이에도 그대로 되지만 가닥 그리기가 두 번.
 //   SCREEN  HairLines(yr_hair_lines.h)가 다발 번호를 따로 그린 뒤 화면에서 경계를 찾음. 굵기가 고르지만 화면 크기의 타깃과 패스가 하나씩 더 듦.
 //
-// 꼴(HairView::form): STRANDS 는 가닥마다 띠, CLUMPS 는 다발마다 띠 하나 — 같은 스타일의 가벼운 판입니다. 가닥은 다발의 굵기를 재는 몇 개만 펴므로
+// 스타일: view.setLook(HairLook::ANIME) 한 줄로 아래의 꼴·카툰·외곽선을 함께 고릅니다. 둘째 인자가 true 면 그 스타일의 가벼운 판.
+//
+// 꼴(HairView::form): STRANDS 는 가닥마다 띠, CLUMPS 는 다발마다 띠 하나 — 같은 스타일의 가벼운 판입니다. LOCKS 는 다발을 애니메이션풍의 통통한 덩어리로
+// (덩어리의 굵기는 다발의 것이라, 크고 적은 덩어리를 바라면 HairScatterOptions::clumpDensity 를 줄임). 둘 다 가닥은 다발의 굵기를 재는 몇 개만 펴므로
 // 가닥이 아주 적은 다발은 빠질 수 있습니다(가닥 합치기와 같음).
 //
 // 색을 응용의 셰이더로: HairMaterial(yr_hair_material.h)을 만들어 HairView::material 에 둡니다. 기본 음영과 카툰도 같은 꼴의 엔진 것입니다.
@@ -188,7 +191,10 @@ namespace yr {
         STRANDS,
         /// 다발 하나를 띠 하나로. 정점과 펴는 가닥이 크게 줄고, 가닥의 결 대신 매끈한 덩어리로 보입니다.
         CLUMPS,
+        /// 다발 하나를 통통하고 끝이 뾰족한 덩어리로(애니메이션풍). 비용은 CLUMPS 와 같고, 카툰과 함께 쓰면 덩어리마다 그늘과 끊긴 윤기가 생깁니다.
+        LOCKS,
     };
+    static constexpr uint32_t HAIR_FORM_COUNT = 3;
 
     enum class HairViewMode : uint32_t {
         SHADED,
@@ -198,6 +204,16 @@ namespace yr {
         CLUMPS,
         /// 뿌리 고도(파랑 = 아래, 노랑 = 위).
         ROOT_HEIGHT,
+    };
+
+    /// 그림의 스타일(HairView::setLook).
+    enum class HairLook : uint32_t {
+        /// 부드러운 음영.
+        PLAIN,
+        /// 단계 색과 외곽선.
+        TOON,
+        /// 통통하고 끝이 뾰족한 덩어리, 단계 색, 외곽선.
+        ANIME,
     };
 
     /// 보기와 머티리얼(자리·방향은 세계). 색은 화면(sRGB) 값.
@@ -258,6 +274,14 @@ namespace yr {
         bool drawBands = true;
         /// 그릴 움직임 제한의 도형, 목록 차례로 비트 하나씩(맞춰 보기용).
         uint32_t drawLimits = 0;
+
+        /// 스타일 하나를 고름: 꼴·카툰을 켤지·외곽선의 방식만 바꾸고 색과 나머지 값은 그대로 둡니다. 뒤에 칸을 따로 고쳐도 됩니다.
+        /// light = 디테일을 줄인 가벼운 판: PLAIN·TOON 은 가닥 대신 다발 띠로, ANIME 는 외곽선 없이(가닥 그리기가 한 번).
+        void setLook(HairLook look, bool light = false) {
+            form = look == HairLook::ANIME ? HairForm::LOCKS : light ? HairForm::CLUMPS : HairForm::STRANDS;
+            toon.enabled = look != HairLook::PLAIN;
+            outline = look == HairLook::PLAIN || (look == HairLook::ANIME && light) ? HairOutline::NONE : HairOutline::SHELL;
+        }
     };
 
     class HairBatch final : public ComputeGraph, ComputeRecorder, HairDrawSim::Listener {
@@ -332,8 +356,8 @@ namespace yr {
         /// 이 그리기가 받는 패스 배치 하나(색·깊이·표본 수)의 파이프라인들(색은 HairMaterial 의 것).
         struct Pipelines {
             TargetLayout layout;
-            Pipeline limit, shell[2], shellSide[2], bandShell;   // 처음 쓸 때 만듦. shell 은 HairForm 마다
-            bool limitMade = false, shellMade[2] = {};
+            Pipeline limit, shell[HAIR_FORM_COUNT], shellSide[HAIR_FORM_COUNT], bandShell;   // 처음 쓸 때 만듦. shell 은 HairForm 마다
+            bool limitMade = false, shellMade[HAIR_FORM_COUNT] = {};
         };
 
     private:

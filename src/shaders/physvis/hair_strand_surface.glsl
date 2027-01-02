@@ -4,6 +4,7 @@
 //   #pragma yr_backends(vulkan, gl, d3d11, d3d12, gles, webgpu)
 //   #define HAIR_SIDE 0                    // HairMaterialOptions::strandSide 로 줄 것은 1(같은 함수를 include 하는 파일을 따로)
 //   #define HAIR_CLUMP 0                   // 안 적으면 0. HairMaterialOptions::clump·clumpSide 로 줄 것은 1 — 다발 띠(HairForm::CLUMPS)에 가닥의 결을 넣음
+//   #define HAIR_LOCK 0                    // 안 적으면 0. HairMaterialOptions::lock·lockSide 로 줄 것은 1 — 덩어리(HairForm::LOCKS). across 가 꺾임 없이 이어짐
 //   #include "hair_strand_surface.glsl"
 //   vec3 strandColor(HairStrand h) { return view.hairColor.xyz * mix(0.4, 1.0, h.along); }
 //
@@ -12,6 +13,9 @@
 // HairMaterialOptions::set 으로 줍니다(세트 0·1·3 과 push 는 엔진의 것). 안 쓰는 갈래도 폰에서는 비싸므로 음영마다 셰이더를 따로 두십시오.
 #ifndef HAIR_CLUMP
 #define HAIR_CLUMP 0
+#endif
+#ifndef HAIR_LOCK
+#define HAIR_LOCK 0
 #endif
 #include "hair_view.glsl"
 
@@ -63,11 +67,17 @@ void main() {
     HairStrand h;
     h.position = vPosition;
     h.along = vVary.x;
+#if HAIR_LOCK
+    h.across = vCover.w / max(vVary.w, 1e-6);
+#else
     h.across = vCover.w;
+#endif
     h.merge = vVary.y;
     h.clumpRandom = vVary.z;
 #if HAIR_CLUMP
     h.strandRandom = clamp(0.5 + 0.9 * (grainAt(vVary.w, fine) - 0.5) + 0.7 * (grainAt(vVary.w * 2.3, fine * 2.3) - 0.5), 0.0, 1.0);
+#elif HAIR_LOCK
+    h.strandRandom = 0.5;
 #else
     h.strandRandom = vVary.w;
 #endif
